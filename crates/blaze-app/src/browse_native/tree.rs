@@ -81,6 +81,8 @@ pub(super) struct Tree {
     checked_here: bool,
     /// What was known of the drives then.
     drives: u64,
+    /// The rows the control has, as they were put in, by place ([`Tree::put_in`]).
+    specs: Vec<Spec>,
 }
 
 impl Tree {
@@ -91,6 +93,7 @@ impl Tree {
             viewing: None,
             checked_here: false,
             drives: 0,
+            specs: Vec::new(),
             version: None,
             pins: Vec::new(),
             folder: None,
@@ -156,54 +159,40 @@ impl Tree {
         // where it was: a pin or a folder's children can have come above it.
         let top = Self::node_at(h, send(h, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0))
             .and_then(|i| SHARED.with(|s| s.borrow().tree_nodes.get(i).cloned()));
-        SHARED.with(|s| s.borrow_mut().tree_quiet = true);
-        send(h, WM_SETREDRAW, 0, 0);
-        send(h, TVM_DELETEITEM, 0, TVI_ROOT);
-        let mut nodes = Vec::new();
-        let mut items = Vec::new();
+        // The rows it's to have, first; then only those that are others are put in (task #394: with 7,000 folders, putting
+        // in every row each time another folder was read took up to a second, and typed letters were late).
+        let mut specs: Vec<Spec> = Vec::new();
         let folder_icon = shell_kind("\\", true).0;
-        let mut add = |parent: isize, name: &str, icon: i32, children: bool, node: Node| {
-            let mut text = wide(name);
-            let index = nodes.len();
-            nodes.push(node);
-            let insert = TVINSERTSTRUCTW {
-                hParent: HTREEITEM(parent),
-                hInsertAfter: HTREEITEM(TVI_LAST),
-                Anonymous: TVINSERTSTRUCTW_0 {
-                    item: TVITEMW {
-                        mask: TVITEM_MASK(
-                            TVIF_TEXT
-                                | TVIF_IMAGE
-                                | TVIF_SELECTEDIMAGE
-                                | TVIF_PARAM
-                                | TVIF_CHILDREN,
-                        ),
-                        pszText: PWSTR(text.as_mut_ptr()),
-                        iImage: icon,
-                        iSelectedImage: icon,
-                        cChildren: TVITEMEXW_CHILDREN(i32::from(children)),
-                        lParam: LPARAM(index as isize),
-                        ..Default::default()
-                    },
-                },
-            };
-            let item = send(h, TVM_INSERTITEMW, 0, &insert as *const _ as isize);
-            items.push(item);
-            item
+        let mut add = |parent: Option<usize>, name: &str, icon: i32, children: bool, node: Node| {
+            specs.push(Spec {
+                parent,
+                name: name.to_string(),
+                icon,
+                children,
+                node,
+                expanded: false,
+            });
+            specs.len() - 1
         };
         let mut expand = Vec::new();
         // A heading somebody folded stays folded while Blaze runs.
         let folded = |title: &str| SHARED.with(|s| s.borrow().tree_folded.contains(title));
         // The files viewed together aren't in the tree: they're the Viewing row above it (`paint_viewing`), always in
         // sight while they're there.
-        let viewing_row: Option<isize> = None;
+        let viewing_row: Option<usize> = None;
         if !pins.is_empty() {
-            let header = add(TVI_ROOT, "Pinned", NO_ICON, true, Node::Pinned);
+            let header = add(None, "Pinned", NO_ICON, true, Node::Pinned);
             for pin in pins {
                 let name = pin
                     .file_name()
                     .map_or_else(|| pin.display().to_string(), |n| n.to_string_lossy().into());
-                add(header, &name, folder_icon, false, Node::Pin(pin.clone()));
+                add(
+                    Some(header),
+                    &name,
+                    folder_icon,
+                    false,
+                    Node::Pin(pin.clone()),
+                );
             }
             if !folded("Pinned") {
                 expand.push(header);
@@ -228,7 +217,7 @@ impl Tree {
                 "This PC" => this_pc_icon().unwrap_or(NO_ICON),
                 _ => NO_ICON,
             };
-            let header = add(TVI_ROOT, title, icon, true, Node::Heading(title));
+            let header = add(None, title, icon, true, Node::Heading(title));
             for place in places {
                 let icon = stock_icon(place.kind).unwrap_or(folder_icon);
                 // The tree's drive: its folders hang under it, as in File Explorer (JD), its row the tree's first.
@@ -243,7 +232,7 @@ impl Tree {
                         path: r.path.to_path_buf(),
                         here: r.is_current,
                     };
-                    let item = add(header, &place.name, icon, r.has_children, node);
+                    let item = add(Some(header), &place.name, icon, r.has_children, node);
                     if r.expanded {
                         expand.push(item);
                     }
@@ -253,12 +242,18 @@ impl Tree {
                     nested_root = Some(item);
                     continue;
                 }
-                add(header, &place.name, icon, false, Node::Place(place.path));
+                add(
+                    Some(header),
+                    &place.name,
+                    icon,
+                    false,
+                    Node::Place(place.path),
+                );
             }
             if with_checked {
                 // An icon the list doesn't have: the tree keeps the room for it and draws nothing there, and the
                 // check in its circle is painted in that room (`custom_draw`).
-                let row = add(header, "Checked", NO_ICON, false, Node::Checked);
+                let row = add(Some(header), "Checked", NO_ICON, false, Node::Checked);
                 if checked.here {
                     checked_row = Some(row);
                 }
@@ -269,7 +264,7 @@ impl Tree {
         }
         if let (Some(name), None) = (&above, nested_root) {
             add(
-                TVI_ROOT,
+                None,
                 &format!("\u{2191}  {name}"),
                 folder_icon,
                 false,
@@ -277,7 +272,7 @@ impl Tree {
             );
         }
         let zip = shell_kind("zip", false).0;
-        let mut parents: Vec<isize> = Vec::new();
+        let mut parents: Vec<usize> = Vec::new();
         for r in rows.iter() {
             let depth = r.depth as usize;
             parents.truncate(depth);
@@ -286,7 +281,7 @@ impl Tree {
                 parents.push(root);
                 continue;
             }
-            let parent = parents.last().copied().unwrap_or(TVI_ROOT);
+            let parent = parents.last().copied();
             // A drive shows the drive's icon, not a folder's.
             let icon = match (r.is_archive, r.path.parent()) {
                 (true, _) => zip,
@@ -308,9 +303,16 @@ impl Tree {
             }
             parents.push(item);
         }
-        for item in expand {
-            send(h, TVM_EXPAND, TVE_EXPAND, item);
+        for i in expand {
+            specs[i].expanded = true;
         }
+        SHARED.with(|s| s.borrow_mut().tree_quiet = true);
+        send(h, WM_SETREDRAW, 0, 0);
+        let items = self.put_in(&specs);
+        let nodes: Vec<Node> = specs.iter().map(|s| s.node.clone()).collect();
+        self.specs = specs;
+        let at = |i: Option<usize>| i.and_then(|i| items.get(i).copied());
+        let (here, checked_row, viewing_row) = (at(here), at(checked_row), at(viewing_row));
         let viewing_row = viewing_row.or(checked_row);
         send(
             h,
@@ -344,6 +346,105 @@ impl Tree {
         unsafe {
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, true);
         }
+    }
+
+    /// The control to have these rows: only those between the first and the last difference with what it has go and come
+    /// ([`unchanged_ends`]); the rows after them are told their new places. The rows' items, by place.
+    fn put_in(&mut self, specs: &[Spec]) -> Vec<isize> {
+        let h = self.hwnd;
+        let (old, old_items) = (&self.specs, &self.items);
+        let (p, s) = match old_items.len() == old.len() {
+            true => unchanged_ends(old, specs),
+            false => (0, 0),
+        };
+        let (ol, nl) = (old.len(), specs.len());
+        if p == 0 && s == 0 {
+            send(h, TVM_DELETEITEM, 0, TVI_ROOT);
+        } else {
+            // The others, by the rows that hold them: each takes its own rows along.
+            for i in p..ol - s {
+                if old[i].parent.is_none_or(|q| q < p) {
+                    send(h, TVM_DELETEITEM, 0, old_items[i]);
+                }
+            }
+        }
+        let mut items: Vec<isize> = old_items[..p].to_vec();
+        // Rows put into an open branch are laid out one by one, which took 1.1 s for 7,000: the branches that stay and
+        // get new rows are closed meanwhile, and opened again below.
+        const TVE_COLLAPSE: usize = 0x0001;
+        let mut closed = std::collections::HashSet::new();
+        for spec in &specs[p..nl - s] {
+            if let Some(q) = spec.parent.filter(|&q| q < p && specs[q].expanded) {
+                if closed.insert(q) {
+                    send(h, TVM_EXPAND, TVE_COLLAPSE, items[q]);
+                }
+            }
+        }
+        // Each parent's last child so far, by place: a row goes in after it. Told TVI_LAST, the control walked all of a
+        // parent's children to find the end, for every row.
+        let mut last_child: std::collections::HashMap<Option<usize>, usize> =
+            std::collections::HashMap::new();
+        for (i, spec) in specs[..p].iter().enumerate() {
+            last_child.insert(spec.parent, i);
+        }
+        for (i, spec) in specs.iter().enumerate().take(nl - s).skip(p) {
+            let parent = spec.parent.map_or(TVI_ROOT, |q| items[q]);
+            let after = last_child
+                .get(&spec.parent)
+                .map_or(TVI_FIRST, |&j| items[j]);
+            let mut text = wide(&spec.name);
+            let insert = TVINSERTSTRUCTW {
+                hParent: HTREEITEM(parent),
+                hInsertAfter: HTREEITEM(after),
+                Anonymous: TVINSERTSTRUCTW_0 {
+                    item: TVITEMW {
+                        mask: TVITEM_MASK(
+                            TVIF_TEXT
+                                | TVIF_IMAGE
+                                | TVIF_SELECTEDIMAGE
+                                | TVIF_PARAM
+                                | TVIF_CHILDREN,
+                        ),
+                        pszText: PWSTR(text.as_mut_ptr()),
+                        iImage: spec.icon,
+                        iSelectedImage: spec.icon,
+                        cChildren: TVITEMEXW_CHILDREN(i32::from(spec.children)),
+                        lParam: LPARAM(i as isize),
+                        ..Default::default()
+                    },
+                },
+            };
+            items.push(send(h, TVM_INSERTITEMW, 0, &insert as *const _ as isize));
+            last_child.insert(spec.parent, i);
+        }
+        // The rows after them: the same items, at their new places.
+        for k in 0..s {
+            let (o, n) = (ol - s + k, nl - s + k);
+            items.push(old_items[o]);
+            if o != n {
+                let item = TVITEMW {
+                    mask: TVITEM_MASK(TVIF_PARAM),
+                    hItem: HTREEITEM(old_items[o]),
+                    lParam: LPARAM(n as isize),
+                    ..Default::default()
+                };
+                send(h, TVM_SETITEMW, 0, &item as *const _ as isize);
+            }
+        }
+        // Open what's to be open among the new rows, and the rows they're in, which may have closed as theirs went: each
+        // once.
+        let mut open: Vec<usize> = (p..nl - s).filter(|&i| specs[i].expanded).collect();
+        open.extend(
+            (p..nl - s)
+                .filter_map(|i| specs[i].parent)
+                .filter(|&q| specs[q].expanded),
+        );
+        open.sort_unstable();
+        open.dedup();
+        for i in open {
+            send(h, TVM_EXPAND, TVE_EXPAND, items[i]);
+        }
+        items
     }
 
     /// Open the field for a folder of the tree, if it's there. Whether it opened.
@@ -388,6 +489,68 @@ pub(super) fn hit_at(h: HWND, x: i32, y: i32) -> Option<(PathBuf, isize)> {
     let index = Tree::node_at(h, item)?;
     let node = SHARED.with(|s| s.borrow().tree_nodes.get(index).cloned())?;
     node.path().map(|p| (p.to_path_buf(), item))
+}
+
+/// A row of the tree as it's to be: under which row (by place), and what it shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Spec {
+    pub parent: Option<usize>,
+    pub name: String,
+    pub icon: i32,
+    pub children: bool,
+    pub node: Node,
+    pub expanded: bool,
+}
+
+impl Spec {
+    /// The same row, wherever it is.
+    fn shows_as(&self, other: &Spec) -> bool {
+        (
+            &self.name,
+            self.icon,
+            self.children,
+            &self.node,
+            self.expanded,
+        ) == (
+            &other.name,
+            other.icon,
+            other.children,
+            &other.node,
+            other.expanded,
+        )
+    }
+}
+
+/// How many rows at the beginning and at the end are the same in both, under the same rows: only those between are
+/// others (task #394). A row kept at the end is one whose parent is kept too, at the beginning or at the end.
+pub(super) fn unchanged_ends(old: &[Spec], new: &[Spec]) -> (usize, usize) {
+    let p = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let (ol, nl) = (old.len(), new.len());
+    let room = ol.min(nl) - p;
+    let mut s = 0;
+    while s < room {
+        let (o, n) = (&old[ol - 1 - s], &new[nl - 1 - s]);
+        let parents = match (o.parent, n.parent) {
+            (None, None) => true,
+            // In the beginning, it's the same row; at the end, as far from the end in both.
+            (Some(a), Some(b)) if a < p || b < p => a == b,
+            (Some(a), Some(b)) => ol - a == nl - b,
+            _ => false,
+        };
+        if !(parents && o.shows_as(n)) {
+            break;
+        }
+        s += 1;
+    }
+    // A row at the end whose parent isn't kept (it's among the others) can't be kept: going, its parent takes it along.
+    loop {
+        let middle = p..nl - s;
+        let lost = (nl - s..nl).find(|&i| new[i].parent.is_some_and(|q| middle.contains(&q)));
+        match lost {
+            Some(i) => s = nl - (i + 1),
+            None => return (p, s),
+        }
+    }
 }
 
 /// The same drive: `C:\` and `c:\` alike.
@@ -604,6 +767,8 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
             });
             if node == Some(Node::Checked) {
                 let tree = (*(lp.0 as *const NMHDR)).hwndFrom;
+                // The sheet the tree draws for an icon it doesn't have goes first (Armin: white corners round the check).
+                blank_icon(cd, tree, item);
                 paint_checked(cd, tree, item);
                 return CDRF_DODEFAULT;
             }

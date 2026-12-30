@@ -103,6 +103,11 @@ unsafe fn round_rect(hdc: HDC, r: RECT, fill: u32, edge: u32, round: i32) {
 pub(super) const EDGE: f64 = 8.0;
 pub(super) const ICON: f64 = 17.0;
 pub(super) const AFTER_ICON: f64 = 6.0;
+/// From one name to the next, in points, with the chevron in the middle. `None`: as much as the field's backslash takes,
+/// so that a click moves nothing but the separators (what JD asked for first). The other way, `Some(7.5)`, gives the
+/// chevrons room, and then the names move that much closer when the field opens, for each separator before them; the
+/// field can't space single letters. Rowan, 2026-12-30: both ready, for JD to choose.
+pub(super) const BETWEEN_NAMES: Option<f64> = None;
 
 /// Where the names begin in a bar, in pixels: the field's text begins there, too.
 pub(super) fn text_left(bar: RECT, scale: f64) -> i32 {
@@ -227,8 +232,13 @@ pub(super) unsafe fn paint(hdc: HDC, bar: RECT) {
         SHARED.with(|s| s.borrow_mut().crumb_hits = hits);
         return;
     };
-    // Measured as the field measures: the width of the text up to each place, never by guesses about a letter's room.
-    let at = |i: usize| width_of(hdc, &text[..i]);
+    // Measured as the field measures: the width of the text up to each place, never by guesses about a letter's room. With
+    // room between the names, each separator before a place adds it.
+    let extra = BETWEEN_NAMES.map_or(0, |points| (px(points) - width_of(hdc, "\\")).max(0));
+    let separators: Vec<usize> = ranges.windows(2).map(|w| w[0].end).collect();
+    let at = |i: usize| {
+        width_of(hdc, &text[..i]) + extra * separators.iter().filter(|&&s| s < i).count() as i32
+    };
     let long = at(text.len());
     let room = x1 - x0;
     let dots = px(20.0);
