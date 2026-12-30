@@ -1281,8 +1281,6 @@ impl SelectionItems {
     }
 }
 
-/// Edit ▸ Select All by its other name: by the photo it checks them all; while Browse or a text field has the keys it
-/// selects rows or text (the owner, 2026-12-30). The keymap's name for it stays.
 /// Edit ▸ Uncheck All by the photo, Deselect All while Browse has the keys: then it's about the selected rows.
 pub fn deselect_label(rows: bool) -> &'static str {
     if rows {
@@ -1292,6 +1290,8 @@ pub fn deselect_label(rows: bool) -> &'static str {
     }
 }
 
+/// Edit ▸ Select All by its other name: by the photo it checks them all; while Browse or a text field has the keys it
+/// selects rows or text (the owner, 2026-12-30). The keymap's name for it stays.
 pub fn all_label(rows_or_text: bool) -> &'static str {
     if rows_or_text {
         "Select All"
