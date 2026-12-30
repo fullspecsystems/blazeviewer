@@ -4539,6 +4539,7 @@ impl AppCoreHandle {
                     | Action::Browse
                     | Action::BrowseGrid
                     | Action::BrowseList
+                    | Action::GoToFolder
             ),
             // ⇧⌘E is the menu's.
             None => {

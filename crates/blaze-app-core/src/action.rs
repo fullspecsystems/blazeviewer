@@ -141,6 +141,8 @@ pub enum Action {
     /// large icons and details.
     BrowseGrid,
     BrowseList,
+    /// Type or paste where Browse should go: Finder's Go to Folder and Explorer's address bar (task #380).
+    GoToFolder,
     /// Toggle the Thumbnails strip (`Shift+T`, task #83): the left pane's second tab
     /// beside Folders — a scrollable vertical strip of neighbor thumbnails with
     /// click-to-jump. Inspector-style per-tab semantics: opens the pane on the
@@ -307,6 +309,7 @@ const BASE_ACTIONS: &[Action] = &[
     #[cfg(any(target_os = "macos", windows))]
     Action::BrowseGrid,
     Action::BrowseList,
+    Action::GoToFolder,
     Action::FolderTree,
     Action::Thumbnails,
     Action::ToggleSelected,
@@ -492,6 +495,7 @@ impl Action {
             Action::Browse => "browse",
             Action::BrowseGrid => "browse_grid",
             Action::BrowseList => "browse_list",
+            Action::GoToFolder => "go_to_folder",
             Action::FolderTree => "folder_tree",
             Action::Thumbnails => "thumbnails",
             Action::ToggleSelected => "toggle_selected",
@@ -635,6 +639,7 @@ impl Action {
             Action::Browse => "Browse",
             Action::BrowseGrid => "Browse as grid",
             Action::BrowseList => "Browse as list",
+            Action::GoToFolder => "Go to folder",
             Action::FolderTree => "Folder tree",
             Action::Thumbnails => "Thumbnails",
             Action::ToggleSelected => "Check or uncheck",

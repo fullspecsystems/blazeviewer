@@ -47,6 +47,7 @@ pub const APP_IDENT: &str = "BlazeViewer";
 pub const APP_SLUG: &str = "blazeviewer";
 
 pub mod action;
+mod address;
 pub mod animation;
 pub mod app_core;
 pub mod app_core_impl;

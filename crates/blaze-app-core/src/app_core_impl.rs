@@ -20,6 +20,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 mod browse;
+pub mod browse_address;
 pub mod browse_checked;
 pub mod browse_counts;
 mod browse_keys;
@@ -785,6 +786,7 @@ impl AppCore {
             Action::Browse => self.toggle_browse(),
             Action::BrowseGrid => self.browse_as(crate::browse::Layout::Grid),
             Action::BrowseList => self.browse_as(crate::browse::Layout::List),
+            Action::GoToFolder => self.browse_open_address(),
             Action::FolderTree => self.toggle_folder_tree(),
             Action::Thumbnails => self.toggle_thumbnails(),
             Action::ToggleSelected => self.toggle_selected(),
