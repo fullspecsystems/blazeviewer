@@ -719,6 +719,26 @@ fn which_is_gone(folders: &[PathBuf], is_gone: impl Fn(&PathBuf) -> bool) -> Opt
     }
 }
 
+/// Something failed with `why`. Whether that's only because a folder has gone, and which ones, or the file by itself. **Asks the drive.**
+///
+/// The first one to fail may have lost its drive in the middle of being looked at, and then it looks changed or deleted. Said of a single file, that would blame
+/// another program (Armin, 2026-12-30).
+fn gone_meanwhile(
+    why: &str,
+    folders: &[PathBuf],
+    source: Option<&Path>,
+) -> Option<(&'static str, Vec<PathBuf>)> {
+    let unsure = matches!(reason(why), None | Some(NO_FOLDER | CHANGED | GONE));
+    if !unsure || crate::batch::is_stop(why) {
+        return None;
+    }
+    let lost: Vec<_> = folders.iter().filter(|f| !f.is_dir()).cloned().collect();
+    let now = which_is_gone(folders, |f| lost.contains(f));
+    // The file alone, or its drive, where that leaves an empty folder.
+    let alone = || source.is_some_and(|s| !s.exists()).then_some(GONE);
+    now.or_else(alone).map(|now| (now, lost))
+}
+
 /// The part of a sort's error that the person can use, if there is one.
 pub(crate) fn reason(error: &str) -> Option<&'static str> {
     REASONS.into_iter().find(|r| error.starts_with(r))
@@ -1438,20 +1458,14 @@ impl SortQueue {
                         work.stays(why)
                     } else {
                         let mut done = along.run(work);
-                        if let Some(why) = done
-                            .failure()
-                            .filter(|why| matches!(reason(why), None | Some(NO_FOLDER)))
-                        {
-                            let lost: Vec<_> = folders.iter().filter(|f| !f.is_dir()).collect();
-                            let now = which_is_gone(&folders, |f| lost.contains(&f));
-                            // The file alone, or its drive, where that leaves an empty folder.
-                            let alone = || source.is_some_and(|s| !s.exists()).then_some(GONE);
-                            let now = now.or_else(alone);
-                            if let Some(now) = now.filter(|_| !crate::batch::is_stop(why)) {
+                        if let Some(why) = done.failure() {
+                            if let Some((now, lost)) =
+                                gone_meanwhile(why, &folders, source.as_deref())
+                            {
                                 let before = crate::console::reason(why);
                                 eprintln!("something has gone meanwhile: {before}");
                                 *why = now.into();
-                                gone.extend(lost.into_iter().map(|f| (command, f.clone())));
+                                gone.extend(lost.into_iter().map(|f| (command, f)));
                             }
                         }
                         done
@@ -2784,6 +2798,34 @@ mod tests {
             assert!(t.path("out").is_dir());
             assert_eq!(src.exists(), mode == SortMode::Copy || !sorted);
         }
+    }
+
+    /// Whatever the first file says when its drive goes, it's the drive. With the folders there, what it said stays.
+    #[test]
+    fn a_lost_drive_is_never_another_program() {
+        let t = TempTree::new("not_another_program");
+        let src = t.write("stick/from/a.jpg", "pixels");
+        t.write("stick/to/b.jpg", "pixels");
+        let folders = [t.path("stick/from"), t.path("stick/to")];
+        let now = |why: &str| gone_meanwhile(why, &folders, Some(&src));
+        for why in [CHANGED, GONE, "input/output error"] {
+            assert_eq!(now(why), None, "{why}");
+        }
+        std::fs::remove_file(&src).unwrap();
+        for why in [CHANGED, GONE, "input/output error"] {
+            assert_eq!(now(why), Some((GONE, vec![])), "{why}");
+        }
+        assert_eq!(now(TAKEN), None);
+        std::fs::rename(t.path("stick"), t.path("pulled out")).unwrap();
+        for why in [CHANGED, GONE, NO_FOLDER, "input/output error"] {
+            let why = format!("{why} /some/where: os error 5");
+            assert_eq!(now(&why), Some((DRIVE_GONE, folders.to_vec())), "{why}");
+        }
+        assert_eq!(now(TAKEN), None, "that was known before it went");
+        assert_eq!(now(crate::copying::STOPPED), None, "somebody pressed Esc");
+        // Only where it comes from.
+        std::fs::create_dir_all(&folders[1]).unwrap();
+        assert_eq!(now(CHANGED), Some((SOURCE_GONE, folders[..1].to_vec())));
     }
 
     #[test]
