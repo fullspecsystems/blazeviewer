@@ -426,6 +426,8 @@ struct Shared {
     pretending: bool,
     tree_quiet: bool,
     tree_nodes: Vec<Node>,
+    /// The sidebar's headings somebody folded ("Drives"), while Blaze runs.
+    tree_folded: std::collections::HashSet<String>,
     pins: Vec<PathBuf>,
     press: Option<Press>,
     back_brush: isize,
@@ -498,6 +500,8 @@ struct Shared {
     field_confirmed: bool,
     /// Esc: the field ends without a name.
     field_escaped: bool,
+    /// Blaze's window was in front when the field opened.
+    field_in_front: bool,
     /// A mouse button went down on the rows of the list or the tree, and the control is taking it in now: if that ends a
     /// field, somebody clicked elsewhere on purpose.
     pressing: bool,
@@ -506,6 +510,8 @@ struct Shared {
     field_seen: Option<(String, isize)>,
     /// A field that ended by itself, nobody having given its name: it opens again with the next sync, on its file's row.
     reopen: Option<Kept>,
+    /// The first half of a letter typed while that field waits, until the second comes.
+    half_key: Option<u16>,
     /// A row or a folder of the tree being renamed: its field is open.
     renaming: Option<Renaming>,
     /// Files being dragged over the pane, and the core's last answer about where they'd go (task #360).
@@ -1874,6 +1880,10 @@ impl NativePane {
         self.theme(core.hud_dark);
         let grid = view.layout == Layout::Grid;
         self.view(grid, view.grid_size, view.list_size);
+        // When the tree begins at a drive, it hangs under that drive in This PC, as in File Explorer (JD). It isn't made to
+        // begin there: with every folder above listed, a path through a big folder (a Temp with 7,000 folders) made the
+        // sidebar 7,600 rows, drawn anew in up to a second each time another folder was read, and typed letters were
+        // late or lost. That waits for a sidebar that doesn't draw every row again.
         self.tree.sync(core, &view.folder);
         self.sync_address(core, &view);
         SHARED.with(|s| s.borrow_mut().pins = core.browse_pins().to_vec());
@@ -2161,10 +2171,18 @@ impl NativePane {
     ///   isn't the file's name. A field opened with something typed must begin with the file's own name and have the typed
     ///   text put in as typing would (`EM_REPLACESEL`).
     fn open_field(&mut self, what: Renaming) {
+        self.open_field_or(what, true);
+    }
+
+    /// [`open_field`](Self::open_field), saying whether the field opened. `give_back`: if the list won't open it, the
+    /// keyboard goes back to the photo. Not for a field opening again (`reopen`): that's tried once more with the next
+    /// sync, and the keyboard stays with the list meanwhile, so that a key typed then goes into it, not to the photo
+    /// (letters went astray in the camera case that way).
+    fn open_field_or(&mut self, what: Renaming, give_back: bool) -> bool {
         // Only on the rows the pane shows: a row number of other rows is another file.
         if let Renaming::Row { at, .. } = &what {
             if SHARED.with(|s| s.borrow().version) != at.version {
-                return;
+                return false;
             }
         }
         // The keyboard to the control first: a field that's open still ends with the row it was opened for, keeping what
@@ -2198,7 +2216,10 @@ impl NativePane {
                     send(self.list, LVM_ENSUREVISIBLE, at.row, 0);
                     if send(self.list, LVM_EDITLABELW, at.row, 0) == 0 {
                         SHARED.with(|s| s.borrow_mut().renaming = None);
-                        self.give_back_focus();
+                        if give_back {
+                            self.give_back_focus();
+                        }
+                        return false;
                     }
                 }
                 Renaming::Tree { path, .. } => {
@@ -2206,10 +2227,12 @@ impl NativePane {
                     if !self.tree.edit(path) {
                         SHARED.with(|s| s.borrow_mut().renaming = None);
                         self.give_back_focus();
+                        return false;
                     }
                 }
             }
         }
+        true
     }
 
     /// A name's field before the rows are told to the list again, which ends any field there: what it's for, what was typed
@@ -2343,13 +2366,16 @@ impl NativePane {
             return;
         };
         let what_again = what.clone();
-        self.open_field(Renaming::Row {
-            at,
-            what,
-            text: own,
-            folder,
-            why: why.clone(),
-        });
+        self.open_field_or(
+            Renaming::Row {
+                at,
+                what,
+                text: own,
+                folder,
+                why: why.clone(),
+            },
+            false,
+        );
         let edit = HWND(send(self.list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
         if edit.is_invalid() {
             // The list didn't open it now (it may be scrolling): again with the next sync, a few times.
@@ -2466,7 +2492,7 @@ impl NativePane {
             }
         }
         for row in redraw {
-            send(self.list, LVM_REDRAWITEMS, row, row as isize);
+            self.repaint_rows(row, row);
         }
         self.followed = Some(now);
     }
@@ -2868,7 +2894,66 @@ impl NativePane {
                 }
             }
         });
+        self.repaint_rows(first, last);
+    }
+
+    /// These rows drawn again, across the list's whole width. `LVM_REDRAWITEMS` repaints a row from its indent on, but the
+    /// eye is drawn left of the row's picture, in the indent: while blazing only a sliver of the new eye was drawn, and
+    /// the old one stayed until something else repainted the list (owner, 2026-12-30).
+    fn repaint_rows(&self, first: usize, last: usize) {
         send(self.list, LVM_REDRAWITEMS, first, last as isize);
+        if self.grid == Some(true) {
+            return; // a cell's eye lies on its picture, inside the cell
+        }
+        let mut client = RECT::default();
+        // SAFETY: our own list's size, and parts of it marked to be drawn again.
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(self.list, &mut client);
+            for row in [first, last] {
+                let mut r = RECT {
+                    left: 0, // LVIR_BOUNDS
+                    ..Default::default()
+                };
+                if send(
+                    self.list,
+                    LVM_GETITEMRECT,
+                    row,
+                    &mut r as *mut RECT as isize,
+                ) == 0
+                {
+                    continue;
+                }
+                let strip = RECT {
+                    left: client.left,
+                    right: client.right,
+                    ..r
+                };
+                let _ = InvalidateRect(Some(self.list), Some(&strip), true);
+            }
+            if last > first + 1 {
+                // The rows between, as one strip.
+                let (mut a, mut b) = (RECT::default(), RECT::default());
+                send(
+                    self.list,
+                    LVM_GETITEMRECT,
+                    first,
+                    &mut a as *mut RECT as isize,
+                );
+                send(
+                    self.list,
+                    LVM_GETITEMRECT,
+                    last,
+                    &mut b as *mut RECT as isize,
+                );
+                let strip = RECT {
+                    left: client.left,
+                    top: a.top,
+                    right: client.right,
+                    bottom: b.bottom,
+                };
+                let _ = InvalidateRect(Some(self.list), Some(&strip), true);
+            }
+        }
     }
 
     fn filter_has_focus(&self) -> bool {
@@ -3350,9 +3435,12 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             return LRESULT(0);
         }
         WM_APP_BOUNCE => {
-            // A field being typed in keeps the keyboard.
-            let (root, renaming) =
-                SHARED.with(|s| (s.borrow().root, s.borrow().renaming.is_some()));
+            // A field being typed in keeps the keyboard, and so does one waiting to open again: a key typed meanwhile goes
+            // into it, by way of the list, not to the photo.
+            let (root, renaming) = SHARED.with(|s| {
+                let s = s.borrow();
+                (s.root, s.renaming.is_some() || s.reopen.is_some())
+            });
             if !renaming {
                 set_focus(hwnd(root));
             }
@@ -3867,23 +3955,13 @@ unsafe fn paint_eye_after(
     send(list, LVM_GETSUBITEMRECT, row, &mut label as *mut _ as isize);
     // The list begins the name about 2 points into its column.
     let left = label.left + (2.0 * scale) as i32 + width + (2.0 * scale) as i32;
-    let mut at = RECT {
+    let at = RECT {
         left,
         right: (left + (18.0 * scale) as i32).min(label.right),
         ..label
     };
-    let glyph = wide("\u{E890}"); // Segoe Fluent Icons: View
-    let n = glyph.len() - 1;
-    let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, rgb(colors(dark).text));
-    DrawTextW(
-        hdc,
-        &mut glyph.clone()[..n],
-        &mut at,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-    );
-    SelectObject(hdc, old);
+    let _ = font;
+    draw_eye(hdc, at, (13.0 * scale).round() as i32, colors(dark).text);
 }
 
 /// What's said instead of rows ([`NativePane::words`]): near the top of the list, centred, in the dim text colour, as
@@ -3953,10 +4031,6 @@ unsafe fn paint_empty(list: HWND) {
 /// The eye at the photo on screen: in the list in the room before the icon, in the text's colour; in the grid a round
 /// badge at the picture's lower left, white on dark, as the check is at its lower right.
 unsafe fn paint_eye(hdc: HDC, icon: RECT, grid: bool, dark: bool, scale: f64, font: isize) {
-    let glyph = wide("\u{E890}"); // Segoe Fluent Icons: View
-    let n = glyph.len() - 1;
-    let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
-    SetBkMode(hdc, TRANSPARENT);
     if grid {
         let side = (22.0 * scale) as i32;
         let (x, y) = (icon.left, icon.bottom - side);
@@ -3975,36 +4049,24 @@ unsafe fn paint_eye(hdc: HDC, icon: RECT, grid: bool, dark: bool, scale: f64, fo
         SelectObject(hdc, op);
         let _ = DeleteObject(HGDIOBJ(brush.0));
         let _ = DeleteObject(HGDIOBJ(pen.0));
-        SetTextColor(hdc, rgb(0xFFFFFF));
-        let mut r = RECT {
+        let r = RECT {
             left: x,
             top: y,
             right: x + side,
             bottom: y + side,
         };
-        DrawTextW(
-            hdc,
-            &mut glyph.clone()[..n],
-            &mut r,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-        );
+        draw_eye(hdc, r, (side as f64 * 0.6).round() as i32, 0xFFFFFF);
     } else {
         let side = icon.bottom - icon.top;
         let room = (16.0 * scale).round() as i32;
-        let mut r = RECT {
+        let r = RECT {
             left: icon.left - room.min(side),
             right: icon.left,
             ..icon
         };
-        SetTextColor(hdc, rgb(colors(dark).text));
-        DrawTextW(
-            hdc,
-            &mut glyph.clone()[..n],
-            &mut r,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-        );
+        draw_eye(hdc, r, (13.0 * scale).round() as i32, colors(dark).text);
     }
-    SelectObject(hdc, old);
+    let _ = font;
 }
 
 /// How much is in a folder, in grey: at the end of its name's column when there's room after the name, otherwise on its
@@ -4128,11 +4190,17 @@ pub(super) unsafe fn field_opened(edit: HWND, text: &str, folder: bool, why: Opt
         crate::darkmode::allow_for_window(edit.0 as isize);
         let _ = SetWindowTheme(edit, w!("DarkMode_CFD"), PCWSTR::null());
     }
+    let in_front = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+        == windows::Win32::UI::WindowsAndMessaging::GetAncestor(
+            edit,
+            windows::Win32::UI::WindowsAndMessaging::GA_ROOT,
+        );
     SHARED.with(|s| {
         let mut s = s.borrow_mut();
         s.field_confirmed = false;
         s.field_escaped = false;
         s.field_seen = None;
+        s.field_in_front = in_front;
     });
     // Later, not now: the list puts its own window procedure on the field after this, and that one ends the field at
     // Return before ours would hear of it. Posted, it's there before the next key.
@@ -4446,6 +4514,157 @@ unsafe extern "system" fn list_proc(
     )
 }
 
+/// A key that came to the list while its field waits to open again (`Shared::reopen`): letters and Backspace change what
+/// was typed, at the caret; Return gives the name; Esc drops the field; other keys do nothing meanwhile. `None` when no
+/// field waits, or for another message.
+fn key_for_waiting_field(msg: u32, wp: WPARAM) -> Option<LRESULT> {
+    use windows::Win32::UI::WindowsAndMessaging::WM_KEYUP;
+    if !matches!(msg, WM_KEYDOWN | WM_KEYUP | WM_CHAR) {
+        return None;
+    }
+    let waits = SHARED.with(|s| {
+        matches!(
+            s.borrow().reopen,
+            Some(Kept {
+                what: Renaming::Row { .. },
+                ..
+            })
+        )
+    });
+    if !waits {
+        return None;
+    }
+    const VK_RETURN: usize = 0x0D;
+    const VK_ESCAPE: usize = 0x1B;
+    match msg {
+        WM_KEYDOWN if wp.0 == VK_RETURN => give_the_name(),
+        WM_KEYDOWN if wp.0 == VK_ESCAPE => SHARED.with(|s| s.borrow_mut().reopen = None),
+        // A letter beyond the first 65,536 comes as two halves: the first waits for the second.
+        WM_CHAR => SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            let unit = wp.0 as u16;
+            if (0xD800..0xDC00).contains(&unit) {
+                s.half_key = Some(unit);
+                return;
+            }
+            let letter = match s.half_key.take() {
+                Some(high) if (0xDC00..0xE000).contains(&unit) => vec![high, unit],
+                _ => vec![unit],
+            };
+            if let Some(kept) = s.reopen.as_mut() {
+                kept.typed_key(&letter);
+            }
+        }),
+        _ => {}
+    }
+    Some(LRESULT(0))
+}
+
+impl Kept {
+    /// What a key does to the text as an edit would: a letter replaces the selection, Backspace removes it or the letter
+    /// before the caret. Counted in UTF-16, as the selection is.
+    fn typed_key(&mut self, letter: &[u16]) {
+        let Some(&unit) = letter.first() else {
+            return;
+        };
+        let mut text: Vec<u16> = self.typed.encode_utf16().collect();
+        let a = ((self.sel & 0xFFFF) as usize).min(text.len());
+        let b = (((self.sel >> 16) & 0xFFFF) as usize).min(text.len());
+        let (from, to) = (a.min(b), a.max(b));
+        let caret = match unit {
+            0x08 if from < to => {
+                text.drain(from..to);
+                from
+            }
+            0x08 if from > 0 => {
+                text.remove(from - 1);
+                from - 1
+            }
+            0x08 => from,
+            u if u >= 0x20 => {
+                text.splice(from..to, letter.iter().copied());
+                from + letter.len()
+            }
+            _ => return,
+        };
+        self.typed = String::from_utf16_lossy(&text);
+        self.sel = (caret as isize) | ((caret as isize) << 16);
+    }
+}
+
+thread_local! {
+    /// The eye's white sprites, by their size in pixels.
+    static EYES: RefCell<std::collections::HashMap<i32, Vec<u8>>> = RefCell::default();
+}
+
+/// The eye, Font Awesome's solid one as on the Mac (the owner, 2026-12-30: rather a solid icon, like the Mac's, than
+/// Segoe's outline), `side` pixels square, centred in `r`, in `color`.
+pub(super) unsafe fn draw_eye(hdc: HDC, r: RECT, side: i32, color: u32) {
+    let side = side.clamp(4, 256);
+    let Some(white) = EYES.with(|e| {
+        let mut e = e.borrow_mut();
+        if let std::collections::hash_map::Entry::Vacant(slot) = e.entry(side) {
+            slot.insert(blaze_ui::icon::white_rgba(
+                blaze_ui::icon::Icon::Eye,
+                side as u32,
+            )?);
+        }
+        e.get(&side).cloned()
+    }) else {
+        return;
+    };
+    let (red, green, blue) = ((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
+    // Premultiplied BGRA, the eye's coverage in its alpha.
+    let pixels: Vec<u32> = white
+        .chunks_exact(4)
+        .map(|p| {
+            let a = u32::from(p[3]);
+            (a << 24) | ((red * a / 255) << 16) | ((green * a / 255) << 8) | (blue * a / 255)
+        })
+        .collect();
+    let info = windows::Win32::Graphics::Gdi::BITMAPINFO {
+        bmiHeader: windows::Win32::Graphics::Gdi::BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::BITMAPINFOHEADER>() as u32,
+            biWidth: side,
+            biHeight: -side, // from the top down
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let Ok(bitmap) = windows::Win32::Graphics::Gdi::CreateDIBSection(
+        Some(hdc),
+        &info,
+        windows::Win32::Graphics::Gdi::DIB_RGB_COLORS,
+        &mut bits,
+        None,
+        0,
+    ) else {
+        return;
+    };
+    std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
+    let mem = windows::Win32::Graphics::Gdi::CreateCompatibleDC(Some(hdc));
+    let old = SelectObject(mem, HGDIOBJ(bitmap.0));
+    let blend = windows::Win32::Graphics::Gdi::BLENDFUNCTION {
+        BlendOp: 0, // AC_SRC_OVER
+        BlendFlags: 0,
+        SourceConstantAlpha: 255,
+        AlphaFormat: 1, // AC_SRC_ALPHA
+    };
+    let (x, y) = (
+        r.left + ((r.right - r.left) - side) / 2,
+        r.top + ((r.bottom - r.top) - side) / 2,
+    );
+    let _ = windows::Win32::Graphics::Gdi::AlphaBlend(
+        hdc, x, y, side, side, mem, 0, 0, side, side, blend,
+    );
+    SelectObject(mem, old);
+    let _ = windows::Win32::Graphics::Gdi::DeleteDC(mem);
+    let _ = DeleteObject(HGDIOBJ(bitmap.0));
+}
+
 /// The list isn't drawn until this is dropped, and then drawn whole: while a name's field ends and opens again.
 struct NotDrawn(HWND);
 
@@ -4570,6 +4789,25 @@ unsafe fn list_proc_body(
         && SHARED.with(|s| matches!(s.borrow().renaming, Some(Renaming::Row { .. })))
     {
         return LRESULT(0);
+    }
+    // A field the list ended by itself comes back with the next sync. A key typed meanwhile comes here: it goes into that
+    // field, not to the list (one letter in six was lost in the camera case, typed in that moment).
+    if let Some(done) = key_for_waiting_field(msg, wp) {
+        return done;
+    }
+    // A key for the list while its field is open goes to the field: the list would end the field on it, as a key for the
+    // rows. (Posted to the list in the moment the field was opening again, a letter was lost that way.)
+    if matches!(msg, WM_KEYDOWN | WM_CHAR)
+        || msg == windows::Win32::UI::WindowsAndMessaging::WM_KEYUP
+    {
+        let edit = HWND(
+            DefSubclassProc(h, LVM_GETEDITCONTROL, WPARAM(0), LPARAM(0)).0
+                as *mut core::ffi::c_void,
+        );
+        let open = SHARED.with(|s| matches!(s.borrow().renaming, Some(Renaming::Row { .. })));
+        if open && !edit.is_invalid() {
+            return LRESULT(send(edit, msg, wp.0, lp.0));
+        }
     }
     if msg == WM_PAINT {
         // What the list says when there are no rows, drawn here: the list's own empty text is grey italic on black in the
@@ -4954,13 +5192,16 @@ unsafe fn name_field_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     done
 }
 
-/// The keyboard left for another program (Alt+Tab, a click in another window): Blaze's window isn't in front any more.
+/// The keyboard left for another program (Alt+Tab, a click in another window): Blaze's window was in front when the
+/// field opened, and isn't now. Only then: a field the list destroys also loses the keyboard to no window, and with Blaze
+/// behind another window that once read as leaving it, and gave a half-typed name (a test window, 2026-12-30).
 unsafe fn away_from_blaze(h: HWND) -> bool {
     let ours = windows::Win32::UI::WindowsAndMessaging::GetAncestor(
         h,
         windows::Win32::UI::WindowsAndMessaging::GA_ROOT,
     );
-    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() != ours
+    SHARED.with(|s| s.borrow().field_in_front)
+        && windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() != ours
 }
 
 unsafe extern "system" fn filter_proc(
@@ -5175,6 +5416,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
         ID_TYPES => ("\u{E71C}", label),
         ID_AS_LIST => ("\u{E8FD}", String::new()),
         ID_AS_GRID => ("\u{F0E2}", String::new()),
+        // Its eye is the solid one, painted in the glyph's place below.
         ID_SHOW_CURRENT => ("\u{E890}", current_label.unwrap_or_default()),
         _ => ("", String::new()),
     };
@@ -5203,7 +5445,14 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
     } else {
         (d.rcItem.bottom - d.rcItem.top) / 5
     };
-    let total = measure(icon_font, &g) + space + measure(font, &t);
+    // The eye of Show Current is painted, not a letter of the icon font: as wide as it is tall.
+    let eye = (id == ID_SHOW_CURRENT)
+        .then(|| ((d.rcItem.bottom - d.rcItem.top) as f64 * 0.42).round() as i32);
+    let glyph_w = |f: isize, s: &[u16]| match eye {
+        Some(side) if f == icon_font => side,
+        _ => measure(f, s),
+    };
+    let total = glyph_w(icon_font, &g) + space + measure(font, &t);
     let mut x = d.rcItem.left + ((d.rcItem.right - d.rcItem.left) - total).max(0) / 2;
     // What doesn't fit ends in an ellipsis, a little in from the edge.
     let end = d.rcItem.right - (d.rcItem.bottom - d.rcItem.top) / 4;
@@ -5211,7 +5460,17 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
         if s.is_empty() {
             continue;
         }
-        let w = measure(f, &s);
+        let w = glyph_w(f, &s);
+        if let (Some(side), true) = (eye, f == icon_font) {
+            let at = RECT {
+                left: x,
+                right: x + side,
+                ..d.rcItem
+            };
+            draw_eye(d.hDC, at, side, text);
+            x += w + space;
+            continue;
+        }
         let old = SelectObject(d.hDC, HGDIOBJ(f as *mut core::ffi::c_void));
         let mut r = RECT {
             left: x,
@@ -5369,6 +5628,39 @@ unsafe fn paint_pane(h: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keys typed while a field waits to open again change its text as the field would: a letter replaces the selection,
+    /// Backspace removes it or the letter before the caret, and the caret follows.
+    #[test]
+    fn keys_for_a_waiting_field_edit_its_text() {
+        let tree = Renaming::Tree {
+            path: PathBuf::from("x"),
+            text: String::new(),
+            why: None,
+        };
+        let mut kept = Kept {
+            what: tree,
+            typed: "pic05.jpg".into(),
+            sel: 5 << 16, // "pic05" selected, as a field opens
+            tries: 0,
+        };
+        kept.typed_key(&[u16::from(b'H')]);
+        assert_eq!((kept.typed.as_str(), kept.sel), ("H.jpg", 1 | (1 << 16)));
+        kept.typed_key(&[u16::from(b'a')]);
+        kept.typed_key(&[0x08]);
+        kept.typed_key(&[0x08]);
+        kept.typed_key(&[0x08]);
+        assert_eq!((kept.typed.as_str(), kept.sel), (".jpg", 0));
+        // A letter beyond the Basic Plane is two units, given together.
+        let face: Vec<u16> = "\u{1F600}".encode_utf16().collect();
+        kept.typed_key(&face);
+        assert_eq!(
+            (kept.typed.as_str(), kept.sel),
+            ("\u{1F600}.jpg", 2 | (2 << 16))
+        );
+        kept.typed_key(&[0x0D]); // a control key changes nothing
+        assert_eq!(kept.typed, "\u{1F600}.jpg");
+    }
 
     /// A call that can come back into a window procedure, made while the shared state is borrowed, is caught in a build
     /// with debug assertions, whether anything comes back or not.

@@ -258,6 +258,17 @@ fn rasterize_white(svg_src: &str, px: u32) -> Option<egui::ColorImage> {
     ))
 }
 
+/// An icon as a **white** `px`×`px` sprite, straight-alpha RGBA, for drawing outside egui: the
+/// native Browse pane on Windows paints it with GDI, tinted, where it has no egui texture.
+pub fn white_rgba(icon: Icon, px: u32) -> Option<Vec<u8>> {
+    let fit = Fit::new(svg(icon), px)?;
+    let mut pixmap = tiny_skia::Pixmap::new(fit.px, fit.px)?;
+    let transform =
+        tiny_skia::Transform::from_scale(fit.scale, fit.scale).post_translate(fit.dx, fit.dy);
+    resvg::render(&fit.tree, transform, &mut pixmap.as_mut());
+    Some(pixmap.take_demultiplied())
+}
+
 /// An SVG parsed and fitted into a `px`-pixel square the way [`rasterize_white`] draws it.
 struct Fit {
     tree: usvg::Tree,

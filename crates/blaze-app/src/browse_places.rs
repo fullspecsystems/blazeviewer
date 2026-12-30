@@ -37,6 +37,11 @@ pub fn drives() -> Vec<Place> {
     platform::drives()
 }
 
+/// Another number whenever what's known of the drives changed (a card put in, a name read): the sidebar is drawn again.
+pub fn drives_version() -> u64 {
+    platform::drives_version()
+}
+
 /// The drives in this computer, where the address bar may offer folders before somebody has gone there (task #380): the
 /// fixed ones only. A network drive or a USB stick isn't woken by somebody typing.
 pub fn own_drives() -> Vec<std::path::PathBuf> {
@@ -115,7 +120,8 @@ mod platform {
         if n == 0 || n > buf.len() {
             return Vec::new();
         }
-        buf[..n]
+        let mut roots = Vec::new();
+        let listed = buf[..n]
             .split(|&c| c == 0)
             .filter(|s| !s.is_empty())
             .filter_map(|root| {
@@ -123,6 +129,7 @@ mod platform {
                 z.push(0);
                 // SAFETY: a root such as `C:\`, ending in a nul. Only the kind of drive, not what's on it.
                 let kind = unsafe { GetDriveTypeW(windows::core::PCWSTR(z.as_ptr())) };
+                roots.push((String::from_utf16_lossy(root), kind == DRIVE_REMOTE));
                 let root = String::from_utf16_lossy(root);
                 let letter = root.trim_end_matches('\\').to_string();
                 let (words, kind) = match kind {
@@ -132,13 +139,142 @@ mod platform {
                     DRIVE_CDROM => ("DVD Drive", Kind::Disc),
                     _ => return None,
                 };
+                // What's in it, as far as the survey knows. A slot or a disc drive with nothing in it isn't listed, as
+                // File Explorer hides empty drives (JD: "This PC shows C: and D: and nothing else").
+                let seen = survey::seen(&root);
+                if matches!(kind, Kind::Removable | Kind::Disc) && !matches!(seen, Some(Some(_))) {
+                    return None;
+                }
+                let name = match seen.flatten().filter(|label| !label.is_empty()) {
+                    Some(label) => format!("{label} ({letter})"),
+                    None => format!("{words} ({letter})"),
+                };
                 Some(Place {
-                    name: format!("{words} ({letter})"),
+                    name,
                     path: PathBuf::from(root),
                     kind,
                 })
             })
-            .collect()
+            .collect();
+        survey::ask_soon(&roots);
+        listed
+    }
+
+    pub fn drives_version() -> u64 {
+        survey::version()
+    }
+
+    /// What's in each drive, and its name, asked on a thread of its own: never by the thread that draws (a card reader or
+    /// a disc drive can take a while to say it's empty). Network drives aren't asked, so that none is woken for a name.
+    mod survey {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
+
+        // kernel32's own, declared here rather than with another feature of the windows crate for one call.
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetThreadErrorMode(new: u32, old: *mut u32) -> i32;
+        }
+        const SEM_FAILCRITICALERRORS: u32 = 0x0001;
+        const SEM_NOOPENFILEERRORBOX: u32 = 0x8000;
+
+        #[derive(Default)]
+        struct Survey {
+            /// By root: `Some(label)` with something in it (the label may be empty), `None` when it's empty.
+            seen: HashMap<String, Option<String>>,
+            version: u64,
+            asking: bool,
+            asked: Option<Instant>,
+        }
+
+        static SURVEY: Mutex<Option<Survey>> = Mutex::new(None);
+
+        /// Asked again at most this often, while the sidebar is drawn: a card put in shows up in a few seconds.
+        const AGAIN: Duration = Duration::from_secs(5);
+
+        pub fn seen(root: &str) -> Option<Option<String>> {
+            let s = SURVEY.lock().ok()?;
+            s.as_ref()?.seen.get(root).cloned()
+        }
+
+        pub fn version() -> u64 {
+            SURVEY
+                .lock()
+                .ok()
+                .and_then(|s| s.as_ref().map(|s| s.version))
+                .unwrap_or(0)
+        }
+
+        /// These drives (root and whether a network drive) asked on a thread, unless that's being done or was just done.
+        pub fn ask_soon(roots: &[(String, bool)]) {
+            {
+                let Ok(mut s) = SURVEY.lock() else {
+                    return;
+                };
+                let s = s.get_or_insert_with(Survey::default);
+                if s.asking || s.asked.is_some_and(|at| at.elapsed() < AGAIN) {
+                    return;
+                }
+                s.asking = true;
+            }
+            let roots: Vec<String> = roots
+                .iter()
+                .filter(|(_, network)| !network)
+                .map(|(root, _)| root.clone())
+                .collect();
+            let started = std::thread::Builder::new()
+                .name("drive-survey".into())
+                .spawn(move || {
+                    let seen: HashMap<String, Option<String>> = roots
+                        .into_iter()
+                        .map(|root| {
+                            let label = label_of(&root);
+                            (root, label)
+                        })
+                        .collect();
+                    if let Ok(mut s) = SURVEY.lock() {
+                        let s = s.get_or_insert_with(Survey::default);
+                        if s.seen != seen {
+                            s.seen = seen;
+                            s.version += 1;
+                        }
+                        s.asking = false;
+                        s.asked = Some(Instant::now());
+                    }
+                });
+            if started.is_err() {
+                if let Ok(mut s) = SURVEY.lock() {
+                    if let Some(s) = s.as_mut() {
+                        s.asking = false;
+                    }
+                }
+            }
+        }
+
+        /// The drive's name, or `None` when there's nothing in it. No "Insert a disk" box.
+        fn label_of(root: &str) -> Option<String> {
+            let wide: Vec<u16> = root.encode_utf16().chain([0]).collect();
+            let mut name = [0u16; 261];
+            // SAFETY: a root ending in a nul, a buffer for the name, and this thread's own error mode, put back after.
+            unsafe {
+                let mut old = 0u32;
+                SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &mut old);
+                let found = GetVolumeInformationW(
+                    windows::core::PCWSTR(wide.as_ptr()),
+                    Some(&mut name),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .is_ok();
+                SetThreadErrorMode(old, std::ptr::null_mut());
+                let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+                found.then(|| String::from_utf16_lossy(&name[..n]))
+            }
+        }
     }
 }
 
@@ -153,6 +289,10 @@ mod platform {
         };
         let dirs = blaze_app_core::user_folders::xdg_config(&home);
         super::user_dirs(&dirs, &home)
+    }
+
+    pub fn drives_version() -> u64 {
+        0
     }
 
     pub fn drives() -> Vec<Place> {

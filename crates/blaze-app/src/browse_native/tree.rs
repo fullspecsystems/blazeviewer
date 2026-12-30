@@ -36,8 +36,8 @@ pub(super) enum Node {
     /// "Pinned", over the pinned folders.
     Pinned,
     Pin(PathBuf),
-    /// "Favorites" or "Drives", over those.
-    Heading,
+    /// "Favorites", "Drives" or "Viewing", over those. A click on it or its arrow folds it.
+    Heading(&'static str),
     /// "Viewing": the files viewed together (task #360), at the very top.
     Viewing,
     /// "Checked": all checked files, the last row of Favorites (the owner, 2026-12-30).
@@ -56,14 +56,15 @@ impl Node {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Node::Pin(path) | Node::Folder { path, .. } | Node::Place(path) => Some(path),
-            Node::Pinned | Node::Heading | Node::Up | Node::Viewing | Node::Checked => None,
+            Node::Pinned | Node::Heading(_) | Node::Up | Node::Viewing | Node::Checked => None,
         }
     }
 
     /// What can be dragged out: a folder or a pin, never a whole drive or a user folder.
     pub fn dragged(&self) -> Option<&Path> {
         match self {
-            Node::Pin(path) | Node::Folder { path, .. } => Some(path),
+            // A drive isn't dragged out as a folder is: dropped somewhere, it would be copied whole.
+            Node::Pin(path) | Node::Folder { path, .. } => path.parent().map(|_| path.as_path()),
             _ => None,
         }
     }
@@ -80,6 +81,8 @@ pub(super) struct Tree {
     viewing: Option<(String, bool)>,
     /// Whether Browse was in the Checked list when the tree was last drawn.
     checked_here: bool,
+    /// What was known of the drives then.
+    drives: u64,
 }
 
 impl Tree {
@@ -89,6 +92,7 @@ impl Tree {
             items: Vec::new(),
             viewing: None,
             checked_here: false,
+            drives: 0,
             version: None,
             pins: Vec::new(),
             folder: None,
@@ -129,14 +133,18 @@ impl Tree {
         let version = core.browse_tree_version();
         let pins = core.browse_pins();
         let viewing = core.browse_viewing().map(|v| (v.name, v.here));
+        // Drawn again, too, when what's in the drives is known or changed (`browse_places::drives_version`).
+        let drives = crate::browse_places::drives_version();
         if self.version == Some(version)
             && self.pins == pins
             && &self.folder == folder
             && self.viewing == viewing
             && self.checked_here == checked.here
+            && self.drives == drives
         {
             return;
         }
+        self.drives = drives;
         self.viewing = viewing.clone();
         self.checked_here = checked.here;
         let moved = &self.folder != folder;
@@ -186,44 +194,79 @@ impl Tree {
             item
         };
         let mut expand = Vec::new();
+        // A heading somebody folded stays folded while Blaze runs.
+        let folded = |title: &str| SHARED.with(|s| s.borrow().tree_folded.contains(title));
         // The files viewed together, at the very top, as on the Mac: a click lists them, a right-click goes back.
         let mut viewing_row = None;
         let mut viewing_top = None;
         if let Some((name, here)) = &viewing {
-            let header = add(TVI_ROOT, "Viewing", folder_icon, true, Node::Heading);
+            let header = add(TVI_ROOT, "Viewing", NO_ICON, true, Node::Heading("Viewing"));
             let icon = shell_kind("jpg", false).0;
             let row = add(header, name, icon, false, Node::Viewing);
             if *here {
                 viewing_row = Some(row);
                 viewing_top = Some(header);
             }
-            expand.push(header);
+            if !folded("Viewing") {
+                expand.push(header);
+            }
         }
         if !pins.is_empty() {
-            let header = add(TVI_ROOT, "Pinned", folder_icon, true, Node::Pinned);
+            let header = add(TVI_ROOT, "Pinned", NO_ICON, true, Node::Pinned);
             for pin in pins {
                 let name = pin
                     .file_name()
                     .map_or_else(|| pin.display().to_string(), |n| n.to_string_lossy().into());
                 add(header, &name, folder_icon, false, Node::Pin(pin.clone()));
             }
-            expand.push(header);
+            if !folded("Pinned") {
+                expand.push(header);
+            }
         }
         // The user's own folders and the drives, as Explorer's navigation pane has them, with the system's own icons for
         // their kinds; nothing about them is asked of a drive.
         let mut checked_row = None;
+        let mut nested_root = None;
+        let mut here = None;
         for (title, places) in [
             ("Favorites", crate::browse_places::favorites()),
-            ("Drives", crate::browse_places::drives()),
+            // As File Explorer has them: under This PC, with its icon, folded and unfolded like its other rows (JD).
+            ("This PC", crate::browse_places::drives()),
         ] {
             // Favorites is there also without any: the Checked entry is its last row.
             let with_checked = title == "Favorites";
             if places.is_empty() && !with_checked {
                 continue;
             }
-            let header = add(TVI_ROOT, title, folder_icon, true, Node::Heading);
+            let icon = match title {
+                "This PC" => this_pc_icon().unwrap_or(NO_ICON),
+                _ => NO_ICON,
+            };
+            let header = add(TVI_ROOT, title, icon, true, Node::Heading(title));
             for place in places {
                 let icon = stock_icon(place.kind).unwrap_or(folder_icon);
+                // The tree's drive: its folders hang under it, as in File Explorer (JD), its row the tree's first.
+                let tree_root = rows.first().filter(|r| {
+                    r.depth == 0
+                        && title == "This PC"
+                        && same_root(&r.path, &place.path)
+                        && nested_root.is_none()
+                });
+                if let Some(r) = tree_root {
+                    let node = Node::Folder {
+                        path: r.path.to_path_buf(),
+                        here: r.is_current,
+                    };
+                    let item = add(header, &place.name, icon, r.has_children, node);
+                    if r.expanded {
+                        expand.push(item);
+                    }
+                    if r.is_current {
+                        here = Some(item);
+                    }
+                    nested_root = Some(item);
+                    continue;
+                }
                 add(header, &place.name, icon, false, Node::Place(place.path));
             }
             if with_checked {
@@ -234,9 +277,11 @@ impl Tree {
                     checked_row = Some(row);
                 }
             }
-            expand.push(header);
+            if !folded(title) {
+                expand.push(header);
+            }
         }
-        if let Some(name) = &above {
+        if let (Some(name), None) = (&above, nested_root) {
             add(
                 TVI_ROOT,
                 &format!("\u{2191}  {name}"),
@@ -247,12 +292,23 @@ impl Tree {
         }
         let zip = shell_kind("zip", false).0;
         let mut parents: Vec<isize> = Vec::new();
-        let mut here = None;
         for r in rows.iter() {
             let depth = r.depth as usize;
             parents.truncate(depth);
+            // Under its drive in This PC: that row is the tree's first.
+            if let (0, Some(root)) = (depth, nested_root) {
+                parents.push(root);
+                continue;
+            }
             let parent = parents.last().copied().unwrap_or(TVI_ROOT);
-            let icon = if r.is_archive { zip } else { folder_icon };
+            // A drive shows the drive's icon, not a folder's.
+            let icon = match (r.is_archive, r.path.parent()) {
+                (true, _) => zip,
+                (false, None) => {
+                    stock_icon(crate::browse_places::Kind::Drive).unwrap_or(folder_icon)
+                }
+                (false, Some(_)) => folder_icon,
+            };
             let node = Node::Folder {
                 path: r.path.to_path_buf(),
                 here: r.is_current,
@@ -352,6 +408,36 @@ pub(super) fn hit_at(h: HWND, x: i32, y: i32) -> Option<(PathBuf, isize)> {
     node.path().map(|p| (p.to_path_buf(), item))
 }
 
+/// The same drive: `C:\` and `c:\` alike.
+fn same_root(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        p.to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_ascii_lowercase()
+    };
+    norm(a) == norm(b)
+}
+
+/// The heading under this point folded, or unfolded, and remembered so for the next time the tree is drawn (JD: the
+/// arrow before Drives didn't fold it).
+fn fold(h: HWND, x: i32, y: i32, title: &str) {
+    let mut info = TVHITTESTINFO {
+        pt: POINT { x, y },
+        ..Default::default()
+    };
+    let item = send(h, TVM_HITTEST, 0, &mut info as *mut _ as isize);
+    if item == 0 {
+        return;
+    }
+    SHARED.with(|s| {
+        let folded = &mut s.borrow_mut().tree_folded;
+        if !folded.remove(title) {
+            folded.insert(title.to_string());
+        }
+    });
+    send(h, TVM_EXPAND, TVE_TOGGLE, item);
+}
+
 /// The node under a point of the tree, and whether it was its arrow.
 fn hit(h: HWND, x: i32, y: i32) -> Option<(Node, bool)> {
     let mut info = TVHITTESTINFO {
@@ -403,9 +489,12 @@ unsafe fn tree_proc_body(
         WM_LBUTTONDOWN => {
             match hit(h, x, y) {
                 Some((Node::Folder { path, .. }, true)) => push(Event::TreeToggle(path)),
+                // A heading folds and unfolds, by its arrow or anywhere on it, as Explorer's top rows do.
+                Some((Node::Heading(title), _)) => fold(h, x, y, title),
+                Some((Node::Pinned, _)) => fold(h, x, y, "Pinned"),
                 Some((node, false)) => {
                     let click = match &node {
-                        Node::Pinned | Node::Heading => None,
+                        Node::Pinned | Node::Heading(_) => None,
                         Node::Viewing => Some(Event::AllOpen),
                         // Its x, at the end where the number is, unchecks them all.
                         Node::Checked if on_checked_x(h, x) => Some(Event::UncheckAll),
@@ -513,7 +602,9 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
                     .get(cd.nmcd.lItemlParam.0 as usize)
                     .cloned()
             });
-            if matches!(node, Some(Node::Up | Node::Pinned | Node::Heading)) {
+            // Headings are dim; This PC is a row of its own, as in Explorer.
+            let heading = matches!(&node, Some(Node::Heading(title)) if *title != "This PC");
+            if heading || matches!(node, Some(Node::Up | Node::Pinned)) {
                 let dark = SHARED.with(|s| s.borrow().dark);
                 cd.clrText = super::rgb(if dark {
                     super::DARK.dim
@@ -521,7 +612,7 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
                     super::LIGHT.dim
                 });
             }
-            if node.as_ref().is_some_and(has_eye) || node == Some(Node::Checked) {
+            if node.as_ref().is_some_and(has_eye) || node == Some(Node::Checked) || heading {
                 return CDRF_NOTIFYPOSTPAINT;
             }
             CDRF_DODEFAULT
@@ -539,40 +630,32 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
                 paint_checked(cd, tree, item);
                 return CDRF_DODEFAULT;
             }
+            if matches!(&node, Some(Node::Heading(title)) if *title != "This PC")
+                || node == Some(Node::Pinned)
+            {
+                let tree = (*(lp.0 as *const NMHDR)).hwndFrom;
+                blank_icon(cd, tree, item);
+                return CDRF_DODEFAULT;
+            }
             // The eye after the name of where the viewer is, as the list marks the photo on screen.
             let mut r = RECT::default();
             // TVM_GETITEMRECT takes the item in the rectangle's place and, told so, gives the text's bounds.
             std::ptr::write(&mut r as *mut RECT as *mut isize, item);
             let tree = (*(lp.0 as *const NMHDR)).hwndFrom;
             if send(tree, TVM_GETITEMRECT, 1, &mut r as *mut _ as isize) != 0 {
-                let (dark, font, scale) =
-                    SHARED.with(|s| (s.borrow().dark, s.borrow().icon_font, s.borrow().scale));
-                let hdc = cd.nmcd.hdc;
-                let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
-                SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(
-                    hdc,
-                    super::rgb(if dark {
-                        super::DARK.text
-                    } else {
-                        super::LIGHT.text
-                    }),
-                );
+                let (dark, scale) = SHARED.with(|s| (s.borrow().dark, s.borrow().scale));
                 let w = (18.0 * scale) as i32;
-                let mut at = RECT {
+                let at = RECT {
                     left: r.right + (4.0 * scale) as i32,
                     right: r.right + (4.0 * scale) as i32 + w,
                     ..r
                 };
-                let glyph = wide("\u{E890}");
-                let n = glyph.len() - 1;
-                DrawTextW(
-                    hdc,
-                    &mut glyph.clone()[..n],
-                    &mut at,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
-                SelectObject(hdc, old);
+                let color = if dark {
+                    super::DARK.text
+                } else {
+                    super::LIGHT.text
+                };
+                super::draw_eye(cd.nmcd.hdc, at, (13.0 * scale).round() as i32, color);
             }
             CDRF_DODEFAULT
         }
@@ -596,6 +679,38 @@ fn on_checked_x(tree: HWND, x: i32) -> bool {
 
 /// The Checked entry over what the tree drew: a check in a circle of the accent in the icon's room, and at the end of the
 /// row how many, or the x while it's under the pointer. Nothing at the end for none.
+/// A heading's icon room left empty: the tree draws something there for an icon it doesn't have, so it's painted over in
+/// the colour the row has just been given beside its name (hovered or not).
+unsafe fn blank_icon(cd: &NMTVCUSTOMDRAW, tree: HWND, item: isize) {
+    let mut text = RECT::default();
+    std::ptr::write(&mut text as *mut RECT as *mut isize, item);
+    if send(tree, TVM_GETITEMRECT, 1, &mut text as *mut _ as isize) == 0 {
+        return;
+    }
+    let images = send(tree, TVM_GETIMAGELIST, TVSIL_NORMAL, 0);
+    let (mut w, mut h) = (16, 16);
+    if images != 0 {
+        let list = windows::Win32::UI::Controls::HIMAGELIST(images);
+        let _ =
+            windows::Win32::UI::Controls::ImageList_GetIconSize(list, Some(&mut w), Some(&mut h));
+    }
+    let hdc = cd.nmcd.hdc;
+    let mid = (text.top + text.bottom) / 2;
+    let back = windows::Win32::Graphics::Gdi::GetPixel(hdc, text.right + 2, mid);
+    if back.0 == u32::MAX {
+        return; // CLR_INVALID: off the drawing
+    }
+    let room = RECT {
+        left: text.left - w - 4,
+        top: text.top,
+        right: text.left,
+        bottom: text.bottom,
+    };
+    let brush = CreateSolidBrush(back);
+    let _ = windows::Win32::Graphics::Gdi::FillRect(hdc, &room, brush);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+}
+
 unsafe fn paint_checked(cd: &NMTVCUSTOMDRAW, tree: HWND, item: isize) {
     let mut text = RECT::default();
     // TVM_GETITEMRECT takes the item in the rectangle's place and, told so, gives the text's bounds.
@@ -731,6 +846,29 @@ fn stock_icon(kind: crate::browse_places::Kind) -> Option<i32> {
     // SAFETY: a structure the call fills in; only the index into the system's image list is taken from it.
     unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX | SHGSI_SMALLICON, &mut info).ok()? };
     Some(info.iSysImageIndex)
+}
+
+/// This PC's own icon, as File Explorer shows it: the shell's, for its place in the namespace. Nothing is asked of a
+/// drive for it.
+fn this_pc_icon() -> Option<i32> {
+    use windows::Win32::UI::Shell::{
+        SHGetFileInfoW, SHGetSpecialFolderLocation, CSIDL_DRIVES, SHFILEINFOW, SHGFI_PIDL,
+        SHGFI_SMALLICON, SHGFI_SYSICONINDEX,
+    };
+    // SAFETY: the shell gives an item list for This PC, which is given back once its icon's index is read.
+    unsafe {
+        let pidl = SHGetSpecialFolderLocation(None, CSIDL_DRIVES as i32).ok()?;
+        let mut info = SHFILEINFOW::default();
+        let found = SHGetFileInfoW(
+            windows::core::PCWSTR(pidl as *const u16),
+            windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_SMALLICON,
+        );
+        windows::Win32::System::Com::CoTaskMemFree(Some(pidl as *const core::ffi::c_void));
+        (found != 0).then_some(info.iIcon)
+    }
 }
 
 /// The tree's field for a folder's name (task #360): only one the pane opened, and what's typed goes to the core.

@@ -164,6 +164,8 @@ pub const TVM_ENDEDITLABELNOW: u32 = 0x1116;
 /// The item is under the pointer (`NMCUSTOMDRAW::uItemState`).
 pub const CDIS_HOT: u32 = 0x40;
 pub const TVE_EXPAND: usize = 0x0002;
+/// Folds an open item, or opens a folded one.
+pub const TVE_TOGGLE: usize = 0x0003;
 pub const TVGN_FIRSTVISIBLE: usize = 0x0005;
 pub const TVGN_CARET: usize = 0x0009;
 pub const TVI_ROOT: isize = -0x10000;
