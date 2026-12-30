@@ -1172,6 +1172,8 @@ pub struct NativePane {
     refused: Option<Kept>,
     /// The places of the main window left uncovered for the overlay's popups ([`uncover`](Self::uncover)).
     uncovered: Vec<(i32, i32, i32, i32)>,
+    /// How large the pane was then: the region with the holes is made for one size, and what's outside it isn't drawn.
+    uncovered_in: (i32, i32),
 }
 
 impl NativePane {
@@ -1314,6 +1316,7 @@ impl NativePane {
             let mut me = NativePane {
                 refused: None,
                 uncovered: Vec::new(),
+                uncovered_in: (0, 0),
                 pane,
                 list,
                 header,
@@ -2370,10 +2373,6 @@ impl NativePane {
         });
     }
 
-    /// The core couldn't give the name: the field opens again with what was typed, and why not beside it.
-    /// `at` is the row its file has now in the core's rows (`browse_row_of`). If the pane still shows older ones, the field
-    /// opens with the next sync, on the row the file has then: opened on a row number of other rows, it took another
-    /// file's name and gave that file the next one (Armin, 2026-12-30).
     /// Leave these places of the main window (physical pixels) uncovered: the overlay's tooltips and menus there are drawn
     /// in the main window, under the pane, and would be hidden by it. The pane's window region has holes for them.
     pub fn uncover(&mut self, places: &[(i32, i32, i32, i32)]) {
@@ -2404,7 +2403,8 @@ impl NativePane {
             .filter(|p| p.0 < r.right && p.2 > r.left && p.1 < r.bottom && p.3 > r.top)
             .map(|p| (p.0 - r.left, p.1 - r.top, p.2 - r.left, p.3 - r.top))
             .collect();
-        if over == self.uncovered {
+        let size = (r.right - r.left, r.bottom - r.top);
+        if over == self.uncovered && (over.is_empty() || size == self.uncovered_in) {
             return;
         }
         // SAFETY: regions made here; the window owns the one it's given.
@@ -2424,9 +2424,13 @@ impl NativePane {
                 let _: HRGN = whole;
             }
         }
-        self.uncovered = over;
+        (self.uncovered, self.uncovered_in) = (over, size);
     }
 
+    /// The core couldn't give the name: the field opens again with what was typed, and why not beside it.
+    /// `at` is the row its file has now in the core's rows (`browse_row_of`). If the pane still shows older ones, the field
+    /// opens with the next sync, on the row the file has then: opened on a row number of other rows, it took another
+    /// file's name and gave that file the next one (Armin, 2026-12-30).
     pub fn rename_refused(&mut self, what: Renaming) {
         let Renaming::Row { at, text, .. } = &what else {
             self.open_field(what);
