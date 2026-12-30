@@ -3329,9 +3329,11 @@ impl App {
                 self.sync_browse();
             }
             A::ToolbarAction(action) => {
-                // A button beside the photo that's about the photo gives it the keys back from Browse (task #260).
+                // A button beside the photo that's about the photo gives it the keys back from Browse (task #260). The
+                // rest are Browse's while it has the keys, as their keys and the menu's are: the trash button deleted
+                // the photo on screen while a folder was selected.
                 self.core.browse_gives_way_to(action);
-                self.core.dispatch_action(action);
+                self.core.handle(contract::CoreEvent::MenuAction(action));
                 // Entering the (windowed-only) toolbar's Full Screen button hides the toolbar
                 // itself, so teach the exit key — the strip can't offer a "come back" button.
                 // Only on this click path, never the hotkey/menu (the user already knows those).
@@ -4337,6 +4339,13 @@ impl App {
     /// the menu and the keyboard share one dispatcher, so they can never drift. The
     /// id→`MenuAction` mapping is the pure, unit-tested `menu::action_for`.
     fn dispatch_menu(&mut self, action: MenuAction) {
+        // Everything but what the shell does itself goes to the core as the menu's, which asks Browse first, as the Mac's
+        // menus do: File ▸ Delete deleted the photo on screen while a folder was selected in Browse (Armin, 2026-12-30).
+        if !menu::shell_runs(action) {
+            self.core
+                .handle(contract::CoreEvent::MenuAction(action.to_action()));
+            return;
+        }
         match action {
             // The context menu's PDF items (task #182): Copy Text copies the selection, and
             // Copy Page as Image always copies pixels, selection or not (Mac parity).
@@ -4388,7 +4397,10 @@ impl App {
                 ));
                 self.overlay_dirty = true;
             }
-            other => self.core.dispatch_action(other.to_action()),
+            // `menu::shell_runs` names each one above; nothing else comes here.
+            other => self
+                .core
+                .handle(contract::CoreEvent::MenuAction(other.to_action())),
         }
     }
 

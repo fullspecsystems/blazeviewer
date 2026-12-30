@@ -428,6 +428,8 @@ struct Shared {
     quiet: bool,
     /// While the list is told it has the focus, which it doesn't.
     pretending: bool,
+    /// The list had the real keyboard for a moment and gave it back: it's told again that it has the keys.
+    tell_keys_again: bool,
     tree_quiet: bool,
     tree_nodes: Vec<Node>,
     /// The sidebar's headings somebody folded ("Drives"), while Blaze runs.
@@ -2176,7 +2178,8 @@ impl NativePane {
         let renaming = SHARED.with(|s| s.borrow().renaming.is_some());
         // A name's field had the real keyboard, and the list was told it lost it: once the field has closed, it's told
         // again, or its selection stayed grey (Armin).
-        if std::mem::replace(&mut self.was_renaming, renaming) && !renaming {
+        let again = SHARED.with(|s| std::mem::take(&mut s.borrow_mut().tell_keys_again));
+        if (std::mem::replace(&mut self.was_renaming, renaming) || again) && !renaming {
             self.has_keys = None;
         }
         if !renaming && self.has_keys != Some(view.has_keys) {
@@ -3668,6 +3671,17 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_PAINT => {
             paint_pane(h);
             return LRESULT(0);
+        }
+        // On the Viewing row, which is the pane's: back to the folder from before, as its x does. It was asked in the list,
+        // in the list's own pixels, and a row as high as the Viewing row had its menu instead of its own (Armin).
+        WM_RBUTTONUP => {
+            let (x, y) = point_of(lp);
+            if let Some((strip, _)) = SHARED.with(|s| s.borrow().geometry.viewing) {
+                if x >= strip.left && x < strip.right && y >= strip.top && y < strip.bottom {
+                    viewing_menu(h, x, y);
+                    return LRESULT(0);
+                }
+            }
         }
         WM_SETCURSOR => {
             let p = cursor_in(h);
@@ -5557,13 +5571,6 @@ unsafe fn list_proc_body(
         }),
         WM_RBUTTONDOWN => {
             give_back_keyboard();
-            // On the Viewing row: back to the folder from before, as its x does.
-            let (x, y) = point_of(lp);
-            if let Some((strip, _)) = SHARED.with(|s| s.borrow().geometry.viewing) {
-                if x >= strip.left && x < strip.right && y >= strip.top && y < strip.bottom {
-                    viewing_menu(h, x, y);
-                }
-            }
             return LRESULT(0);
         }
         WM_RBUTTONUP => {
@@ -5643,7 +5650,9 @@ unsafe fn list_proc_body(
         }
         WM_CTLCOLOREDIT => return LRESULT(field_colors(HDC(wp.0 as *mut core::ffi::c_void))),
         WM_SETFOCUS if !SHARED.with(|s| s.borrow().pretending || s.borrow().renaming.is_some()) => {
-            // Whatever gave it the keyboard anyway, it goes back to the main window.
+            // Whatever gave it the keyboard anyway, it goes back to the main window, and the list will be told again that
+            // it has the keys: losing the real keyboard, it drew its selection grey (Armin: after a click on a heading).
+            SHARED.with(|s| s.borrow_mut().tell_keys_again = true);
             let pane = SHARED.with(|s| s.borrow().pane);
             let _ = PostMessageW(Some(hwnd(pane)), WM_APP_BOUNCE, WPARAM(0), LPARAM(0));
         }

@@ -455,6 +455,23 @@ pub enum MenuAction {
     About,
 }
 
+/// The menu commands that [`App::dispatch_menu`] runs itself, not by way of the core's `CoreEvent::MenuAction`, which
+/// asks Browse first. None of them may have a meaning of its own in Browse (the test below), or a menu command would go
+/// past the list: File ▸ Delete deleted the photo on screen while a folder was selected in Browse (Armin, 2026-12-30).
+pub fn shell_runs(action: MenuAction) -> bool {
+    match action {
+        // The photo's own menu, whose right-click gives the photo the keys first.
+        MenuAction::CopyPdfText | MenuAction::CopyPageImage => true,
+        MenuAction::SortSelected(_) | MenuAction::QuickSortSettings => true,
+        MenuAction::NewFolder | MenuAction::PutChecked(_) | MenuAction::Browse => true,
+        MenuAction::Selection(Action::BrowseGrid | Action::BrowseList) => true,
+        MenuAction::BrowseSidebar | MenuAction::SelectChecked => true,
+        #[cfg(all(unix, not(target_os = "macos")))]
+        MenuAction::DiscTitles => true,
+        _ => false,
+    }
+}
+
 impl MenuAction {
     /// Map a menu item to the central [`Action`] (task #8), so the menu dispatches
     /// through the same path as the keyboard. `Original` sets original mode (vs. the
@@ -2590,6 +2607,60 @@ pub fn build_folder_menu(keys: &[blaze_app_core::quick_sort::FolderKey]) -> Menu
 
 #[cfg(test)]
 mod tests {
+    /// No menu command that means something of its own in Browse goes past it: each goes to the core as the menu's
+    /// (`CoreEvent::MenuAction`), which asks Browse first. Every id of the menus, read from this file, and every action
+    /// as the Edit and File menus have them (Armin: File ▸ Delete deleted the photo on screen while a folder was
+    /// selected in Browse).
+    #[test]
+    fn a_command_with_a_meaning_in_browse_goes_by_way_of_the_core() {
+        use blaze_app_core::browse_keys::{of_command, Meaning};
+        let source = include_str!("menu.rs");
+        let ids_mod = &source[source.find("pub mod ids {").expect("the ids")..];
+        let ids_mod = &ids_mod[..ids_mod.find("\n}").expect("their end")];
+        let ids: Vec<&str> = ids_mod
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("pub const "))
+            .filter_map(|l| l.split('"').nth(1))
+            .collect();
+        assert!(ids.len() > 20, "the ids were read: {}", ids.len());
+        let mut actions: Vec<MenuAction> = ids.iter().filter_map(|id| action_for(id)).collect();
+        actions.extend(Action::ALL.iter().map(|&a| MenuAction::Selection(a)));
+        actions.extend(Action::ALL.iter().filter_map(|a| action_for(a.id())));
+        let browse_has_it = |m: MenuAction| {
+            !matches!(
+                of_command(m.to_action()),
+                Meaning::Viewer | Meaning::AboutThePhoto | Meaning::Nothing
+            )
+        };
+        // The photo's own menu: its right-click gives the photo the keys first.
+        let photos_own =
+            |m: MenuAction| matches!(m, MenuAction::CopyPdfText | MenuAction::CopyPageImage);
+        // Browse's own commands, which the shell runs on Browse: their action is only a stand-in (Refresh, Select All).
+        let browses_own = |m: MenuAction| {
+            matches!(
+                m,
+                MenuAction::SelectChecked
+                    | MenuAction::NewFolder
+                    | MenuAction::PutChecked(_)
+                    | MenuAction::BrowseSidebar
+                    | MenuAction::Browse
+            )
+        };
+        let past: Vec<MenuAction> = actions
+            .into_iter()
+            .filter(|&m| shell_runs(m) && browse_has_it(m) && !photos_own(m) && !browses_own(m))
+            .collect();
+        assert!(past.is_empty(), "these go past Browse: {past:?}");
+        // And those that matter most don't.
+        for m in [
+            MenuAction::Delete,
+            MenuAction::Selection(Action::Rename),
+            MenuAction::Copy,
+        ] {
+            assert!(!shell_runs(m) && browse_has_it(m), "{m:?}");
+        }
+    }
+
     use super::*;
     use crate::keymap::KeyChord;
 
