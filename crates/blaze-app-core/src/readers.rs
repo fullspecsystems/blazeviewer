@@ -109,8 +109,8 @@ impl Place {
     }
 }
 
-/// The folder around `path` that the Mac guards by itself, or that belongs to a cloud drive. Music and Movies have the libraries of Apple's Music and TV, and
-/// already the list of names in Movies waits for an answer to its question (traced by Fabio on macOS 27, 2026-12-30).
+/// The folder around `path` that the Mac guards by itself, or that belongs to a cloud drive. Music and Movies have the libraries of Apple's Music and TV. macOS 27
+/// once asked about "Apple Music" when Next Folder had listed Movies, and nothing else under these two had been touched (Fabio, 2026-12-30).
 pub(crate) fn guarded(home: &Path, path: &Path) -> Option<PathBuf> {
     let inside = path.strip_prefix(home).ok()?;
     let mut parts = inside
