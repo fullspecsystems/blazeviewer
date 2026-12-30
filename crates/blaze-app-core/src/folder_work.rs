@@ -350,6 +350,7 @@ fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
     let temp = crate::export_worker::temp_path(to, "copy");
     // It mustn't be there yet, so what's removed below is only ever this.
     std::fs::create_dir(&temp).map_err(|e| e.to_string())?;
+    crate::copying::a_folder();
     let done = copy_into(from, &temp, stop).and_then(|()| {
         rename_no_replace(&temp, to).map_err(|e| match e.kind() {
             ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
@@ -363,6 +364,9 @@ fn copy_into(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
     for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
         if stop.load(Ordering::Relaxed) {
             return Err("Blaze was quitting.".into());
+        }
+        if crate::copying::is_stopped() {
+            return Err(crate::copying::STOPPED.into());
         }
         let entry = entry.map_err(|e| e.to_string())?;
         let kind = entry.file_type().map_err(|e| e.to_string())?;
@@ -405,7 +409,7 @@ fn open_for_its_date(folder: &Path) -> std::io::Result<std::fs::File> {
 /// The first one stays, at least in the Trash, so nobody waits for the disk to have written each of them.
 fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
     let about = std::fs::metadata(from).map_err(|e| e.to_string())?;
-    let written = std::fs::copy(from, to).map_err(io_text)?;
+    let written = crate::copying::copy(from, to).map_err(io_text)?;
     if written != about.len() {
         let all = about.len();
         return Err(format!("only {written} of {all} bytes arrived"));

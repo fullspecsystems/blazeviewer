@@ -1007,8 +1007,10 @@ impl AppCore {
                     self.nav_tip.begin_press();
                 }
                 match res {
-                    // Many files are getting their names, and the message says that Esc stops it. That comes before anything else it does.
-                    _ if key == BlazeKey::Escape && !repeat && self.esc_stops_renaming() => {}
+                    // Many files are getting their names, or go somewhere, and the message says that Esc stops it. That comes before anything else it does.
+                    _ if key == BlazeKey::Escape
+                        && !repeat
+                        && (self.esc_stops_renaming() || self.esc_stops_files()) => {}
                     // While Browse has the keys, nothing meant for a row there reaches the photo.
                     _ if self.browse_key(key, mods, repeat) => {}
                     // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick, Enter =

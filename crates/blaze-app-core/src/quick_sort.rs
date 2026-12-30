@@ -863,7 +863,7 @@ fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
     let temp = temp_path(to, "sort");
     let copy = || -> Result<(), String> {
         let original = std::fs::metadata(from).map_err(|e| e.to_string())?;
-        std::fs::copy(from, &temp).map_err(io_text)?;
+        crate::copying::copy(from, &temp).map_err(io_text)?;
         // A read-only original makes a read-only copy, which can only be opened for reading.
         let file = std::fs::OpenOptions::new()
             .write(true)
@@ -1071,6 +1071,27 @@ pub enum UndoError {
 }
 
 impl SortWork {
+    /// The command it belongs to, if that can be stopped. Undo can't: the rest of it would have none.
+    fn command(&self) -> Option<u64> {
+        match self {
+            Self::File(job) => job.batch,
+            Self::Trash(job) => Some(job.batch),
+            Self::Folder(job) => Some(job.batch),
+            Self::Undo { .. } | Self::Restore { .. } => None,
+        }
+    }
+
+    /// Its command was stopped before its turn, so nothing happens to it.
+    fn stays(self) -> SortDone {
+        let why = || crate::copying::STOPPED.to_string();
+        match self {
+            Self::File(job) => SortDone::Filed(job, Err(why())),
+            Self::Trash(job) => SortDone::Trashed(job, Err(why())),
+            Self::Folder(job) => SortDone::Folder(job, Err(why())),
+            Self::Undo { .. } | Self::Restore { .. } => unreachable!("they aren't stopped"),
+        }
+    }
+
     fn run(self, stop: &std::sync::atomic::AtomicBool) -> SortDone {
         match self {
             Self::File(job) if !job.makes_folder && !job.dest_dir.is_dir() => {
@@ -1263,6 +1284,8 @@ pub struct SortQueue {
     deck: u64,
     /// Files on their way out of their folder. A folder read meanwhile still lists them.
     leaving: std::collections::HashSet<PathBuf>,
+    /// What the worker is at, and which commands are to be stopped.
+    pub(crate) meter: std::sync::Arc<crate::copying::Meter>,
     /// Tells the worker to finish the file it is on and leave the rest.
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -1296,17 +1319,25 @@ impl SortQueue {
             .expect("spawn the quick-sort note taker");
         let stop = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
         let stopped = stop.clone();
+        let meter = std::sync::Arc::<crate::copying::Meter>::default();
+        let its_meter = meter.clone();
         std::thread::Builder::new()
             .name("blaze-quick-sort".into())
             .spawn(move || {
+                its_meter.of_this_thread();
                 let mut along = WentAlong {
                     stop: stopped.clone(),
                     ..Default::default()
                 };
                 for (deck, work) in rx {
-                    if stopped.load(std::sync::atomic::Ordering::Relaxed)
-                        || tx.send((deck, along.run(work))).is_err()
-                    {
+                    if stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    let done = match its_meter.begin(work.command()) {
+                        true => along.run(work),
+                        false => work.stays(),
+                    };
+                    if tx.send((deck, done)).is_err() {
                         break;
                     }
                 }
@@ -1318,6 +1349,7 @@ impl SortQueue {
             pending: 0,
             deck: 0,
             leaving: Default::default(),
+            meter,
             stop,
         }
     }

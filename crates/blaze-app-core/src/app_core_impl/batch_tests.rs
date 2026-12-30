@@ -2067,3 +2067,57 @@ fn a_drive_without_a_bin_asks_before_anything_leaves() {
     assert_eq!(r.asked().as_deref(), Some("b-nobin.jpg"));
     assert_eq!(r.deck(), ["a.jpg", "b-nobin.jpg"]);
 }
+
+/// Many files take long: the message says how far it is and that Esc stops it (the owner, 2026-12-29). What has arrived stays there and can be undone,
+/// everything else is where it was, and nothing is lost or there twice, wherever the worker was at that moment.
+#[test]
+fn esc_stops_a_long_command() {
+    let names: Vec<String> = (0..60).map(|i| format!("{i:02}.jpg")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    for wait in [0, 1, 3, 8] {
+        let mut r = rig(&format!("stopped{wait}"), &names);
+        r.core.select_all();
+        let began = r.core.now;
+        r.core.sort_selected(0);
+        let esc = contract::CoreEvent::KeyDown {
+            key: BlazeKey::Escape,
+            mods: Default::default(),
+            repeat: false,
+        };
+        assert!(!r.core.esc_stops_files(), "nobody has been told");
+        r.core.now = began + Duration::from_secs(1);
+        r.core.batch_takes_long();
+        let said = r.said().to_string();
+        assert_eq!(said, "Moving to keepers: 0 of 60. Esc stops.");
+        std::thread::sleep(Duration::from_millis(wait));
+        r.core.effects.clear();
+        r.core.handle(esc);
+        let quits = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::Quit);
+        assert!(!r.core.effects.iter().any(quits));
+        r.settle();
+        let (here, there) = (r.files("photos"), r.files("keepers"));
+        let mut all = [here.clone(), there.clone()].concat();
+        all.sort();
+        assert_eq!(all, names, "each of them once");
+        assert_eq!(r.deck(), here, "the viewer has those that stayed");
+        let said = r.said().to_string();
+        match there.len() {
+            60 => assert_eq!(said, "60 photos moved to keepers"),
+            0 => assert_eq!(said, "Stopped. Nothing was moved to keepers"),
+            1 => assert_eq!(said, "Stopped. 1 of 60 photos was moved to keepers"),
+            n => assert_eq!(
+                said,
+                format!("Stopped. {n} of 60 photos were moved to keepers")
+            ),
+        }
+        if !there.is_empty() {
+            r.core.undo();
+            r.settle();
+        }
+        assert_eq!((r.files("photos"), r.files("keepers").len()), (all, 0));
+        // The next command goes on as ever.
+        r.core.sort_selected(1);
+        r.settle();
+        assert_eq!(r.files("prints").len(), 60, "{}", r.said());
+    }
+}
