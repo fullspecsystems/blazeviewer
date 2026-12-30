@@ -88,7 +88,7 @@ impl AppCore {
         }
         self.stop_playback();
         self.held.clear();
-        self.hold_start = None;
+        self.end_hold();
         self.forget_place(row);
         self.playlist.jump_to(row);
         self.pending_disc_play = Some(row);

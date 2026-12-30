@@ -31,6 +31,7 @@ use crate::rename::respelled;
 use serde::{Deserialize, Serialize};
 
 use crate::batch::BatchId;
+use crate::copying::Command;
 use crate::delete::{not_in_a_photo_library, RestoreHandle, IN_PHOTO_LIBRARY};
 use crate::export_worker::{commit_no_clobber, temp_path};
 use crate::undo::{folder_is_there, UndoAction};
@@ -983,6 +984,40 @@ pub struct SortJob {
     pub(crate) undo_place: u64,
 }
 
+impl SortJob {
+    pub(crate) fn command(&self) -> Command {
+        let alone = Command::Alone(self.undo_place);
+        self.batch.map_or(alone, Command::Batch)
+    }
+}
+
+/// One file that was sent somewhere by itself, until it's there. A photo is there at once, but a film on its way to another drive says how far it is, and Esc
+/// stops it, as with many.
+#[derive(Debug)]
+pub(crate) struct Alone {
+    pub command: Command,
+    pub mode: SortMode,
+    pub to: String,
+    /// Its turn has come, and it's large.
+    pub since: Option<std::time::Instant>,
+    /// When a message last said how far it is, and that Esc stops it.
+    pub said: Option<std::time::Instant>,
+    pub stopping: bool,
+}
+
+impl Alone {
+    fn new(job: &SortJob) -> Self {
+        Self {
+            command: job.command(),
+            mode: job.mode,
+            to: job.slot_label.clone(),
+            since: None,
+            said: None,
+            stopping: false,
+        }
+    }
+}
+
 /// A file on its way to the Trash, or gone for good: one of many ([`crate::batch`]). A single one
 /// goes there right away, see `app_core_impl/delete.rs`.
 #[derive(Clone, Debug)]
@@ -1072,11 +1107,11 @@ pub enum UndoError {
 
 impl SortWork {
     /// The command it belongs to, if that can be stopped. Undo can't: the rest of it would have none.
-    fn command(&self) -> Option<u64> {
+    fn command(&self) -> Option<Command> {
         match self {
-            Self::File(job) => job.batch,
-            Self::Trash(job) => Some(job.batch),
-            Self::Folder(job) => Some(job.batch),
+            Self::File(job) => Some(job.command()),
+            Self::Trash(job) => Some(Command::Batch(job.batch)),
+            Self::Folder(job) => Some(Command::Batch(job.batch)),
             Self::Undo { .. } | Self::Restore { .. } => None,
         }
     }
@@ -1284,6 +1319,8 @@ pub struct SortQueue {
     deck: u64,
     /// Files on their way out of their folder. A folder read meanwhile still lists them.
     leaving: std::collections::HashSet<PathBuf>,
+    /// Files that were sent somewhere one by one, and aren't there yet.
+    pub(crate) alone: Vec<Alone>,
     /// What the worker is at, and which commands are to be stopped.
     pub(crate) meter: std::sync::Arc<crate::copying::Meter>,
     /// Tells the worker to finish the file it is on and leave the rest.
@@ -1349,20 +1386,21 @@ impl SortQueue {
             pending: 0,
             deck: 0,
             leaving: Default::default(),
+            alone: Vec::new(),
             meter,
             stop,
         }
     }
 
-    /// Let the file being sorted land, for up to `timeout`, and leave the rest where they are.
+    /// Let the file being sorted land, for up to `timeout`, and leave the rest where they are. A film that takes longer is stopped, and gets a moment to
+    /// take away what's there of it: 50 GB of half a film stayed behind before (Ember, 2026-12-30).
     pub(crate) fn stop(self, timeout: std::time::Duration) {
-        let deadline = std::time::Instant::now() + timeout;
+        const TO_TIDY_UP: std::time::Duration = std::time::Duration::from_secs(3);
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         drop(self.jobs); // an idle worker is waiting for a job
-        while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
-            if self.done.recv_timeout(left).is_err() {
-                return; // the worker has ended, or time is up
-            }
+        if !worker_ends(&self.done, timeout) {
+            self.meter.stop_now();
+            worker_ends(&self.done, TO_TIDY_UP);
         }
     }
 
@@ -1381,10 +1419,15 @@ impl SortQueue {
             SortWork::Trash(job) => Some(job.path.clone()),
             _ => None,
         };
+        let alone = match &work {
+            SortWork::File(job) if job.batch.is_none() => Some(Alone::new(job)),
+            _ => None,
+        };
         if self.jobs.send((self.deck, work)).is_err() {
             return false;
         }
         self.leaving.extend(leaves);
+        self.alone.extend(alone);
         self.pending += 1;
         true
     }
@@ -1405,6 +1448,9 @@ impl SortQueue {
         }
         match self.done.try_recv() {
             Ok((deck, done)) => {
+                if let SortDone::Filed(job, _) = &done {
+                    self.alone.retain(|one| one.command != job.command());
+                }
                 match &done {
                     SortDone::Filed(job, _) => self.leaving.remove(&job.src),
                     SortDone::Trashed(job, _) => self.leaving.remove(&job.path),
@@ -1418,8 +1464,25 @@ impl SortQueue {
             Err(std::sync::mpsc::TryRecvError::Empty) => None,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.pending = 0;
+                self.alone.clear();
                 None
             }
+        }
+    }
+}
+
+/// `false`: it's still at something after that time.
+fn worker_ends(
+    done: &std::sync::mpsc::Receiver<(u64, SortDone)>,
+    within: std::time::Duration,
+) -> bool {
+    use std::sync::mpsc::RecvTimeoutError::Disconnected;
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match done.recv_timeout(left) {
+            Ok(_) => {}
+            Err(e) => return e == Disconnected,
         }
     }
 }

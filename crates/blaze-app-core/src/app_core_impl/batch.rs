@@ -8,6 +8,7 @@
 use super::compare::{item_id, path_id};
 use super::*;
 use crate::batch::{count, is_picture, Batch, Placed, Refused, Show, What};
+use crate::copying::Command;
 use crate::file_stamp::FileStamp;
 use crate::folder_work::{outermost, FolderJob, FolderWork};
 use crate::quick_sort::{SortDone, SortJob, SortMode, SortWork, TrashJob, NO_TRASH};
@@ -944,7 +945,7 @@ impl AppCore {
     /// quitting has a message of its own.
     pub(super) fn batch_takes_long(&mut self) {
         let now = self.now;
-        if self.dialog_open || self.quitting() {
+        if self.dialog_open || self.quitting() || self.one_file_takes_long() {
             return;
         }
         let due = |b: &&mut Batch| match b.said {
@@ -979,18 +980,28 @@ impl AppCore {
             .filter(|b| b.said.is_some() && b.can_stop())
             .map(|b| b.id)
             .collect();
-        if let Some(queue) = &self.quick_sort_queue {
-            ids.iter().for_each(|&id| queue.meter.stop(id));
+        let mut any = !ids.is_empty();
+        if let Some(queue) = &mut self.quick_sort_queue {
+            let stop = |&id: &u64| queue.meter.stop(Command::Batch(id));
+            ids.iter().for_each(stop);
+            // Those that wait behind it, too. Or the next one began, and Esc once more, before its message, would quit.
+            if queue.alone.iter().any(|one| one.said.is_some()) {
+                any = true;
+                for one in &mut queue.alone {
+                    queue.meter.stop(one.command);
+                    (one.stopping, one.said) = (true, Some(self.now));
+                }
+            }
         }
         for b in &mut self.selection.batches {
             if ids.contains(&b.id) {
                 (b.stopping, b.said) = (true, Some(self.now));
             }
         }
-        if !ids.is_empty() {
+        if any {
             self.show_toast("Stopping…");
         }
-        !ids.is_empty()
+        any
     }
 }
 

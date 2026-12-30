@@ -1055,7 +1055,7 @@ impl AppCore {
                 self.held.clear();
                 self.export_flick_release_all();
                 self.pointer_nav = None; // mouse-up normally ends it; this is the safety net
-                self.hold_start = None;
+                self.end_hold();
                 self.mods = contract::Modifiers::NONE;
                 self.zoom_started = None;
                 self.zoom_last = None;
@@ -1821,7 +1821,7 @@ impl AppCore {
                 self.try_present_target();
             }
         } else {
-            self.hold_start = None;
+            self.end_hold();
         }
 
         self.resolve_parked_failure();
@@ -3046,9 +3046,10 @@ impl AppCore {
     }
 
     /// The items whose files may be downloaded, if they're only in the cloud: the one on screen and those that somebody gets to with one step.
-    /// `None`: all that are fetched ahead, while somebody holds a key and photos go by (the owner, 2026-12-29).
+    /// `None`: all that are fetched ahead, while somebody holds a key and photos go by (the owner, 2026-12-29). A key that's only pressed is down for a
+    /// moment, too, and ten steps downloaded sixty photos (Ember, 2026-12-30).
     fn near_items(&self) -> Option<Vec<usize>> {
-        if self.held_nav().is_some() {
+        if self.blaze_repeating() {
             return None;
         }
         let steps = self.selected_window();
@@ -4009,6 +4010,13 @@ impl AppCore {
     fn blaze_repeating(&self) -> bool {
         self.held_nav().is_some()
             && timing::elapsed_since(self.hold_start, self.now, self.initial_delay)
+    }
+
+    /// Nobody holds a key any more, so what's further away and only in the cloud stays there.
+    pub(super) fn end_hold(&mut self) {
+        if self.hold_start.take().is_some() {
+            self.pool.set_near(self.near_items());
+        }
     }
 
     /// Drive the ADR-024 lingering-preview watchdog (level-triggered, from the tick): stamp when

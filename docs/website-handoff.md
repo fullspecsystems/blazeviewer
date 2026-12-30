@@ -79,6 +79,7 @@ Folder, Undo, deleting or moving files.
 - **New files:** what another program adds, deletes or renames in the listed folder shows up by itself: at once on the Mac and Linux, within about two seconds on Windows. On Windows, a USB stick, card or network drive shows only what Explorer does there, and the rest when Blaze comes to the front. The size of a file that is still being written can be out of date in the list for a while.
 - **Progress:** moving, copying or deleting many or large files says how far it is after half a second. Esc stops it, what has arrived stays, and Undo takes
   it back.
+- **One large file by Quick Sort key:** the same since 2026-12-30: "Copying to Films: 34%. Esc stops." after half a second, and stopped, "Stopped. (name) wasn't copied", or "stays where it is" for a move. Quitting a second time stops the copy, too, and no half file stays behind.
 - **Next Folder on the Mac** goes over folders that macOS asks about: Desktop, Documents, Downloads, Music, Library, cloud drives, other drives. Opened by name they work.
 - **Cloud folders:** looking at a photo downloads that one and its two neighbors, not sixty. Holding a key reads ahead as before.
 - **Grid or list by key:** Command-1 and Command-2 on the Mac, Ctrl+Shift+2 and Ctrl+Shift+6 on Windows. View > Browse as Grid, Browse as List. They open Browse if

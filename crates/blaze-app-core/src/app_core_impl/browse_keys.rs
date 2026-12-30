@@ -18,7 +18,7 @@ impl AppCore {
         self.browse_typed_it();
         // A key that's held to go through photos is let go of here, where the viewer won't hear about it.
         self.held.clear();
-        self.hold_start = None;
+        self.end_hold();
         self.emit_panels_changed();
     }
 
