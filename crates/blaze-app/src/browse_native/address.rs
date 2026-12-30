@@ -413,8 +413,8 @@ unsafe fn field_proc_body(
     _data: usize,
 ) -> LRESULT {
     let root = || hwnd(SHARED.with(|s| s.borrow().root));
-    // Ctrl+Backspace takes a word, as in the name's field.
-    if super::delete_word(h, msg, wp) {
+    // Ctrl+Backspace takes a word, as in the name's field, and a folder's name at a time.
+    if super::delete_word(h, msg, wp, true) {
         return LRESULT(0);
     }
     if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
