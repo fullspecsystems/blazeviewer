@@ -7722,6 +7722,8 @@ mod ffi {
         // Browse (task #260).
         fn browse_show(&mut self, on: bool);
         fn browse_toggle(&mut self);
+        // The app has launched, and has heard by now of whatever it was started with.
+        fn started_with_nothing(&mut self);
         // Blaze is the app in front again: files may have come, or gone, meanwhile.
         fn came_to_front(&mut self);
         // Esc in the filter's field: what's typed goes first, and with nothing in it Blaze quits as by the photo.

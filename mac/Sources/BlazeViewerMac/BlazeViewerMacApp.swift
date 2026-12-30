@@ -17,6 +17,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Whether the app has launched. macOS hands over the files it was started with before that, so afterwards it's certain that there are none.
+    @MainActor private static var hasLaunched = false
+    @MainActor private static var launchHandler: (() -> Void)?
+
+    /// Once, as soon as the app has launched and there's a viewer to hear it, whichever comes last.
+    @MainActor static func whenLaunched(_ handler: @escaping () -> Void) {
+        launchHandler = handler
+        tellThatItLaunched()
+    }
+
+    @MainActor private static func tellThatItLaunched() {
+        guard hasLaunched, let handler = launchHandler else { return }
+        launchHandler = nil
+        handler()
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         #if BLAZE_MOVIE_LAB
         NSApp.setActivationPolicy(.accessory)
@@ -36,7 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.shared.startIfEnabled()
         #endif
         // After SwiftUI has had its chance to open the viewer.
-        DispatchQueue.main.async { Self.openViewerIfMissing() }
+        DispatchQueue.main.async {
+            Self.openViewerIfMissing()
+            Self.hasLaunched = true
+            Self.tellThatItLaunched()
+        }
     }
 
     /// macOS can save "viewer closed" as this app's window state. A direct launch (the
@@ -189,6 +209,9 @@ struct BlazeViewerMacApp: App {
         Window(appName, id: "viewer") {
             ContentView(model: model)
         }
+        // Only for the very first window, as on Windows and Linux: with SwiftUI's own 900 by 450, Browse took more than half of it. After that
+        // it's as somebody left it.
+        .defaultSize(width: 1280, height: 800)
         // ⌘, / App menu ▸ Settings… — reached via ShowDialog("settings") →
         // `openSettingsAction` (installed by ContentView; only a view can grab the
         // environment's openSettings action).
@@ -727,6 +750,7 @@ struct ContentView: View {
                 model.refreshPanelOpacity()  // the saved "Panel opacity" for the chrome
                 model.refreshGlassToolbar()  // the saved "Transparent toolbar" default (#59)
                 model.openLaunchPathIfAny()
+                AppDelegate.whenLaunched { model.startedWithNothing() }
                 #if BLAZE_MOVIE_LAB
                 Task { await model.runMovieLab() }
                 #endif

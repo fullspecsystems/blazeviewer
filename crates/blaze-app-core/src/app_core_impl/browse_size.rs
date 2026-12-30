@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn it_comes_back_with_a_folder() {
         use crate::browse::Browse;
-        use blaze_core::open::{Cursor, Source};
+        use blaze_core::open::{Cursor, OpenPlan, Source};
         let start = |settings: &Settings| {
             let mut core = test_core();
             core.settings = toml::from_str(&toml::to_string(settings).unwrap()).unwrap();
@@ -186,10 +186,8 @@ mod tests {
                 roots: vec!["/photos".into()],
                 recursive: false,
             };
-            core.open_plan(
-                source,
-                photo.map_or(Cursor::First, |p| Cursor::At(p.into())),
-            );
+            let cursor = photo.map_or(Cursor::First, |p| Cursor::At(p.into()));
+            core.open_asked_for(OpenPlan { source, cursor }, true);
             core.browse_visible()
         };
         let mut core = start(&Settings::default());
@@ -214,6 +212,69 @@ mod tests {
         core.toggle_browse();
         core.toggle_browse();
         assert!(!open(&mut core, None));
+    }
+
+    /// Whatever somebody opens by hand counts, and going on to another folder with a key doesn't: whoever has double-clicked a photo gets no
+    /// file browser with Page Down.
+    #[test]
+    fn only_a_folder_that_somebody_opens_brings_it() {
+        use crate::browse::Browse;
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("a.jpg");
+        std::fs::write(&photo, "").unwrap();
+        let start = || {
+            let mut core = test_core();
+            core.settings.browse_open = true;
+            core.browse = Browse::kept(&core.settings);
+            core
+        };
+        let folder = dir.path().to_path_buf();
+        let mut core = start();
+        core.open_paths(vec![photo.clone()], None);
+        assert!(!core.browse_visible(), "a photo");
+        core.open_dir(folder.clone());
+        assert!(!core.browse_visible(), "the next folder");
+        core.open_paths(vec![folder.clone()], None);
+        assert!(core.browse_visible(), "a folder");
+        let mut core = start();
+        core.open_paths(vec![photo.clone(), dir.path().join("b.jpg")], None);
+        assert!(!core.browse_visible(), "several photos");
+    }
+
+    /// Started with nothing, it's the place to begin, with the keys, and always in the same folder. Nothing is written for that.
+    #[test]
+    fn it_opens_when_blaze_starts_with_nothing() {
+        use crate::browse::Browse;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.jpg"), "").unwrap();
+        let start = |open: bool| {
+            let mut core = test_core();
+            core.settings.browse_open = open;
+            core.settings.picker_dir = Some(dir.path().to_path_buf());
+            core.settings.last_folder = Some("/somewhere/else".into());
+            core.browse = Browse::kept(&core.settings);
+            core
+        };
+        let mut core = start(true);
+        core.started_with_nothing();
+        crate::app_core_impl::browse::tests::settle(&mut core);
+        assert!(core.browse_visible() && core.browse.has_keys);
+        assert_eq!(core.browse_view().folder.as_deref(), Some(dir.path()));
+        assert_eq!(crate::app_core_impl::browse::tests::rows(&core), ["a.jpg"]);
+        assert!(core.source.is_empty(), "nothing is shown by itself");
+        assert_eq!(core.geometry_save_at, None, "nothing to write");
+        // Closed is closed, and a file that's on its way comes first.
+        let mut core = start(false);
+        core.started_with_nothing();
+        assert!(!core.browse_visible());
+        let mut core = start(true);
+        core.open_paths(vec![dir.path().join("a.jpg")], None);
+        core.started_with_nothing();
+        assert!(!core.browse_visible());
+        let mut core = start(true);
+        core.launching = true;
+        core.started_with_nothing();
+        assert!(!core.browse_visible());
     }
 
     #[test]

@@ -210,6 +210,13 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29, late · Rowan · Browse opens by itself.** The owner's table: a double-clicked photo shows just the photo, a folder that somebody opens comes with
+  Browse, and so does a start with nothing. On a new installation (no settings file) that's so from the first start, later only if Browse was left open, and
+  whoever updates finds Blaze as it was. It counts what goes through `open_paths` (the dialog, a drop, Finder, Explorer, a terminal), not Next Folder or the
+  tree. With nothing it begins in the pinned folder or Pictures, never in the last one. The start screen's button reads Hide Browser while it's open. **Measured** on the
+  macOS 27 test Mac, started with nothing, seven starts each, taking turns: the window is there after 359 ms with Browse (290 to 403) and 305 ms without (267 to
+  329), the list is filled after 437 ms. The first window is 1280 by 800 points on the Mac now, as elsewhere.
+
 - **2026-12-29 · Fabio · a page turn in the Mac's list under a held key.** Measured in the macOS 27 test Mac (several times slower than a
   real one, so read shares, not milliseconds), release builds, a flat folder of 400 photos, the smallest rows in a tall window: 40 in sight.
   - **The ruler:** a helper in the app scrolls the list by a page 60 times and times each turn's scroll (rows out and in), layout and

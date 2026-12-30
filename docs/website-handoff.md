@@ -28,7 +28,11 @@ This is the big one of 0.12.0. It needs a guide of its own, new pictures, and a 
 Folder, Undo, deleting or moving files.
 
 - **Opening it:** Command-B on the Mac, Ctrl+B on Windows and Linux (Settings > Shortcuts can change it), View > Browse, the first button in
-  the toolbar, and Browse Files on the screen with nothing open. Open Folder isn't on that screen any more, only in the File menu.
+  the toolbar, and Browse Files on the screen with nothing open, which reads Hide Browser while it's open. Open Folder isn't on that screen any more,
+  only in the File menu.
+- **When it opens by itself:** on a new installation, and later if it was left open: with a folder that somebody opens (Open Folder, a drop, Finder or Explorer, a
+  terminal), and when Blaze starts with nothing. Then it begins in Pictures, or in the folder pinned in Settings, never in the last one. A double-clicked
+  photo shows just the photo, and Next Folder never opens Browse. Whoever closes it has it closed from then on. Updating from 0.11 changes nothing.
 - **The sidebar:** Favorites, Pinned, the drives, and a folder tree. View > Hide Sidebar. Pins are Blaze's own and are never written into Finder
   or Explorer. Favorites are read from the system.
 - **The list and the grid** (no grid on Linux): columns by right-clicking the headings, sizes with Command-Plus and Command-Minus or the slider.

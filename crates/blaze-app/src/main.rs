@@ -5627,6 +5627,8 @@ impl ApplicationHandler for App {
         if let Some((paths, recursive)) = self.pending_launch.take() {
             self.core.launching = false; // the deferred launch is firing now
             self.core.open_paths(paths, recursive);
+        } else {
+            self.core.started_with_nothing();
         }
         // Run the launch effects (BeginArchiveOpen / BeginDirScan) now rather than leaving
         // them queued for the first `about_to_wait` — the worker exists before the first
