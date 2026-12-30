@@ -9,7 +9,7 @@ use crate::folder_work::{outermost, Moved};
 use crate::rename_batch::{Answer, Outcome, Question, Unit};
 use crate::rename_desk::{Desk, Plan};
 use crate::rename_list::Left;
-use crate::rename_many::{Extras, Way};
+use crate::rename_many::{Extras, Spot, Way};
 use crate::rename_words as words;
 use crate::rename_work::{Job, News, Renaming};
 
@@ -95,6 +95,9 @@ pub struct RenameRow {
     /// It keeps its name because of that.
     pub stays: bool,
     pub changes: bool,
+    /// What Find has found in the old name, and where that is in the new one (head, number and tail as one text), to colour both alike.
+    pub found: Vec<Spot>,
+    pub placed: Vec<Spot>,
 }
 
 /// How the list is sorted. It only changes how somebody looks at it: the numbers go by the files as they were listed, and no name is another because of
@@ -415,6 +418,12 @@ impl AppCore {
             word: mark.map(|m| m.word()).unwrap_or_default(),
             sentence: mark.map(|m| m.sentence()).unwrap_or_default(),
             stays: mark.is_some_and(|m| m.stays()),
+            // The names were made from this spelling of it. An old Mac's, with its accents apart, has other places.
+            found: match blaze_pattern::composed(old) == *old {
+                true => row.found.clone(),
+                false => Vec::new(),
+            },
+            placed: row.placed.clone(),
         })
     }
 

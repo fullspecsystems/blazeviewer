@@ -34,11 +34,16 @@ struct RenameView: View {
             .frame(height: 118, alignment: .top)
             RenameList(rename: rename)
             HStack {
-                Picker("Duplicate names", selection: $rename.skip) {
+                Picker("Duplicates", selection: $rename.skip) {
                     Text("Add a number").tag(false)
                     Text("Skip").tag(true)
                 }
                 .fixedSize()
+                .help("What happens when two files would get the same name")
+                choice("Capitals", RenameModel.capitalNames, $rename.capitals)
+                    .help("How the letters of the new names are written")
+                choice("Extension", RenameModel.endingNames, $rename.endings)
+                    .help("Common form also turns .jpeg into .jpg, .tiff into .tif, .mpeg into .mpg and .aiff into .aif")
                 Spacer()
                 if rename.state.marked > 0 {
                     Toggle(rename.state.onlyMarked, isOn: $rename.onlyMarked)
@@ -83,13 +88,23 @@ struct RenameView: View {
     private var replace: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .bottom, spacing: 12) {
-                labelled("Find") { PatternEditor(text: $rename.find, model: rename, height: buttonHeight, label: "Find").framed() }
-                labelled("Replace with") { PatternEditor(text: $rename.with, model: rename, height: buttonHeight, label: "Replace with").framed() }
+                labelled("Find") { PatternEditor(text: $rename.find, model: rename, height: buttonHeight, field: .find, label: "Find").framed() }
+                labelled("Replace with") { PatternEditor(text: $rename.with, model: rename, height: buttonHeight, field: .with, label: "Replace with").framed() }
                 AddFieldButton(rename: rename)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if $0 > 0 { buttonHeight = $0 } }
             }
-            Toggle("Regular expression", isOn: $rename.regex)
+            HStack(spacing: 6) {
+                Toggle("Regular expression", isOn: $rename.regex)
+                CommonSignsButton(rename: rename)
+            }
         }
+    }
+
+    private func choice(_ title: String, _ names: [String], _ which: Binding<Int>) -> some View {
+        Picker(title, selection: which) {
+            ForEach(Array(names.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
+        }
+        .fixedSize()
     }
 
     private var add: some View {
@@ -165,6 +180,65 @@ extension View {
     fileprivate func framed() -> some View {
         background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.separator))
+    }
+}
+
+extension RenameSpot {
+    /// A name with what was found in it marked: all of it in yellow, and each ( ) in its own colour.
+    static func coloured(_ name: String, _ spots: [RenameSpot]) -> AttributedString {
+        guard !spots.isEmpty else { return AttributedString(name) }
+        let text = NSMutableAttributedString(string: name)
+        for spot in spots where NSMaxRange(spot.range) <= text.length {
+            let colour = spot.number == 0 ? NSColor.systemYellow.withAlphaComponent(0.28) : colour(group: spot.number).withAlphaComponent(0.38)
+            text.addAttribute(.backgroundColor, value: colour, range: spot.range)
+        }
+        return (try? AttributedString(text, including: \.appKit)) ?? AttributedString(name)
+    }
+}
+
+/// The signs that most people need, behind a "?" (the owner, 2026-12-29: "I'm also not really following how we use regex here"). A click puts one into Find.
+private struct CommonSignsButton: View {
+    let rename: RenameModel
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: { Image(systemName: "questionmark.circle").foregroundStyle(.secondary) }
+            .buttonStyle(.plain)
+            .help("Common signs in regular expressions")
+            .accessibilityLabel("Common signs in regular expressions")
+            .popover(isPresented: $open, arrowEdge: .trailing) {
+                CommonSigns { sign in
+                    open = false
+                    rename.regex = true
+                    DispatchQueue.main.async { rename.insert(sign: sign) }
+                }
+            }
+    }
+}
+
+struct CommonSigns: View {
+    let choose: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Find looks for this in each name, and only that part is replaced. Click a sign to put it into Find.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 3) {
+                ForEach(RenameModel.commonSigns, id: \.sign) { sign, meaning in
+                    GridRow {
+                        Button { choose(sign == "( )" ? "(.*)" : sign) } label: {
+                            Text(sign).font(.system(.body, design: .monospaced)).frame(minWidth: 62, alignment: .leading)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        Text(meaning).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 380)
     }
 }
 
@@ -254,10 +328,11 @@ struct RenameList: View {
         Table(rename.order, selection: $rename.selected, sortOrder: Binding(get: { rename.sort }, set: { rename.sorted(by: $0) })) {
             TableColumn("Current name", sortUsing: RenameSort(by: .current)) { row in
                 let r = rename.row(row)
-                Text(r.old.toString()).lineLimit(1).truncationMode(.middle).help(r.old.toString()).id(version)
+                Text(RenameSpot.coloured(r.old.toString(), rename.spots(row, new: false)))
+                    .lineLimit(1).truncationMode(.middle).help(r.old.toString()).id(version)
             }
             .width(min: 120, ideal: 190)
-            TableColumn("New name", sortUsing: RenameSort(by: .new)) { row in RenameNewName(row: rename.row(row)).id(version) }
+            TableColumn("New name", sortUsing: RenameSort(by: .new)) { row in RenameNewName(row: rename.row(row), spots: rename.spots(row, new: true)).id(version) }
                 .width(min: 160, ideal: 330)
             TableColumn("Note", sortUsing: RenameSort(by: .note)) { row in RenameNote(row: rename.row(row), id: row.id, rename: rename).id(version) }
                 .width(min: 90, ideal: 110)
@@ -278,8 +353,10 @@ struct RenameList: View {
 struct RenameNewName: View {
     let folders, head, number, tail: String
     let changes: Bool
+    let spots: [RenameSpot]
 
-    init(row: RenameRowFfi) {
+    init(row: RenameRowFfi, spots: [RenameSpot] = []) {
+        self.spots = spots
         folders = row.folders.toString()
         head = row.head.toString()
         number = row.number.toString()
@@ -297,10 +374,12 @@ struct RenameNewName: View {
     /// The whole name is one piece of text, with its number in blue. As three pieces, each of them was laid out from left to right, and a Hebrew
     /// name with a number read the other way round from the same name without one.
     var name: AttributedString {
-        var added = AttributedString(number)
-        added.foregroundColor = .blue
-        added.inlinePresentationIntent = .stronglyEmphasized
-        return AttributedString("\u{2068}\(head)") + added + AttributedString("\(tail)\u{2069}")
+        var whole = RenameSpot.coloured(head + number + tail, spots)
+        let from = whole.characters.index(whole.startIndex, offsetBy: head.count)
+        let to = whole.characters.index(from, offsetBy: number.count)
+        whole[from..<to].foregroundColor = .blue
+        whole[from..<to].inlinePresentationIntent = .stronglyEmphasized
+        return AttributedString("\u{2068}") + whole + AttributedString("\u{2069}")
     }
 
     var body: some View {

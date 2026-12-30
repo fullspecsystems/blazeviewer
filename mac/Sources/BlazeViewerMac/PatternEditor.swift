@@ -11,6 +11,8 @@ struct PatternEditor: NSViewRepresentable {
     var lines = 1
     /// As tall as what's beside it, for a field of one line.
     var height: CGFloat?
+    /// Which of the fields it is, for what the signs in it mean.
+    var field = RenameModel.Field.pattern
     let label: String
 
     func makeNSView(context: Context) -> PatternScrollView {
@@ -19,6 +21,7 @@ struct PatternEditor: NSViewRepresentable {
         editor.model = model
         editor.setAccessibilityLabel(label)
         editor.capsules = capsules
+        editor.field = field
         editor.show(text)
         editor.changed = { [binding = $text] in binding.wrappedValue = $0 }
         return scroll
@@ -27,6 +30,9 @@ struct PatternEditor: NSViewRepresentable {
     func updateNSView(_ scroll: PatternScrollView, context: Context) {
         let editor = scroll.editor
         editor.changed = { [binding = $text] in binding.wrappedValue = $0 }
+        // `$2` is right or wrong by what Find has, and that's another field.
+        let of = [model.find, model.regex ? "1" : "0"]
+        if editor.paintedWith != of, field != .pattern { editor.repaint(with: of) }
         guard editor.capsules != capsules || editor.pattern != text else { return }
         editor.capsules = capsules
         editor.show(text)
@@ -94,6 +100,8 @@ final class PatternTextView: NSTextView {
 
     weak var model: RenameModel?
     var capsules = false
+    var field = RenameModel.Field.pattern
+    private(set) var paintedWith: [String] = []
     var plainFont: NSFont { capsules ? Self.font : Self.typewriter }
     var changed: ((String) -> Void)?
 
@@ -189,17 +197,26 @@ final class PatternTextView: NSTextView {
         guard !capsules, let layoutManager else { return }
         let all = NSRange(location: 0, length: (string as NSString).length)
         layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: all)
-        for (of, colour) in Self.colours {
-            of.enumerateMatches(in: string, range: all) { match, _, _ in
-                guard let match else { return }
-                layoutManager.addTemporaryAttribute(.foregroundColor, value: colour, forCharacterRange: match.range)
+        layoutManager.removeTemporaryAttribute(.underlineStyle, forCharacterRange: all)
+        for spot in model?.signs(string, in: field) ?? [] where NSMaxRange(spot.range) <= all.length {
+            layoutManager.addTemporaryAttribute(.foregroundColor, value: RenameSpot.colour(sign: spot.number), forCharacterRange: spot.range)
+            // A ( without its ) is underlined, too: red alone says nothing to somebody who doesn't see it.
+            if spot.number == 8 {
+                layoutManager.addTemporaryAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, forCharacterRange: spot.range)
             }
         }
     }
 
-    private static let colours: [(NSRegularExpression, NSColor)] = [
-        (#"\$[a-z0-9]+\(?|\$\{\d+\}"#, .systemPurple), (#"[\[\]]"#, .secondaryLabelColor), (#"[/\\]"#, .systemOrange), (#"%[^%]+%"#, .linkColor),
-    ].compactMap { pattern, colour in (try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)).map { ($0, colour) } }
+    func repaint(with of: [String]) {
+        paintedWith = of
+        paint()
+    }
+
+    /// A sign from the list behind the "?".
+    func insert(text: String) {
+        window?.makeFirstResponder(self)
+        replace(selectedRange(), with: NSAttributedString(string: text, attributes: look))
+    }
 
     private func replace(_ range: NSRange, with text: NSAttributedString) {
         guard shouldChangeText(in: range, replacementString: text.string) else { return }

@@ -47,6 +47,39 @@ struct RenameSort: SortComparator, Hashable {
 }
 
 /// Renaming many files at once (task #369): what its window shows, and what somebody has typed. The core has the files, the plan and all the words.
+/// A place in a text with a number: which ( ) found it, or what kind of sign it is.
+struct RenameSpot: Equatable {
+    let range: NSRange
+    let number: Int
+
+    static func all(_ numbers: RustVec<UInt>) -> [RenameSpot] {
+        let all = numbers.map { Int($0) }
+        return stride(from: 0, to: all.count - all.count % 3, by: 3).map {
+            RenameSpot(range: NSRange(location: all[$0], length: all[$0 + 1]), number: all[$0 + 2])
+        }
+    }
+
+    /// Each ( ) has a colour of its own, in Find, in Replace with and in both names.
+    static func colour(group: Int) -> NSColor {
+        let all: [NSColor] = [.systemPurple, .systemTeal, .systemPink, .systemGreen, .systemBrown]
+        return group == 0 ? .secondaryLabelColor : all[(group - 1) % all.count]
+    }
+
+    /// A sign's colour, by the number the core gives it.
+    static func colour(sign: Int) -> NSColor {
+        switch sign {
+        case 1: .linkColor
+        case 2, 3: .systemOrange
+        case 4: .systemBlue
+        case 5: .systemRed
+        case 6: .systemIndigo
+        case 8: .systemRed
+        case 20...: colour(group: sign - 20)
+        default: .secondaryLabelColor
+        }
+    }
+}
+
 @MainActor @Observable
 final class RenameModel {
     enum Way: Int, CaseIterable, Identifiable {
@@ -100,6 +133,21 @@ final class RenameModel {
     var digits = 2 { didSet { ask() } }
     var pattern = "" { didSet { if pattern != oldValue { ask() } } }
     var skip = false { didSet { ask() } }
+    /// The numbers of what's chosen below the list: how the letters are written, and what happens to the ending (#381, #382).
+    var capitals = 0 { didSet { ask() } }
+    var endings = 0 { didSet { ask() } }
+    static let capitalNames = names(rename_capitals)
+    static let endingNames = names(rename_endings)
+
+    private static func names(_ of: (UInt) -> RustString) -> [String] {
+        (0...).lazy.map { of(UInt($0)).toString() }.prefix { !$0.isEmpty }.map { $0 }
+    }
+
+    /// The signs that most people need in an expression, with what they mean.
+    static let commonSigns: [(sign: String, meaning: String)] = rename_common_signs().toString().split(separator: "\n").map {
+        let parts = $0.split(separator: "\t", maxSplits: 1).map(String.init)
+        return (parts[0], parts[1])
+    }
     /// The pattern as text, and not as capsules.
     var asText = false
     var onlyMarked = false { didSet { if onlyMarked != oldValue { arrange() } } }
@@ -168,13 +216,28 @@ final class RenameModel {
     private func ask() {
         guard state.shown else { return }
         switch way {
-        case .replace: core.rename_replace(find, with, regex, skip)
-        case .add: core.rename_add(added, addAfter, skip)
-        case .number: core.rename_number(name, UInt64(max(0, start)), UInt(digits), skip)
-        case .metadata: core.rename_pattern(pattern, skip)
+        case .replace: core.rename_replace(find, with, regex, choices)
+        case .add: core.rename_add(added, addAfter, choices)
+        case .number: core.rename_number(name, UInt64(max(0, start)), UInt(digits), choices)
+        case .metadata: core.rename_pattern(pattern, choices)
         }
         pump()
         refresh()
+    }
+
+    private var choices: UInt { UInt((skip ? 1 : 0) + capitals * 2 + endings * 16) }
+
+    /// Places in a name to colour: what was found in the old one, or where that is in the new one.
+    func spots(_ row: Row, new: Bool) -> [RenameSpot] { RenameSpot.all(core.rename_spots(UInt(row.id), new)) }
+
+    /// The signs in a field, for their colours.
+    enum Field { case find, with, pattern }
+    func signs(_ text: String, in field: Field) -> [RenameSpot] {
+        switch field {
+        case .find: RenameSpot.all(rename_signs(text, regex ? 1 : 0, "", regex))
+        case .with: RenameSpot.all(rename_signs(text, 2, find, regex))
+        case .pattern: RenameSpot.all(rename_signs(text, 2, "", false))
+        }
     }
 
     private func arrange() {
@@ -221,6 +284,11 @@ final class RenameModel {
 
     func joined(_ pieces: [PatternPiece]) -> String {
         core.rename_join(pieces.map(\.line).joined(separator: "\n")).toString()
+    }
+
+    /// A sign from the list behind the "?", at the end of Find or where somebody was in it.
+    func insert(sign: String) {
+        if let editor, editor.window != nil, editor.field == .find { editor.insert(text: sign) } else { find += sign }
     }
 
     /// Put a field where somebody was typing last.

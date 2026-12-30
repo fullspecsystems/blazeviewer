@@ -36,6 +36,7 @@ mod photos;
 #[cfg(any(debug_assertions, feature = "pretend-library"))]
 mod pretend_library;
 mod rename;
+use rename::{rename_capitals, rename_common_signs, rename_endings, rename_signs};
 mod tools;
 #[cfg(feature = "ffvideo")]
 mod voice_networks;
@@ -7414,6 +7415,14 @@ mod ffi {
 
         fn documentation_links() -> DocumentationLinks;
 
+        // Renaming: the names of the choices below the list, "" after the last one; the signs in a field, three numbers for each (where, how long, and
+        // what it is: 1 a field, 2 a folder, 3 a backslash, 4 one of several, 5 how often, 6 a place, 7 a function, 8 wrong, 20 and more a ( )); and
+        // the common signs as lines, each with its meaning after a tab.
+        fn rename_capitals(n: usize) -> String;
+        fn rename_endings(n: usize) -> String;
+        fn rename_signs(text: &str, kind: u8, find: &str, regex: bool) -> Vec<usize>;
+        fn rename_common_signs() -> String;
+
         type AppCoreHandle;
         fn context_guide(&self) -> u8;
         fn pdf_page_key(&self) -> PdfPageKey;
@@ -7870,10 +7879,13 @@ mod ffi {
         fn browse_rename_picked(&mut self);
         fn rename_view(&self) -> RenameViewFfi;
         fn rename_row(&self, n: usize, marked: bool) -> RenameRowFfi;
-        fn rename_replace(&mut self, find: &str, with: &str, regex: bool, skip: bool);
-        fn rename_add(&mut self, text: &str, after: bool, skip: bool);
-        fn rename_number(&mut self, name: &str, start: u64, digits: usize, skip: bool);
-        fn rename_pattern(&mut self, text: &str, skip: bool);
+        // `choices`: 1 to skip duplicates, plus 2 times the number of the capitals, plus 16 times that of the endings.
+        fn rename_replace(&mut self, find: &str, with: &str, regex: bool, choices: usize);
+        fn rename_add(&mut self, text: &str, after: bool, choices: usize);
+        fn rename_number(&mut self, name: &str, start: u64, digits: usize, choices: usize);
+        fn rename_pattern(&mut self, text: &str, choices: usize);
+        // Three numbers for each: where, how long, and which ( ) found it, 0 for all of it. In UTF-16, as Swift counts.
+        fn rename_spots(&self, n: usize, new: bool) -> Vec<usize>;
         // Lines of a group, an id, a label and an example, with tabs between them. And of a name and a pattern.
         fn rename_fields(&self, text: &str) -> String;
         fn rename_presets(&self) -> String;
