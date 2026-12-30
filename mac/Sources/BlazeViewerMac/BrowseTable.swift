@@ -409,16 +409,26 @@ final class BrowseMenu: NSObject {
         // For one the field opens on its name, as in Finder, and Advanced Rename has the dialog with patterns and metadata. For several there's
         // only the dialog (the owner, 2026-12-29).
         if count > 1 {
-            add("Rename \(count) \(model.onlyFilesPicked ? "Files" : "Items")…") { model.renameMany(path: url.path, near: at.row) }
+            add(renameTitle(count, onlyFiles: model.onlyFilesPicked)) { model.renameMany(path: url.path, near: at.row) }
         } else {
             add("Rename") { model.name(path: url.path, near: at.row) }
             add("Advanced Rename…") { model.renameMany(path: url.path, near: at.row) }
         }
         menu.addItem(.separator())
-        add(count > 1 ? "Move \(count) Items to Trash" : "Move to Trash") {
+        add(trashTitle(count)) {
             model.trash(path: url.path, near: at.row)
         }
         place(menu, url, isFolder: r.isFolder, model)
+    }
+
+    /// "Rename 12 Files…", for several. A large number is written as the list under the menu writes it: "1,200".
+    static func renameTitle(_ count: Int, onlyFiles: Bool) -> String {
+        "Rename \(count.formatted()) \(onlyFiles ? "Files" : "Items")…"
+    }
+
+    /// "Move 12 Items to Trash", or "Move to Trash" for one.
+    static func trashTitle(_ count: Int) -> String {
+        count > 1 ? "Move \(count.formatted()) Items to Trash" : "Move to Trash"
     }
 
     /// What can be done with a file or folder wherever it's listed.

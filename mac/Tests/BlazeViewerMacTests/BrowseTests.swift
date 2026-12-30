@@ -3216,6 +3216,19 @@ final class BrowseTests: XCTestCase {
         XCTAssertFalse(rename.isOpen)
     }
 
+    /// The menu said "Rename 10000 Files…" and "Move 10000 Items to Trash" over a list that said "10,000 items" (the test Mac,
+    /// 2026-12-29). A large number is written there as the list under it writes it.
+    func testTheMenuWritesALargeNumberAsTheListDoes() {
+        let many = 12_000.formatted()
+        XCTAssertNotEqual(many, "12000", "this Mac puts something between the thousands")
+        XCTAssertEqual(BrowseMenu.renameTitle(12_000, onlyFiles: true), "Rename \(many) Files…")
+        XCTAssertEqual(BrowseMenu.renameTitle(12_000, onlyFiles: false), "Rename \(many) Items…")
+        XCTAssertEqual(BrowseMenu.trashTitle(12_000), "Move \(many) Items to Trash")
+        XCTAssertEqual(BrowseMenu.renameTitle(3, onlyFiles: true), "Rename 3 Files…")
+        XCTAssertEqual(BrowseMenu.trashTitle(3), "Move 3 Items to Trash")
+        XCTAssertEqual(BrowseMenu.trashTitle(1), "Move to Trash")
+    }
+
     /// Move to Trash is in a row's right-click menu after Rename, as in Finder (Dom, 2026-12-29). On one of several
     /// selected rows it's all of them, the menu says how many, and the core asks first, as after Command-Delete. On a
     /// row outside the selection it's that row alone. (Nothing is moved here: the Trash is the real one.)
