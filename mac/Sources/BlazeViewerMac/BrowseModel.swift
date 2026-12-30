@@ -191,6 +191,8 @@ final class BrowseModel {
     }
 
     @ObservationIgnored private let core: AppCoreHandle
+    /// The pointer is at the edge of a panel, where a press changes its width.
+    @ObservationIgnored var pointerIsAtAnEdge = false
     /// Have the core go on, and take in what it says.
     @ObservationIgnored private let pump: () -> Void
     @ObservationIgnored private var columns = 1

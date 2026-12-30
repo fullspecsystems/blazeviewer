@@ -3461,6 +3461,46 @@ final class BrowseTests: XCTestCase {
         XCTAssertFalse(isThere("Iceland/Geyser.jpg"))
     }
 
+    /// A click elsewhere gives the name, but not a press that only scrolls or changes a size: on Windows, dragging the pane's edge gave a half-typed one
+    /// (Armin, 2026-12-30).
+    func testAScrollBarAndAnEdgeAreNoAnswer() throws {
+        open("Iceland")
+        for n in 0..<80 { try Data("x".utf8).write(to: root.appending(path: "Iceland/A \(n).jpg")) }
+        browse.readAgain()
+        wait("they're there") { names().count > 80 }
+        let (list, table, show) = try aList()
+        let (rename, scroll) = (list.renaming, try XCTUnwrap(table.enclosingScrollView))
+        scroll.scrollerStyle = .legacy
+        show()
+        let row = try XCTUnwrap(names().firstIndex(of: "Geyser.jpg"))
+        browse.beginName(BrowseAt(row: row, version: browse.state.version))
+        type("Hot spring.jpg", into: rename)
+        let window = try XCTUnwrap(table.window)
+        let press = { (view: NSView, at: NSPoint) in
+            let event = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: view.convert(at, to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1)
+            rename.clicked(try XCTUnwrap(event))
+        }
+        let bar = try XCTUnwrap(scroll.verticalScroller)
+        try press(bar, NSPoint(x: bar.bounds.midX, y: bar.bounds.midY))
+        XCTAssertTrue(rename.isOpen, "the scroll bar")
+        let header = try XCTUnwrap(table.headerView)
+        let name = header.headerRect(ofColumn: 0)
+        try press(header, NSPoint(x: name.maxX, y: name.midY))
+        XCTAssertTrue(rename.isOpen, "the edge of a column")
+        browse.pointerIsAtAnEdge = true
+        try press(table, NSPoint(x: 5, y: table.visibleRect.midY))
+        XCTAssertTrue(rename.isOpen, "the edge of the pane")
+        XCTAssertEqual(rename.field.stringValue, "Hot spring.jpg")
+        settle()
+        XCTAssertTrue(isThere("Iceland/Geyser.jpg"))
+        browse.pointerIsAtAnEdge = false
+        try press(header, NSPoint(x: name.midX, y: name.midY))
+        XCTAssertFalse(rename.isOpen, "a heading sorts, and that's a click elsewhere")
+        wait("it has its name") { isThere("Iceland/Hot spring.jpg") }
+    }
+
     /// What's selected when the field opens: the name without its ending. All of a folder's, and all of a name that's
     /// nothing but an ending.
     func testThePartOfTheNameThatsSelected() {
