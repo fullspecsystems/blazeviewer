@@ -5152,9 +5152,12 @@ impl AppCore {
                     }
                 }
                 uploads += 1;
-                // Refresh dimensions/peak without disturbing zoom, pan or dwell.
-                // Preserve a zoom-selected Original when the Fit sharpens (#124).
-                if self.displayed_item == Some(item)
+                let shown = self.target_item != Some(item) || self.target_caught_up();
+                if rk == dk && !shown && self.may_present_still(item) {
+                    // It failed before, beside its stand-in, and only its card was up: a film whose drive is back. A new texture alone left it without its facts,
+                    // and the loading disc went on (Armin, 2026-12-30).
+                    self.present_item(item, slot);
+                } else if self.displayed_item == Some(item)
                     && (!self.keep_original_on_screen(item) || rk == blaze_core::RepKind::Original)
                     && self.may_present_still(item)
                 {

@@ -687,4 +687,52 @@ mod tests {
         settle(&mut core);
         assert_ne!(core.epoch, before, "its picture is made again");
     }
+
+    /// Where a film's picture is chosen by itself, as on Windows, a stand-in has its place in the ring when that fails. With the drive back the real one takes that
+    /// place, and it's shown like any other: with its facts, and without a loading disc (Armin, 2026-12-30).
+    #[test]
+    fn a_picture_that_takes_the_place_of_its_stand_in_is_shown() {
+        let (dir, _paths, mut core) = viewing(&["film.mp4"]);
+        let (there, away) = (dir.path().join("trip"), dir.path().join("away"));
+        let fit = blaze_decode::FitBox {
+            max_width: 320,
+            max_height: 180,
+        };
+        (core.fit, core.targets, core.target_item) = (Some(fit), vec![0], Some(0));
+        core.ring = blaze_core::ResidentRing::new(4);
+        let picture = |core: &mut AppCore, stand_in: bool| {
+            let mut img = crate::engine::video_placeholder(crate::video::VideoContainer::Mp4);
+            img.is_preview = stand_in;
+            let kind = blaze_core::RepKind::Fit;
+            core.pending_uploads
+                .push(crate::decode_pool::Outcome::synthetic(
+                    0,
+                    core.epoch,
+                    core.content_gen,
+                    kind,
+                    Ok(img),
+                ));
+            core.drain_results();
+        };
+        picture(&mut core, true);
+        assert!(core.preview_resident.contains(&0) && core.current.is_some());
+        // Its drive goes before the real one is there.
+        std::fs::rename(&there, &away).unwrap();
+        core.failed.insert(0);
+        let why = blaze_decode::DecodeError::Unsupported;
+        core.failed_reason
+            .insert(0, crate::engine::fail_reason(&why));
+        core.present_failed(0);
+        assert!(core.failure_presented());
+        std::fs::rename(&away, &there).unwrap();
+        core.try_the_lost_again();
+        assert!(
+            !core.target_caught_up(),
+            "the disc turns while it's fetched"
+        );
+        picture(&mut core, false);
+        assert!(core.target_caught_up(), "and no longer");
+        assert!(core.current.is_some());
+        assert_eq!(core.sharpen_now(), None);
+    }
 }
