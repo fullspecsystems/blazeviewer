@@ -901,7 +901,7 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // ⌘↩ / Ctrl+Enter enters it, or exports in it (Ask About Image's submit precedent).
         // ⌘ on the Mac (the platform's commit chord; the menu also carries the Photos-style
         // ⇧⌘E), Ctrl elsewhere — never Win+Enter, which starts Narrator.
-        one(Action::ExportMode, "E"),
+        (Action::ExportMode, usual("Ctrl+E", &["E"])),
         (
             Action::Export,
             if cfg!(target_os = "macos") {
@@ -916,13 +916,13 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // Undo the last reversible edit (currently a saved rotation). Ctrl+Z on Windows;
         // on macOS the menu's ⌘Z accelerator drives it (this real-Control chord also works).
         one(Action::Undo, "Ctrl+Z"),
-        one(Action::OpenFile, "O"),
-        one(Action::OpenFolder, "Shift+O"),
+        (Action::OpenFile, usual("Ctrl+O", &["O"])),
+        (Action::OpenFolder, usual("Ctrl+Shift+O", &["Shift+O"])),
         #[cfg(target_os = "macos")]
         one(Action::OpenLibrary, "Alt+Cmd+O"),
-        one(Action::Info, "I"),
+        (Action::Info, usual("Ctrl+I", &["I"])),
         one(Action::FullExif, "Shift+I"),
-        (Action::Help, vec![p("/"), p("Shift+/")]),
+        (Action::Help, usual("F1", &["/", "Shift+/"])),
         // With a modifier, so that it also works while somebody types in Browse's filter (task #260).
         #[cfg(target_os = "macos")]
         one(Action::Browse, "Cmd+B"),
@@ -1128,6 +1128,15 @@ fn quick_sort_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         .collect()
 }
 
+/// A command that has the usual combination as well as a bare key. Typing a name in Browse takes a letter away from it, and never the combination, which people
+/// also try without having been told (the owner, 2026-12-30). So that's the one that menus show. On the Mac the menu bar has its own ([`macos_menu_chord`]).
+fn usual(combination: &str, bare: &[&str]) -> Vec<KeyChord> {
+    let combination = (!cfg!(target_os = "macos")).then_some(combination);
+    let all = combination.into_iter().chain(bare.iter().copied());
+    all.map(|s| KeyChord::parse(s).expect("default chord must parse"))
+        .collect()
+}
+
 /// Read the user's `keymap.toml` from the config dir, if it exists and is readable.
 /// `None` (use defaults) on any failure — read-only, privacy-safe.
 fn read_config() -> Option<String> {
@@ -1168,6 +1177,30 @@ pub fn macos_menu_chord(action: Action) -> Option<KeyChord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Combinations that everybody knows, beside the letters, which still work by the photo. The menus show the combination.
+    #[test]
+    fn whats_used_often_has_the_usual_combination_too() {
+        let km = Keymap::defaults();
+        for (action, combination, bare) in [
+            (Action::OpenFile, "Ctrl+O", "O"),
+            (Action::OpenFolder, "Ctrl+Shift+O", "Shift+O"),
+            (Action::ExportMode, "Ctrl+E", "E"),
+            (Action::Info, "Ctrl+I", "I"),
+            (Action::Help, "F1", "/"),
+        ] {
+            let of = |keys: &str| km.action_for(&KeyChord::parse(keys).unwrap());
+            assert_eq!(of(bare), Some(action), "{bare}");
+            let first = km.menu_hint(action, false).unwrap();
+            match cfg!(target_os = "macos") {
+                true => assert_eq!(first, KeyChord::parse(bare).unwrap()),
+                false => {
+                    assert_eq!(of(combination), Some(action), "{combination}");
+                    assert_eq!(first, KeyChord::parse(combination).unwrap());
+                }
+            }
+        }
+    }
 
     #[test]
     fn chapter_shortcuts_preserve_seeks_and_folder_navigation() {
@@ -1741,9 +1774,10 @@ mod tests {
         let mut km = Keymap::defaults();
         let chord = |s: &str| KeyChord::parse(s).unwrap();
         km.set_slot(Action::RotateCw, 0, chord("F6"));
-        km.clear_slot(Action::Help, 0); // drop "/"
-        km.clear_slot(Action::Help, 0); // drop "Shift+/" → Help now unbound
-                                        // Serialize, then load fresh defaults and merge the serialized text over them.
+        while !km.bindings_for(Action::Help).is_empty() {
+            km.clear_slot(Action::Help, 0);
+        }
+        // Serialize, then load fresh defaults and merge the serialized text over them.
         let text = km.to_toml();
         let mut reloaded = Keymap::defaults();
         let warnings = reloaded.merge_toml(&text);

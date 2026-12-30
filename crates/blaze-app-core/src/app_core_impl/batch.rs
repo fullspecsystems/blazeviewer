@@ -397,6 +397,7 @@ impl AppCore {
             elsewhere: false,
             since: self.now,
             said: None,
+            stopping: false,
         });
     }
 
@@ -929,6 +930,14 @@ impl AppCore {
             .collect();
         if let Some(queue) = &self.quick_sort_queue {
             ids.iter().for_each(|&id| queue.meter.stop(id));
+        }
+        for b in &mut self.selection.batches {
+            if ids.contains(&b.id) {
+                (b.stopping, b.said) = (true, Some(self.now));
+            }
+        }
+        if !ids.is_empty() {
+            self.show_toast("Stopping…");
         }
         !ids.is_empty()
     }

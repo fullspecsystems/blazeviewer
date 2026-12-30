@@ -32,21 +32,18 @@ struct RenameView: View {
                 hint
             }
             .frame(height: 118, alignment: .top)
-            RenameList(rename: rename)
-            HStack {
-                Picker("Duplicates", selection: $rename.skip) {
-                    Text("Add a number").tag(false)
-                    Text("Skip").tag(true)
+            // While there's a mistake above, the rows are those from before it.
+            RenameList(rename: rename).opacity(rename.state.trouble.isEmpty ? 1 : 0.45)
+            // The box about the marked ones has a line of its own when there's no room beside the menus.
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    choices
+                    Spacer()
+                    onlyMarked
                 }
-                .fixedSize()
-                .help("What happens when two files would get the same name")
-                choice("Capitals", RenameModel.capitalNames, $rename.capitals)
-                    .help("How the letters of the new names are written")
-                choice("Extension", RenameModel.endingNames, $rename.endings)
-                    .help("Common form also turns .jpeg into .jpg, .tiff into .tif, .mpeg into .mpg and .aiff into .aif")
-                Spacer()
-                if rename.state.marked > 0 {
-                    Toggle(rename.state.onlyMarked, isOn: $rename.onlyMarked)
+                VStack(alignment: .leading, spacing: 10) {
+                    choices
+                    onlyMarked
                 }
             }
             HStack {
@@ -97,6 +94,27 @@ struct RenameView: View {
                 Toggle("Regular expression", isOn: $rename.regex)
                 CommonSignsButton(rename: rename)
             }
+        }
+    }
+
+    private var choices: some View {
+        HStack {
+            Picker("Duplicates", selection: $rename.skip) {
+                Text("Add a number").tag(false)
+                Text("Skip").tag(true)
+            }
+            .fixedSize()
+            .help("What happens when two files would get the same name")
+            choice("Capitals", RenameModel.capitalNames, $rename.capitals)
+                .help("How the letters of the new names are written")
+            choice("Extension", RenameModel.endingNames, $rename.endings)
+                .help("Common form also turns .jpeg into .jpg, .tiff into .tif, .mpeg into .mpg and .aiff into .aif")
+        }
+    }
+
+    @ViewBuilder private var onlyMarked: some View {
+        if rename.state.marked > 0 {
+            Toggle(rename.state.onlyMarked, isOn: $rename.onlyMarked).lineLimit(1).fixedSize()
         }
     }
 
@@ -408,7 +426,8 @@ struct RenameNote: View {
 
     /// As many lines as it takes. The width goes to the text itself, or it stays on one line and is cut off (found by Fabio, 2026-12-29).
     static func explanation(_ sentence: String) -> some View {
-        Text(sentence).fixedSize(horizontal: false, vertical: true).frame(width: 240, alignment: .leading).padding(12)
+        // The list gives its cells a single line, and what opens over a cell inherits that.
+        Text(sentence).lineLimit(nil).fixedSize(horizontal: false, vertical: true).frame(width: 240, alignment: .leading).padding(12)
     }
 
     var body: some View {

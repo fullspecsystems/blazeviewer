@@ -136,6 +136,16 @@ pub(crate) fn mac_would_ask(home: &Path, listed: &Path, folder: &Path) -> bool {
         })
 }
 
+/// The same for `folder` with everything that's inside it. In Movies that's the TV app's library, and the Mac asks about "Apple Music" (found by Fabio,
+/// 2026-12-30). It's a name in there, so nobody has to look into it to find out. It reads the folder, so never on the app's thread.
+pub(crate) fn mac_would_ask_inside(home: &Path, listed: &Path, folder: &Path) -> bool {
+    let has_tv = || {
+        let names = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        names.into_iter().any(|entry| entry.file_name() == "TV")
+    };
+    mac_would_ask(home, listed, folder) || folder == home.join("Movies") && has_tv()
+}
+
 /// The files right in a folder with this name count as being only in the cloud, for tests on a computer without one.
 #[cfg(test)]
 pub(crate) const TEST_CLOUD: &str = "only in the cloud";

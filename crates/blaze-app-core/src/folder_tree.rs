@@ -804,7 +804,10 @@ fn sibling_target(
             DiskTarget::Archive(p) => return Some(DiskTarget::Archive(p.clone())),
             // A folder counts only if it has photos, and only when folders are wanted.
             DiskTarget::Directory(p)
-                if home.is_some_and(|h| crate::browse_counts::mac_would_ask(h, parent, p)) => {}
+                if home.is_some_and(|h| match recursive {
+                    true => crate::browse_counts::mac_would_ask_inside(h, parent, p),
+                    false => crate::browse_counts::mac_would_ask(h, parent, p),
+                }) => {}
             DiskTarget::Directory(p) if !archives_only => {
                 match crate::scan::dir_has_image(p, recursive, shown, cancel, deadline) {
                     crate::scan::Probe::Found => return Some(DiskTarget::Directory(p.clone())),
@@ -1176,6 +1179,13 @@ mod tests {
         );
         assert_eq!(next("Desktop/One", 1).as_deref(), Some("Desktop/Two"));
         assert_eq!(next("Music/Album", 1).as_deref(), Some("Music/Other"));
+        // The TV app has a library in Movies, which the Mac asks about. So that folder is only the next one without its subfolders.
+        std::fs::create_dir_all(home.join("Movies/TV/Media.localized")).unwrap();
+        assert_eq!(next("Art", 1).as_deref(), Some("Pictures"));
+        assert_eq!(next("Pictures", -1).as_deref(), Some("Art"));
+        let (from, shown) = (home.join("Art"), crate::scan::Shown::ALL);
+        let only = sibling_target(&from, Some(&home), 1, false, shown, false, &live, 64, far);
+        assert_eq!(only.unwrap().path(), home.join("Movies"));
         // The whole home folder isn't the next one, either.
         let beside = home.join("../others").canonicalize().unwrap();
         let home = home.canonicalize().unwrap();

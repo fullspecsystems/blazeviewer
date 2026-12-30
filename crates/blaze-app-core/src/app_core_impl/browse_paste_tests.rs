@@ -173,3 +173,31 @@ fn nothing_happens_without_a_word() {
     press(&mut core, if MAC { "Cmd+V" } else { "Ctrl+V" });
     assert!(copied(&mut core).is_none());
 }
+
+/// A folder that's half copied when somebody presses Esc is taken away again, and it says so (Fabio, 2026-12-30: he saw no word of it).
+#[test]
+fn esc_stops_the_copy_of_a_folder() {
+    let (_dir, root, mut core) = start();
+    let bulk = root.join("bulk");
+    std::fs::create_dir(&bulk).unwrap();
+    for n in 0..1500 {
+        std::fs::write(bulk.join(format!("{n}.jpg")), b"x").unwrap();
+    }
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    let count = |folder: &std::path::Path| std::fs::read_dir(folder).unwrap().count();
+    let before = count(&root.join("other"));
+    assert!(core.browse_paste(vec![bulk.clone()], false));
+    core.now += std::time::Duration::from_secs(1);
+    core.batch_takes_long();
+    assert!(core.esc_stops_files(), "it's still at it");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while core.batch_running() && std::time::Instant::now() < end {
+        core.tick();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let said = core.toast_native.as_ref().unwrap().message.clone();
+    assert_eq!(said, "Stopped. Nothing was copied to other");
+    assert_eq!(count(&root.join("other")), before, "nothing half done");
+    assert_eq!(count(&bulk), 1500);
+}

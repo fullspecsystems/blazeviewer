@@ -57,6 +57,8 @@ Folder, Undo, deleting or moving files.
   to the next one, and a space in the middle of a name is part of it. So **bare letters and numbers are no shortcuts while the list has the keys** (its selected rows are blue
   then). What still works there: everything with Command, Ctrl or a function key, Space for the next photo, + and -, /, Shift-V. Return on a photo gives the keys to the
   photo, as a click on it does. **New shortcut:** Command-K, Ctrl+K on Windows and Linux, for Check, beside V. Every guide that lists shortcuts needs a sentence about it.
+- **The usual shortcuts on Windows and Linux**, beside the letters, which stay: Ctrl+O, Ctrl+Shift+O, Ctrl+E (Export), Ctrl+I (Details), F1 (the shortcuts). The menus show these
+  now. The Mac had its own in the menus already. Pictures of Windows menus with a bare O, Shift+O, E, I or / beside a command are out of date.
 - **Rename, new:** *Capitals* and *Extension* below the list, for all four ways and by themselves (Common form: .jpeg, .jpe and .jfif to .jpg, .tiff to .tif, .mpeg to .mpg,
   .aiff to .aif; two files with one name never come out the same, one is marked "Still .jpeg"). What Find has found is highlighted in both names. With Regular
   expression on, each ( ) has a color, `\1` is the same as `$1`, and a ? lists the common signs. "Duplicate names" is called "Duplicates" now. The Mac so far.

@@ -795,7 +795,12 @@ fn found_by_backslash(with: &str, find: &str) -> Result<String, String> {
     if !with.contains('\\') {
         return Ok(with.to_string());
     }
-    let has = Regex::new(find).map_or(1, |re| re.captures_len()) - 1;
+    // What's wrong with Find comes first: without it nobody knows how many ( ) there are.
+    let has = match Regex::new(find) {
+        Ok(re) => re.captures_len() - 1,
+        Err(_) if find.contains('%') => crate::rename_signs::groups(find), // a field in it isn't filled in yet
+        Err(_) => return Err(crate::rename_signs::whats_wrong(find).into()),
+    };
     let (mut out, mut quoted) = (String::with_capacity(with.len()), false);
     let mut signs = with.chars().peekable();
     while let Some(c) = signs.next() {

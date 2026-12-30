@@ -357,7 +357,8 @@ final class RenameTests: XCTestCase {
 
     /// The (i) of a note says its whole sentence, and Esc closes that before it closes the window (both found by Fabio, 2026-12-29).
     func testANoteSaysAllOfItsSentence() {
-        func height(_ words: String) -> CGFloat { NSHostingView(rootView: RenameNote.explanation(words)).fittingSize.height }
+        // As it is in the list, whose cells have a single line.
+        func height(_ words: String) -> CGFloat { NSHostingView(rootView: RenameNote.explanation(words).lineLimit(1)).fittingSize.height }
         let long = "Another file would get the same name, so this one gets a number at its end. Nothing is ever replaced."
         XCTAssertGreaterThan(height(long), height("Short.") + 25, "three lines")
         rename.explaining = 2

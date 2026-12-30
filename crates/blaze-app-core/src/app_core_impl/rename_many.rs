@@ -343,7 +343,9 @@ impl AppCore {
             rows: plan.rows.len(),
             marked: plan.marked.len(),
             only_marked: words::only_marked(plan.marked.len()),
+            // The rows are still those from before the mistake, so nothing is promised about them.
             status: match plan.reading {
+                _ if plan.trouble.is_some() => String::new(),
                 0 => plan.counts.summary(),
                 n => words::reading(n),
             },

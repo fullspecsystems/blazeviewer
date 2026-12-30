@@ -884,6 +884,9 @@ fn a_backslash_with_a_number() {
     assert!(one(regex("a", r"\1"))
         .unwrap_err()
         .starts_with("Find has no ( )"));
+    // Found by Fabio: it said that Find has no ( ), and it had one without its other half.
+    let why = one(regex(r"(IMG_(\d+)", r"$2-\1")).unwrap_err();
+    assert_eq!(why, "There's a ( without its ).");
     assert_eq!(
         one(regex(r"-(\d+)", "/2026/$1")).unwrap(),
         "a/2026|2026.jpg"

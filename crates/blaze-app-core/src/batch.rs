@@ -122,6 +122,8 @@ pub(crate) struct Batch {
     pub since: Instant,
     /// It takes long enough that something was said, and when it was last.
     pub said: Option<Instant>,
+    /// Esc was pressed. Taking a half copied folder away again can take some seconds.
+    pub stopping: bool,
 }
 
 /// "1 photo", "12 photos", or "12 items" when there are others among them.
@@ -314,6 +316,9 @@ impl Batch {
 
     /// How far it is. `now`: the bytes of the file it's at, and how many that has. Without a size it's a folder.
     pub fn how_far(&self, now: Option<(u64, Option<u64>)>) -> String {
+        if self.stopping {
+            return "Stopping…".into();
+        }
         let doing = match &self.what {
             What::Trash => format!("Moving to the {TRASH}"),
             What::Delete => "Deleting".to_string(),
@@ -551,6 +556,7 @@ mod tests {
             elsewhere: false,
             since: Instant::now(),
             said: None,
+            stopping: false,
         }
     }
 

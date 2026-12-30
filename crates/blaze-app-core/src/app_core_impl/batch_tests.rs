@@ -2094,6 +2094,17 @@ fn esc_stops_a_long_command() {
         r.core.handle(esc);
         let quits = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::Quit);
         assert!(!r.core.effects.iter().any(quits));
+        assert_eq!(r.said(), "Stopping…");
+        // Another Esc doesn't quit, either, and the count doesn't go on.
+        r.core.handle(contract::CoreEvent::KeyDown {
+            key: BlazeKey::Escape,
+            mods: Default::default(),
+            repeat: false,
+        });
+        assert!(!r.core.effects.iter().any(quits));
+        r.core.now += Duration::from_secs(2);
+        r.core.batch_takes_long();
+        assert_eq!(r.said(), "Stopping…");
         r.settle();
         let (here, there) = (r.files("photos"), r.files("keepers"));
         let mut all = [here.clone(), there.clone()].concat();

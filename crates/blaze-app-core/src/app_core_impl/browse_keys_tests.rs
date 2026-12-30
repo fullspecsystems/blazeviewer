@@ -176,7 +176,6 @@ fn what_leaves_the_photo_alone_still_works() {
     let mut core = viewing(&root, "trip", 1);
     core.browse_take_keys(true);
     let open = core.panels.help;
-    press(&mut core, "F1");
     core.handle(CoreEvent::MenuAction(Action::Help));
     assert!(core.panels.help != open || core.help_panel_visible() || core.overlay_shown);
     core.handle(CoreEvent::MenuAction(Action::Quit));

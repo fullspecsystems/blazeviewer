@@ -1242,8 +1242,14 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let file = Submenu::new("&File", true);
     *selection.file.borrow_mut() = Some(file.clone());
     let _ = file.append_items(&[
-        &item(ids::OPEN_FILE, "Open File…\tO"),
-        &item(ids::OPEN_FOLDER, "Open Folder…\tShift+O"),
+        &item(
+            ids::OPEN_FILE,
+            &labeled(keymap, "Open File…", Action::OpenFile),
+        ),
+        &item(
+            ids::OPEN_FOLDER,
+            &labeled(keymap, "Open Folder…", Action::OpenFolder),
+        ),
         &cancel_scan,
         &sep(),
         &save_rotation,
@@ -1344,7 +1350,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let slideshow = check_item(ids::SLIDESHOW, "Slideshow\tS");
     // The docked windowed toolbar (#61) — unbound by default, so no shortcut hint.
     let toolbar = check_item(ids::TOOLBAR, "Show Toolbar");
-    let info = check_item(ids::INFO, "Show Image Info\tI");
+    let info = check_item(ids::INFO, &labeled(keymap, "Show Image Info", Action::Info));
     let full_exif = check_item(ids::FULL_EXIF, "Show Detailed Info\tShift+I");
     let toggle_panels = check_item(ids::TOGGLE_PANELS, "Hide Panels\tTab");
     let mute_live_audio = check_item(ids::MUTE_LIVE_AUDIO, "Mute\tM");
@@ -1545,7 +1551,10 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
                 Action::Documentation,
             ),
         ),
-        &item(ids::HELP, "Keyboard Shortcuts\t?"),
+        &item(
+            ids::HELP,
+            &labeled(keymap, "Keyboard Shortcuts", Action::Help),
+        ),
         &item(ids::ABOUT, &format!("About {}", blaze_app_core::APP_NAME)),
     ]);
 
@@ -1680,8 +1689,16 @@ pub fn menu_bar_spec(
         MenuGroup {
             title: "File",
             items: vec![
-                item(MenuAction::OpenFile, "Open File…\tO", true),
-                item(MenuAction::OpenFolder, "Open Folder…\tShift+O", true),
+                item(
+                    MenuAction::OpenFile,
+                    &l("Open File…", Action::OpenFile),
+                    true,
+                ),
+                item(
+                    MenuAction::OpenFolder,
+                    &l("Open Folder…", Action::OpenFolder),
+                    true,
+                ),
                 // Browse's, while it's on screen (task #360).
                 item(
                     MenuAction::NewFolder,
@@ -1913,7 +1930,12 @@ pub fn menu_bar_spec(
                     browse_shown.is_some(),
                     browse_shown.unwrap_or(false),
                 ),
-                check(MenuAction::Info, "Show Image Info\tI", true, s.info_basic),
+                check(
+                    MenuAction::Info,
+                    &l("Show Image Info", Action::Info),
+                    true,
+                    s.info_basic,
+                ),
                 check(
                     MenuAction::FullExif,
                     "Show Detailed Info\tShift+I",
@@ -2099,7 +2121,11 @@ pub fn menu_bar_spec(
                     &l("Blaze Viewer Documentation ↗", Action::Documentation),
                     true,
                 ),
-                item(MenuAction::Help, "Keyboard Shortcuts\t?", true),
+                item(
+                    MenuAction::Help,
+                    &l("Keyboard Shortcuts", Action::Help),
+                    true,
+                ),
                 item(
                     MenuAction::About,
                     &format!("About {}", blaze_app_core::APP_NAME),
