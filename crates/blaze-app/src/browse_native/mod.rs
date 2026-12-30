@@ -52,7 +52,7 @@ use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBU
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Controls::{
     SetWindowTheme, DRAWITEMSTRUCT, HDITEMW, LVCOLUMNW, LVHITTESTINFO, LVITEMW, NMCUSTOMDRAW,
-    NMHDR, NMLISTVIEW, NMLVCUSTOMDRAW, NMLVDISPINFOW, NMLVEMPTYMARKUP,
+    NMHDR, NMLISTVIEW, NMLVCUSTOMDRAW, NMLVDISPINFOW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetFocus, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
@@ -2207,6 +2207,7 @@ impl NativePane {
             (e, f)
         });
         if empty_changed {
+            // `paint_empty` draws it with the list.
             // SAFETY: repaint our own control.
             unsafe {
                 let _ = InvalidateRect(Some(self.list), None, true);
@@ -3163,19 +3164,8 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
             push(Event::TakeKeys(true));
             Some(0)
         }
-        LVN_GETEMPTYMARKUP => {
-            let markup = &mut *(lp.0 as *mut NMLVEMPTYMARKUP);
-            let text = SHARED.with(|s| s.borrow().empty.clone());
-            let n = text.iter().position(|&c| c == 0).unwrap_or(text.len());
-            if n == 0 {
-                return Some(0);
-            }
-            let n = n.min(markup.szMarkup.len() - 1);
-            markup.szMarkup[..n].copy_from_slice(&text[..n]);
-            markup.szMarkup[n] = 0;
-            markup.dwFlags.0 = EMF_CENTERED;
-            Some(1)
-        }
+        // The list says nothing of its own when empty: `paint_empty` draws what's said, legibly in both themes.
+        LVN_GETEMPTYMARKUP => Some(0),
         NM_CUSTOMDRAW => Some(list_custom_draw(lp)),
         _ => None,
     }
@@ -3481,6 +3471,70 @@ unsafe fn paint_eye_after(
         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
     );
     SelectObject(hdc, old);
+}
+
+/// What's said instead of rows ([`NativePane::words`]): near the top of the list, centred, in the dim text colour, as
+/// Explorer says "This folder is empty". Nothing while there are rows.
+unsafe fn paint_empty(list: HWND) {
+    let (text, has_rows, dark, font, scale, header) = SHARED.with(|s| {
+        let s = s.borrow();
+        (
+            s.empty.clone(),
+            !s.rows.is_empty(),
+            s.dark,
+            s.font,
+            s.scale,
+            s.header,
+        )
+    });
+    let n = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    if has_rows || n == 0 {
+        return;
+    }
+    let mut client = RECT::default();
+    let _ = GetClientRect(list, &mut client);
+    let mut head = RECT::default();
+    let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd(header), &mut head);
+    let top = if windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd(header)).as_bool() {
+        head.bottom - head.top
+    } else {
+        0
+    };
+    let px = |points: f64| (points * scale).round() as i32;
+    let mut r = RECT {
+        left: client.left + px(16.0),
+        right: client.right - px(16.0),
+        top: top + px(20.0),
+        bottom: client.bottom,
+    };
+    let hdc = windows::Win32::Graphics::Gdi::GetDC(Some(list));
+    let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, rgb(colors(dark).dim));
+    let mut t = text[..n].to_vec();
+    let flags = DT_CENTER | DT_NOPREFIX | windows::Win32::Graphics::Gdi::DT_WORDBREAK;
+    // The columns' lines run through where it goes: a patch of the background under it first.
+    let mut size = r;
+    DrawTextW(
+        hdc,
+        &mut t,
+        &mut size,
+        flags | windows::Win32::Graphics::Gdi::DT_CALCRECT,
+    );
+    let (w, h) = (size.right - size.left, size.bottom - size.top);
+    let mid = (r.left + r.right) / 2;
+    let patch = RECT {
+        left: mid - w / 2 - px(8.0),
+        right: mid + w / 2 + px(8.0),
+        top: r.top - px(4.0),
+        bottom: r.top + h + px(4.0),
+    };
+    let back = CreateSolidBrush(rgb(colors(dark).back));
+    FillRect(hdc, &patch, back);
+    let _ = DeleteObject(HGDIOBJ(back.0));
+    DrawTextW(hdc, &mut t, &mut r, flags);
+    SelectObject(hdc, old);
+    windows::Win32::Graphics::Gdi::ReleaseDC(Some(list), hdc);
 }
 
 /// The eye at the photo on screen: in the list in the room before the icon, in the text's colour; in the grid a round
@@ -3973,6 +4027,13 @@ unsafe fn list_proc_body(
 ) -> LRESULT {
     let (x, y) = point_of(lp);
     let version = || SHARED.with(|s| s.borrow().version);
+    if msg == WM_PAINT {
+        // What the list says when there are no rows, drawn here: the list's own empty text is grey italic on black in the
+        // dark theme, all but invisible, and there's no saying otherwise.
+        let r = DefSubclassProc(h, msg, wp, lp);
+        paint_empty(h);
+        return r;
+    }
     match msg {
         WM_LBUTTONDOWN => {
             match list_hit(h, x, y) {
