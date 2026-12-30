@@ -50,24 +50,33 @@ final class RenamePanel: NSPanel, NSWindowDelegate {
             y: min(max(over.midY - size.height / 2, visible.minY), visible.maxY - size.height), width: size.width, height: size.height)
     }
 
-    /// A click on the viewer brings that to the front, and this one stays above it. It goes with the viewer.
+    /// Above the viewer, however somebody clicks on that. While Blaze is in front it floats, for only then does the window server itself keep it there: put
+    /// back with every click, it was behind the viewer for up to 45 ms each time, and once it stayed there where nobody would find it (measured by Fabio,
+    /// 2026-12-29). With another app in front it's a window like any other, right above the viewer, and that app's windows cover it.
     ///
-    /// Not as the viewer's child window, which would be dragged along with it. The notifications are heard at once: on a queue it took until the click had
-    /// been dealt with, and the viewer covered this window for up to 43 ms (measured by Fabio, 2026-12-29).
+    /// Not as the viewer's child window, which would be dragged along with it. It goes with the viewer, and out of the way of its questions.
     private func follow() {
-        guard let viewer else { return }
-        func on(_ name: Notification.Name, _ what: @escaping @MainActor () -> Void) {
+        func on(_ name: Notification.Name, _ of: AnyObject?, _ what: @escaping @MainActor () -> Void) {
             watching.append(
-                NotificationCenter.default.addObserver(forName: name, object: viewer, queue: nil) { _ in MainActor.assumeIsolated(what) })
+                NotificationCenter.default.addObserver(forName: name, object: of, queue: nil) { _ in MainActor.assumeIsolated(what) })
         }
-        let above = { [weak self] in
-            guard let self, self.isVisible, let viewer = self.viewer else { return }
-            self.order(.above, relativeTo: viewer.windowNumber)
-        }
-        on(NSWindow.didBecomeKeyNotification, above)
-        on(NSWindow.didBecomeMainNotification, above)
-        on(NSWindow.willCloseNotification) { [weak self] in self?.rename.cancel() }
+        on(NSApplication.didBecomeActiveNotification, NSApp) { [weak self] in self?.takePlace() }
+        on(NSApplication.didResignActiveNotification, NSApp) { [weak self] in self?.takePlace(active: false) }
+        takePlace()
+        guard let viewer else { return }
+        on(NSWindow.willBeginSheetNotification, viewer) { [weak self] in self?.takePlace(asking: true) }
+        on(NSWindow.didEndSheetNotification, viewer) { [weak self] in self?.takePlace() }
+        on(NSWindow.willCloseNotification, viewer) { [weak self] in self?.rename.cancel() }
     }
+
+    /// `asking`: the viewer has a question, and this window would lie over it.
+    func takePlace(active: Bool = NSApp.isActive, asking: Bool = false) {
+        level = Self.level(active: active, asking: asking)
+        guard isVisible, let viewer, level == .normal else { return }
+        order(asking ? .below : .above, relativeTo: viewer.windowNumber)
+    }
+
+    static func level(active: Bool, asking: Bool) -> NSWindow.Level { active && !asking ? .floating : .normal }
 
     /// It comes to the front, and somebody can type at once. If they're typing in it already, they go on.
     func show() {

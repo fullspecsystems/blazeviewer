@@ -203,7 +203,13 @@ final class RenameTests: XCTestCase {
         open()
         let panel = RenamePanel(rename: rename, over: nil, remembers: false)
         until("the title") { panel.title == "Rename 6 Files" && panel.subtitle == "in “Camera Dump”" }
-        XCTAssertFalse(panel.isModalPanel || panel.isFloatingPanel || panel.hidesOnDeactivate)
+        XCTAssertFalse(panel.isModalPanel || panel.hidesOnDeactivate)
+        // Above the viewer while Blaze is in front, and never above another app or a question of the viewer's.
+        XCTAssertEqual(RenamePanel.level(active: true, asking: false), .floating)
+        XCTAssertEqual(RenamePanel.level(active: false, asking: false), .normal)
+        XCTAssertEqual(RenamePanel.level(active: true, asking: true), .normal)
+        panel.takePlace(active: false)
+        XCTAssertEqual(panel.level, .normal)
         // Command-Delete with a row chosen isn't about the photo on screen, and a click in the menu is.
         XCTAssertTrue(panel.takes("delete", byKey: true) && panel.takes("save_rotation", byKey: true))
         XCTAssertFalse(panel.takes("delete", byKey: false) || panel.takes("undo", byKey: true) || panel.takes("quit", byKey: true))

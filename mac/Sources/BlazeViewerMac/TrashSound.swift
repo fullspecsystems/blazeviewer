@@ -12,10 +12,22 @@ enum TrashSound {
     private static let queue = DispatchQueue(label: "trash-sound", qos: .userInitiated)
     nonisolated(unsafe) private static var known: SystemSoundID?
 
+    nonisolated(unsafe) private static var began = Date.distantPast
+    /// How long it is.
+    private static let length: TimeInterval = 2.3
+
     static func play() {
         queue.async {
+            // Somebody who deletes one after the other hears it begin again, and not five at once. A system sound has no stop, but it ends when it's given
+            // back.
+            if let sound = known, sound != 0, Date.now.timeIntervalSince(began) < length {
+                AudioServicesDisposeSystemSoundID(sound)
+                known = nil
+            }
             if known == nil { known = load() ?? 0 }
-            if let sound = known, sound != 0 { AudioServicesPlaySystemSound(sound) }
+            guard let sound = known, sound != 0 else { return }
+            began = .now
+            AudioServicesPlaySystemSound(sound)
         }
     }
 
