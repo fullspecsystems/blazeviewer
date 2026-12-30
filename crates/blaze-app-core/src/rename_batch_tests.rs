@@ -438,7 +438,7 @@ fn a_crash_in_the_middle_of_a_pair() {
             run_on(&mut disk, &units, &mut talk, Some(&mut list))
         }));
         drop(list);
-        let left = Left::find(&lists).remove(0);
+        let left = left_in(&lists).remove(0);
         go(&mut Real, &left.waiting, |q| {
             panic!("{dies}: {q:?}\n{:#?}\n{}", left.waiting, names(&f))
         });
@@ -515,7 +515,7 @@ proptest! {
             forget_which(&lists);
         }
 
-        let mut left = Left::find(&lists);
+        let mut left = left_in(&lists);
         prop_assert_eq!(left.len(), 1);
         let left = left.remove(0);
         let selected: usize = units.iter().map(|u| u.counts).sum();
@@ -582,7 +582,7 @@ fn die_after(
     if !told_apart {
         forget_which(&lists);
     }
-    Some((names(f), Left::find(&lists).remove(0)))
+    Some((names(f), left_in(&lists).remove(0)))
 }
 
 /// Files change places, and Blaze ends after the first has gone aside and the second has taken its name. The old name is taken again, so a
@@ -793,7 +793,7 @@ fn a_killed_blaze_can_be_undone_or_finished() {
         let ended = f.0.join("ended").exists();
         let state = names_of(&f);
         let lists = f.0.join("lists");
-        let mut left = Left::find(&lists);
+        let mut left = left_in(&lists);
         let finish = round % 2 == 0;
         let mut trouble: Vec<String> = Vec::new();
         if left.len() > 1 {
@@ -1043,6 +1043,19 @@ fn a_rename_that_went_through_and_said_it_didnt() {
     }
 }
 
+/// What a Blaze that has ended left behind. Another test may start a program at this moment, which has every open file of this one until it really runs, the
+/// locks among them, and then the list seems to be in use for an instant.
+fn left_in(lists: &Path) -> Vec<Left> {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let left = Left::find(lists);
+        if !left.is_empty() || std::time::Instant::now() > end {
+            return left;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 /// The disk has gone in the middle of a rename, so nobody can see what came of it: here its folder has another name meanwhile.
 struct Gone {
     n: usize,
@@ -1105,7 +1118,7 @@ fn a_disk_that_goes_away_in_the_middle_of_a_rename() {
         if undo {
             go(&mut Real, &back(&out.renamed), |q| panic!("{state}: {q:?}"));
         } else {
-            let left = Left::find(&lists).remove(0);
+            let left = left_in(&lists).remove(0);
             go(&mut Real, &back(&left.renamed), |q| {
                 panic!("{state}: {q:?}")
             });

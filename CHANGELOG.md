@@ -16,7 +16,8 @@ with any pre-release suffix carried only by the tag.
   its sidebar are. Which folder it was in, and what you selected or filtered there, is never saved.
 - Command-1 shows Browse as a grid and Command-2 as a list, as in Finder. On Windows it's Ctrl+Shift+2 and Ctrl+Shift+6, as in Explorer. Both are in
   the View menu.
-- On the Mac, files that another program saves in the folder you're browsing show up at once.
+- What another program adds, deletes or renames in the folder you're browsing shows up by itself: at once on the Mac and on Linux, and within about
+  two seconds on Windows. On a USB stick, a card or a network drive, Windows shows what Explorer does there, and everything else when you come back to Blaze.
 - Moving, copying or deleting many files, or large ones, says how far it is, and Esc stops it. What has arrived stays and can be undone, and the rest
   stays where it was.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
@@ -87,6 +88,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- A large video sent to another drive with a Quick Sort key says how far it is, and Esc stops it. Before, Esc quit Blaze or did nothing.
+- Quitting a second time while a large file is copied no longer leaves half of the file behind.
 - The Details panel shows the year of WMA, WavPack, Monkey's Audio and TTA files that were made with FFmpeg.
 - On Windows, Blaze no longer opens as a white window when it was last closed on a monitor plugged into the computer's
   built-in graphics while it draws on a graphics card. Before, the picture and toolbar didn't appear there until the window

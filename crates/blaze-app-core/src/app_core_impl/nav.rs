@@ -533,12 +533,8 @@ mod tests {
     use crate::contract::CoreEvent;
     use crate::BlazeKey;
 
-    /// A launch with a list of files fills the deck without `rebuild_playlist` (the winit shell
-    /// builds the core around it). The selection must still learn its folder then, or the first
-    /// change of deck, such as deleting a photo, takes it for another folder and puts the checks
-    /// away.
-    /// Looking at a photo in a cloud folder downloads that one and its neighbours. While somebody holds the key to go through them, it reads as far ahead as
-    /// ever (the owner, 2026-12-29).
+    /// Looking at a photo in a cloud folder downloads that one and its neighbours, and so does going from one to the next. While somebody holds the key to
+    /// go through them, it reads as far ahead as ever (the owner, 2026-12-29).
     #[test]
     fn only_the_neighbours_are_worth_a_download() {
         let mut core = test_core();
@@ -562,14 +558,46 @@ mod tests {
         };
         assert_eq!(near(&core).unwrap(), [49, 50, 51]);
         assert!(core.targets.len() > 20, "it still wants the others");
-        core.pointer_nav = Some(Action::Next);
+        // Step by step, with a key that's down for a moment each time.
+        let (key, mods) = (BlazeKey::Space, contract::Modifiers::NONE);
+        let after = |core: &mut AppCore, millis: u64| {
+            let now = core.now + Duration::from_millis(millis);
+            core.handle(CoreEvent::Tick(now));
+        };
+        for step in 1..=5 {
+            let repeat = false;
+            core.handle(CoreEvent::KeyDown { key, mods, repeat });
+            core.request_prefetch();
+            let near = near(&core).expect("one step isn't blazing");
+            assert!(near.contains(&(50 + step)) && near.len() <= 5, "{near:?}");
+            after(&mut core, 80);
+            core.displayed_item = core.playlist.current();
+            core.target_item = core.displayed_item;
+            core.handle(CoreEvent::KeyUp { key });
+            after(&mut core, 400);
+        }
+        // Held.
+        let repeat = false;
+        core.handle(CoreEvent::KeyDown { key, mods, repeat });
+        after(&mut core, 1000);
         core.request_prefetch();
         assert_eq!(near(&core), None);
-        core.pointer_nav = None;
+        core.handle(CoreEvent::KeyUp { key });
+        after(&mut core, 10);
+        assert!(near(&core).is_some_and(|n| n.len() <= 5), "at once");
+        // Or Blaze isn't in front any more.
+        core.handle(CoreEvent::KeyDown { key, mods, repeat });
+        after(&mut core, 1000);
         core.request_prefetch();
-        assert_eq!(near(&core).unwrap(), [49, 50, 51]);
+        assert_eq!(near(&core), None);
+        core.handle(CoreEvent::FocusLost);
+        assert!(near(&core).is_some());
     }
 
+    /// A launch with a list of files fills the deck without `rebuild_playlist` (the winit shell
+    /// builds the core around it). The selection must still learn its folder then, or the first
+    /// change of deck, such as deleting a photo, takes it for another folder and puts the checks
+    /// away.
     #[test]
     fn a_selection_made_after_a_launch_with_files_survives_a_delete() {
         let dir = std::env::temp_dir().join(format!("blaze_launch_sel_{}", std::process::id()));

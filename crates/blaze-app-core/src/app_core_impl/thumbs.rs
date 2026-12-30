@@ -916,6 +916,44 @@ mod tests {
         assert!(!tile(105), "{ordered:?}");
     }
 
+    /// Pictures of the photos around the current one wait for the cache, too, and leave the strip less room. What's being decoded for it goes on.
+    #[test]
+    fn a_tile_thats_under_way_isnt_called_off_for_want_of_room() {
+        let mut core = crate::app_core_impl::test_support::test_core();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        let tile = crate::app_core_impl::test_support::rgba_full(8, 8, 4032, 3024);
+        let its = tile.clone();
+        let (pool, results) = crate::decode_pool::DecodePool::new(
+            2,
+            1 << 30,
+            std::sync::Arc::new(move |_, _, _, _, _, _| {
+                let _ = wait.lock().unwrap().recv(); // until the test is over
+                Ok(its.clone())
+            }),
+        );
+        (core.pool, core.results) = (pool, results);
+        let names = (0..200).map(|i| std::path::PathBuf::from(format!("p/{i}.jpg")));
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(names.collect()));
+        core.playlist = blaze_core::Playlist::new(200, 0).with_cursor(0);
+        core.thumbs.enable();
+        core.folder_tree_open = true;
+        core.left_tab = crate::overlay::LeftTab::Thumbnails;
+        core.thumbs.viewport = Some(((100, 160), (100, 160)));
+        core.request_prefetch();
+        let ordered = |core: &AppCore| {
+            let tiles = |k: &&(usize, _, _)| k.1 == crate::decode_pool::Purpose::Thumb;
+            core.pool.enqueued().iter().filter(tiles).count()
+        };
+        let (first, under_way) = (ordered(&core), core.pool.tiles_under_way());
+        assert!(first > 0 && first == under_way);
+        core.thumbs.others_wait(0..first - 1, &tile);
+        core.request_prefetch();
+        assert_eq!(core.pool.tiles_under_way(), under_way, "none is called off");
+        assert_eq!(ordered(&core), first, "and no other is ordered");
+        drop(go);
+    }
+
     /// Decoding a photo for its tile is the expensive part, so it happens once,
     /// however slowly the strip takes the tiles.
     #[test]

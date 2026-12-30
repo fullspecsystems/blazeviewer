@@ -31,10 +31,17 @@ pub(crate) struct Meter {
     commands: Mutex<Commands>,
 }
 
+/// What somebody can stop: a command for many files, or one file that was sent somewhere with a Quick Sort key, by its place in Undo.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Command {
+    Batch(u64),
+    Alone(u64),
+}
+
 #[derive(Default)]
 struct Commands {
-    now: Option<u64>,
-    stopped: HashSet<u64>,
+    now: Option<Command>,
+    stopped: HashSet<Command>,
 }
 
 thread_local! {
@@ -48,7 +55,7 @@ impl Meter {
     }
 
     /// The next file of a command, or one of no command. `false`: that one was stopped, so it stays where it is.
-    pub fn begin(&self, command: Option<u64>) -> bool {
+    pub fn begin(&self, command: Option<Command>) -> bool {
         let mut commands = self.commands.lock().unwrap();
         commands.now = command;
         let stopped = command.is_some_and(|c| commands.stopped.contains(&c));
@@ -59,12 +66,25 @@ impl Meter {
     }
 
     /// No more of this command, and nothing more of the file it's at.
-    pub fn stop(&self, command: u64) {
+    pub fn stop(&self, command: Command) {
         let mut commands = self.commands.lock().unwrap();
         commands.stopped.insert(command);
         if commands.now == Some(command) {
             self.stop.store(true, Relaxed);
         }
+    }
+
+    /// Blaze is about to end, whatever this is. A copy that's stopped takes its half file away, and one that's cut off leaves it there.
+    pub fn stop_now(&self) {
+        let _commands = self.commands.lock().unwrap();
+        self.stop.store(true, Relaxed);
+    }
+
+    /// The command whose large file is being copied, how many bytes of it are there, and how many it has.
+    pub fn large_file(&self) -> Option<(Command, u64, u64)> {
+        let now = self.commands.lock().unwrap().now?;
+        let of = Some(self.of.load(Relaxed)).filter(|of| (LARGE..FOLDER).contains(of))?;
+        Some((now, self.bytes.load(Relaxed), of))
     }
 
     /// How many bytes, and of how many if that's known. `None` while there's nothing large.
@@ -108,8 +128,14 @@ pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<u64> {
     }
     let on = |done: u64| {
         meter.bytes.store(before + done, Relaxed);
+        #[cfg(test)]
+        tests::wait_on_a_slow_drive(from, &meter);
         !meter.stop.load(Relaxed)
     };
+    #[cfg(all(test, target_os = "macos"))]
+    if tests::is_slow(from) {
+        return system::by_bytes(from, to, &on).map(|()| size); // a clone is there at once
+    }
     system::copy(from, to, size, &on)?;
     meter.bytes.store(before + size, Relaxed);
     Ok(std::fs::metadata(to)?.len())
@@ -293,8 +319,20 @@ mod system {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A test's file with this in its name is on a drive so slow that it never gets there, until somebody stops it.
+    pub fn is_slow(from: &Path) -> bool {
+        from.to_string_lossy().contains(".slow.")
+    }
+
+    pub fn wait_on_a_slow_drive(from: &Path, meter: &Meter) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while is_slow(from) && !meter.stop.load(Relaxed) && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
 
     fn large(name: &std::path::Path) -> Vec<u8> {
         let bytes: Vec<u8> = (0..LARGE * 3 + 77).map(|i| (i * 31 % 251) as u8).collect();
@@ -310,13 +348,13 @@ mod tests {
         let bytes = large(&from);
         let meter = Arc::<Meter>::default();
         meter.of_this_thread();
-        assert!(meter.begin(Some(7)) && meter.how_far().is_none());
+        assert!(meter.begin(Some(Command::Batch(7))) && meter.how_far().is_none());
         assert_eq!(copy(&from, &to).unwrap(), bytes.len() as u64);
         assert!(std::fs::read(&to).unwrap() == bytes);
         let all = bytes.len() as u64;
         assert_eq!(meter.how_far(), Some((all, Some(all))));
         // The files of a folder are counted together.
-        meter.begin(Some(8));
+        meter.begin(Some(Command::Batch(8)));
         a_folder();
         for name in ["one", "two"] {
             copy(&from, &dir.path().join(name)).unwrap();
@@ -333,12 +371,17 @@ mod tests {
         large(&from);
         let meter = Arc::<Meter>::default();
         meter.of_this_thread();
-        meter.begin(Some(7));
-        meter.stop(7);
+        meter.begin(Some(Command::Batch(7)));
+        meter.stop(Command::Alone(7));
+        assert!(!is_stopped(), "the same number, but another command");
+        meter.stop(Command::Batch(7));
         assert!(is_stopped());
-        assert!(!meter.begin(Some(7)), "none of its files begins any more");
         assert!(
-            meter.begin(Some(9)) && !is_stopped(),
+            !meter.begin(Some(Command::Batch(7))),
+            "none of its files begins any more"
+        );
+        assert!(
+            meter.begin(Some(Command::Batch(9))) && !is_stopped(),
             "another command goes on"
         );
         METER.set(None);

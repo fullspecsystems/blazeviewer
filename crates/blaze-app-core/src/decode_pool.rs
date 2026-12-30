@@ -780,6 +780,14 @@ impl DecodePool {
         self.shared.inner.lock().unwrap().near = near;
     }
 
+    /// How many tiles have been ordered, and nobody has received them yet.
+    pub(crate) fn tiles_under_way(&self) -> usize {
+        let inner = self.shared.inner.lock().unwrap();
+        let ordered = inner.tracked.keys().filter(|k| k.1 == Purpose::Thumb);
+        let landed = inner.landed.iter().filter(|k| k.purpose == Purpose::Thumb);
+        ordered.count() + landed.count()
+    }
+
     /// TEST ONLY: what was said last.
     #[cfg(test)]
     pub(crate) fn near(&self) -> Option<Vec<usize>> {

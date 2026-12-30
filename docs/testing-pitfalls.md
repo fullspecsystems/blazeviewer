@@ -299,3 +299,6 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   So a wrong size has to fail on its own, a reference needs a second source now and then (the real program's window), and before a format
   is called done, somebody looks at a folder of real files, every one of them. For labels that's `label_png` in `blaze-decode/examples`.
   (Hit 2026-12-27.)
+- **A file that was just closed still seems locked, once in thousands of runs:** a program that another test starts has a copy of every open file until it
+  really runs, and the lock goes with it. It never happens when the test runs alone. Try again for a moment in the test. (Hit 2026-12-30, with the
+  list of an interrupted renaming, on the Mac.)

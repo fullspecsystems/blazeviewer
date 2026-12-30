@@ -201,6 +201,34 @@ impl AppCore {
         self.poll_quit();
     }
 
+    /// A film on its way to another drive says how far it is, and that Esc stops it. `true`: one is on its way now, so no other command has anything to say.
+    pub(super) fn one_file_takes_long(&mut self) -> bool {
+        let now = self.now;
+        let Some(queue) = &mut self.quick_sort_queue else {
+            return false;
+        };
+        let Some((command, bytes, of)) = queue.meter.large_file() else {
+            return false;
+        };
+        let Some(one) = queue.alone.iter_mut().find(|one| one.command == command) else {
+            return false;
+        };
+        let since = *one.since.get_or_insert(now);
+        let due = match one.said {
+            None => now.saturating_duration_since(since) > super::batch::SAY_AFTER,
+            Some(said) => now >= said + Duration::from_secs(1),
+        };
+        if due {
+            one.said = Some(now);
+            let words = match one.stopping {
+                true => "Stopping…".to_string(),
+                false => crate::batch::one_is_at(&one.to, one.mode, bytes, of),
+            };
+            self.show_toast(&words);
+        }
+        true
+    }
+
     fn restore_sorted_photo(&mut self, index: usize, path: &Path) {
         // An immediate Undo can beat the delayed advance. Finish retiring the
         // old item before putting it back, and don't duplicate a rescanned path.
@@ -264,6 +292,17 @@ impl AppCore {
                     mode: outcome.mode,
                 };
                 self.undo_stack.settle(job.undo_place, Some(undo));
+            }
+            // Esc. Nothing went wrong.
+            Err(e) if crate::batch::is_stop(&e) => {
+                let words = match job.mode {
+                    SortMode::Move => format!("Stopped. {name} stays where it is"),
+                    SortMode::Copy => format!("Stopped. {name} wasn\'t copied"),
+                };
+                self.show_toast(&words);
+                if job.mode == SortMode::Move {
+                    self.sorted_photo_stays(current, job.index, &job.src);
+                }
             }
             Err(e) => {
                 let why = crate::console::reason(&e);
@@ -646,6 +685,88 @@ mod tests {
         assert!(core.may_quit());
         assert!(photos.iter().all(|p| !p.exists()));
         assert_eq!(std::fs::read_dir(t.path("out")).unwrap().count(), 10);
+    }
+
+    /// A film goes to one folder, on a drive that never gets there, and a photo to another one after it.
+    fn film_on_its_way(t: &TempTree) -> (AppCore, PathBuf, PathBuf) {
+        let film = t.write("src/film.slow.mp4", &"x".repeat(17 << 20));
+        let photo = t.write("src/photo.jpg", "pixels");
+        let mut core = test_core();
+        configure(&mut core, 0, &t.path("Films"), SortMode::Copy);
+        configure(&mut core, 1, &t.path("Keep"), SortMode::Move);
+        core.source = Arc::new(FsSource::new(vec![film.clone(), photo.clone()]));
+        core.mark_resolved(0);
+        core.quick_sort_to_slot(0);
+        let end = Instant::now() + Duration::from_secs(10);
+        while (core.quick_sort_queue().meter.large_file()).is_none_or(|(_, bytes, _)| bytes == 0) {
+            assert!(Instant::now() < end, "it never began");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (core, film, photo)
+    }
+
+    /// Esc went past a single file and quit Blaze, or did nothing at all, while 50 GB were on their way (Ember, on Windows, 2026-12-30).
+    #[test]
+    fn esc_stops_a_film_on_its_way() {
+        let t = TempTree::new("film");
+        let (mut core, film, photo) = film_on_its_way(&t);
+        core.mark_resolved(1);
+        core.quick_sort_to_slot(1);
+        let after = |core: &mut AppCore, millis: u64| {
+            core.now += Duration::from_millis(millis);
+            core.poll_quick_sort();
+            toast_of(core).unwrap_or_default()
+        };
+        let far = |words: String| {
+            words.starts_with("Copying to Films: ") && words.ends_with("%. Esc stops.")
+        };
+        assert!(!far(after(&mut core, 0)));
+        assert!(!far(after(&mut core, 300)), "most files are there by then");
+        assert!(far(after(&mut core, 300)));
+        core.toast_native = None;
+        assert!(!far(after(&mut core, 300)));
+        assert!(far(after(&mut core, 800)), "and every second from then on");
+        for _ in 0..2 {
+            let (key, mods) = (crate::BlazeKey::Escape, contract::Modifiers::NONE);
+            let repeat = false;
+            core.handle(contract::CoreEvent::KeyDown { key, mods, repeat });
+            assert_eq!(toast_of(&core).as_deref(), Some("Stopping…"));
+        }
+        drain_worker(&mut core);
+        assert!(!asked_to_quit(&core));
+        assert_eq!(
+            std::fs::read_dir(t.path("Films")).unwrap().count(),
+            0,
+            "nor half of it"
+        );
+        assert!(film.exists() && photo.exists() && !t.path("Keep/photo.jpg").exists());
+        assert_eq!(
+            toast_of(&core).as_deref(),
+            Some("Stopped. photo.jpg stays where it is")
+        );
+        assert!((0..core.source.len()).any(|i| core.source.path(i) == Some(&photo)));
+        // The next one goes as always.
+        core.source = Arc::new(FsSource::new(vec![photo.clone()]));
+        core.pending_delete = None;
+        core.mark_resolved(0);
+        core.quick_sort_to_slot(1);
+        drain_worker(&mut core);
+        assert!(t.path("Keep/photo.jpg").exists());
+    }
+
+    /// "Quit again to stop." It ended in the middle, and what was there of the film stayed, as a file of the full size.
+    #[test]
+    fn quitting_twice_leaves_no_half_film() {
+        let t = TempTree::new("half");
+        let (mut core, film, _) = film_on_its_way(&t);
+        assert_eq!(
+            std::fs::read_dir(t.path("Films")).unwrap().count(),
+            1,
+            "half of it"
+        );
+        core.finish_file_work_for_exit(Duration::from_millis(20));
+        assert_eq!(std::fs::read_dir(t.path("Films")).unwrap().count(), 0);
+        assert!(film.exists());
     }
 
     /// Opening something while the last files are being sorted means Blaze is still wanted.

@@ -147,6 +147,10 @@ mod tests {
         core.browse_folder_changed(&trip);
         after(&mut core, GATHER);
         assert_eq!(rows(&core), ["in", "a.jpg", "d.jpg"]);
+        std::fs::rename(trip.join("d.jpg"), trip.join("0.jpg")).unwrap();
+        core.browse_folder_changed(&trip);
+        after(&mut core, GATHER);
+        assert_eq!(rows(&core), ["in", "0.jpg", "a.jpg"]);
         core.show_browse(false);
         assert!(core.browse_watched().is_empty());
     }

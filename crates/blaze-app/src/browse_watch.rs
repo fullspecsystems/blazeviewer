@@ -587,5 +587,11 @@ mod tests {
         std::fs::write(last.join("b.jpg"), b"x").unwrap();
         assert!(told(&watcher, last));
         assert!(watcher.take().is_empty(), "and none of those before");
+        std::fs::rename(last.join("b.jpg"), last.join("c.jpg")).unwrap();
+        assert!(told(&watcher, last), "another name");
+        std::thread::sleep(Duration::from_millis(100));
+        watcher.take();
+        std::fs::remove_file(last.join("c.jpg")).unwrap();
+        assert!(told(&watcher, last), "deleted");
     }
 }

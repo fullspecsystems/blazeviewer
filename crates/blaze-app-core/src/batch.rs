@@ -133,6 +133,19 @@ pub(crate) fn count(n: usize, photos: bool) -> String {
     format!("{} {word}{s}", number(n))
 }
 
+fn percent(bytes: u64, of: u64) -> String {
+    format!("{}%", (bytes.min(of) * 100).checked_div(of).unwrap_or(0))
+}
+
+/// The same for one large file, which was sent there with a Quick Sort key.
+pub(crate) fn one_is_at(to: &str, mode: SortMode, bytes: u64, of: u64) -> String {
+    let doing = match mode {
+        SortMode::Move => "Moving",
+        SortMode::Copy => "Copying",
+    };
+    format!("{doing} to {to}: {}. Esc stops.", percent(bytes, of))
+}
+
 const NOT_THERE: &str = "The folder isn't there right now, so Undo will try once more";
 
 /// A file or folder that stayed where it was because somebody has stopped the command.
@@ -336,7 +349,7 @@ impl Batch {
             )
         });
         let part = now.map(|(bytes, of)| match of {
-            Some(of) => format!("{}%", (bytes.min(of) * 100).checked_div(of).unwrap_or(0)),
+            Some(of) => percent(bytes, of),
             None => crate::meta::human_bytes(bytes),
         });
         let far = match (done, part) {
