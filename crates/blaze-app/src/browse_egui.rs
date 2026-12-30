@@ -664,6 +664,21 @@ struct SideRow {
     name_end: f32,
 }
 
+/// `text` as it fits in `room`, with an ellipsis at the end when it doesn't.
+fn fit_end(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> String {
+    if wide(text) <= room {
+        return text.to_string();
+    }
+    let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    for &end in ends.iter().rev() {
+        let short = format!("{}\u{2026}", &text[..end]);
+        if wide(&short) <= room {
+            return short;
+        }
+    }
+    "\u{2026}".to_string()
+}
+
 /// The eye after a sidebar row's name: where the viewer is, as the list marks the photo on screen. Left out where
 /// there's no room for it before `right`.
 fn side_eye(ui: &egui::Ui, p: &Palette, row: &SideRow, right: f32) {
@@ -1101,7 +1116,9 @@ fn rows(
                 let at = Rect::from_center_size(arrow_rect.center(), egui::Vec2::splat(8.0));
                 icon::paint_tinted(ui, at, glyph, p.text_secondary);
             }
-            if MARK == Mark::Eye && r.here {
+            // On a folder's row the eye goes after the name, as in the sidebar's tree (the owner, 2026-12-30).
+            let eye_after_name = MARK == Mark::Eye && r.here && r.is_folder;
+            if MARK == Mark::Eye && r.here && !eye_after_name {
                 let at = Rect::from_center_size(arrow_rect.center(), egui::Vec2::splat(11.0));
                 icon::paint_tinted(ui, at, Icon::Eye, p.text);
             }
@@ -1172,8 +1189,27 @@ fn rows(
             if editing {
                 name_field(ui, p, state, name_rect, events);
             } else {
+                const EYE: f32 = 18.0;
+                let name = match eye_after_name {
+                    // Shortened at the end for the eye, if it has to be.
+                    true => fit_end(&name, name_rect.width() - EYE, |t| {
+                        painter
+                            .layout_no_wrap(t.to_string(), font.clone(), p.text)
+                            .size()
+                            .x
+                    }),
+                    false => name,
+                };
                 let galley = painter.layout(name, font.clone(), p.text, f32::INFINITY);
-                let name_end = name_rect.left() + galley.size().x;
+                let mut name_end = name_rect.left() + galley.size().x;
+                if eye_after_name {
+                    let at = Rect::from_center_size(
+                        egui::pos2(name_end + EYE / 2.0, cell.center().y),
+                        egui::Vec2::splat(11.0),
+                    );
+                    icon::paint_tinted(ui, at, Icon::Eye, p.text);
+                    name_end += EYE;
+                }
                 let clipped = painter.with_clip_rect(name_rect);
                 clipped.galley(
                     egui::pos2(name_rect.left(), cell.center().y - galley.size().y / 2.0),
@@ -1376,6 +1412,16 @@ fn rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder's name with the eye after it is shortened at the end when the eye needs the room, a character at a time.
+    #[test]
+    fn a_name_makes_room_for_the_eye() {
+        let wide = |t: &str| t.chars().count() as f32;
+        assert_eq!(fit_end("Trips", 10.0, wide), "Trips");
+        assert_eq!(fit_end("Holiday photos", 8.0, wide), "Holiday\u{2026}");
+        assert_eq!(fit_end("Ελλάδα 2024", 4.0, wide), "Ελλ\u{2026}");
+        assert_eq!(fit_end("Trips", 0.5, wide), "\u{2026}");
+    }
 
     #[test]
     fn the_name_keeps_room_and_the_type_goes_first() {

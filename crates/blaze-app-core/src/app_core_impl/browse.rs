@@ -726,6 +726,11 @@ impl AppCore {
         rows.filter(|r| r.listing().is_some())
     }
 
+    /// Grid or list, for View ▸ Browse as Grid and Browse as List: cheaper for the menus than all of [`browse_view`].
+    pub fn browse_layout(&self) -> Layout {
+        self.browse.layout
+    }
+
     pub fn browse_view(&self) -> View {
         let (b, rows) = (&self.browse, self.browse_rows());
         let row = |spot: &Option<Spot>| rows?.row_of(spot.as_ref()?.entry);
@@ -963,7 +968,7 @@ impl AppCore {
         };
         let here = rows.listing().and_then(|l| self.on_screen_in(l));
         let here = here.and_then(|e| rows.row_of(e));
-        let here = here.or_else(|| self.row_around_the_photo(&rows));
+        let here = here.or_else(|| self.row_around_the_photo(rows));
         let focus = self.browse.focus.as_ref().map(|f| f.entry);
         crate::browse::Follow {
             version: self.browse.version,
