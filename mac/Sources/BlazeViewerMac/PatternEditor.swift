@@ -115,6 +115,16 @@ final class PatternTextView: NSTextView {
         [.font: capsules ? Self.font : Self.typewriter, .foregroundColor: NSColor.textColor]
     }
 
+    /// A field takes its steps for Undo with it. They're kept by the sheet's window, which all of its fields share and which
+    /// lives on when somebody chooses another way of renaming. The steps of the fields that went away then stayed, for a text
+    /// that was gone, and Command-Z once more than there was to undo in the new field reached for it: Blaze ended.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, let storage = textStorage {
+            undoManager?.removeAllActions(withTarget: storage)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     // MARK: Text and pieces
 
     func pieces(in range: NSRange? = nil) -> [PatternPiece] {
