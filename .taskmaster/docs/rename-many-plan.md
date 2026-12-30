@@ -170,7 +170,10 @@ metadata that could be privacy compromising"):
      take turns there now (a lock on the home folder). **Still open, and known:** another program or another computer that takes the same name in the same
      instant. An empty file to reserve the name would close it, but it stays behind when a card is pulled out, which happens far more often.
   **Windows** compiles and passes (Ember, x64). Her dialog is on `ember/rename-many`: Fields is a row of pieces there, since egui's text field has no capsules.
-  **Owed:** Fabio's second round; many folders at once are followed one by one in the viewer.
+  **Fabio's second round** found nothing wrong with the fixes: 1,080 real kills, 956 double ones (killed again while putting it right), cards pulled out, 3,300 races.
+  Left over were only empty folders, which go at the next start now.
+  **Not tried:** a file server without file numbers of its own, macOS 15's older exFAT driver, and names that aren't UTF-8 on Linux.
+  **Owed:** somebody trying to break the Mac's dialog (Fabio, next); many folders at once are followed one by one in the viewer.
 
 - 2026-12-29, night · Rowan · `rename-many`: `rename_fields.rs` reads songs' tags, photos and films (`blaze_tags::shot`: the date by the clock of the
   place, else the index in UTC) on four workers. A film has no width and height yet. The owner asked for "a hell of a test suite": every script and
