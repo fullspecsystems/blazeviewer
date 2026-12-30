@@ -293,6 +293,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A file that was just closed still seems locked, once in thousands of runs:** a program that another test starts has a copy of every open file until it
   really runs, and the lock goes with it. It never happens when the test runs alone. Try again for a moment in the test. (Hit 2026-12-30, with the
   list of an interrupted renaming, on the Mac.)
+- **On the Mac, tests that decode a picture or open a film time out, but only while other suites run, and each run takes two or three times as long:** macOS
+  looks for translations in the folder that the program is in, and for a test that's `target/debug/deps`. With 243,000 old files in there, a small PNG took
+  more than ten seconds. `sample PID` shows threads in `CFBundleCopyLProjDirectories`. Count with `ls -f target/debug/deps | wc -l`, and clean with
+  `scripts/clean-caches.sh --delete`. The app has a bundle of its own and isn't affected. (Hit 2026-12-30.)
 
 ## Comparing pictures with a reference
 
