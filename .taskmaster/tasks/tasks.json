@@ -2612,6 +2612,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 376,
+        "title": "A folder that's only in the cloud: opening one photo downloads about sixty",
+        "description": "Measured by Ember on Windows, 2026-12-29 (c441a425, 100 made-up photos marked offline, window 1280x775 at 125%): opening one photo and leaving it alone reads 62 files, the photo itself, 48 ahead and 13 behind. After ten steps it's 72. The strip and Details read nothing more. So OneDrive or iCloud Drive downloads 61 photos that nobody has asked for. It was always so, but since Browse opens in Pictures on a new installation, and OneDrive often keeps Pictures, many more people will meet it. Suggested: a read-ahead job in the decode pool for a file that's only in the cloud (`browse_counts::only_in_the_cloud`, on the worker) waits unless the file is close to the current photo. While somebody holds the key to blaze, it reads ahead as far as now. The owner decides whether, and whether for 0.12.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
