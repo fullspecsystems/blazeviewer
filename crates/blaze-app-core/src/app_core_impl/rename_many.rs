@@ -9,7 +9,7 @@ use crate::folder_work::{outermost, Moved};
 use crate::rename_batch::{Answer, Outcome, Question, Unit};
 use crate::rename_desk::{Desk, Plan};
 use crate::rename_list::Left;
-use crate::rename_many::{Duplicates, Way};
+use crate::rename_many::{Extras, Way};
 use crate::rename_words as words;
 use crate::rename_work::{Job, News, Renaming};
 
@@ -25,7 +25,7 @@ pub struct RenameMany {
     desk: Option<Desk>,
     /// The files and folders it's about, and what was asked last, for when something has happened to them.
     of: (Vec<PathBuf>, Vec<PathBuf>),
-    asked: Option<(Way, Duplicates)>,
+    asked: Option<(Way, Extras)>,
     /// The last plan that the host was told about.
     seen: u64,
     work: Option<Work>,
@@ -258,10 +258,11 @@ impl AppCore {
     }
 
     /// Somebody has typed or chosen something in the dialog.
-    pub fn rename_ask(&mut self, way: Way, duplicates: Duplicates) {
+    pub fn rename_ask(&mut self, way: Way, extras: impl Into<Extras>) {
+        let extras = extras.into();
         if let Some(desk) = &mut self.rename_many.desk {
-            desk.ask(way.clone(), duplicates);
-            self.rename_many.asked = Some((way, duplicates));
+            desk.ask(way.clone(), extras);
+            self.rename_many.asked = Some((way, extras));
         }
     }
 
@@ -307,8 +308,8 @@ impl AppCore {
         let offset = std::sync::Arc::new(crate::dates::local_offset);
         let (files, folders) = many.of.clone();
         if let Ok(mut desk) = Desk::again(files, folders, offset, last) {
-            if let Some((way, duplicates)) = many.asked.clone() {
-                desk.ask(way, duplicates);
+            if let Some((way, extras)) = many.asked.clone() {
+                desk.ask(way, extras);
             }
             many.desk = Some(desk);
         }

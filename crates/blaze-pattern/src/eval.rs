@@ -1,6 +1,7 @@
 //! A pattern filled in for one file.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use crate::{Function, Node, Pattern};
 
@@ -34,6 +35,8 @@ pub struct Filled {
     /// The folders that were typed, and the name at the end. Any of them can be empty, and none is tidied yet
     /// ([`tidy`](crate::tidy)). A slash in a value is a hyphen here.
     pub parts: Vec<String>,
+    /// Where in the name, the last part, is what the so-many-th ( ) found, for a dialog to colour it.
+    pub found: Vec<(Range<usize>, usize)>,
     /// Fields outside of `[ ]` that this file doesn't have. Then there's no name for it.
     pub missing: Vec<String>,
     pub unknown: Vec<String>,
@@ -43,7 +46,15 @@ impl Pattern {
     pub fn fill(&self, file: &dyn Fields) -> Filled {
         let mut done = Part::default();
         done.nodes(&self.nodes, file);
+        let name = done
+            .text
+            .rfind(FOLDER)
+            .map_or(0, |at| at + FOLDER.len_utf8());
+        let found = done.found.into_iter().filter(|(at, _)| at.start >= name);
         Filled {
+            found: found
+                .map(|(at, n)| (at.start - name..at.end - name, n))
+                .collect(),
             parts: done.text.split(FOLDER).map(str::to_string).collect(),
             missing: done.missing,
             unknown: done.unknown,
@@ -54,6 +65,7 @@ impl Pattern {
 #[derive(Default)]
 struct Part {
     text: String,
+    found: Vec<(Range<usize>, usize)>,
     /// A ( ) that found nothing. That's no reason to have no name, but `[ ]` and `$if` go by it.
     nothing: bool,
     missing: Vec<String>,
@@ -90,8 +102,28 @@ impl Part {
 
     /// Another part's text, and what it lacks.
     fn take(&mut self, other: Part) {
-        self.push(other.text.chars());
+        self.add(&other);
         self.lack(&other);
+    }
+
+    fn add(&mut self, other: &Part) {
+        let from = self.text.len();
+        self.push(other.text.chars());
+        let there = other
+            .found
+            .iter()
+            .filter(|(at, _)| from + at.end <= self.text.len());
+        let there = there.map(|(at, n)| (from + at.start..from + at.end, *n));
+        self.found.extend(there);
+    }
+
+    /// What's added is what the so-many-th ( ) found.
+    fn push_found(&mut self, n: usize, push: impl FnOnce(&mut Self)) {
+        let from = self.text.len();
+        push(self);
+        if self.text.len() > from {
+            self.found.push((from..self.text.len(), n));
+        }
     }
 
     fn is_whole(&self) -> bool {
@@ -122,7 +154,7 @@ impl Part {
                     Value::Unknown => note(&mut self.unknown, id),
                 },
                 Node::Found(n) => match file.found(*n).filter(|text| !text.is_empty()) {
-                    Some(text) => self.push(plain(text)),
+                    Some(text) => self.push_found(*n, |part| part.push(plain(text))),
                     None => self.nothing = true,
                 },
                 Node::Optional(inside) => {
@@ -130,10 +162,16 @@ impl Part {
                     // A field that doesn't exist is a slip of the pen, and leaving it out would hide that.
                     part.unknown.iter().for_each(|u| note(&mut self.unknown, u));
                     if part.is_whole() {
-                        self.push(part.text.chars());
+                        self.add(&part);
                     }
                 }
-                Node::Call(function, args) => self.call(*function, args, file),
+                // `$upper($1)` is still what was found.
+                Node::Call(function, args) => match args.first().map(Vec::as_slice) {
+                    Some([Node::Found(n)]) if !matches!(function, Function::If | Function::If2) => {
+                        self.push_found(*n, |part| part.call(*function, args, file))
+                    }
+                    _ => self.call(*function, args, file),
+                },
             }
         }
     }

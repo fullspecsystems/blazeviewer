@@ -1,4 +1,5 @@
 use super::*;
+use crate::rename_many::Duplicates;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Folder(PathBuf);

@@ -102,6 +102,120 @@ pub enum Duplicates {
     Skip,
 }
 
+/// How the letters of the names are written, whatever else happens to them (the owner agreed, 2026-12-29).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Capitals {
+    #[default]
+    Keep,
+    Lower,
+    Upper,
+    /// Every word begins with a capital, and the rest of it is small.
+    Words,
+    /// Only the first word does.
+    First,
+}
+
+impl Capitals {
+    pub const ALL: [Capitals; 5] = [
+        Self::Keep,
+        Self::Lower,
+        Self::Upper,
+        Self::Words,
+        Self::First,
+    ];
+
+    /// For a menu, where each of them shows what it does.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Keep => "Keep",
+            Self::Lower => "lowercase",
+            Self::Upper => "UPPERCASE",
+            Self::Words => "Every Word",
+            Self::First => "First word",
+        }
+    }
+
+    fn write(self, text: &str) -> String {
+        if self == Self::Keep {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let (mut begins, mut begun) = (true, false);
+        for c in text.chars() {
+            let capital = match self {
+                Self::Upper => true,
+                Self::Words => begins,
+                Self::First => begins && !begun,
+                Self::Lower | Self::Keep => false,
+            };
+            match capital {
+                true => out.extend(c.to_uppercase()),
+                false => out.extend(c.to_lowercase()),
+            }
+            begun |= c.is_alphabetic();
+            // An apostrophe is inside a word, and so is an accent that stands by itself.
+            begins =
+                !(c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}' | '\u{300}'..='\u{36f}'));
+        }
+        out
+    }
+}
+
+/// What happens to the ending ("Does rename allow you to rename the file extension if you want to?", the owner, 2026-12-29).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Endings {
+    #[default]
+    Keep,
+    Lower,
+    /// Small letters, and the one spelling that most programs use: .jpg for .jpeg. Only for endings that mean the same.
+    Common,
+}
+
+impl Endings {
+    pub const ALL: [Endings; 3] = [Self::Keep, Self::Lower, Self::Common];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Keep => "Keep",
+            Self::Lower => "lowercase",
+            Self::Common => "Common form",
+        }
+    }
+
+    /// `ending` has its dot.
+    fn write(self, ending: &str) -> String {
+        let small = ending.to_lowercase();
+        match self {
+            Self::Keep => ending.to_string(),
+            Self::Lower => small,
+            Self::Common => match small.as_str() {
+                ".jpeg" | ".jpe" | ".jfif" => ".jpg".into(),
+                ".tiff" => ".tif".into(),
+                ".mpeg" | ".mpe" => ".mpg".into(),
+                ".aiff" => ".aif".into(),
+                _ => small,
+            },
+        }
+    }
+}
+
+/// What's the same for all four ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Extras {
+    pub duplicates: Duplicates,
+    pub capitals: Capitals,
+    pub endings: Endings,
+}
+
+impl From<Duplicates> for Extras {
+    fn from(duplicates: Duplicates) -> Extras {
+        Extras {
+            duplicates,
+            ..Default::default()
+        }
+    }
+}
+
 /// What's special about a file. One word in the list, and a sentence for the tooltip and VoiceOver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -115,12 +229,17 @@ pub enum Mark {
     Unread(Unread),
     /// Nothing is left for a name.
     Empty,
+    /// Another file with its name has the ending already that this one would get.
+    Ending(String),
 }
 
 impl Mark {
     /// Whether the file keeps its old name because of it.
     pub fn stays(&self) -> bool {
-        !matches!(self, Mark::Shortened | Mark::Duplicate { stays: false })
+        !matches!(
+            self,
+            Mark::Shortened | Mark::Duplicate { stays: false } | Mark::Ending(_)
+        )
     }
 
     pub fn word(&self) -> String {
@@ -134,6 +253,7 @@ impl Mark {
             Mark::Unread(Unread::Cloud) => "In the cloud".into(),
             Mark::Unread(Unread::Failed) => "Can't be read".into(),
             Mark::Empty => "Empty".into(),
+            Mark::Ending(ending) => format!("Still {ending}"),
         }
     }
 
@@ -153,6 +273,9 @@ impl Mark {
             }
             Mark::Unread(Unread::Failed) => "This file can't be read, so it stays as it is.".into(),
             Mark::Empty => "Nothing is left for a name, so this file stays as it is.".into(),
+            Mark::Ending(ending) => {
+                format!("Another file with this name would be the same with the other ending, so this one is still {ending}.")
+            }
         }
     }
 }
@@ -167,6 +290,16 @@ pub struct Row {
     /// Where in `name` the number is that was added, to have it stand out.
     pub number: Option<Range<usize>>,
     pub mark: Option<Mark>,
+    /// What Find has found in the old name, and where that is in the new one.
+    pub found: Vec<Spot>,
+    pub placed: Vec<Spot>,
+}
+
+/// A part of a name to colour: all that was found, or put in for it (0), or what the so-many-th ( ) has found. Later ones lie over earlier ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spot {
+    pub at: Range<usize>,
+    pub group: usize,
 }
 
 impl Row {
@@ -363,10 +496,11 @@ fn expression(
 pub fn new_names(
     files: &[File],
     way: &Way,
-    duplicates: Duplicates,
+    extras: impl Into<Extras>,
     rules: Rules,
     there: &Taken,
 ) -> Result<Vec<Row>, String> {
+    let extras = extras.into();
     let read = |text: &str| parse(&composed(text)).map_err(|e| e.to_string());
     let doing = match way {
         Way::Pattern(text) if text.trim().is_empty() => Doing::Same,
@@ -383,7 +517,7 @@ pub fn new_names(
             find: composed(find),
             regex: *regex,
             with: match regex {
-                true => read(with)?,
+                true => read(&found_by_backslash(with, find)?)?,
                 false => read(&put_back(with, find))?,
             },
         },
@@ -419,30 +553,58 @@ pub fn new_names(
             };
             let row = |filled: blaze_pattern::Filled| match filled.unknown.first() {
                 Some(field) => Err(format!("Blaze doesn't know %{field}%.")),
-                None => Ok(row(file, filled, ending, longest, rules)),
+                None => Ok(row(file, filled, ending, longest, extras.capitals, rules)),
+            };
+            let same = || Row {
+                name: extras.capitals.write(stem) + ending,
+                ..Row::default()
             };
             rows[n] = match &doing {
-                Doing::Same => Row::stays(file, None),
+                Doing::Same => same(),
                 Doing::Pattern(pattern) => row(pattern.fill(&filling))?,
                 Doing::Replace { find, regex, with } => {
                     let wrong = |_| "That isn't a regular expression yet.".to_string();
                     match expression(find, *regex, &filling, &mut last).map_err(wrong)? {
-                        Some(re) if re.is_match(stem) => row(replace(&re, with, &filling))?,
-                        _ => Row::stays(file, None),
+                        Some(re) if re.is_match(stem) => {
+                            let (filled, found) = replace(&re, with, &filling);
+                            let row = row(filled)?;
+                            Row { found, ..row }
+                        }
+                        _ => same(),
                     }
                 }
             };
         }
+        new_endings(files, group, &mut rows, extras.endings);
     }
     // Whoever stays keeps their name, and then somebody who was to have that needs another one, or stays as well. So it's decided anew until nobody
     // is left out any more. Each time there are fewer files to decide about.
-    let mut stays: Vec<bool> = rows.iter().zip(files).map(|(r, f)| !r.changes(f)).collect();
+    // Files that belong together go together, also when only one of them gets another ending: a RAW photo isn't in the way of its own JPEG.
+    let mut stays = vec![true; files.len()];
+    for group in together
+        .iter()
+        .filter(|g| g.iter().any(|&n| rows[n].changes(&files[n])))
+    {
+        for &n in group {
+            stays[n] = rows[n].mark.as_ref().is_some_and(Mark::stays);
+        }
+    }
     loop {
-        let left_out = match give(files, &together, &rows, &stays, duplicates, rules, there) {
+        let left_out = match give(
+            files,
+            &together,
+            &rows,
+            &stays,
+            extras.duplicates,
+            rules,
+            there,
+        ) {
             Ok(names) => {
                 for (n, name, number) in names {
                     if number.is_some() {
                         rows[n].mark = Some(Mark::Duplicate { stays: false });
+                        let end = name.len();
+                        rows[n].placed.retain(|s| s.at.end <= end); // it may have been cut for the number
                     }
                     (rows[n].name, rows[n].number) = (name, number);
                 }
@@ -627,8 +789,75 @@ fn give(
     }
 }
 
-/// Every place where it's found, with what the pattern makes of it. The text around it stays.
-fn replace(re: &Regex, with: &Pattern, file: &Filling) -> blaze_pattern::Filled {
+/// `\1` is what the first ( ) found, too, as in Directory Opus and in most editors. A backslash also makes a folder, so it's only that when Find has as many
+/// ( ), and otherwise it says how to write a folder that begins with a digit.
+fn found_by_backslash(with: &str, find: &str) -> Result<String, String> {
+    if !with.contains('\\') {
+        return Ok(with.to_string());
+    }
+    let has = Regex::new(find).map_or(1, |re| re.captures_len()) - 1;
+    let (mut out, mut quoted) = (String::with_capacity(with.len()), false);
+    let mut signs = with.chars().peekable();
+    while let Some(c) = signs.next() {
+        quoted ^= c == '\'';
+        let digit = signs.peek().filter(|_| c == '\\' && !quoted);
+        match digit.and_then(|d| d.to_digit(10)).filter(|n| *n > 0) {
+            Some(n) if n as usize <= has => {
+                signs.next();
+                out += &format!("${{{n}}}");
+            }
+            Some(n) => {
+                let there = match has {
+                    0 => "Find has no ( )".to_string(),
+                    1 => "Find has only one ( )".to_string(),
+                    has => format!("Find has only {has} pairs of ( )"),
+                };
+                return Err(format!(
+                    "{there}, so there's no \\{n}. For a folder, write a / before the {n}."
+                ));
+            }
+            None => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
+/// Endings for files that belong together, which mustn't come out the same: a photo as .jpeg and one as .jpg.
+fn new_endings(files: &[File], group: &[usize], rows: &mut [Row], endings: Endings) {
+    if endings == Endings::Keep {
+        return;
+    }
+    let goes =
+        |n: &&usize| !files[**n].is_folder && !rows[**n].mark.as_ref().is_some_and(Mark::stays);
+    let going: Vec<usize> = group.iter().filter(goes).copied().collect();
+    let of = |n: usize| split(&files[n].name).1;
+    // Those that have the right one, but for its capitals, keep it, whatever the others want.
+    let right = |n: &&usize| endings.write(of(**n)) == of(**n).to_lowercase();
+    let mut taken: HashSet<String> = (group.iter().filter(right))
+        .map(|&n| of(n).to_lowercase())
+        .collect();
+    for n in going {
+        let (old, new) = (of(n), endings.write(of(n)));
+        if old == new {
+            continue;
+        }
+        // Only other letters: that's its own.
+        let own = old.to_lowercase() == new;
+        if !own && !taken.insert(new.clone()) {
+            rows[n].mark = Some(Mark::Ending(old.to_string()));
+            continue;
+        }
+        let name = rows[n]
+            .name
+            .strip_suffix(old)
+            .map(|stem| stem.to_string() + &new);
+        rows[n].name = name.unwrap_or_else(|| rows[n].name.clone());
+    }
+}
+
+/// Every place where it's found, with what the pattern makes of it. The text around it stays. And what was found where, in the old name.
+fn replace(re: &Regex, with: &Pattern, file: &Filling) -> (blaze_pattern::Filled, Vec<Spot>) {
+    let mut spots = Vec::new();
     let mut all = blaze_pattern::Filled {
         parts: vec![String::new()],
         ..Default::default()
@@ -659,15 +888,34 @@ fn replace(re: &Regex, with: &Pattern, file: &Filling) -> blaze_pattern::Filled 
                 .map(|n| (n.to_lowercase(), found.name(n).map(|m| m.as_str())))
                 .collect(),
         };
+        let groups = found.iter().enumerate();
+        spots.extend(groups.filter_map(|(group, m)| {
+            let at = m?.range();
+            (!at.is_empty()).then_some(Spot { at, group })
+        }));
         let mut filled = with.fill(&one);
+        let new = filled.parts.last().map_or(0, String::len);
         let mut parts = std::mem::take(&mut filled.parts).into_iter();
         push(&mut all, &parts.next().unwrap_or_default());
+        let more = parts.len() > 0;
         all.parts.extend(parts);
+        // What came before is in a folder then.
+        if more {
+            all.found.clear();
+        }
+        let name = all.parts.last().map_or(0, String::len);
+        all.found.push((name - new..name, 0));
+        all.found.extend(
+            filled
+                .found
+                .into_iter()
+                .map(|(at, n)| (at.start + name - new..at.end + name - new, n)),
+        );
         all.missing.extend(filled.missing);
         all.unknown.extend(filled.unknown);
     }
     push(&mut all, &file.stem[at..]);
-    all
+    (all, spots)
 }
 
 /// A row for what a pattern made of a file, before anybody has looked whether the name is taken.
@@ -676,12 +924,16 @@ fn row(
     mut filled: blaze_pattern::Filled,
     ending: &str,
     longest: &str,
+    capitals: Capitals,
     rules: Rules,
 ) -> Row {
     if let Some(field) = filled.missing.first() {
         return Row::stays(file, Some(Mark::Missing(field.clone())));
     }
-    let name = filled.parts.pop().and_then(|n| tidy(&n, rules));
+    let raw = capitals.write(&filled.parts.pop().unwrap_or_default());
+    let name = tidy(&raw, rules);
+    // What's coloured is still where it was if only something at the ends went away. Letters that got longer or shorter move it, and then nothing is coloured.
+    let moved = name.as_ref().and_then(|n| raw.find(n.as_str()));
     let Some((name, short)) = name.and_then(|n| fit_together(&n, "", longest, rules)) else {
         return Row::stays(file, Some(Mark::Empty));
     };
@@ -689,10 +941,26 @@ fn row(
     let folders = folders.filter_map(|f| Some(fit(&f, "", rules)?.0));
     Row {
         folders: folders.collect(),
+        placed: placed(filled.found, moved, &name),
         name: name + ending,
         number: None,
         mark: short.then_some(Mark::Shortened),
+        found: Vec::new(),
     }
+}
+
+/// The coloured parts in a name of which so many bytes at the beginning went away.
+fn placed(found: Vec<(Range<usize>, usize)>, moved: Option<usize>, name: &str) -> Vec<Spot> {
+    let Some(moved) = moved else {
+        return Vec::new();
+    };
+    let spot = |(at, group): (Range<usize>, usize)| {
+        let at = at.start.saturating_sub(moved)..at.end.saturating_sub(moved).min(name.len());
+        let whole =
+            at.start < at.end && name.is_char_boundary(at.start) && name.is_char_boundary(at.end);
+        whole.then_some(Spot { at, group })
+    };
+    found.into_iter().filter_map(spot).collect()
 }
 
 #[cfg(test)]

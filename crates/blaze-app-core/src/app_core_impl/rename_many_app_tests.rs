@@ -1,5 +1,6 @@
 use super::*;
 use crate::app_core_impl::test_support::test_core;
+use crate::rename_many::Duplicates;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A folder with these files, open in the viewer.

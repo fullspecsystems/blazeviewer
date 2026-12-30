@@ -12,9 +12,7 @@ use blaze_pattern::{composed, Rules};
 use crate::quick_sort::{companions_in, SidecarCandidate};
 use crate::rename_batch::{Move, Unit};
 use crate::rename_fields::{read, Reading, Wanted};
-use crate::rename_many::{
-    new_names, stem_ids, together, Duplicates, File, Row, Taken, Unread, Way,
-};
+use crate::rename_many::{new_names, stem_ids, together, Extras, File, Row, Taken, Unread, Way};
 use crate::rename_words::{Counts, Kinds};
 
 /// What the clock here is ahead of UTC at some time, in seconds.
@@ -49,7 +47,7 @@ pub struct Plan {
 
 pub struct Desk {
     /// Dropping it ends the thread.
-    tell: Sender<(u64, Way, Duplicates)>,
+    tell: Sender<(u64, Way, Extras)>,
     asked: u64,
     plan: Arc<Mutex<(u64, Plan)>>,
 }
@@ -115,9 +113,9 @@ impl Desk {
     }
 
     /// Somebody has typed or chosen something.
-    pub fn ask(&mut self, way: Way, duplicates: Duplicates) {
+    pub fn ask(&mut self, way: Way, extras: impl Into<Extras>) {
         self.asked += 1;
-        let _ = self.tell.send((self.asked, way, duplicates));
+        let _ = self.tell.send((self.asked, way, extras.into()));
     }
 
     /// The plan, and a number that grows with every new one.
@@ -212,7 +210,7 @@ struct Planner {
     have: Wanted,
     reading: Option<Reading>,
     way: Way,
-    duplicates: Duplicates,
+    extras: Extras,
     plan: Plan,
 }
 
@@ -238,7 +236,7 @@ impl Planner {
             have: Wanted::default(),
             reading: None,
             way: Way::Pattern(String::new()),
-            duplicates: Duplicates::default(),
+            extras: Extras::default(),
             plan,
         };
         planner.look_around();
@@ -314,7 +312,7 @@ impl Planner {
         self.plan.example = Arc::new(example);
     }
 
-    fn work(&mut self, hear: &Receiver<(u64, Way, Duplicates)>, publish: &dyn Fn(Plan)) {
+    fn work(&mut self, hear: &Receiver<(u64, Way, Extras)>, publish: &dyn Fn(Plan)) {
         // How long to let new files gather before all rows are made again: rather longer than that takes. With many files the host has a long
         // list to lay out each time, too, and nobody reads ten thousand names sixteen times a second. Whoever types is answered at once.
         let least = Duration::from_millis(if self.files.len() > 500 { 300 } else { 60 });
@@ -335,8 +333,8 @@ impl Planner {
             asked = hear.try_iter().last().or(asked);
             let news = self.take_what_was_read();
             let answers = match asked {
-                Some((n, way, duplicates)) => {
-                    (self.way, self.duplicates) = (way, duplicates);
+                Some((n, way, extras)) => {
+                    (self.way, self.extras) = (way, extras);
                     self.read_for_the_way();
                     n
                 }
@@ -392,7 +390,7 @@ impl Planner {
     fn compute(&mut self, answers: u64) {
         self.plan.answers = answers;
         self.plan.reading = self.reading.as_ref().map_or(0, Reading::left);
-        let make = |p: &Planner| new_names(&p.files, &p.way, p.duplicates, Rules::here(), &p.there);
+        let make = |p: &Planner| new_names(&p.files, &p.way, p.extras, Rules::here(), &p.there);
         let rows = match make(self) {
             Ok(rows) if self.look_where_they_go(&rows) => make(self),
             rows => rows,

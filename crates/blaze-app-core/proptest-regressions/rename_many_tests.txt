@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 02b8a1ff9955dbb1f16e5460be5733e47c4da79b7e739c30fd2f25a638362257 # shrinks to names = {"é.jpeg", "é.JPG"}, find = "(ß)?", put = [], capitals = 0, endings = 2

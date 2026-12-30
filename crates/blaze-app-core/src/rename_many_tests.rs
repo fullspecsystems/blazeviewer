@@ -711,3 +711,220 @@ proptest! {
         }
     }
 }
+
+fn names(rows: &[Row]) -> Vec<&str> {
+    rows.iter().map(|r| r.name.as_str()).collect()
+}
+
+fn with(files: &[File], way: &Way, extras: Extras) -> Result<Vec<Row>, String> {
+    new_names(files, way, extras, Rules::WINDOWS, &Taken::default())
+}
+
+/// "For instance, to homogenize jpeg -> jpg" (the owner, 2026-12-29). By itself, or with any of the four ways. A name that's nobody's business stays letter
+/// for letter, and two files never come out the same.
+#[test]
+fn endings_get_one_spelling() {
+    let same = Way::Add {
+        text: String::new(),
+        after: true,
+    };
+    let all = |names: &[&str], endings| {
+        let files: Vec<File> = names.iter().map(|n| file(n, &[])).collect();
+        let extras = Extras {
+            endings,
+            ..Default::default()
+        };
+        with(&files, &same, extras).unwrap()
+    };
+    let old = [
+        " a.JPEG",
+        "b.jpeg",
+        "c.JPG",
+        "d.Tiff",
+        "e.jfif",
+        "f.PNG",
+        "README",
+        "g.tar.GZ",
+        "h.v2.mpeg",
+    ];
+    assert_eq!(names(&all(&old, Endings::Keep)), old);
+    let small = [
+        " a.jpeg",
+        "b.jpeg",
+        "c.jpg",
+        "d.tiff",
+        "e.jfif",
+        "f.png",
+        "README",
+        "g.tar.gz",
+        "h.v2.mpeg",
+    ];
+    assert_eq!(names(&all(&old, Endings::Lower)), small);
+    let common = [
+        " a.jpg", "b.jpg", "c.jpg", "d.tif", "e.jpg", "f.png", "README", "g.tar.gz", "h.v2.mpg",
+    ];
+    assert_eq!(names(&all(&old, Endings::Common)), common);
+    // Two pictures with one name: the one that's right already keeps it.
+    for old in [["x.jpeg", "x.jpg"], ["x.jpg", "x.JPEG"]] {
+        let rows = all(&old, Endings::Common);
+        assert_eq!(names(&rows), old);
+        let marks: Vec<_> = rows.iter().filter_map(|r| r.mark.as_ref()).collect();
+        assert_eq!(marks.len(), 1);
+        assert!(marks[0].word().to_lowercase() == "still .jpeg" && !marks[0].stays());
+    }
+    let rows = all(&["x.jpe", "x.jpeg"], Endings::Common);
+    assert_eq!(names(&rows), ["x.jpg", "x.jpeg"]);
+    // A photo's RAW file has the right one already, and isn't in the way.
+    let rows = all(&["y.cr2", "y.jpeg", "y.mov"], Endings::Common);
+    assert_eq!(names(&rows), ["y.cr2", "y.jpg", "y.mov"]);
+    assert!(rows.iter().all(|r| r.mark.is_none()));
+    // With another way: both happen.
+    let files = [file("IMG_1.JPEG", &[]), file("scan.JPEG", &[])];
+    let extras = Extras {
+        endings: Endings::Common,
+        ..Default::default()
+    };
+    let rows = with(&files, &text("IMG", "Trip"), extras).unwrap();
+    assert_eq!(names(&rows), ["Trip_1.jpg", "scan.jpg"]);
+}
+
+#[test]
+fn capitals_are_an_option_of_their_own() {
+    let files = [file("don't STOP_the ÉTÉ (straße) 2nd.JPG", &[])];
+    let same = Way::Add {
+        text: String::new(),
+        after: true,
+    };
+    for (capitals, name) in [
+        (Capitals::Keep, "don't STOP_the ÉTÉ (straße) 2nd.JPG"),
+        (Capitals::Lower, "don't stop_the été (straße) 2nd.JPG"),
+        (Capitals::Upper, "DON'T STOP_THE ÉTÉ (STRASSE) 2ND.JPG"),
+        (Capitals::Words, "Don't Stop_The Été (Straße) 2nd.JPG"),
+        (Capitals::First, "Don't stop_the été (straße) 2nd.JPG"),
+    ] {
+        let extras = Extras {
+            capitals,
+            ..Default::default()
+        };
+        assert_eq!(names(&with(&files, &same, extras).unwrap()), [name]);
+        let rows = with(&files, &text("2nd", "third"), extras).unwrap();
+        let ending = rows[0].name.to_lowercase();
+        assert!(ending.ends_with("third.jpg"), "{ending}");
+    }
+}
+
+/// What the owner tried: they see now what each part finds, and where it goes.
+#[test]
+fn whats_found_is_known_in_both_names() {
+    let files = [
+        file("holiday photos 12.jpg", &[]),
+        file("no number.jpg", &[]),
+        file(" été 7.jpg", &[]),
+    ];
+    let shown = |spots: &[Spot], name: &str| -> Vec<(usize, String)> {
+        spots
+            .iter()
+            .map(|s| (s.group, name[s.at.clone()].to_string()))
+            .collect()
+    };
+    let rows = with(
+        &files,
+        &regex(r"(\w+).* (\d+)", "trip-$1 $upper($2)"),
+        Extras::default(),
+    );
+    let rows = rows.unwrap();
+    assert_eq!(
+        names(&rows),
+        ["trip-holiday 12.jpg", "no number.jpg", "trip-été 7.jpg"]
+    );
+    let is = |parts: [(usize, &str); 3]| parts.map(|(n, t)| (n, t.to_string())).to_vec();
+    assert_eq!(
+        shown(&rows[0].found, &files[0].name),
+        is([(0, "holiday photos 12"), (1, "holiday"), (2, "12")])
+    );
+    assert_eq!(
+        shown(&rows[0].placed, &rows[0].name),
+        is([(0, "trip-holiday 12"), (1, "holiday"), (2, "12")])
+    );
+    assert!(rows[1].found.is_empty() && rows[1].placed.is_empty());
+    assert_eq!(
+        shown(&rows[2].placed, &rows[2].name),
+        is([(0, "trip-été 7"), (1, "été"), (2, "7")])
+    );
+    // Several in one name, and plain text with a star.
+    let rows = with(&files[..1], &text("h*o", "[*]"), Extras::default());
+    assert!(rows.is_err() || !rows.unwrap()[0].found.is_empty());
+    let rows = with(&files[..1], &regex("o", "0"), Extras::default()).unwrap();
+    assert_eq!(shown(&rows[0].found, &files[0].name).len(), 3);
+    assert_eq!(rows[0].placed.len(), 3);
+}
+
+/// `\1` is `$1` when Find has a ( ) for it. Everywhere else a backslash makes a folder, as on Windows.
+#[test]
+fn a_backslash_with_a_number() {
+    let files = [file("a-2026.jpg", &[("artist", "ABBA")])];
+    let one = |way: Way| {
+        let rows = with(&files, &way, Extras::default())?;
+        let row = &rows[0];
+        Ok::<_, String>([row.folders.join("/"), row.name.clone()].join("|"))
+    };
+    let find = r"(\w)-(\d+)";
+    assert_eq!(one(regex(find, r"\2 \1")).unwrap(), "|2026 a.jpg");
+    assert_eq!(one(regex(find, r"\2\$1")).unwrap(), "2026|a.jpg");
+    assert_eq!(
+        one(regex(find, r"x'\'1")).unwrap(),
+        "|x-1.jpg",
+        "a quoted one"
+    );
+    let why = one(regex(r"(\d+)", r"%artist%\2026")).unwrap_err();
+    assert_eq!(
+        why,
+        r"Find has only one ( ), so there's no \2. For a folder, write a / before the 2."
+    );
+    assert!(one(regex("a", r"\1"))
+        .unwrap_err()
+        .starts_with("Find has no ( )"));
+    assert_eq!(
+        one(regex(r"-(\d+)", "/2026/$1")).unwrap(),
+        "a/2026|2026.jpg"
+    );
+    assert_eq!(
+        one(Way::Pattern(r"%artist%\2026 x".into())).unwrap(),
+        "ABBA|2026 x.jpg"
+    );
+}
+
+proptest! {
+    /// Whatever is typed, chosen and there already: the coloured parts are whole letters inside their names, and no two files come out the same.
+    #[test]
+    fn colours_are_never_outside_a_name(
+        names in prop::collection::hash_set("[aéß .(]{1,6}[.](jpg|JPG|jpeg|JPEG|tiff)", 1..8),
+        find in "(\\(a\\)|\\(.\\)|[aé.]|.*|\\(ß\\)\\?){1,3}",
+        put in prop::collection::vec(prop::sample::select(vec!["$1", r"\1", r"$upper($1)", "x", "/", "[$2]", r"\"]), 0..5),
+        capitals in 0usize..5,
+        endings in 0usize..3,
+    ) {
+        let names: HashSet<String> = names.into_iter().map(|n| composed(&n)).collect();
+        // A disk that doesn't tell capitals apart can't have both.
+        let mut seen = HashSet::new();
+        let files: Vec<File> = names.iter().filter(|n| seen.insert(n.to_lowercase())).map(|n| file(n, &[])).collect();
+        let extras = Extras {
+            capitals: Capitals::ALL[capitals],
+            endings: Endings::ALL[endings],
+            ..Default::default()
+        };
+        if let Ok(rows) = with(&files, &regex(&find, &put.concat()), extras) {
+            let mut after = HashSet::new();
+            for (row, file) in rows.iter().zip(&files) {
+                for s in &row.found {
+                    prop_assert!(file.name.get(s.at.clone()).is_some(), "{:?}", row);
+                }
+                for s in &row.placed {
+                    prop_assert!(row.name.get(s.at.clone()).is_some(), "{:?}", row);
+                }
+                let whole = [row.folders.join("/"), row.name.clone()].join("/").to_lowercase();
+                prop_assert!(after.insert(whole), "twice: {:?}", row);
+            }
+        }
+    }
+}

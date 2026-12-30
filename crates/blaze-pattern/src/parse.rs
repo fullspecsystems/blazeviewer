@@ -58,8 +58,6 @@ pub enum What {
     NoSuchFunction(String),
     /// So many go in its brackets.
     WrongCount(&'static str, usize),
-    /// `\1`, as some programs write it.
-    Backslash(char),
     TooDeep,
 }
 
@@ -77,7 +75,6 @@ impl std::fmt::Display for Trouble {
                 f,
                 "${name} takes {n} things in its brackets, with commas between them."
             ),
-            What::Backslash(digit) => write!(f, "Write ${digit} for what the expression found."),
             What::TooDeep => write!(f, "There are too many brackets in each other."),
         }
     }
@@ -119,14 +116,7 @@ impl<'a> Parser<'a> {
             let from = self.at;
             let node = match c {
                 '%' => Some(self.field()?),
-                '/' => self.one(Node::Folder),
-                '\\' => {
-                    let next = self.rest()[1..].chars().next();
-                    if let Some(digit) = next.filter(char::is_ascii_digit) {
-                        return trouble(from, What::Backslash(digit));
-                    }
-                    self.one(Node::Folder)
-                }
+                '/' | '\\' => self.one(Node::Folder),
                 '[' => {
                     self.at += 1;
                     let inside = self.nodes(&[']'], deep + 1)?;
@@ -258,7 +248,6 @@ mod tests {
                 0,
                 "$num takes 2 things in its brackets, with commas between them.",
             ),
-            (r"\1 b", 0, "Write $1 for what the expression found."),
         ] {
             assert_eq!(wrong(text), (at, says.to_string()), "{text}");
         }
