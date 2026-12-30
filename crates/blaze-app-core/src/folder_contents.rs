@@ -27,18 +27,21 @@ struct One {
     which: u64,
 }
 
-/// The disk's own number for it. Windows only says that once the file is opened, which is little beside the copying that all of this is about. The time when it was made
-/// doesn't do instead: for some seconds, a new one in the place of one that's gone gets the old one's. It's for drives that have no numbers.
+/// The disk's own number for it.
+#[cfg(unix)]
+fn which(_: &DirEntry, about: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(about)
+}
+
+/// The disk's own number for it, and when it was made. Windows only says the number once the file is opened, which is little beside the copying that all of this is about.
+/// Neither would do by itself: NTFS gives a new file the time of the one that had its name until 15 seconds ago, and on a memory card the number is its place in the
+/// folder's list, which a new one can get as well.
+#[cfg(windows)]
 fn which(entry: &DirEntry, about: &std::fs::Metadata) -> u64 {
-    #[cfg(unix)]
-    let number = {
-        let _ = entry;
-        std::os::unix::fs::MetadataExt::ino(about)
-    };
-    #[cfg(windows)]
-    let number = crate::file_stamp::number(&entry.path())
-        .unwrap_or_else(|| std::os::windows::fs::MetadataExt::creation_time(about));
-    number
+    let made = std::os::windows::fs::MetadataExt::creation_time(about);
+    let mut both = DefaultHasher::new();
+    (crate::file_stamp::number(&entry.path()), made).hash(&mut both);
+    both.finish()
 }
 
 /// Some shares and memory cards keep times to two seconds, and say them more exactly for a moment.
