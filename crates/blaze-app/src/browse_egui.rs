@@ -834,9 +834,9 @@ fn address(
     let font = FontId::proportional(TEXT);
     let room = separator_room(ui, &font);
     let ink = p.text;
-    let mut layouter = move |ui: &egui::Ui, text: &str, wrap: f32| {
-        let mut job = spaced_job(text, &font, ink, room);
-        job.wrap.max_width = wrap;
+    // Keep one line at its full width, as for the crumbs. TextEdit scrolls to the caret.
+    let mut layouter = move |ui: &egui::Ui, text: &str, _: f32| {
+        let job = spaced_job(text, &font, ink, room);
         ui.fonts(|f| f.layout_job(job))
     };
     let edit = egui::TextEdit::singleline(&mut state.address)
