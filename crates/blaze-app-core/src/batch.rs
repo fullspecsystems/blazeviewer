@@ -501,13 +501,13 @@ impl Batch {
         }
         // One reason for all of them is worth saying. When a drive goes, the first file may fail before its folder is known to be gone.
         let same = self.failed.iter().all(|(_, why)| why == first);
-        let mut reasons = (self.failed.iter()).map(|(_, why)| crate::quick_sort::reason(why));
-        let gone = Some(crate::quick_sort::DRIVE_GONE);
-        let lost = reasons.clone().any(|r| r == gone) && reasons.all(|r| r.is_none() || r == gone);
-        let why = match lost {
-            true => gone,
-            false => crate::quick_sort::reason(first).filter(|_| same),
-        };
+        use crate::quick_sort::{reason, DRIVE_GONE, NO_FOLDER, SOURCE_GONE};
+        let known = self.failed.iter().filter_map(|(_, why)| reason(why));
+        let known: std::collections::HashSet<_> = known.filter(|r| *r != NO_FOLDER).collect();
+        let gone = [DRIVE_GONE, SOURCE_GONE]
+            .into_iter()
+            .find(|&r| known.len() == 1 && known.contains(r));
+        let why = gone.or_else(|| reason(first).filter(|_| same));
         let why = why.map_or(String::new(), |why| format!(". {why}"));
         Some(format!("{n} couldn't be {what}{why}"))
     }
@@ -662,6 +662,17 @@ mod tests {
             b.problem().unwrap(),
             "2 of 3 photos couldn't be copied to Keepers"
         );
+        // A drive goes in the middle: the first file may fail in another way than the rest.
+        use crate::quick_sort::{DRIVE_GONE, NO_FOLDER, SOURCE_GONE};
+        for (first, gone) in [
+            ("x", DRIVE_GONE),
+            (NO_FOLDER, DRIVE_GONE),
+            ("x", SOURCE_GONE),
+        ] {
+            let b = batch(keepers(SortMode::Move), 3, &[first, gone, gone]);
+            let said = format!("3 photos couldn't be moved to Keepers. {gone}");
+            assert_eq!(b.problem(), Some(said));
+        }
         let mut b = batch(What::Trash, 2, &["x", "x"]);
         b.photos = false;
         assert_eq!(

@@ -4006,9 +4006,11 @@ impl AppCore {
     /// a GPU derive is cheap enough to run with a key still down on a tap.
     fn sharpen_candidate(&self) -> Option<usize> {
         let d = self.displayed_item?;
+        // While the card is up that says it can't be shown, nothing gets any sharper, and the loading disc went on beside it (Armin, 2026-12-30).
         (self.display_slot(d).is_some()
             && self.preview_resident.contains(&d)
-            && !self.upgrade_done.contains(&d))
+            && !self.upgrade_done.contains(&d)
+            && !self.failure_presented())
         .then_some(d)
     }
 
@@ -7226,6 +7228,18 @@ mod tests {
         let img = staged[0].result.as_ref().expect("tile pixels");
         assert!(img.is_preview, "upgradeable, never definitive");
         assert_eq!((img.width, img.height), (64, 36));
+    }
+
+    /// Its small picture was there, and then its drive went: the card is up, and nothing is on its way any more.
+    #[test]
+    fn no_loading_disc_beside_the_card_of_a_photo_that_cant_be_read() {
+        let mut core = stuck_preview_core();
+        core.held.clear();
+        assert_eq!(core.sharpen_now(), Some(0), "it still gets sharper");
+        core.failed.insert(0);
+        core.failed_reason.insert(0, "gone".into());
+        core.present_failed(0);
+        assert_eq!(core.sharpen_now(), None);
     }
 
     #[test]

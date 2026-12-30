@@ -100,6 +100,10 @@ impl AppCore {
         self.trees_gain(at);
         self.look_again_on(at);
         self.still_there.lost.again = None;
+        // Half a film with the film's name in it, from a copy that the drive has cut off.
+        let place = crate::readers::Place::to_list(at);
+        self.tree_readers
+            .run(place, Default::default(), crate::copying::take_halves_away);
     }
 
     fn look_again_on(&mut self, drive: &Path) {

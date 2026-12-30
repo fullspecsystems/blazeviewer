@@ -683,8 +683,9 @@ impl SortedFile {
 }
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 14] = [
+const REASONS: [&str; 15] = [
     DRIVE_GONE,
+    SOURCE_GONE,
     TAKEN,
     crate::folder_work::NOT_EMPTY,
     crate::folder_work::LIBRARY,
@@ -704,9 +705,19 @@ pub(crate) const THERE_ALREADY: &str = "It's in that folder already.";
 const DISK_FULL: &str = "The disk is full.";
 const CHANGED: &str = "Another program has changed it.";
 pub(crate) const GONE: &str = "It's no longer there.";
-const NO_FOLDER: &str = "That folder can't be opened.";
+pub(crate) const NO_FOLDER: &str = "That folder can't be opened.";
 /// In the middle of it, as when somebody pulls a stick out or a server goes.
 pub(crate) const DRIVE_GONE: &str = "The drive or folder isn't there anymore.";
+/// The one that something was to come from. After "couldn't be copied to here" the other sentence read as if that had gone (Fabio, 2026-12-30).
+pub(crate) const SOURCE_GONE: &str = "The source drive or folder isn't there anymore.";
+
+/// Which of these a command needs has gone: where its file is, which is the first one, or where it goes.
+fn which_is_gone(folders: &[PathBuf], is_gone: impl Fn(&PathBuf) -> bool) -> Option<&'static str> {
+    match folders {
+        [from, to] if is_gone(from) && !is_gone(to) => Some(SOURCE_GONE),
+        _ => folders.iter().any(is_gone).then_some(DRIVE_GONE),
+    }
+}
 
 /// The part of a sort's error that the person can use, if there is one.
 pub(crate) fn reason(error: &str) -> Option<&'static str> {
@@ -1422,9 +1433,9 @@ impl SortQueue {
                     let lost = |f: &PathBuf| gone.contains(&(command, f.clone()));
                     let done = if !on {
                         work.stays(crate::copying::STOPPED)
-                    } else if folders.iter().any(lost) {
+                    } else if let Some(why) = which_is_gone(&folders, lost) {
                         // Each of a thousand files would wait for a server that's gone, before.
-                        work.stays(DRIVE_GONE)
+                        work.stays(why)
                     } else {
                         let mut done = along.run(work);
                         if let Some(why) = done
@@ -1432,11 +1443,10 @@ impl SortQueue {
                             .filter(|why| matches!(reason(why), None | Some(NO_FOLDER)))
                         {
                             let lost: Vec<_> = folders.iter().filter(|f| !f.is_dir()).collect();
-                            let now = match (lost.is_empty(), source.is_some_and(|s| !s.exists())) {
-                                (false, _) => Some(DRIVE_GONE),
-                                (true, true) => Some(GONE), // or only its drive, where that leaves an empty folder
-                                (true, false) => None,
-                            };
+                            let now = which_is_gone(&folders, |f| lost.contains(&f));
+                            // The file alone, or its drive, where that leaves an empty folder.
+                            let alone = || source.is_some_and(|s| !s.exists()).then_some(GONE);
+                            let now = now.or_else(alone);
                             if let Some(now) = now.filter(|_| !crate::batch::is_stop(why)) {
                                 let before = crate::console::reason(why);
                                 eprintln!("something has gone meanwhile: {before}");
@@ -1710,6 +1720,24 @@ fn utf8_name(path: &Path) -> Result<&str, String> {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn it_says_which_of_the_two_has_gone() {
+        let (from, to) = (
+            PathBuf::from("/stick/trip"),
+            PathBuf::from("/home/pictures"),
+        );
+        let both = [from.clone(), to.clone()];
+        assert_eq!(which_is_gone(&both, |f| *f == from), Some(SOURCE_GONE));
+        assert_eq!(which_is_gone(&both, |f| *f == to), Some(DRIVE_GONE));
+        assert_eq!(which_is_gone(&both, |_| true), Some(DRIVE_GONE));
+        assert_eq!(which_is_gone(&both, |_| false), None);
+        assert_eq!(
+            which_is_gone(&both[..1], |_| true),
+            Some(DRIVE_GONE),
+            "to the Trash"
+        );
+    }
 
     // ── menu_rows ─────────────────────────────────────────────────────────────────────────
 

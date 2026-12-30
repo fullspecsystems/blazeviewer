@@ -235,8 +235,9 @@ fn a_drive_torn_away() {
         );
         assert!(!core.batch_running(), "{what}: it never ended");
         // Its mount point stays here, as an empty folder. On a Mac it goes with the drive.
-        let why = match cfg!(target_os = "macos") && what.contains("from it") {
-            true => "It's no longer there.",
+        let why = match what.contains("from it") {
+            true if cfg!(target_os = "macos") => "It's no longer there.",
+            true => "The source drive or folder isn't there anymore.",
             false => "The drive or folder isn't there anymore.",
         };
         assert!(said.is_some_and(|s| s.ends_with(why)), "{what}");

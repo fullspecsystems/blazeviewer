@@ -833,9 +833,10 @@ fn deleting_the_photo_on_screen_shows_the_next_one() {
     assert_eq!(selected(&core), ["d.jpg"]);
 }
 
-/// Long names don't make the button any wider.
+/// Long names don't make a message any longer.
 #[test]
 fn a_long_name_is_cut_in_the_middle() {
+    use crate::browse_picks::short;
     assert_eq!(short("Iceland 2025"), "Iceland 2025");
     let long = short("Photographs from the long way around Iceland");
     assert_eq!(long, "Photographs …und Iceland");
