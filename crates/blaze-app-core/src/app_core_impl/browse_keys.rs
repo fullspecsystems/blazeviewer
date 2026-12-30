@@ -40,9 +40,11 @@ impl AppCore {
         }
         let action = self.keymap.action_for(&mods.chord_with(key));
         // Space does what it does in the viewer, not what it does in Finder (the owner, 2026-12-28): it pauses what's
-        // playing, and otherwise goes to the next photo, or from photo to photo while it's held.
+        // playing, and otherwise goes to the next photo, or from photo to photo while it's held. And Backspace goes back: "that's arguably the most important
+        // behaviour of Blaze Viewer" (the owner, 2026-12-30).
         let on = matches!(action, Some(Action::Next | Action::SkipNext));
-        if on && key == BlazeKey::Space {
+        let back = action == Some(Action::Prev);
+        if on && key == BlazeKey::Space || back && key == BlazeKey::Backspace {
             return false;
         }
         let meaning = of_key(

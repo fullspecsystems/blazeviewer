@@ -30,7 +30,7 @@ with any pre-release suffix carried only by the tag.
 - All the files you've checked with V are together under Checked in the sidebar, whichever folders they're in. Shift-V leads there from anywhere. Select
   them there to rename, move or delete them. Point at the entry and click the x to uncheck them all.
 - Type the first letters of a name in Browse's list to go to that file or folder, as in Finder and Explorer. The line below the list shows what you've typed. Beside
-  the photo, letters are shortcuts as before. Return hands the keys to the photo you've selected, and Command-K (Ctrl+K on Windows and Linux) checks files in both places.
+  the photo, letters are shortcuts as before. Space and Backspace go to the next and the previous photo in both. Return hands the keys to the photo you've selected, and Command-K (Ctrl+K on Windows and Linux) checks files in both places.
 - On Windows and Linux, the usual shortcuts work beside the letters: Ctrl+O and Ctrl+Shift+O open a file and a folder, Ctrl+E is Export, Ctrl+I shows the detailed info, and F1
   shows the shortcuts.
 - An eye marks the photo you're viewing, the folder in the list that it's in, and its folder in the sidebar. When Browse shows another folder, a button with the name of

@@ -55,7 +55,7 @@ Folder, Undo, deleting or moving files.
   When the photo is inside a folder that's listed, the eye is right after that folder's name.
 - **Typing letters in Browse's list** goes to the name that begins with them. Letters within a second belong together, capitals and accents don't count, the same letter again goes
   to the next one, and a space in the middle of a name is part of it. So **bare letters and numbers are no shortcuts while the list has the keys** (its selected rows are blue
-  then). What still works there: everything with Command, Ctrl or a function key, Space for the next photo, + and -, /, Shift-V. Return on a photo gives the keys to the
+  then). What still works there: everything with Command, Ctrl or a function key, Space for the next photo and Backspace for the previous one, + and -, /, Shift-V. Return on a photo gives the keys to the
   photo, as a click on it does. **New shortcut:** Command-K, Ctrl+K on Windows and Linux, for Check, beside V. Every guide that lists shortcuts needs a sentence about it.
 - **The usual shortcuts on Windows and Linux**, beside the letters, which stay: Ctrl+O, Ctrl+Shift+O, Ctrl+E (Export), Ctrl+I (Show Detailed Info, as Command-I on the Mac), F1 (the shortcuts). The menus show these
   now. The Mac had its own in the menus already. Pictures of Windows menus with a bare O, Shift+O, E, I or / beside a command are out of date.

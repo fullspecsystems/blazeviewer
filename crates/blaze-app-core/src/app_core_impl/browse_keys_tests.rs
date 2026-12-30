@@ -117,6 +117,14 @@ fn no_command_reaches_the_photo_while_browse_has_the_keys() {
                 assert!(matches!(action, Action::Next | Action::SkipNext));
                 continue;
             }
+            if chord.code == BlazeKey::Backspace {
+                assert_eq!(
+                    action,
+                    Action::Prev,
+                    "Space's counterpart (the owner, 2026-12-30)"
+                );
+                continue;
+            }
             use BlazeKey::*;
             if matches!(
                 chord.code,
@@ -312,6 +320,33 @@ fn space_goes_to_the_next_photo_as_in_the_viewer() {
     assert_eq!(rows(&core), listed);
 }
 
+/// Backspace is its counterpart, in the list as beside the photo, and the focus goes along as with Space (the owner, 2026-12-30).
+#[test]
+fn backspace_goes_back_as_in_the_viewer() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 2);
+    core.browse_take_keys(true);
+    let now = |core: &AppCore| (core.playlist.current(), focused(core).unwrap());
+    press(&mut core, "Space");
+    press(&mut core, "Backspace");
+    assert_eq!(now(&core), (Some(2), "c.jpg".into()));
+    press(&mut core, "Backspace");
+    assert_eq!(now(&core), (Some(1), "b.mp4".into()));
+    assert!(core.browse_view().has_keys);
+    // With Command it still means the selected file, and never the one before.
+    let deletes = of_key(
+        BlazeKey::Backspace,
+        contract::Modifiers {
+            logo: true,
+            ..contract::Modifiers::NONE
+        },
+        Some(Action::Delete),
+        Layout::List,
+        true,
+    );
+    assert_eq!(deletes, Meaning::Trash);
+}
+
 /// Held down, it goes from photo to photo until it's let go of, and the focus is on the last one.
 #[test]
 fn space_can_be_held_in_browse() {
@@ -339,13 +374,16 @@ fn space_can_be_held_in_browse() {
 /// It's Space that does what it does in the viewer. Another key that somebody gave to Next would leave them with another
 /// photo, like the rest of the keys for that.
 #[test]
-fn only_space_goes_to_another_photo_from_browse() {
+fn only_space_and_backspace_go_to_another_photo_from_browse() {
     let (_dir, root) = tree(&FILES);
     let mut core = viewing(&root, "trip", 0);
     let n = crate::keymap::KeyChord::parse("N").unwrap();
     core.keymap.set_slot(Action::Next, 0, n);
+    let b = crate::keymap::KeyChord::parse("B").unwrap();
+    core.keymap.set_slot(Action::Prev, 0, b);
     core.browse_take_keys(true);
     press(&mut core, "N");
+    press(&mut core, "B");
     assert_eq!(core.playlist.current(), Some(0));
     core.browse_take_keys(false);
     press(&mut core, "N");
