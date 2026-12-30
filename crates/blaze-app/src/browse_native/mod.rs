@@ -2600,6 +2600,35 @@ impl NativePane {
     /// `at` is the row its file has now in the core's rows (`browse_row_of`). If the pane still shows older ones, the field
     /// opens with the next sync, on the row the file has then: opened on a row number of other rows, it took another
     /// file's name and gave that file the next one (Armin, 2026-12-30).
+    /// Blaze is closing: a name's field that's open ends as with Esc, and its name isn't given. Hidden, the window would
+    /// take the keyboard from it, and a field that loses the keyboard gives its name (Alt+F4 or the X renamed a file so).
+    pub fn drop_field(&mut self) {
+        let tree = match SHARED.with(|s| s.borrow().renaming.clone()) {
+            None => return,
+            Some(Renaming::Tree { .. }) => true,
+            Some(_) => false,
+        };
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.reopen = None;
+            s.field_confirmed = false;
+        });
+        self.refused = None;
+        let edit = match tree {
+            true => send(self.tree.hwnd, TVM_GETEDITCONTROL, 0, 0),
+            false => send(self.list, LVM_GETEDITCONTROL, 0, 0),
+        };
+        if edit != 0 {
+            const VK_ESCAPE: usize = 0x1B;
+            send(
+                HWND(edit as *mut core::ffi::c_void),
+                WM_KEYDOWN,
+                VK_ESCAPE,
+                0,
+            );
+        }
+    }
+
     pub fn rename_refused(&mut self, what: Renaming) {
         let Renaming::Row { at, text, .. } = &what else {
             self.open_field(what);

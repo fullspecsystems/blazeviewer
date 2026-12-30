@@ -5063,6 +5063,12 @@ impl App {
         if !single_instance::close_for_exit() {
             return;
         }
+        // A name being typed in Browse isn't given by closing (hidden, the window takes the keyboard from its field, which
+        // gives the name then): only a confirmed name counts.
+        #[cfg(windows)]
+        if let Some(pane) = self.browse_native.as_mut() {
+            pane.drop_field();
+        }
         if let Some(a) = self.window.as_ref() {
             a.set_visible(false);
         }
