@@ -477,6 +477,18 @@ fn filter(
     // Go to Viewed and View get a line of their own when the filter would be too narrow beside them, as far as the pane's
     // width says, whether Go to Viewed is there or not: the bar's height mustn't change under a click.
     let (_, view_w) = view_widths(ui, core, view, false);
+    // By the width alone, not what View says ("View 2 Folders" moved the list two rows down, Armin): as on the Mac, by
+    // how wide "View 12 Folders" is.
+    let usual = ui
+        .painter()
+        .layout_no_wrap(
+            "View 12 Folders".into(),
+            FontId::proportional(TEXT),
+            Color32::WHITE,
+        )
+        .size()
+        .x;
+    let view_w = view_w.max((usual + 24.0).clamp(80.0, 220.0));
     let words_w = viewed_w(ui) + 6.0;
     let own_line = ui.available_width() - 2.0 * PAD - view_w - words_w - 12.0 < 140.0;
     let eye_alone = own_line && ui.available_width() - 2.0 * PAD < words_w + view_w;
