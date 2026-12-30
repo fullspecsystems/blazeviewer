@@ -268,7 +268,7 @@ final class MenuBar: NSObject {
         canChangeAlbums = change
         // The same number keys, for folders or for albums.
         sortSelectedMenu?.supermenu?.items.first { $0.submenu === sortSelectedMenu }?.title =
-            change ? "Add Selected To" : sort
+            change ? "Add Checked To" : sort
         (deleteInLibrary, selectedCount) = (delete, selected)
         syncDelete()
         for id in Self.albumCommands { items[id]?.isHidden = !change }
@@ -277,7 +277,7 @@ final class MenuBar: NSObject {
         items["rename_album"]?.isEnabled = remove
         items["favorite_selected"]?.isEnabled = selected > 0
         items["favorite_selected"]?.title =
-            allFavorites ? "Remove Selected from Favorites" : "Favorite Selected"
+            allFavorites ? "Remove Checked from Favorites" : "Favorite Checked"
         items["add_selected_to_album"]?.isEnabled = selected > 0
         items["remove_selected_from_album"]?.isEnabled = selected > 0 && remove
     }
@@ -302,7 +302,7 @@ final class MenuBar: NSObject {
         library: [String], file: Bool, selectedFiles: Bool, selected: Int, browsing: Int? = nil
     ) -> [DeleteCommand] {
         let ids = ["delete", "delete_permanent", "delete_selected"]
-        let titles = ["Move to Trash", "Delete Immediately…", "Move Selected to Trash"]
+        let titles = ["Move to Trash", "Delete Immediately…", "Move Checked to Trash"]
         if let browsing {
             return ids.indices.map { DeleteCommand(id: ids[$0], title: titles[$0], enabled: $0 == 0 && browsing > 0) }
         }
@@ -332,6 +332,8 @@ final class MenuBar: NSObject {
             DeleteCommand(id: "advanced_rename", title: "Advanced Rename…", enabled: one),
         ]
     }
+
+    static func allTitle(rows: Bool, text: Bool) -> String { rows || text ? "Select All" : "Check All" }
 
     private func syncRename() {
         let browse = model?.browse
@@ -408,7 +410,7 @@ final class MenuBar: NSObject {
         canQuickSort = s.file_actions_enabled
         items["cancel_scan"]?.isEnabled = s.cancel_scan_enabled
         // Selecting (task #259).
-        items["toggle_selected"]?.title = s.selected_here ? "Deselect" : "Select"
+        items["toggle_selected"]?.title = s.selected_here ? "Uncheck" : "Check"
         items["toggle_selected"]?.isEnabled = s.compare_pin_enabled
         check("show_selected", s.selected_only)
         items["deselect_all"]?.isEnabled = s.selected_count > 0
@@ -593,11 +595,11 @@ final class MenuBar: NSObject {
 
     /// File ▸ Move Selected To: the same folders, for everything that's selected.
     private func sortSelectedFlyout() -> NSMenuItem {
-        let menu = NSMenu(title: "Move Selected To")
+        let menu = NSMenu(title: "Move Checked To")
         menu.autoenablesItems = false
         menu.delegate = self
         sortSelectedMenu = menu
-        let holder = NSMenuItem(title: "Move Selected To", action: nil, keyEquivalent: "")
+        let holder = NSMenuItem(title: "Move Checked To", action: nil, keyEquivalent: "")
         holder.submenu = menu
         return holder
     }
@@ -760,9 +762,9 @@ final class MenuBar: NSObject {
             // Only in a photo library that can be changed (task #258).
             item("toggle_favorite", "Favorite"),
             item("add_to_album", "Add to Album…"),
-            item("favorite_selected", "Favorite Selected"),
-            item("add_selected_to_album", "Add Selected to Album…"),
-            item("remove_selected_from_album", "Remove Selected from Album"),
+            item("favorite_selected", "Favorite Checked"),
+            item("add_selected_to_album", "Add Checked to Album…"),
+            item("remove_selected_from_album", "Remove Checked from Album"),
             item("new_album", "New Album…"),
             item("rename_album", "Rename Album…"),
             sep(),
@@ -773,7 +775,7 @@ final class MenuBar: NSObject {
             // Finder idioms: Move to Trash = ⌘⌫, Delete Immediately = ⌥⌘⌫ (⇧⌘⌫ is
             // Finder's Empty Trash). ⌘-chords, so no double-fire vs the bare Del keys.
             item("delete", "Move to Trash", key: backspace),
-            item("delete_selected", "Move Selected to Trash", enabled: false),
+            item("delete_selected", "Move Checked to Trash", enabled: false),
             item("delete_permanent", "Delete Immediately…", key: backspace, mods: [.command, .option]),
             emptyTrashItem(),
         ]))
@@ -782,7 +784,7 @@ final class MenuBar: NSObject {
         fileMenu?.delegate = self
         syncAlbums(
             change: false, remove: false, favorite: false, selected: 0, allFavorites: false,
-            delete: [], sort: "Move Selected To")
+            delete: [], sort: "Move Checked To")
         main.addItem(submenu("Edit", [
             item("undo", "Undo", key: "z"),
             textItem("Redo", Selector(("redo:")), key: "z", mods: [.command, .shift]),
@@ -793,10 +795,10 @@ final class MenuBar: NSObject {
             sep(),
             // The photos with a checkmark (task #259). The keys V, ⇧V and ⇧⌘A are the keymap's. In
             // text, Select All is about the text (`TextFocus`).
-            item("toggle_selected", "Select", enabled: false),
-            item("show_selected", "Show Selected"),
+            item("toggle_selected", "Check", enabled: false),
+            item("show_selected", "Show Checked"),
             item("select_all", "Select All", key: "a"),
-            item("deselect_all", "Deselect All", enabled: false),
+            item("deselect_all", "Uncheck All", enabled: false),
             pickCheckedItem(),
             sep(),
             item("copy_path", "Copy File Path", key: "C", mods: [.command, .shift]),
@@ -1033,6 +1035,8 @@ extension MenuBar: NSMenuDelegate {
             refreshUndo()
             let browse = model.browse.state
             pickChecked?.isEnabled = browse.hasKeys && browse.checked > 0
+            // By the photo Command-A checks them all. In Browse it selects rows, and in a field text.
+            items["select_all"]?.title = Self.allTitle(rows: browse.hasKeys, text: TextFocus.view != nil)
             return
         }
         if let titlesMenu, menu === titlesMenu.supermenu {

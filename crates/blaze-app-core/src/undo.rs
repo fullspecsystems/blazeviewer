@@ -329,7 +329,7 @@ impl UndoAction {
             UndoAction::Renames { all, .. } => {
                 format!("Undo {}", crate::rename_words::rename(*all, false))
             }
-            UndoAction::Deselected { .. } => "Undo Deselect All".into(),
+            UndoAction::Deselected { .. } => "Undo Uncheck All".into(),
             UndoAction::LibraryDelete(_) => "Undo Delete…".into(),
         }
     }

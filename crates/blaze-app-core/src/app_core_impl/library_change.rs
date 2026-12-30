@@ -433,7 +433,7 @@ impl AppCore {
     /// about files.
     pub fn delete_titles(&self) -> Option<[&'static str; 3]> {
         const ALL: &str = "Delete from Library…";
-        const SELECTED: &str = "Delete Selected from Library…";
+        const SELECTED: &str = "Delete Checked from Library…";
         if !self.library_can_change() {
             return None;
         }

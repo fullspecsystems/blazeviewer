@@ -2535,7 +2535,7 @@ final class CoreModel {
         add("rotate_ccw", "Rotate Left")
         add("rotate_cw", "Rotate Right")
         menu.addItem(.separator())
-        add("toggle_selected", selectedHere ? "Deselect" : "Select")
+        add("toggle_selected", selectedHere ? "Uncheck" : "Check")
         // Flicker compare (task #43): the pin item flips to its unpin reading on the
         // pinned photo; the flip appears only once a pin exists (menu-bar parity).
         add("compare_pin", comparePinnedHere ? "Unpin from Compare" : "Pin for Compare")

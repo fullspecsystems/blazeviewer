@@ -39,6 +39,7 @@ impl AppCore {
         let from = self.browse.viewed_from.as_ref();
         let from = from.and_then(|stop| match &stop.place {
             Place::Folder(folder) => Some(crate::fs_tree::display_name(folder)),
+            Place::Checked => Some("Checked".into()),
             Place::Deck => None,
         });
         Some(Viewing {

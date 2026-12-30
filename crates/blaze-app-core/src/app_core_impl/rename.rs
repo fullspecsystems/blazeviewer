@@ -151,7 +151,7 @@ impl AppCore {
     pub(super) fn browse_folder_made(&mut self, folder: &Path) {
         let listed = |f: &Path| match &self.browse.place {
             Place::Folder(place) => f == place || self.browse.open.contains(f),
-            Place::Deck => false,
+            Place::Deck | Place::Checked => false,
         };
         if folder.parent().is_some_and(listed) {
             let spot = Spot {

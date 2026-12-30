@@ -120,6 +120,18 @@ impl AppCore {
         self.browse.picks.base = self.picked_entries();
     }
 
+    /// How many files a menu's Check is about, and whether it would take the checks away: when all of them have one.
+    pub fn browse_check_count(&self) -> (usize, bool) {
+        let Some(rows) = self.browse_rows().filter(|_| self.browse.rows_match()) else {
+            return (0, false);
+        };
+        let files = (rows.folders..rows.entries.len()).filter(|&r| self.is_picked(rows.entries[r]));
+        let (count, checked) = files.fold((0, 0), |(n, c), r| {
+            (n + 1, c + usize::from(self.is_row_checked(r)))
+        });
+        (count, count > 0 && count == checked)
+    }
+
     /// Edit > Select Checked Files: the checked files that are listed here. Those in other folders can't be, and it says so.
     pub fn browse_pick_checked(&mut self) {
         let Some(rows) = self.browse_rows().filter(|_| self.browse.rows_match()) else {
@@ -320,7 +332,7 @@ impl AppCore {
     pub fn browse_new_folder(&mut self) -> Result<(), String> {
         match self.browse.place.clone() {
             Place::Folder(folder) => self.new_folder(&folder),
-            Place::Deck => Err("There can't be a new folder here.".into()),
+            Place::Deck | Place::Checked => Err("There can't be a new folder here.".into()),
         }
     }
 
@@ -389,7 +401,8 @@ impl AppCore {
             _ if !self.browse.rows_match() => Opens::Nothing,
             (Place::Folder(_), 0) => Opens::Listed,
             (Place::Folder(_), found) => Opens::Found(found),
-            (Place::Deck, _) => Opens::Nothing,
+            (Place::Deck, _) | (Place::Checked, 0) => Opens::Nothing,
+            (Place::Checked, all) => Opens::Found(all),
         };
         let Some(listing) = self.browse_rows().and_then(|r| r.listing()) else {
             return listed;
@@ -413,9 +426,10 @@ impl AppCore {
         self.browse_rows().filter(|_| on_disk).map_or(0, files)
     }
 
-    /// The files on disk that are listed with a filter. None without one: then it's the folder.
+    /// The files on disk that are listed with a filter. None without one: then it's the folder. The checked ones aren't one.
     fn found_files(&self) -> impl Iterator<Item = &Path> {
-        let rows = self.browse_rows().filter(|_| self.browse_filters());
+        let some = self.browse_filters() || self.browse.place == Place::Checked;
+        let rows = self.browse_rows().filter(|_| some);
         let rows = rows.and_then(|r| Some((r, r.listing()?)));
         let files = rows.into_iter().flat_map(|(rows, listing)| {
             let files = rows

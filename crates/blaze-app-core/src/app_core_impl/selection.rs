@@ -38,9 +38,11 @@ impl AppCore {
             // Nothing on screen says how to go on from here.
             let key = self.shortcut_for(Action::ShowSelected);
             if !key.is_empty() {
+                let one = self.selection.len() == 1;
                 self.show_toast(&format!(
-                    "{} selected. {key} shows what's selected.",
-                    self.selection_words()
+                    "{} checked. {key} shows {}.",
+                    self.selection_words(),
+                    if one { "it" } else { "them" }
                 ));
             }
         }
@@ -64,7 +66,7 @@ impl AppCore {
             self.selection_changed();
         }
         match self.selection.all {
-            Some(_) => self.show_toast("Selecting everything…"),
+            Some(_) => self.show_toast("Everything here will be checked"),
             None => self.say_all_selected(),
         }
     }
@@ -77,8 +79,9 @@ impl AppCore {
         let words = self.selection_words();
         let key = self.shortcut_for(Action::ShowSelected);
         self.show_toast(&match self.thumbs_visible() || key.is_empty() {
-            true => format!("{words} selected"),
-            false => format!("{words} selected. {key} shows what's selected."),
+            true => format!("{words} checked"),
+            false if self.selection.len() == 1 => format!("{words} checked. {key} shows it."),
+            false => format!("{words} checked. {key} shows them."),
         });
     }
 
@@ -110,24 +113,15 @@ impl AppCore {
         if ids.is_empty() {
             return;
         }
-        // The native shell has a message to click.
-        if self.native_toast {
-            let (item, now) = (self.displayed_item, self.now);
-            let said = format!("{words} deselected");
-            self.export.show_notice(said, true, item, now);
-        } else {
-            self.show_toast(&self.deselected_words(&words, ids.len() == 1));
-        }
-        self.undo_stack
-            .push(UndoAction::Deselected { place, ids, words });
+        self.say_unchecked(place, ids, words);
     }
 
-    fn deselected_words(&self, words: &str, one: bool) -> String {
+    pub(super) fn deselected_words(&self, words: &str, one: bool) -> String {
         let key = self.shortcut_for(Action::Undo);
         let them = if one { "it" } else { "them" };
         match key.is_empty() {
-            true => format!("{words} deselected"),
-            false => format!("{words} deselected. {key} brings {them} back."),
+            true => format!("{words} unchecked"),
+            false => format!("{words} unchecked. {key} brings {them} back."),
         }
     }
 
@@ -149,7 +143,7 @@ impl AppCore {
         let deck = || (0..source.len()).map(|i| item_id(source.as_ref(), i));
         self.selection.select_again(place, ids, deck);
         self.selection_changed();
-        self.show_toast_icon(&format!("{words} selected again"), ToastIcon::Undo);
+        self.show_toast_icon(&format!("{words} checked again"), ToastIcon::Undo);
     }
 
     /// How many are selected, for the small count in the corner that leads to them (task #283). `None`
@@ -191,7 +185,8 @@ impl AppCore {
         contract::SelectionState {
             count: self.selection.len(),
             here: self.selected_here(),
-            only: self.selection.only && self.thumbs_visible(),
+            only: self.selection.only && self.thumbs_visible()
+                || self.browse_checked().here && self.browse_on_screen(),
             files: self.can_act_on_selected(),
         }
     }

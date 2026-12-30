@@ -177,9 +177,11 @@ impl AppCore {
                 let at = archive.clone().or(disc);
                 at.and_then(|at| Some((at.parent()?.to_path_buf(), at)))
             }
+            Place::Checked => None,
         };
         // Files that are viewed together aren't in one folder of the tree. It stays as it was, and none of it is where somebody is.
-        if place.is_none() && self.browse_viewing().is_some() {
+        let together = self.browse.place == Place::Checked || self.browse_viewing().is_some();
+        if place.is_none() && together {
             if self.browse.tree.is_none() {
                 let folder = self.source.path(0).and_then(Path::parent);
                 self.browse.tree = folder.map(BrowseTree::around);

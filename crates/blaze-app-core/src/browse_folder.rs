@@ -64,6 +64,13 @@ impl Listing {
         }
     }
 
+    /// Files from anywhere, as they are here.
+    pub fn of_files(files: Vec<std::path::PathBuf>) -> Listing {
+        let files: std::sync::Arc<dyn ItemSource> =
+            std::sync::Arc::new(blaze_source::FsSource::new(files));
+        Listing::of_deck(&files)
+    }
+
     /// The open folder that an entry is in. `None` when it's in the one that's listed.
     pub fn above(&self, entry: usize) -> Option<usize> {
         *self.above.as_ref()?.get(entry)?

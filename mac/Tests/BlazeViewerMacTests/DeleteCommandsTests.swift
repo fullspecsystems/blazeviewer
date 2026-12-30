@@ -12,11 +12,11 @@ final class DeleteCommandsTests: XCTestCase {
 
     /// A disabled menu item swallows its key: ⌘⌫ did nothing in a photo library (task #258).
     func testTheDeleteKeyWorksInALibrary() {
-        let album = commands(["Remove from Album", "Delete from Library…", "Delete Selected…"])
+        let album = commands(["Remove from Album", "Delete from Library…", "Delete Checked…"])
         XCTAssertEqual(album.map(\.enabled), [true, true, false])
         XCTAssertEqual(album[0].title, "Remove from Album")
-        let all = commands(["Delete from Library…", "", "Delete Selected…"], selected: 2)
-        XCTAssertEqual(all.map(\.title), ["Delete from Library…", "", "Delete Selected…"])
+        let all = commands(["Delete from Library…", "", "Delete Checked…"], selected: 2)
+        XCTAssertEqual(all.map(\.title), ["Delete from Library…", "", "Delete Checked…"])
         XCTAssertTrue(all[0].enabled && all[2].enabled)
     }
 
@@ -24,7 +24,7 @@ final class DeleteCommandsTests: XCTestCase {
         XCTAssertEqual(commands([]).map(\.enabled), [false, false, false])
         let file = commands([], file: true, selected: 3)
         XCTAssertEqual(
-            file.map(\.title), ["Move to Trash", "Delete Immediately…", "Move Selected to Trash"])
+            file.map(\.title), ["Move to Trash", "Delete Immediately…", "Move Checked to Trash"])
         XCTAssertEqual(file.map(\.enabled), [true, true, true])
     }
 
@@ -33,7 +33,7 @@ final class DeleteCommandsTests: XCTestCase {
         for library in [[], ["Delete Photo", "", "Delete 2 Photos"]] {
             let commands = MenuBar.deleteCommands(
                 library: library, file: false, selectedFiles: true, selected: 2, browsing: 3)
-            XCTAssertEqual(commands.map(\.title), ["Move to Trash", "Delete Immediately…", "Move Selected to Trash"])
+            XCTAssertEqual(commands.map(\.title), ["Move to Trash", "Delete Immediately…", "Move Checked to Trash"])
             XCTAssertEqual(commands.map(\.enabled), [true, false, false])
         }
         let none = MenuBar.deleteCommands(library: [], file: true, selectedFiles: true, selected: 2, browsing: 0)

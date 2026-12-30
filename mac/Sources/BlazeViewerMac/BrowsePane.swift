@@ -163,7 +163,7 @@ struct BrowsePane: View {
 
     private func foot(_ state: BrowseState) -> some View {
         HStack(spacing: 8) {
-            Text(Self.count(state, browse.viewing))
+            Text(Self.count(state, browse.viewing, listsChecked: browse.checkedFiles.here))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -193,12 +193,17 @@ struct BrowsePane: View {
     }
 
     /// Among the files that are viewed together the core has the words: "6 files from 2 folders".
-    static func count(_ state: BrowseState, _ viewing: BrowseViewing? = nil) -> String {
+    static func count(_ state: BrowseState, _ viewing: BrowseViewing? = nil, listsChecked: Bool = false) -> String {
         guard !state.reading, state.trouble.isEmpty else { return " " }
-        if let viewing, viewing.here, !viewing.says.isEmpty, state.rows == state.of, state.checked == 0 { return viewing.says }
         let items = "\(state.of.formatted()) \(state.of == 1 ? "item" : "items")"
-        let listed = state.rows == state.of ? items : "\(state.rows.formatted()) of \(items)"
-        return state.checked == 0 ? listed : "\(state.checked.formatted()) selected, \(listed)"
+        var listed = state.rows == state.of ? items : "\(state.rows.formatted()) of \(items)"
+        if let viewing, viewing.here, !viewing.says.isEmpty, state.rows == state.of { listed = viewing.says }
+        // Selected rows and checked files are two things, each with its own number. One selected row is only where somebody is, and Finder doesn't
+        // say more either. Where all files are checked, that's no news.
+        var parts = [listed]
+        if state.selected > 1 { parts.append("\(state.selected.formatted()) selected") }
+        if state.checked > 0, !listsChecked { parts.append("\(state.checked.formatted()) checked") }
+        return parts.joined(separator: ", ")
     }
 }
 

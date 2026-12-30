@@ -516,6 +516,33 @@ impl AppCoreHandle {
         }
     }
 
+    pub(crate) fn browse_checked_files(&self) -> ffi::BrowseCheckedFfi {
+        let all = self.core.browse_checked();
+        let (picked, checked) = self.core.browse_check_count();
+        ffi::BrowseCheckedFfi {
+            count: all.count,
+            here: all.here,
+            folders: all.folders,
+            picked,
+            picked_checked: checked,
+        }
+    }
+
+    pub(crate) fn browse_to_checked(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_to_checked();
+    }
+
+    pub(crate) fn browse_check_picked(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_check_picked();
+    }
+
+    pub(crate) fn uncheck_all_files(&mut self) {
+        self.core.now = Instant::now();
+        self.core.uncheck_all_files();
+    }
+
     pub(crate) fn browse_close_viewing(&mut self) {
         self.core.now = Instant::now();
         self.core.browse_close_viewing();

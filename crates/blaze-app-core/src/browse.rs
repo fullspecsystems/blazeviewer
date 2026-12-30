@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Weak};
@@ -152,6 +152,8 @@ pub struct At {
 /// What a host needs to draw Browse, apart from the rows themselves.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct View {
+    /// The checked files are listed ([`AppCore::browse_checked`]).
+    pub is_checked_list: bool,
     /// Another number whenever the rows are others, or in another order.
     pub version: u64,
     pub filter: String,
@@ -236,6 +238,19 @@ pub(crate) enum Place {
     Deck,
     /// A folder on disk, with its subfolders.
     Folder(PathBuf),
+    /// All checked files on disk, from whichever folders (the owner, 2026-12-29). It has an entry of its own in the sidebar.
+    Checked,
+}
+
+impl Place {
+    /// For what's done with files on disk, each in its own folder: the one that's listed. The checked ones have none in common, so it's empty.
+    pub(crate) fn on_disk(&self) -> Option<&Path> {
+        match self {
+            Place::Folder(folder) => Some(folder),
+            Place::Checked => Some(Path::new("")),
+            Place::Deck => None,
+        }
+    }
 }
 
 /// What the viewer has open.
@@ -435,6 +450,12 @@ pub struct Browse {
     /// What the host moves with every photo that goes by, and that it has moved something since it last had a whole view.
     pub(crate) follow: Follow,
     pub(crate) followed: bool,
+    /// For which of the selection's `changes` the checked files were listed last, and the folder that all of them are below.
+    pub(crate) checked_at: Option<u64>,
+    pub(crate) checked_below: PathBuf,
+    pub(crate) checked_folders: usize,
+    /// Shift-V has opened Browse for them, so it puts it away again.
+    pub(crate) for_checked: bool,
     /// Where the photo on screen was found last. The next one is mostly beside it.
     pub(crate) near: std::cell::Cell<usize>,
     /// The row of the folder around the photo on screen: for which rows, for photos of which folder, and which one it is.

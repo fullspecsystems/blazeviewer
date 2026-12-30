@@ -76,6 +76,15 @@ struct BrowseViewing: Equatable {
     var from: String
 }
 
+/// The checked files, for their entry in the sidebar (the owner, 2026-12-29). It's always there, so that nothing jumps when the first one is checked.
+struct BrowseCheckedFiles: Equatable {
+    var count = 0
+    /// Browse lists them.
+    var here = false
+    /// From how many folders they are, while they're listed.
+    var folders = 0
+}
+
 /// What the core said last. The rows themselves stay there.
 struct BrowseState: Equatable {
     var visible = false
@@ -137,6 +146,7 @@ final class BrowseModel {
     private(set) var pins: [String] = []
     /// `nil`: the viewer has a folder open, or an archive, or an album.
     private(set) var viewing: BrowseViewing?
+    private(set) var checkedFiles = BrowseCheckedFiles()
     /// The folder, archive or album in the viewer, for the button beside View Folder that leads there (`showCurrent`). "": Browse is there.
     private(set) var viewerName = ""
     /// The folder in the tree that has the eye, as the photo in the viewer has it in the list. "": none.
@@ -249,6 +259,9 @@ final class BrowseModel {
             : BrowseViewing(
                 name: w.name.toString(), here: w.here, folders: Int(w.folders), says: w.says.toString(), from: w.from.toString())
         if together != viewing { viewing = together }
+        let c = core.browse_checked_files()
+        let checked = new.visible ? BrowseCheckedFiles(count: Int(c.count), here: c.here, folders: Int(c.folders)) : BrowseCheckedFiles()
+        if checked != checkedFiles { checkedFiles = checked }
         let there = new.visible ? core.browse_viewer_name().toString() : ""
         if there != viewerName { viewerName = there }
         let eye = new.visible ? core.browse_eye_in_tree().toString() : ""
@@ -547,6 +560,25 @@ final class BrowseModel {
     func showViewing() { self.do { core.browse_all_open() } }
     /// The x of its row: back to the folder somebody was in before, for Browse and the viewer.
     func closeViewing() { self.do { core.browse_close_viewing() } }
+
+    // MARK: The checked files
+
+    func showChecked() { self.do { core.browse_to_checked() } }
+    /// The entry's x. Undo brings the checks back.
+    func uncheckAll() { self.do { core.uncheck_all_files() } }
+
+    /// How many of the selected rows are files, and whether all of those are checked.
+    var toCheck: (files: Int, checked: Bool) {
+        let c = core.browse_checked_files()
+        return (Int(c.picked), c.picked_checked)
+    }
+
+    /// Check the selected files from the menu of one of them, or that file alone when it isn't selected.
+    func check(path: String, near row: Int) {
+        guard let at = at(path: path, near: row) else { return }
+        if self.row(at)?.selected != true { pickRows(at.version, [at.row], keep: false) }
+        self.do { core.browse_check_picked() }
+    }
 
     // MARK: Files put into a folder (task #360)
 

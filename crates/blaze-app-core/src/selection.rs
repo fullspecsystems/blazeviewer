@@ -73,6 +73,8 @@ pub struct Selection {
     pub(crate) next_batch: u64,
     /// What to call them, and which `changes` that was for.
     pub(crate) words: std::cell::RefCell<Option<(u64, String)>>,
+    /// How many of them are files on disk, wherever, and which `changes` that was for.
+    pub(crate) on_disk_count: std::cell::Cell<Option<(u64, usize)>>,
     /// The pointer is on the small count in the corner.
     pub(crate) pointed: bool,
     /// What couldn't go to the Trash. The question on screen is whether to delete it for good.
@@ -106,6 +108,37 @@ impl Selection {
 
     pub fn items(&self) -> Arc<[usize]> {
         self.items.clone()
+    }
+
+    /// The checked files on disk, wherever they are: what the viewer has, and what's in folders it isn't in. What's in an archive or a library is only
+    /// known in there.
+    pub(crate) fn on_disk(&self) -> impl Iterator<Item = &str> {
+        let file = |id: &&String| Path::new(id.as_str()).is_absolute() && !id.contains('\0');
+        let here = self.ids.iter().filter(|_| self.deck != Deck::Packed);
+        let elsewhere = self.elsewhere.iter().flat_map(|(place, ids)| {
+            let at_home = move |id: &&String| Path::new(id.as_str()).parent() == Some(place);
+            ids.iter().filter(at_home)
+        });
+        here.chain(elsewhere).filter(file).map(String::as_str)
+    }
+
+    /// Take the checks away from all of those. Which they were. `id`: of an item in the deck.
+    pub(crate) fn uncheck_on_disk(&mut self, id: impl Fn(usize) -> String) -> HashSet<String> {
+        let gone: HashSet<String> = self.on_disk().map(String::from).collect();
+        if gone.is_empty() {
+            return gone;
+        }
+        let items = self.items.iter().copied();
+        let items = items.filter(|&i| !gone.contains(&id(i))).collect();
+        self.ids.retain(|id| !gone.contains(id));
+        self.elsewhere
+            .values_mut()
+            .for_each(|ids| ids.retain(|id| !gone.contains(id)));
+        self.elsewhere.retain(|_, ids| !ids.is_empty());
+        self.all = None;
+        self.changes += 1;
+        self.place_at(items);
+        gone
     }
 
     /// Select these, or take them out.

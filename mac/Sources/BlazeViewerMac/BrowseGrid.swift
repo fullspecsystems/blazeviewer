@@ -121,7 +121,7 @@ final class BrowseTile: NSView, NSDraggingSource {
         pill.layer?.cornerRadius = 4
         image.imageScaling = .scaleProportionallyUpOrDown
         image.wantsLayer = true
-        check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
+        check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Checked")?
             .withSymbolConfiguration(
                 .init(pointSize: 16, weight: .regular).applying(.init(paletteColors: [.white, .controlAccentColor])))
         ground.wantsLayer = true

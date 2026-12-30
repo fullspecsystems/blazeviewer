@@ -33,7 +33,7 @@ impl AppCore {
             _ if here == 0 => ", in other folders or libraries".into(),
             n => format!(", {} of them in other folders or libraries", number(n)),
         };
-        let message = format!("{what} are selected{where_to}. If you quit, the selection is lost.");
+        let message = format!("{what} are checked{where_to}. If you quit, the checks are lost.");
         self.effects
             .push(contract::CoreEffect::ShowLoseSelection { message });
         true
@@ -399,7 +399,7 @@ mod tests {
         let mut core = with_selected(5);
         press_esc(&mut core);
         assert!(!quits(&core));
-        let said = "5 photos are selected. If you quit, the selection is lost.";
+        let said = "5 photos are checked. If you quit, the checks are lost.";
         assert_eq!(asked(&mut core).as_deref(), Some(said));
         // Esc on the question closes it.
         let kind = Some(DialogKind::LoseSelection);
@@ -430,8 +430,8 @@ mod tests {
         core.click_selected(5, false);
         assert!(core.asks_about_selection());
         let said =
-            "5 items are selected, 3 of them in other folders or libraries. If you quit, the \
-                    selection is lost.";
+            "5 items are checked, 3 of them in other folders or libraries. If you quit, the \
+                    checks are lost.";
         assert_eq!(asked(&mut core).as_deref(), Some(said));
         core.deselect_all();
         assert!(!core.asks_about_selection());

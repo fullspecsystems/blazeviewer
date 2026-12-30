@@ -48,7 +48,7 @@ fn v_selects_the_photo_on_screen_and_takes_it_out_again() {
     core.dispatch_action(Action::ToggleSelected);
     assert!(core.selected_here());
     assert!(
-        said(&core).unwrap().starts_with("1 photo selected."),
+        said(&core).unwrap().starts_with("1 photo checked."),
         "where to go from here"
     );
     assert_eq!(go(&mut core, Nav::Forward), 1);
@@ -73,18 +73,18 @@ fn select_all_says_how_many() {
     core.dispatch_action(Action::SelectAll);
     assert_eq!(*core.selection.items(), [0, 1, 2, 3, 4]);
     let shown = said(&core).unwrap().to_string();
-    assert!(shown.starts_with("5 photos selected. "), "{shown}");
+    assert!(shown.starts_with("5 photos checked. "), "{shown}");
     // With the panel open, its foot says how to go on.
     core.dispatch_action(Action::Thumbnails);
     core.dispatch_action(Action::SelectAll);
-    assert_eq!(said(&core), Some("5 photos selected"));
+    assert_eq!(said(&core), Some("5 photos checked"));
     // In the Selected view, nobody sees the others.
     core.dispatch_action(Action::DeselectAll);
     core.click_selected(2, false);
-    core.dispatch_action(Action::ShowSelected);
+    core.show_selected_cmd();
     core.dispatch_action(Action::SelectAll);
     assert_eq!(*core.selection.items(), [2]);
-    assert_eq!(said(&core), Some("1 photo selected"));
+    assert_eq!(said(&core), Some("1 photo checked"));
     // With the panel closed, that view is as well.
     core.dispatch_action(Action::Thumbnails);
     core.dispatch_action(Action::SelectAll);
@@ -104,7 +104,7 @@ fn select_all_goes_on_while_the_folder_is_read() {
     core.scanning = true;
     core.rebuild_playlist(names(10), PathBuf::from("photos"), None, false, 0);
     core.dispatch_action(Action::SelectAll);
-    assert_eq!(said(&core), Some("Selecting everything…"));
+    assert_eq!(said(&core), Some("Everything here will be checked"));
     core.extend_playlist(names(1200));
     assert_eq!(core.selection.len(), 1200);
     core.click_selected(3, false); // not that one
@@ -117,7 +117,7 @@ fn select_all_goes_on_while_the_folder_is_read() {
     assert_eq!(said(&core), None, "it isn't read to its end");
     core.handle(contract::CoreEvent::ScanDone);
     core.tick();
-    assert!(said(&core).unwrap().starts_with("1,299 photos selected"));
+    assert!(said(&core).unwrap().starts_with("1,299 photos checked"));
     core.extend_playlist(names(1301));
     assert_eq!(core.selection.len(), 1299);
 }
@@ -139,7 +139,7 @@ fn the_selected_view_shows_those_and_next_goes_through_them() {
         core.click_selected(item, false);
     }
     assert_eq!(strip(&core), [0, 1, 2, 3, 4]);
-    core.dispatch_action(Action::ShowSelected);
+    core.show_selected_cmd();
     assert!(core.thumbs_visible(), "it opens the panel");
     assert_eq!(strip(&core), [1, 3, 4]);
     assert_eq!(core.strip_current(), None, "photo 0 isn't one of them");
@@ -167,7 +167,7 @@ fn the_selected_view_shows_those_and_next_goes_through_them() {
     assert_eq!((strip(&core), core.displayed_item), (vec![1, 4], Some(3)));
     assert_eq!(go(&mut core, Nav::Forward), 4);
     // Back to all.
-    core.dispatch_action(Action::ShowSelected);
+    core.show_selected_cmd();
     assert_eq!(strip(&core), [0, 1, 2, 3, 4]);
     assert_eq!(go(&mut core, Nav::Forward), 0);
 }
@@ -177,7 +177,7 @@ fn the_selected_view_shows_those_and_next_goes_through_them() {
 fn next_goes_through_all_photos_when_the_panel_isnt_there() {
     let mut core = five();
     core.click_selected(3, false);
-    core.dispatch_action(Action::ShowSelected);
+    core.show_selected_cmd();
     core.dispatch_action(Action::TogglePanels);
     assert!(!core.thumbs_visible());
     assert_eq!(go(&mut core, Nav::Forward), 1);
@@ -191,7 +191,7 @@ fn next_goes_through_all_photos_when_the_panel_isnt_there() {
 #[test]
 fn an_empty_selected_view_doesnt_stop_the_keys() {
     let mut core = five();
-    core.dispatch_action(Action::ShowSelected);
+    core.show_selected_cmd();
     assert!(core.selection.only);
     assert_eq!((core.strip_len(), core.strip_scroll()), (0, None));
     assert_eq!(go(&mut core, Nav::Forward), 1);
@@ -216,7 +216,7 @@ fn a_small_count_leads_to_whats_selected() {
     // The panel with all of them doesn't lead there by itself.
     core.dispatch_action(Action::Thumbnails);
     assert_eq!(shown_count(&core), Some(2));
-    core.dispatch_action(Action::ShowSelected);
+    core.show_selected_cmd();
     assert!(core.selection.only);
     assert_eq!(shown_count(&core), None, "there they are");
     core.dispatch_action(Action::Thumbnails);
@@ -273,12 +273,12 @@ fn deselecting_everything_can_be_undone() {
     core.click_selected(3, false);
     core.dispatch_action(Action::DeselectAll);
     assert!(strip_ids(&core).is_empty());
-    assert_eq!(notice(&core).as_deref(), Some("2 photos deselected"));
+    assert_eq!(notice(&core).as_deref(), Some("2 photos unchecked"));
     // What was selected since stays.
     core.click_selected(4, false);
     core.notice_clicked();
     assert_eq!(strip_ids(&core), [1, 3, 4]);
-    assert_eq!(said(&core), Some("2 photos selected again"));
+    assert_eq!(said(&core), Some("2 photos checked again"));
     assert!(core.undo_stack.is_empty() && notice(&core).is_none());
 
     // Undo does the same, and any command takes the notice away.
@@ -287,7 +287,7 @@ fn deselecting_everything_can_be_undone() {
     assert!(notice(&core).is_none());
     assert_eq!(
         core.undo_stack.last().unwrap().menu_label(),
-        "Undo Deselect All"
+        "Undo Uncheck All"
     );
     core.undo();
     assert_eq!(strip_ids(&core), [1, 3, 4]);
@@ -310,11 +310,11 @@ fn deselecting_says_how_to_undo_it() {
     for (items, says) in [
         (
             &[2][..],
-            format!("1 photo deselected. {undo} brings it back."),
+            format!("1 photo unchecked. {undo} brings it back."),
         ),
         (
             &[0, 2],
-            format!("2 photos deselected. {undo} brings them back."),
+            format!("2 photos unchecked. {undo} brings them back."),
         ),
     ] {
         for &i in items {
@@ -393,10 +393,10 @@ fn the_selected_view_gets_its_own_tiles() {
         plan.sort_unstable();
         plan
     };
-    core.dispatch_action(Action::ShowSelected);
+    core.show_selected_cmd();
     core.strip_in_view((0, 3), (0, 3));
     assert_eq!(plan(&core), [100, 200, 300, 400]);
-    core.dispatch_action(Action::ShowSelected);
+    core.show_selected_cmd();
     core.strip_in_view((0, 3), (0, 3));
     assert_eq!(plan(&core)[..4], [0, 1, 2, 3]);
 }
@@ -425,7 +425,7 @@ fn the_pages_of_a_pdf_are_called_pages() {
     core.native_toast = true;
     core.rebuild_playlist(Arc::new(Pages(8)), "report.pdf".into(), None, false, 0);
     core.dispatch_action(Action::SelectAll);
-    assert!(said(&core).unwrap().starts_with("8 pages selected"));
+    assert!(said(&core).unwrap().starts_with("8 pages checked"));
     core.click_selected(0, false);
     assert_eq!(core.selection_words(), "7 pages");
 }

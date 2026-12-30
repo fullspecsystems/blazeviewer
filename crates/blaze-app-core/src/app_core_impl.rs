@@ -20,6 +20,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 mod browse;
+pub mod browse_checked;
 pub mod browse_counts;
 mod browse_keys;
 mod browse_paste;
@@ -787,7 +788,7 @@ impl AppCore {
             Action::FolderTree => self.toggle_folder_tree(),
             Action::Thumbnails => self.toggle_thumbnails(),
             Action::ToggleSelected => self.toggle_selected(),
-            Action::ShowSelected => self.show_selected_cmd(),
+            Action::ShowSelected => self.show_checked(),
             Action::SelectAll => self.select_all(),
             Action::DeselectAll => self.deselect_all(),
             // In a photo library that can be changed, deleting is the library's business.

@@ -553,6 +553,78 @@ final class BrowseTests: XCTestCase {
         XCTAssertFalse(side.rows.contains { if case .viewing = $0 { true } else { false } })
     }
 
+    /// The checked files have an entry at the end of Favorites that's always there, with their number, and lead to a list of their own from every folder
+    /// (the owner, 2026-12-29). Its x takes all checks away, and Undo brings them back.
+    func testTheSidebarHasTheCheckedFiles() throws {
+        open("Iceland")
+        let side = BrowseSidebar.Coordinator(browse)
+        let scroll = side.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            side.show(browse.state)
+            scroll.layoutSubtreeIfNeeded()
+        }
+        let entry = 3 // Favorites, Rome, Pictures, and this
+        func cell() throws -> BrowseFolderCell {
+            try XCTUnwrap(table.view(atColumn: 0, row: entry, makeIfNecessary: true) as? BrowseFolderCell)
+        }
+        func says() throws -> [String] {
+            try cell().subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+        }
+        show()
+        XCTAssertEqual(side.rows[entry], .checked(BrowseCheckedFiles()))
+        XCTAssertEqual(try says(), ["Checked"], "there before anything is checked, without a number")
+        try cell().pointed = true
+        XCTAssertTrue(try cell().close.isHidden, "nothing to uncheck")
+
+        // One here and one in Rome.
+        let first = try XCTUnwrap(names().firstIndex(of: "Geyser.jpg"))
+        XCTAssertTrue(core.browse_check(browse.state.version, UInt(first), false))
+        browse.refresh()
+        XCTAssertEqual(BrowsePane.count(browse.state), "6 items, 1 checked")
+        open("Rome")
+        XCTAssertTrue(core.browse_check(browse.state.version, 0, false))
+        browse.refresh()
+        show()
+        XCTAssertEqual(try says(), ["Checked", "2"])
+        XCTAssertEqual(try cell().accessibilityLabel(), "Checked, 2")
+
+        browse.showChecked()
+        wait("the checked files") { browse.checkedFiles.here && browse.state.rows == 2 }
+        show()
+        XCTAssertEqual(names(), ["Geyser.jpg", "Fountain.jpg"])
+        XCTAssertEqual(table.selectedRowIndexes, [entry], "marked: Browse lists them")
+        XCTAssertEqual((browse.state.title, browse.state.opens, browse.checkedFiles.folders), ("Checked", "View 2 Files", 2))
+        XCTAssertEqual(BrowsePane.count(browse.state, listsChecked: true), "2 items")
+        browse.pickRows(browse.state.version, [0, 1], keep: false)
+        XCTAssertEqual(BrowsePane.count(browse.state, listsChecked: true), "2 items, 2 selected")
+        XCTAssertEqual(browse.toCheck.files, 2)
+        XCTAssertTrue(browse.toCheck.checked)
+
+        // The x, under the pointer in place of the number.
+        try cell().pointed = true
+        XCTAssertEqual(try says(), ["Checked"])
+        XCTAssertEqual(try cell().close.toolTip, "Uncheck All")
+        try cell().close.performClick(nil)
+        wait("nothing") { browse.state.rows == 0 && browse.checkedFiles.count == 0 }
+        XCTAssertTrue(browse.state.trouble.hasPrefix("Nothing is checked"), browse.state.trouble)
+        core.menu_action("undo")
+        wait("back") { browse.checkedFiles.count == 2 && browse.state.rows == 2 }
+        browse.back()
+        wait("Rome") { BrowsePane.title(browse.state) == "Rome" }
+        XCTAssertFalse(browse.checkedFiles.here)
+
+        XCTAssertEqual(BrowseMenu.checkTitle(1, checked: false), "Check")
+        XCTAssertEqual(BrowseMenu.checkTitle(12, checked: false), "Check 12 Files")
+        XCTAssertEqual(BrowseMenu.checkTitle(12, checked: true), "Uncheck 12 Files")
+        XCTAssertEqual(MenuBar.allTitle(rows: true, text: false), "Select All")
+        XCTAssertEqual(MenuBar.allTitle(rows: false, text: false), "Check All")
+    }
+
     /// Among files viewed together from several folders the list says which folder each is from, in a column that's there
     /// by itself and goes first when there's little room. With one folder it would say nothing, and it isn't there.
     func testTheFolderColumnIsThereAmongFilesFromSeveralFolders() throws {
@@ -1437,7 +1509,7 @@ final class BrowseTests: XCTestCase {
 
     /// The check of a row or a tile, wherever it is among its views.
     private func check(in view: NSView) -> NSImageView? {
-        if let image = view as? NSImageView, image.image?.accessibilityDescription == "Selected",
+        if let image = view as? NSImageView, image.image?.accessibilityDescription == "Checked",
             !image.isHiddenOrHasHiddenAncestor
         {
             return image
@@ -3425,7 +3497,20 @@ final class BrowseTests: XCTestCase {
         let views: [(String, CGFloat, () -> Void)] = [
             ("wide", 560, { self.browse.click(2) }), ("checked", 700, { _ = self.core.browse_check(self.browse.state.version, 3, false); self.browse.listWidth = 480 }), ("least", 180, {}),
             ("grid", 560, { self.browse.setGrid(true) }), ("gridleast", 180, {}),
-            ("nothing", 560, { self.browse.setGrid(false); self.browse.listWidth = 340; self.browse.setFilter("xyz") }),
+            ("checkedlist", 700, {
+                self.browse.setGrid(false)
+                self.browse.listWidth = 480
+                self.open("Rome")
+                _ = self.core.browse_check(self.browse.state.version, 0, false)
+                self.browse.showChecked()
+                self.wait("checked") { self.browse.checkedFiles.here && self.browse.state.rows == 2 }
+                self.browse.pickRows(self.browse.state.version, [0, 1], keep: false)
+            }),
+            ("checkedempty", 700, {
+                self.browse.uncheckAll()
+                self.wait("none") { self.browse.checkedFiles.count == 0 }
+            }),
+            ("nothing", 560, { self.open("Iceland"); self.browse.setGrid(false); self.browse.listWidth = 340; self.browse.setFilter("xyz") }),
         ]
         for dark in [true, false] {
             browse.setFilter("")

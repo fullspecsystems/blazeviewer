@@ -420,15 +420,20 @@ final class BrowseMenu: NSObject {
         }
         place(menu, url, isFolder: r.isFolder, model)
         // The checks are the viewer's, and the commands here are about the blue rows. This makes the one the other (the owner asked for it, 2026-12-29).
-        if model.state.checked > 0 {
-            menu.addItem(.separator())
-            add("Select Checked Files") { model.pickChecked() }
-        }
+        let (files, checked) = several ? model.toCheck : (r.isFolder ? 0 : 1, r.checked)
+        if files > 0 || model.state.checked > 0 { menu.addItem(.separator()) }
+        if files > 0 { add(checkTitle(files, checked: checked)) { model.check(path: url.path, near: at.row) } }
+        if model.state.checked > 0 { add("Select Checked Files") { model.pickChecked() } }
     }
 
     /// "Rename 12 Files…", for several. A large number is written as the list under the menu writes it: "1,200".
     static func renameTitle(_ count: Int, onlyFiles: Bool) -> String {
         "Rename \(count.formatted()) \(onlyFiles ? "Files" : "Items")…"
+    }
+
+    /// "Check 12 Files", or "Check" for one. When all of them are, it takes the checks away.
+    static func checkTitle(_ count: Int, checked: Bool) -> String {
+        (checked ? "Uncheck" : "Check") + (count > 1 ? " \(count.formatted()) Files" : "")
     }
 
     /// "Move 12 Items to Trash", or "Move to Trash" for one.
@@ -765,7 +770,7 @@ final class BrowseNameCell: NSTableCellView {
             check.image = had
         } else {
             let colours: [NSColor] = strong ? [.controlAccentColor, .white] : [.white, .controlAccentColor]
-            check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
+            check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Checked")?
                 .withSymbolConfiguration(.init(pointSize: badge, weight: .regular).applying(.init(paletteColors: colours)))
             BrowseSymbols.checks[which] = check.image
         }
@@ -964,7 +969,7 @@ struct BrowseList: NSViewRepresentable {
             shown = now
             table.strong = now.hasKeys
             // A narrow list says less, and the names stay readable.
-            let folders = model.viewing.map { $0.here && $0.folders > 1 } ?? false
+            let folders = (model.viewing.map { $0.here && $0.folders > 1 } ?? false) || model.checkedFiles.here && model.checkedFiles.folders > 1
             if width != self.width || folders != withFolder {
                 withFolder = folders
                 fit(to: width)

@@ -127,11 +127,11 @@ impl SortMode {
         }
     }
 
-    /// The menu of the same: "Move Selected To" or "Copy Selected To".
+    /// The menu of the same: "Move Checked To" or "Copy Checked To".
     pub fn selection_menu(self) -> &'static str {
         match self {
-            SortMode::Move => "Move Selected To",
-            SortMode::Copy => "Copy Selected To",
+            SortMode::Move => "Move Checked To",
+            SortMode::Copy => "Copy Checked To",
         }
     }
 }
@@ -1567,7 +1567,7 @@ mod tests {
         let mixed = [copy("/a"), slot(Some("/b"), "", SortMode::Move)];
         assert_eq!(selection_verb(&mixed), SortMode::Move);
         assert_eq!(SortMode::Copy.selection_button(), "Copy to\u{2026}");
-        assert_eq!(SortMode::Move.selection_menu(), "Move Selected To");
+        assert_eq!(SortMode::Move.selection_menu(), "Move Checked To");
     }
 
     #[test]

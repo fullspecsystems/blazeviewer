@@ -7005,6 +7005,17 @@ mod ffi {
         from: String,
     }
 
+    // All checked files, for their entry in the sidebar, and what a menu's Check would do: with how many selected files, and whether
+    // all of those are checked already.
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseCheckedFfi {
+        count: usize,
+        here: bool,
+        folders: usize,
+        picked: usize,
+        picked_checked: bool,
+    }
+
     #[swift_bridge(swift_repr = "struct")]
     struct BrowseFollowFfi {
         version: u64,
@@ -7868,6 +7879,10 @@ mod ffi {
         // The section Viewing at the top of the sidebar: its row, and the row's x. A click on the row is browse_all_open.
         fn browse_viewing(&self) -> BrowseViewingFfi;
         fn browse_close_viewing(&mut self);
+        fn browse_checked_files(&self) -> BrowseCheckedFfi;
+        fn browse_to_checked(&mut self);
+        fn browse_check_picked(&mut self);
+        fn uncheck_all_files(&mut self);
         // Where the photo on screen is, and the selected row. For every frame, also while a key is held. -1: none.
         fn browse_follow(&self) -> BrowseFollowFfi;
         // Why nothing can be called that, or empty. Whether the name is taken turns out later.

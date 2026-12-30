@@ -1,0 +1,195 @@
+//! The checked files as a place in Browse of its own (the owner, 2026-12-29: "maybe we should show that in the browser instead now"). The sidebar has an
+//! entry for them below Favorites that's always there, with how many they are, and Shift-V leads to them from anywhere. All of them are listed, from
+//! whichever folders, so the blue rows can be all of them, too: that's how checked files become selected ones.
+//!
+//! What's viewed together ([`browse_viewing`](super::browse_viewing)) is the viewer's. This is what somebody gathers while looking. Like all checks it's gone
+//! when Blaze quits, and nothing about it is written to the disk. Photos in an archive or in a library aren't files of their own, so they aren't here.
+
+use super::*;
+use crate::browse::Place;
+use crate::browse_folder::Listing;
+use crate::undo::UndoAction;
+use crate::words::number;
+
+/// The entry in the sidebar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct CheckedFiles {
+    pub count: usize,
+    /// Browse is in it.
+    pub here: bool,
+    /// From how many folders they are, while they're listed. With one, a column that names it says nothing.
+    pub folders: usize,
+}
+
+impl AppCore {
+    pub fn browse_checked(&self) -> CheckedFiles {
+        let now = self.selection.changes();
+        let known = self.selection.on_disk_count.get();
+        let count = match known.filter(|(at, _)| *at == now) {
+            Some((_, count)) => count,
+            None => {
+                let count = self.selection.on_disk().count();
+                self.selection.on_disk_count.set(Some((now, count)));
+                count
+            }
+        };
+        let here = self.browse.place == Place::Checked;
+        CheckedFiles {
+            count,
+            here,
+            folders: if here { self.browse.checked_folders } else { 0 },
+        }
+    }
+
+    /// The entry in the sidebar was clicked. Back leads to where somebody was.
+    pub fn browse_to_checked(&mut self) {
+        if self.browse.place != Place::Checked {
+            self.browse.leave_a_trail();
+            self.go_in_browse(crate::browse::Stop {
+                place: Place::Checked,
+                ..Default::default()
+            });
+        }
+    }
+
+    /// Shift-V. A second one leads back, and closes Browse if the first one has opened it. In an archive or a library it's about what's checked in there,
+    /// which only the Thumbnails panel can show.
+    pub fn show_checked(&mut self) {
+        let packed = self.source.path(0).is_none() && !self.source.is_empty();
+        if packed && (!self.selection.is_empty() || self.browse_checked().count == 0) {
+            return self.show_selected_cmd();
+        }
+        let on_screen = self.browse_on_screen();
+        if !on_screen {
+            let was_open = self.browse.visible;
+            self.toggle_browse();
+            self.browse_to_checked();
+            self.browse.for_checked = !was_open;
+        } else if self.browse.place != Place::Checked {
+            self.browse_to_checked();
+            self.browse_take_keys(true);
+        } else {
+            let closes = std::mem::take(&mut self.browse.for_checked);
+            self.browse_back();
+            if closes {
+                self.show_browse(false);
+            }
+        }
+        self.emit_panels_changed();
+    }
+
+    /// Have the list, for the place that shows it. It's another one only when there are other files in it.
+    pub(super) fn list_checked(&mut self) {
+        let now = self.selection.changes();
+        let done = self.browse.listing.is_some() && self.browse.checked_at == Some(now);
+        if self.browse.place != Place::Checked || done {
+            return;
+        }
+        self.browse.checked_at = Some(now);
+        let mut files: Vec<PathBuf> = self.selection.on_disk().map(PathBuf::from).collect();
+        let name = |p: &Path| {
+            p.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
+        // A folder at a time, each in the order that everything in Blaze has.
+        files.sort_by(|a, b| {
+            let cmp = blaze_source::order::name_cmp;
+            let folder = |p: &Path| p.parent().map(|f| f.to_string_lossy().into_owned());
+            let (fa, fb) = (folder(a).unwrap_or_default(), folder(b).unwrap_or_default());
+            cmp(&fa, &fb)
+                .then_with(|| cmp(&name(a), &name(b)))
+                .then_with(|| a.cmp(b))
+        });
+        let same = self.browse.listing.as_ref().is_some_and(|l| {
+            l.len() == files.len() && files.iter().enumerate().all(|(i, f)| l.path(i) == Some(f))
+        });
+        if same {
+            return;
+        }
+        let folders: std::collections::BTreeSet<&Path> =
+            files.iter().filter_map(|f| f.parent()).collect();
+        self.browse.checked_folders = folders.len();
+        self.browse.checked_below = common(&folders);
+        self.browse.listing = Some(Listing::of_files(files));
+    }
+
+    /// Which folder a checked file is in, for a list that has files from several: as little of the path as tells them apart. "" in any other place.
+    pub(super) fn folder_of_checked(&self, path: Option<&Path>) -> String {
+        let folder = path.and_then(Path::parent);
+        let Some(folder) = folder.filter(|_| self.browse.place == Place::Checked) else {
+            return String::new();
+        };
+        match folder.strip_prefix(&self.browse.checked_below) {
+            Ok(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
+            _ => crate::fs_tree::display_name(folder),
+        }
+    }
+
+    /// What the empty list says. An entry that leads to nothing should at least say how something gets there.
+    pub(super) fn nothing_checked_words(&self) -> Option<String> {
+        let empty = self.browse.place == Place::Checked && self.browse_checked().count == 0;
+        empty.then(|| match &*self.shortcut_for(Action::ToggleSelected) {
+            "" => "Nothing is checked".to_string(),
+            key => format!("Nothing is checked. Press {key} to check a file."),
+        })
+    }
+
+    /// The entry's x: nothing is checked any more, in no folder. Undo brings the checks back.
+    pub fn uncheck_all_files(&mut self) {
+        let id = self.ids_to_select();
+        let ids = self.selection.uncheck_on_disk(id);
+        if ids.is_empty() {
+            return;
+        }
+        self.selection_changed();
+        let words = match ids.len() {
+            1 => "1 file".to_string(),
+            n => format!("{} files", number(n)),
+        };
+        // Each has its own folder, so the place is nobody's.
+        let place = (crate::selection::Deck::Files, PathBuf::from("\0"));
+        self.say_unchecked(place, ids, words);
+    }
+
+    /// Say so, and let it be undone.
+    pub(super) fn say_unchecked(
+        &mut self,
+        place: (crate::selection::Deck, PathBuf),
+        ids: std::collections::HashSet<String>,
+        words: String,
+    ) {
+        // The native shell has a message to click.
+        if self.native_toast {
+            let (item, now) = (self.displayed_item, self.now);
+            let said = format!("{words} unchecked");
+            self.export.show_notice(said, true, item, now);
+        } else {
+            self.show_toast(&self.deselected_words(&words, ids.len() == 1));
+        }
+        self.undo_stack
+            .push(UndoAction::Deselected { place, ids, words });
+    }
+}
+
+/// The folder that all of these are in or below. Empty when they have none in common.
+fn common(folders: &std::collections::BTreeSet<&Path>) -> PathBuf {
+    let mut all = folders.iter();
+    let Some(first) = all.next() else {
+        return PathBuf::new();
+    };
+    let mut common = first.to_path_buf();
+    for folder in all {
+        while !folder.starts_with(&common) {
+            if !common.pop() {
+                return PathBuf::new();
+            }
+        }
+    }
+    common
+}
+
+#[cfg(test)]
+#[path = "browse_checked_tests.rs"]
+mod tests;

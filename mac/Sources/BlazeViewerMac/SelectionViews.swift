@@ -35,7 +35,7 @@ struct SelectedSign: View {
         SelectionMark(size: 22)
             .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
             .accessibilityElement()
-            .accessibilityLabel("Selected")
+            .accessibilityLabel("Checked")
             .allowsHitTesting(false)
     }
 }
@@ -70,7 +70,7 @@ struct SelectionCount: View {
                         .foregroundStyle(Color.panelSecondary)
                         .frame(width: 28)
                 }
-                .accessibilityLabel("Deselect All")
+                .accessibilityLabel("Uncheck All")
                 // Beside a lit part it would look like a step in its edge.
                 Divider().frame(height: 14).opacity(over == .show ? 1 : 0)
             }
@@ -88,7 +88,7 @@ struct SelectionCount: View {
                 .padding(.leading, 6)
                 .padding(.trailing, 5)
             }
-            .accessibilityLabel("Selected")
+            .accessibilityLabel("Checked")
             .accessibilityAddTraits(here ? .isSelected : [])
             part(.show, "show_selected") {
                 ZStack {
@@ -102,7 +102,7 @@ struct SelectionCount: View {
                 .padding(.trailing, 9)
             }
             .disabled(none)
-            .accessibilityLabel("\(model.selectedWords) selected. Show")
+            .accessibilityLabel("\(model.selectedWords) checked. Show")
         }
         .lineLimit(1)
         .fixedSize()
@@ -146,11 +146,11 @@ struct SelectionCount: View {
 
     private func title(_ none: Bool) -> String? {
         switch over {
-        case .clear: none ? nil : model.withShortcut("Deselect All", "deselect_all")
+        case .clear: none ? nil : model.withShortcut("Uncheck All", "deselect_all")
         case .toggle:
             model.withShortcut(
-                "\(here ? "Deselect" : "Select") This \(model.kindHere)", "toggle_selected")
-        case .show: none ? nil : model.withShortcut("Show Selected", "show_selected")
+                "\(here ? "Uncheck" : "Check") This \(model.kindHere)", "toggle_selected")
+        case .show: none ? nil : model.withShortcut("Show Checked", "show_selected")
         }
     }
 
@@ -211,9 +211,9 @@ struct SelectButton: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         // Which photo, and then whether it is. The same name as the thumbnail's.
-        .accessibilityLabel("Select \(model.thumbName(item))")
+        .accessibilityLabel("Check \(model.thumbName(item))")
         .accessibilityAddTraits(on ? .isSelected : [])
-        .help(on ? "Deselect" : "Select")
+        .help(on ? "Uncheck" : "Check")
     }
 }
 
@@ -229,7 +229,7 @@ struct StripFilterBar: View {
     var body: some View {
         HStack(spacing: 0) {
             segment("All", on: !model.selectedOnly, only: false)
-            segment("Selected", on: model.selectedOnly, only: true, count: model.selectedCount)
+            segment("Checked", on: model.selectedOnly, only: true, count: model.selectedCount)
         }
         .frame(height: Self.control)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: Self.corner))
@@ -260,9 +260,9 @@ struct StripFilterBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(only ? "Selected, \(count.formatted())" : label)
+        .accessibilityLabel(only ? "Checked, \(count.formatted())" : label)
         .accessibilityAddTraits(on ? .isSelected : [])
-        .help(only ? model.withShortcut("Show Selected", "show_selected") : "")
+        .help(only ? model.withShortcut("Show Checked", "show_selected") : "")
     }
 
     private func number(_ count: Int) -> some View {
@@ -278,11 +278,11 @@ struct NothingSelectedView: View {
         let key = model.shortcut("toggle_selected")
         VStack(spacing: 8) {
             SelectionMark(size: 26).opacity(0.8)
-            Text("Nothing Selected").font(.headline)
+            Text("Nothing Checked").font(.headline)
             Text(
                 key.isEmpty
-                    ? "Click the circle on a thumbnail to select it."
-                    : "Press \(key), or click the circle on a thumbnail, to select a photo."
+                    ? "Click the circle on a thumbnail to check it."
+                    : "Press \(key), or click the circle on a thumbnail, to check a photo."
             )
             .font(.callout)
             .foregroundStyle(Color.panelSecondary)
@@ -331,7 +331,7 @@ struct SelectionFoot: View {
     private var rows: some View {
         VStack(spacing: 8) {
             ViewThatFits(in: .horizontal) {
-                header("\(model.selectedWords) selected", short: false)
+                header("\(model.selectedWords) checked", short: false)
                 header(model.selectedWords, short: false)
                 header(model.selectedWords, short: true)
                 header(model.selectedCount.formatted(), short: true)
@@ -379,8 +379,8 @@ struct SelectionFoot: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Deselect All")
-        .help(model.withShortcut("Deselect All", "deselect_all"))
+        .accessibilityLabel("Uncheck All")
+        .help(model.withShortcut("Uncheck All", "deselect_all"))
     }
 
     @ViewBuilder
@@ -410,7 +410,7 @@ struct SelectionFoot: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("What to Do with the Selected Photos")
+        .help("What to Do with the Checked Photos")
     }
 
     /// The number keys' albums or folders.
@@ -448,12 +448,12 @@ struct SelectionFoot: View {
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
-            .help("Add Selected to Album")
+            .help("Add Checked to Album")
             if model.canRemoveFromAlbum {
                 Button { model.menuAction("remove_selected_from_album") } label: {
                     FootLabel(title: "Remove", icon: "rectangle.stack.badge.minus", style: style)
                 }
-                .help(model.withShortcut("Remove Selected from Album", "remove_selected_from_album"))
+                .help(model.withShortcut("Remove Checked from Album", "remove_selected_from_album"))
             }
             Button { model.menuAction("favorite_selected") } label: {
                 FootLabel(title: favorite.title, icon: favorite.icon, style: style)
@@ -462,7 +462,7 @@ struct SelectionFoot: View {
             Button { model.menuAction("delete_selected") } label: {
                 FootLabel(title: "Delete", icon: "trash", style: style, tint: .red)
             }
-            .help(model.withShortcut("Delete Selected from Library", "delete_selected"))
+            .help(model.withShortcut("Delete Checked from Library", "delete_selected"))
         }
         .buttonStyle(.plain)
     }
@@ -476,11 +476,11 @@ struct SelectionFoot: View {
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
-            .help(copies ? "Copy Selected To" : "Move Selected To")
+            .help(copies ? "Copy Checked To" : "Move Checked To")
             Button { model.menuAction("delete_selected") } label: {
                 FootLabel(title: "Trash", icon: "trash", style: style, tint: .red)
             }
-            .help(model.withShortcut("Move Selected to Trash", "delete_selected"))
+            .help(model.withShortcut("Move Checked to Trash", "delete_selected"))
         }
         .buttonStyle(.plain)
     }

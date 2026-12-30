@@ -168,7 +168,7 @@ pub struct SelectionState {
     pub count: usize,
     /// The photo on screen is one of them.
     pub here: bool,
-    /// The Thumbnails panel shows only those.
+    /// They're listed: the Thumbnails panel shows only those, or Browse does.
     pub only: bool,
     /// Some of them are files, so they can be moved or trashed.
     pub files: bool,
@@ -321,7 +321,7 @@ pub struct ContextMenuState {
     /// The current photo has a motion component (animated container / Live Photo) → include
     /// the Play/Pause item.
     pub has_motion: bool,
-    /// The photo is selected → "Deselect" (else "Select").
+    /// The photo is checked → "Uncheck" (else "Check").
     pub selected: bool,
     /// Show in Finder/Explorer can select the file or Blu-ray folder.
     pub can_reveal: bool,
