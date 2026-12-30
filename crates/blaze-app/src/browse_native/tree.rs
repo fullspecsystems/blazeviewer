@@ -417,10 +417,15 @@ impl Tree {
             items.push(send(h, TVM_INSERTITEMW, 0, &insert as *const _ as isize));
             last_child.insert(spec.parent, i);
         }
+        // The rows kept at the beginning: what may have changed in place.
+        for i in 0..p {
+            touch_up(h, &old[i], &specs[i], items[i]);
+        }
         // The rows after them: the same items, at their new places.
         for k in 0..s {
             let (o, n) = (ol - s + k, nl - s + k);
             items.push(old_items[o]);
+            touch_up(h, &old[o], &specs[n], old_items[o]);
             if o != n {
                 let item = TVITEMW {
                     mask: TVITEM_MASK(TVIF_PARAM),
@@ -503,28 +508,34 @@ pub(super) struct Spec {
 }
 
 impl Spec {
-    /// The same row, wherever it is.
+    /// The same row, wherever it is, though it may have become the current folder or stopped being it, or have children
+    /// or be open now: that's changed in place ([`Tree::put_in`]). Taken out and put back for that, every row between
+    /// the old current folder and the new one went, which kept the window busy for half a second (Armin, 7,000 folders).
     fn shows_as(&self, other: &Spec) -> bool {
-        (
-            &self.name,
-            self.icon,
-            self.children,
-            &self.node,
-            self.expanded,
-        ) == (
-            &other.name,
-            other.icon,
-            other.children,
-            &other.node,
-            other.expanded,
-        )
+        let place = |n: &Node| match n {
+            Node::Folder { path, .. } => Node::Folder {
+                path: path.clone(),
+                here: false,
+            },
+            other => other.clone(),
+        };
+        (&self.name, self.icon, place(&self.node)) == (&other.name, other.icon, place(&other.node))
+    }
+
+    /// The same row in the same place: under the same row, and shown so.
+    fn same_as(&self, other: &Spec) -> bool {
+        self.parent == other.parent && self.shows_as(other)
     }
 }
 
 /// How many rows at the beginning and at the end are the same in both, under the same rows: only those between are
 /// others (task #394). A row kept at the end is one whose parent is kept too, at the beginning or at the end.
 pub(super) fn unchanged_ends(old: &[Spec], new: &[Spec]) -> (usize, usize) {
-    let p = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let p = old
+        .iter()
+        .zip(new)
+        .take_while(|(a, b)| a.same_as(b))
+        .count();
     let (ol, nl) = (old.len(), new.len());
     let room = ol.min(nl) - p;
     let mut s = 0;
@@ -550,6 +561,29 @@ pub(super) fn unchanged_ends(old: &[Spec], new: &[Spec]) -> (usize, usize) {
             Some(i) => s = nl - (i + 1),
             None => return (p, s),
         }
+    }
+}
+
+/// A row kept where it is, told what changed: whether it has children (its arrow), and whether it's open. Whether it's
+/// the current folder is drawn from `Shared::tree_nodes`, which has the new node.
+fn touch_up(h: HWND, was: &Spec, now: &Spec, item: isize) {
+    if was.children != now.children {
+        let it = TVITEMW {
+            mask: TVITEM_MASK(TVIF_CHILDREN),
+            hItem: HTREEITEM(item),
+            cChildren: TVITEMEXW_CHILDREN(i32::from(now.children)),
+            ..Default::default()
+        };
+        send(h, TVM_SETITEMW, 0, &it as *const _ as isize);
+    }
+    if was.expanded != now.expanded {
+        const TVE_COLLAPSE: usize = 0x0001;
+        let how = if now.expanded {
+            TVE_EXPAND
+        } else {
+            TVE_COLLAPSE
+        };
+        send(h, TVM_EXPAND, how, item);
     }
 }
 
@@ -1066,4 +1100,88 @@ pub(super) unsafe fn label_edit(code: u32, lp: LPARAM) -> isize {
     }
     field_closed();
     0
+}
+
+#[cfg(test)]
+mod diff_tests {
+    use super::*;
+
+    fn row(parent: Option<usize>, name: &str) -> Spec {
+        Spec {
+            parent,
+            name: name.into(),
+            icon: 0,
+            children: false,
+            node: Node::Folder {
+                path: PathBuf::from(name),
+                here: false,
+            },
+            expanded: false,
+        }
+    }
+
+    /// A folder's children read: only they come; what's before and after stays.
+    #[test]
+    fn only_what_changed_is_put_in() {
+        let old = vec![
+            row(None, "a"),
+            row(None, "b"),
+            row(Some(1), "b1"),
+            row(None, "c"),
+        ];
+        let mut new = old.clone();
+        new.insert(3, row(Some(1), "b2"));
+        assert_eq!(unchanged_ends(&old, &new), (3, 1));
+        // The same rows: nothing changes.
+        assert_eq!(unchanged_ends(&old, &old), (4, 0));
+    }
+
+    /// The current folder far away from the one before: only which one it is changed, in place, and no row goes.
+    #[test]
+    fn another_current_folder_changes_nothing_in_between() {
+        let mut old: Vec<Spec> = (0..1000).map(|i| row(None, &format!("f{i}"))).collect();
+        old[10].node = Node::Folder {
+            path: PathBuf::from("f10"),
+            here: true,
+        };
+        let mut new = old.clone();
+        new[10].node = Node::Folder {
+            path: PathBuf::from("f10"),
+            here: false,
+        };
+        new[990].node = Node::Folder {
+            path: PathBuf::from("f990"),
+            here: true,
+        };
+        new[990].expanded = true;
+        new[990].children = true;
+        assert_eq!(unchanged_ends(&old, &new), (1000, 0));
+    }
+
+    /// A row at the end whose parent changed isn't kept: its parent would take it along.
+    #[test]
+    fn a_row_kept_at_the_end_has_its_parent_kept() {
+        // x was under a; now under the new b.
+        let old = vec![row(None, "a"), row(Some(0), "x")];
+        let new = vec![row(None, "a"), row(None, "b"), row(Some(1), "x")];
+        assert_eq!(unchanged_ends(&old, &new), (1, 0));
+        // Children of a row at the end stay with it.
+        let old = vec![row(None, "a"), row(None, "z"), row(Some(1), "z1")];
+        let new = vec![
+            row(None, "a"),
+            row(None, "m"),
+            row(None, "z"),
+            row(Some(2), "z1"),
+        ];
+        assert_eq!(unchanged_ends(&old, &new), (1, 2));
+    }
+
+    /// Everything else: all of it again.
+    #[test]
+    fn nothing_in_common_is_all_new() {
+        let old = vec![row(None, "a")];
+        let new = vec![row(None, "b")];
+        assert_eq!(unchanged_ends(&old, &new), (0, 0));
+        assert_eq!(unchanged_ends(&[], &new), (0, 0));
+    }
 }

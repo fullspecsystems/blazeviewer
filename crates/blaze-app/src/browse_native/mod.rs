@@ -4844,6 +4844,24 @@ fn key_for_waiting_field(msg: u32, wp: WPARAM) -> Option<LRESULT> {
     Some(LRESULT(0))
 }
 
+/// Where the word before `at` begins, as Ctrl+Backspace takes it: the spaces before the caret, then the letters before
+/// those, up to a space or a sign that ends a word in a file's name (`.`, `-`, `_`).
+fn word_start(text: &[u16], at: usize) -> usize {
+    let at = at.min(text.len());
+    let ends_a_word = |c: u16| matches!(c, 0x20 | 0x2E | 0x2D | 0x5F);
+    let mut i = at;
+    while i > 0 && text[i - 1] == 0x20 {
+        i -= 1;
+    }
+    if i > 0 && ends_a_word(text[i - 1]) {
+        return i - 1;
+    }
+    while i > 0 && !ends_a_word(text[i - 1]) {
+        i -= 1;
+    }
+    i
+}
+
 impl Kept {
     /// What a key does to the text as an edit would: a letter replaces the selection, Backspace removes it or the letter
     /// before the caret. Counted in UTF-16, as the selection is.
@@ -4856,6 +4874,16 @@ impl Kept {
         let b = (((self.sel >> 16) & 0xFFFF) as usize).min(text.len());
         let (from, to) = (a.min(b), a.max(b));
         let caret = match unit {
+            // Ctrl+Backspace: the word before the caret, or the selection.
+            0x7F => {
+                let start = if from < to {
+                    from
+                } else {
+                    word_start(&text, from)
+                };
+                text.drain(start..to.max(from));
+                start
+            }
             0x08 if from < to => {
                 text.drain(from..to);
                 from
@@ -5456,6 +5484,22 @@ unsafe fn name_field_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             return LRESULT(0);
         }
         WM_CHAR if wp.0 == VK_TAB => return LRESULT(0),
+        // Ctrl+Backspace: the word before the caret goes, as in Explorer's field; the control put an invisible U+007F in
+        // the name (Armin).
+        WM_CHAR if wp.0 == 0x7F => {
+            let text: Vec<u16> = text_of(h).encode_utf16().collect();
+            let sel = send(h, EM_GETSEL, 0, 0);
+            let (a, b) = ((sel & 0xFFFF) as usize, ((sel >> 16) & 0xFFFF) as usize);
+            let from = if a != b {
+                a.min(b)
+            } else {
+                word_start(&text, a)
+            };
+            send(h, EM_SETSEL, from, b.max(a) as isize);
+            let nothing = [0u16];
+            send(h, EM_REPLACESEL, 1, nothing.as_ptr() as isize);
+            return LRESULT(0);
+        }
         WM_KEYDOWN if wp.0 == VK_ESCAPE => SHARED.with(|s| s.borrow_mut().field_escaped = true),
         // The keyboard goes elsewhere. On purpose when it goes anywhere but the list or tree the field is in, or when a
         // mouse button is down on the rows of that list or tree (a click on another row). When the list or tree ends the
@@ -5973,6 +6017,16 @@ mod tests {
         assert_eq!((kept.typed.as_str(), kept.sel), (".jpg", 0));
         kept.typed_key(&face);
         kept.typed_key(&[0x0D]); // a control key changes nothing
+                                 // Ctrl+Backspace takes the word before the caret.
+        let mut words = Kept {
+            what: kept.what.clone(),
+            typed: "Holiday photo 12.jpg".into(),
+            sel: 16 | (16 << 16), // after "12"
+            tries: 0,
+        };
+        words.typed_key(&[0x7F]);
+        assert_eq!(words.typed, "Holiday photo .jpg");
+        assert_eq!(word_start(&"a b".encode_utf16().collect::<Vec<_>>(), 3), 2);
         assert_eq!(kept.typed, "\u{1F600}.jpg");
     }
 
