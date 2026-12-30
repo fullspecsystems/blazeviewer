@@ -5056,9 +5056,7 @@ impl AppCore {
                         m.recovered.clone_from(&img.recovered);
                     }
                     // Without its card, a song without a cover would show nothing at all.
-                    if img.song.is_some() {
-                        m.song.clone_from(&img.song);
-                    }
+                    blaze_decode::SongCard::renew(&mut m.song, &img.song);
                 };
                 if let Some(m) = self.meta_cache.get_mut(&item) {
                     learn(m);

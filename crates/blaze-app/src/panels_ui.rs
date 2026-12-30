@@ -6291,7 +6291,7 @@ mod tests {
                 title: "Song".into(),
                 artist: "Artist".into(),
                 rows: vec![("Format", "MP3".into())],
-                opening: None,
+                ..Default::default()
             },
             height: 400.0,
             bottom: 300.0,

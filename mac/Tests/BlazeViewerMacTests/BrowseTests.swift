@@ -561,6 +561,38 @@ final class BrowseTests: XCTestCase {
         }
     }
 
+    /// A song's card keeps what it says when its drive goes and the window gets another size, which has its picture made again (Fabio, 2026-12-30).
+    func testASongKeepsItsCard() throws {
+        let (songs, away) = (root.appending(path: "Songs"), root.appending(path: "away"))
+        try FileManager.default.createDirectory(at: songs, withIntermediateDirectories: true)
+        func word(_ n: Int, _ bytes: Int) -> Data { Data((0..<bytes).map { UInt8(n >> (8 * $0) & 255) }) }
+        let sound = Data(count: 8000 * 2 * 3)
+        var wav = Data("RIFF".utf8) + word(36 + sound.count, 4)
+        wav += Data("WAVEfmt ".utf8) + word(16, 4)
+        for (n, bytes) in [(1, 2), (1, 2), (8000, 4), (16000, 4), (2, 2), (16, 2)] { wav += word(n, bytes) }
+        wav += Data("data".utf8) + word(sound.count, 4)
+        wav += sound
+        for name in ["one.wav", "two.wav"] { try wav.write(to: songs.appending(path: name)) }
+        func card() -> [String] { core.song_card().map { $0.as_str().toString() } }
+        browse.openPlace(songs.path)
+        wait("the song") { core.current_file_name().toString() == "one.wav" && card().contains("Duration") }
+        let whole = card()
+        XCTAssertTrue(whole.contains("Size"), "\(whole)")
+        for _ in 0..<60 { wait("a moment") { true } }
+        try FileManager.default.moveItem(at: songs, to: away)
+        for i in 0..<120 {
+            if i % 40 == 0 { core.resized(UInt32(900 + i), 700, 2) }
+            wait("a moment") { true }
+            XCTAssertEqual(card(), whole, "after \(i)")
+        }
+        try FileManager.default.moveItem(at: away, to: songs)
+        for i in 0..<40 {
+            if i == 10 { core.resized(1000, 700, 2) }
+            wait("a moment") { true }
+            XCTAssertEqual(card(), whole, "and with its folder again, \(i)")
+        }
+    }
+
     /// How long the window's own thread is kept busy at a time by a folder with thousands of folders in the sidebar (task #394). BLAZE_MANY_FOLDERS=7000.
     func testManyFoldersInTheSidebar() throws {
         guard let many = ProcessInfo.processInfo.environment["BLAZE_MANY_FOLDERS"].flatMap(Int.init) else { throw XCTSkip("only on request") }

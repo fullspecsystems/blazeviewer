@@ -28,6 +28,8 @@ struct Lost {
     /// Some weren't there when one was looked for last.
     some: bool,
     again: Option<Instant>,
+    /// The song whose card has nothing in it that has been looked for, and in which deck.
+    song: Option<(u64, usize)>,
 }
 
 struct Looked {
@@ -188,11 +190,17 @@ impl AppCore {
                 return Some(now + SOON);
             }
         }
+        let some = self.still_there.lost.some;
+        let song = self.unread_song();
+        let deck = self.content_gen;
+        let new = song.filter(|&i| self.still_there.lost.song != Some((deck, i)));
         let card = self.displayed_item.filter(|i| self.failed.contains(i));
-        let item = card.filter(|_| self.still_there.lost.some)?;
+        let item = card.or(song).filter(|_| some).or(new)?;
+        self.still_there.lost.song = song.map(|i| (deck, i));
         let named = |r: &crate::engine::FailReason| r.isnt_there();
         // Another one than was asked about says what's wrong at once.
         let known = self.failed_reason.get(&item).is_some_and(named);
+        let known = known || new.is_none() && song.is_some();
         let again = self.still_there.lost.again.filter(|&t| known && now < t);
         if again.is_none() {
             self.look_for_the_file(item);
@@ -246,12 +254,23 @@ impl AppCore {
             .copied()
             .collect();
         failed.into_iter().for_each(|item| self.retry_recover(item));
+        if self.unread_song().is_some() {
+            // Its picture is made again as after a drag at the window's edge, and it plays on.
+            self.invalidate_geometry();
+            self.refresh_after_geometry_change();
+        }
         if self.video.is_none() {
             self.presented_epoch = None;
         }
         self.request_prefetch();
         self.browse_refresh();
         self.draw();
+    }
+
+    /// The song on screen, if its card says no more than its name because its file wasn't there.
+    fn unread_song(&self) -> Option<usize> {
+        let card = self.current.as_ref()?.song.as_ref()?;
+        self.displayed_item.filter(|_| card.unread)
     }
 
     /// The file that an item comes from: its own, or its archive.
@@ -624,5 +643,48 @@ mod tests {
             core.now = at.max(core.now);
             std::thread::yield_now();
         }
+    }
+
+    /// A song's card that says only its name gets another try when the file is back, and what plays goes on. One that's there and can't be read is looked at once.
+    #[test]
+    fn a_song_without_its_facts_gets_another_try() {
+        let (dir, paths, mut core) = viewing(&["a.mp3", "b.mp3"]);
+        let (there, away) = (dir.path().join("trip"), dir.path().join("away"));
+        let unread = |core: &mut AppCore| {
+            let img = crate::engine::clear_pixel("MP3");
+            let mut meta = crate::engine::meta_for(core.source.as_ref(), 0, &core.root, &img);
+            let card = blaze_decode::SongCard {
+                unread: true,
+                ..Default::default()
+            };
+            meta.song = Some(card.into());
+            core.current = Some(meta);
+        };
+        let settle = |core: &mut AppCore| {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                let asks = core.tick_still_there(core.now);
+                if core.still_there.lost.asking.is_none() {
+                    return asks;
+                }
+                assert!(Instant::now() < end);
+                std::thread::yield_now();
+            }
+        };
+        unread(&mut core);
+        let before = core.epoch;
+        assert_eq!(settle(&mut core), None, "it's there, so that's that");
+        assert_eq!(core.epoch, before);
+        // Another one, whose drive goes.
+        core.content_gen += 1;
+        std::fs::rename(&there, &away).unwrap();
+        let again = settle(&mut core).expect("it's looked for again");
+        assert_eq!(core.epoch, before);
+        assert!(again > core.now + Duration::from_secs(1), "now and then");
+        core.now = again;
+        std::fs::rename(&away, &there).unwrap();
+        assert!(paths[0].exists());
+        settle(&mut core);
+        assert_ne!(core.epoch, before, "its picture is made again");
     }
 }

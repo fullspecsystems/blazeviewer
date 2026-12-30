@@ -491,6 +491,21 @@ pub struct SongCard {
     pub rows: Vec<(&'static str, String)>,
     /// A tracker module's first notes, which are shown with it (task #294).
     pub opening: Option<std::sync::Arc<blaze_modules::Opening>>,
+    /// The file couldn't be opened, so this is only its name. Whoever knows more keeps that.
+    pub unread: bool,
+}
+
+impl SongCard {
+    /// Take in what came with another picture of the same song. A cover comes without a card, and a card stays with a picture that has none, unless nobody had
+    /// read the file for it.
+    pub fn renew(known: &mut Option<std::sync::Arc<Self>>, new: &Option<std::sync::Arc<Self>>) {
+        let is_unread =
+            |card: &Option<std::sync::Arc<Self>>| card.as_ref().is_some_and(|c| c.unread);
+        let better = known.is_none() || is_unread(known);
+        if better || new.is_some() && !is_unread(new) {
+            known.clone_from(new);
+        }
+    }
 }
 
 /// A decoded image in CPU memory, ready to upload to a GPU texture.
