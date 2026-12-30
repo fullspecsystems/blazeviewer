@@ -1640,6 +1640,57 @@ fn foot(
     slider
 }
 
+/// The empty part below the rows. A click there is about the folder that's listed, as in Explorer, so nothing is selected any more, and a right-click has what can be
+/// done in it.
+fn beside_the_rows(
+    ui: &egui::Ui,
+    core: &AppCore,
+    view: &blaze_app_core::browse::View,
+    list: &Rect,
+    row_h: f32,
+    offset: f32,
+    events: &mut Vec<Event>,
+) {
+    let end = (list.top() + view.rows as f32 * row_h - offset).max(list.top());
+    let beside = Rect::from_min_max(egui::pos2(list.left(), end), list.max);
+    if beside.height() < 1.0 {
+        return;
+    }
+    let resp = ui.interact(beside, ui.id().with("browse_beside"), Sense::click());
+    if resp.clicked() || resp.secondary_clicked() {
+        events.push(Event::PickNone);
+    }
+    if view.folder.is_some() {
+        resp.context_menu(|ui| {
+            if ui.button("New folder").clicked() {
+                events.push(Event::NewFolder);
+                ui.close_menu();
+            }
+            put_items(ui, core, None, events);
+        });
+    }
+}
+
+/// Move and Copy for the checked files, into this folder or into the one that's listed (task #396), when there's something for them to do.
+fn put_items(
+    ui: &mut egui::Ui,
+    core: &AppCore,
+    into: Option<&std::path::Path>,
+    events: &mut Vec<Event>,
+) {
+    let Some(titles) = core.browse_put_checked_titles(into) else {
+        return;
+    };
+    ui.separator();
+    for (title, moving) in titles.into_iter().zip([true, false]) {
+        if ui.button(title).clicked() {
+            let into = into.map(std::path::Path::to_path_buf);
+            events.push(Event::PutChecked { into, moving });
+            ui.close_menu();
+        }
+    }
+}
+
 /// Where the scroll bar of what was just drawn is, if there's more than fits.
 fn scroll_bar<T>(ui: &egui::Ui, out: &egui::scroll_area::ScrollAreaOutput<T>) -> Option<Rect> {
     let (inner, style) = (out.inner_rect, &ui.spacing().scroll);
@@ -2043,6 +2094,9 @@ fn rows(
                     events.push(Event::NewFolder);
                     ui.close_menu();
                 }
+                if let Some(folder) = core.browse_path(row).filter(|_| r.is_folder) {
+                    put_items(ui, core, Some(folder), events);
+                }
                 // A file's Check, and Select Checked Files right below it while some rows are checked (the owner,
                 // 2026-12-29); for a folder after a line.
                 if !r.is_folder || view.checked > 0 {
@@ -2098,6 +2152,7 @@ fn rows(
         }
     });
     state.offset = out.state.offset.y;
+    beside_the_rows(ui, core, view, &out.inner_rect, row_h, state.offset, events);
     if let Some((first, last)) = range.filter(|_| count > 0) {
         if state.in_view != Some((version, first, last)) {
             state.in_view = Some((version, first, last));

@@ -1890,6 +1890,16 @@ impl App {
             .max(least.min(window))
     }
 
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn browse_menu(&self) -> menu::BrowseMenu {
+        let shown = self.browse_menu_shown();
+        menu::BrowseMenu {
+            keys: self.browse_keys(),
+            shown: shown.map(|sidebar| (sidebar, self.core.browse_layout())),
+            put: self.core.browse_put_checked_titles(None),
+        }
+    }
+
     /// Whether the pointer is at the line between Browse and the picture, where the window draws Browse itself (Linux).
     fn over_browse_edge(&self) -> bool {
         let egui = browse_pane::kind() == Some(browse_pane::Kind::Egui);
@@ -2540,11 +2550,8 @@ impl App {
                     &self.current_menu_state(),
                     [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                     self.core.disc_menu_id() != 0,
-                    self.browse_keys(),
-                    self.browse_menu_shown()
-                        .map(|sidebar| (sidebar, self.core.browse_layout())),
+                    &self.browse_menu(),
                     &self.rename_menu(),
-                    &self.core.browse_put_checked_titles(None),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
@@ -2960,11 +2967,8 @@ impl App {
                 &self.current_menu_state(),
                 [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                 self.core.disc_menu_id() != 0,
-                self.browse_keys(),
-                self.browse_menu_shown()
-                    .map(|sidebar| (sidebar, self.core.browse_layout())),
+                &self.browse_menu(),
                 &self.rename_menu(),
-                &self.core.browse_put_checked_titles(None),
             )
         });
         // The highlight this render shows, reported to the core once the texture is handed over.

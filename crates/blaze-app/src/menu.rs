@@ -22,6 +22,18 @@ use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use crate::action::Action;
 use crate::keymap::Keymap;
 
+/// Show a file in the program that the system has for folders. On Linux that's a different one for each desktop.
+const SHOW_IN_FILES: &str = if cfg!(windows) {
+    "Show in File Explorer"
+} else {
+    "Show in File Manager"
+};
+const SHOW_EXPORT_IN_FILES: &str = if cfg!(windows) {
+    "Show Last Export in File Explorer"
+} else {
+    "Show Last Export in File Manager"
+};
+
 /// Stable string ids for the menu items. Kept in one place so the builder and the
 /// dispatcher ([`action_for`]) can never drift apart.
 /// Whether this build hears speech, so the Transcript tab and its command exist (task #293).
@@ -1260,14 +1272,10 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let export = labeled(keymap, "Export…", Action::ExportMode);
     let export = MenuItem::with_id(ids::EXPORT, export, false, None);
     // Disabled until something was exported this session (toggled at runtime).
-    let reveal_last_export = MenuItem::with_id(
-        ids::REVEAL_LAST_EXPORT,
-        "Show Last Export in File Explorer",
-        false,
-        None,
-    );
+    let reveal_last_export =
+        MenuItem::with_id(ids::REVEAL_LAST_EXPORT, SHOW_EXPORT_IN_FILES, false, None);
     // Disabled until a real on-disk file is displayed (toggled at runtime).
-    let reveal = MenuItem::with_id(ids::REVEAL, "Show in File Explorer", false, None);
+    let reveal = MenuItem::with_id(ids::REVEAL, SHOW_IN_FILES, false, None);
     // Disabled until a folder scan is actually streaming in (toggled at runtime).
     let cancel_scan = MenuItem::with_id(ids::CANCEL_SCAN, "Stop Scanning", false, None);
 
@@ -1685,23 +1693,34 @@ pub enum MenuRow {
     },
 }
 
+/// What the menus have to know of Browse.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[derive(Default)]
+pub struct BrowseMenu {
+    /// It has the keys.
+    pub keys: bool,
+    /// While it's on screen: whether its sidebar is, and its layout.
+    pub shown: Option<(bool, blaze_app_core::browse::Layout)>,
+    /// What Move and Copy are called for the checked files, when they have something to do.
+    pub put: Option<[String; 2]>,
+}
+
 /// Build the egui menu-bar model for the current [`MenuState`]. Mirrors [`build_menu`]'s
 /// structure exactly (same groups, order, ids, labels), reading the check/enabled marks
 /// from `s`. Kept beside `build_menu` on purpose — this file is the one place the two menu
-/// presentations could drift, so they sit together. `browse`: whether its sidebar is there, and its layout, while Browse is on screen.
+/// presentations could drift, so they sit together.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn menu_bar_spec(
     keymap: &Keymap,
     s: &crate::contract::MenuState,
     chapter_steps: [bool; 2],
     has_titles: bool,
-    browse_keys: bool,
-    browse: Option<(bool, blaze_app_core::browse::Layout)>,
+    browse: &BrowseMenu,
     rename: &RenameMenu,
-    put: &Option<[String; 2]>,
 ) -> Vec<MenuGroup> {
+    let (browse_keys, put) = (browse.keys, &browse.put);
     let put_words = put_words(put);
-    let (browse_shown, browse_layout) = (browse.map(|b| b.0), browse.map(|b| b.1));
+    let (browse_shown, browse_layout) = (browse.shown.map(|b| b.0), browse.shown.map(|b| b.1));
     use crate::contract::ScaleMode;
     // A plain (uncheckable) item; `label` may carry a hardcoded "\tHint".
     let item = |action, label: &str, enabled| {
@@ -1774,14 +1793,10 @@ pub fn menu_bar_spec(
                 ),
                 item(
                     MenuAction::RevealLastExport,
-                    "Show Last Export in File Explorer",
+                    SHOW_EXPORT_IN_FILES,
                     s.reveal_last_export_enabled,
                 ),
-                item(
-                    MenuAction::Reveal,
-                    "Show in File Explorer",
-                    s.reveal_enabled,
-                ),
+                item(MenuAction::Reveal, SHOW_IN_FILES, s.reveal_enabled),
                 item(MenuAction::PutChecked(true), &put_words[0], put.is_some()),
                 item(MenuAction::PutChecked(false), &put_words[1], put.is_some()),
                 sep(),
@@ -2509,7 +2524,7 @@ pub fn build_context_menu(
     // Reveal a file or disc folder (archive entries have no path). The label follows
     // the platform idiom, matching the File-menu item.
     if state.can_reveal {
-        let reveal_label = "Show in File Explorer";
+        let reveal_label = SHOW_IN_FILES;
         let _ = menu.append(&item(ids::REVEAL, reveal_label));
     }
     // Fullscreen toggle, last. The label tracks the live mode — vital in the fullscreen
@@ -2565,7 +2580,7 @@ pub fn build_folder_menu(keys: &[blaze_app_core::quick_sort::FolderKey]) -> Menu
     let _ = sub.append(&PredefinedMenuItem::separator());
     let _ = sub.append(&item(ids::QUICK_SORT_SETTINGS, "Configure Slots\u{2026}"));
     let _ = menu.append_items(&[
-        &item(FOLDER_REVEAL, "Show in File Explorer"),
+        &item(FOLDER_REVEAL, SHOW_IN_FILES),
         &item(FOLDER_COPY_PATH, "Copy Path"),
         &PredefinedMenuItem::separator(),
         &sub,

@@ -416,10 +416,8 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             &state,
             [false, false],
             false,
-            false,
-            None,
+            &Default::default(),
             &crate::menu::rename_menu(false, 0, (0, false), true, 0),
-            &None,
         )
     };
     let raw = || egui::RawInput {
