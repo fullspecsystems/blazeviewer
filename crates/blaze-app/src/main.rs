@@ -7385,9 +7385,6 @@ fn set_display_awake(on: bool) {
     }
 }
 
-/// The window's Win32 `HWND` as an `isize` (what muda's `init_for_hwnd` expects),
-/// via the same `RawWindowHandle::Win32` path as `apply_native_window_icon`.
-#[cfg(windows)]
 /// Whether files dropped on this window arrive: winit has drops on Windows and X11, and not yet on Wayland (task #375).
 fn drops_arrive(window: &Window) -> bool {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -7395,6 +7392,9 @@ fn drops_arrive(window: &Window) -> bool {
     !matches!(handle, Ok(RawWindowHandle::Wayland(_)))
 }
 
+/// The window's Win32 `HWND` as an `isize` (what muda's `init_for_hwnd` expects),
+/// via the same `RawWindowHandle::Win32` path as `apply_native_window_icon`.
+#[cfg(windows)]
 fn hwnd_of(window: &Window) -> Option<isize> {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = window.window_handle().ok()?;
