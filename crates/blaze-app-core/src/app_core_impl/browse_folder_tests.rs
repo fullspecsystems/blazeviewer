@@ -1012,6 +1012,29 @@ fn a_folder_has_the_mark_of_a_photo_inside_it() {
     assert!(marked(&mut core, "day 2/c.jpg").is_empty());
 }
 
+/// The button with the eye leads to the photo's folder. While that's being read the photo isn't among the rows yet, and the button said its whole name for
+/// that moment, twice as wide (seen by the owner, 2026-12-29).
+#[test]
+fn the_button_that_leads_to_the_photo_goes_at_once() {
+    let (_dir, root) = tree(&["trip/day 2/a rather long name.jpg", "trip/day 2/in/x.jpg"]);
+    let mut core = viewing(&root, "trip/day 2", 0);
+    core.browse_to(root.join("trip/day 2/in"));
+    settle(&mut core);
+    let says = |core: &AppCore| core.browse_viewer_name();
+    assert_eq!(says(&core).as_deref(), Some("day 2"));
+    core.browse_show_current();
+    for step in ["at once", "after a tick"] {
+        assert_eq!(says(&core), None, "{step}");
+        core.tick_browse(core.now);
+    }
+    settle(&mut core);
+    assert_eq!(says(&core), None);
+    // Hidden by the filter, it still says which one.
+    core.browse_set_filter("in");
+    settle(&mut core);
+    assert!(says(&core).is_some_and(|name| name.starts_with("a rather")));
+}
+
 /// Beside the last one or at the other end: it's found, and nothing else is.
 #[test]
 fn a_file_is_found_from_anywhere() {

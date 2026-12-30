@@ -1088,8 +1088,11 @@ impl AppCore {
             return None;
         }
         let name = match self.place_of_viewer() {
-            // Browse is there, and the filter hides the photo.
+            // Browse is there, and the filter hides the photo. Or its folder is only being read, and then it has a row in a moment.
             place if place == self.browse.place => {
+                if !(self.browse_filters() && self.browse.rows_match()) {
+                    return None;
+                }
                 let photo = self.displayed_item.map(|i| self.source.name(i))?;
                 file_name(photo).to_string()
             }
