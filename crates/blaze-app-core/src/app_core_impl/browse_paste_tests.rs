@@ -180,18 +180,26 @@ fn esc_stops_the_copy_of_a_folder() {
     let (_dir, root, mut core) = start();
     let bulk = root.join("bulk");
     std::fs::create_dir(&bulk).unwrap();
-    for n in 0..1500 {
-        std::fs::write(bulk.join(format!("{n}.jpg")), b"x").unwrap();
-    }
+    std::fs::write(bulk.join("a.jpg"), b"x").unwrap();
+    std::fs::write(bulk.join("film.slow.mp4"), vec![1; 17 << 20]).unwrap();
     core.browse_to(root.join("other"));
     settle(&mut core);
     let count = |folder: &std::path::Path| std::fs::read_dir(folder).unwrap().count();
     let before = count(&root.join("other"));
-    assert!(core.browse_paste(vec![bulk.clone()], false));
+    assert!(core.browse_paste(vec![bulk.join("")], false)); // with a slash at its end, as a host says that it's a folder
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while core.quick_sort_queue().meter.how_far().is_none() {
+        assert!(std::time::Instant::now() < end, "it never began");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(
+        count(&root.join("other")),
+        before + 1,
+        "it's in the middle of it"
+    );
     core.now += std::time::Duration::from_secs(1);
     core.batch_takes_long();
     assert!(core.esc_stops_files(), "it's still at it");
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while core.batch_running() && std::time::Instant::now() < end {
         core.tick();
         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -199,5 +207,5 @@ fn esc_stops_the_copy_of_a_folder() {
     let said = core.toast_native.as_ref().unwrap().message.clone();
     assert_eq!(said, "Stopped. Nothing was copied to other");
     assert_eq!(count(&root.join("other")), before, "nothing half done");
-    assert_eq!(count(&bulk), 1500);
+    assert_eq!(count(&bulk), 2);
 }

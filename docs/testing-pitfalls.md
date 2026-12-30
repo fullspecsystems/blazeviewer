@@ -290,6 +290,13 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   to 21 seconds, because new tests forced a small file onto the disk (`sync_all`) thousands of times, and everybody else on that disk waited. The failed
   test's message named a reader that was still at work, so no answer had been lost. A flush is for a power failure, which no test can tell, so leave it
   out under `cfg!(test)`. (Hit 2026-12-29.)
+- **A file that was just closed still seems locked, once in thousands of runs:** a program that another test starts has a copy of every open file until it
+  really runs, and the lock goes with it. It never happens when the test runs alone. Try again for a moment in the test. (Hit 2026-12-30, with the
+  list of an interrupted renaming, on the Mac.)
+- **On the Mac, tests that decode a picture or open a film time out, but only while other suites run, and each run takes two or three times as long:** macOS
+  looks for translations in the folder that the program is in, and for a test that's `target/debug/deps`. With 243,000 old files in there, a small PNG took
+  more than ten seconds. `sample PID` shows threads in `CFBundleCopyLProjDirectories`. Count with `ls -f target/debug/deps | wc -l`, and clean with
+  `scripts/clean-caches.sh --delete`. The app has a bundle of its own and isn't affected. (Hit 2026-12-30.)
 
 ## Comparing pictures with a reference
 
@@ -299,6 +306,3 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   So a wrong size has to fail on its own, a reference needs a second source now and then (the real program's window), and before a format
   is called done, somebody looks at a folder of real files, every one of them. For labels that's `label_png` in `blaze-decode/examples`.
   (Hit 2026-12-27.)
-- **A file that was just closed still seems locked, once in thousands of runs:** a program that another test starts has a copy of every open file until it
-  really runs, and the lock goes with it. It never happens when the test runs alone. Try again for a moment in the test. (Hit 2026-12-30, with the
-  list of an interrupted renaming, on the Mac.)
