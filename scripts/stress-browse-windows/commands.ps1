@@ -12,6 +12,8 @@ $o=@("== commands $Case, in: $In"); $checks=0; $bad=0
 function Expect($what,$got,$want){ $script:checks++; $g="$($got -join ' ')"; $w="$($want -join ' ')"; if([string]::Equals($g,$w,'Ordinal')){ $script:o+="   right: $what" }else{ $script:bad++; $script:o+="   WRONG: $what`n      got  $g`n      want $w" } }
 function Disk { Changed $script:s0 (Snap $script:c) }
 $same='gone: [] new: [] other content: []'
+# How many files the viewer has, from "p.png (4/6)".
+function In-Viewer { if([B]::Text($Main) -match '/([\d,]+)\)'){ $Matches[1] }else{ '?' } }
 function Title { ([B]::Text($Main) -split ' ')[0] }
 function Click-Row($name,$keys=0){ $i=[array]::IndexOf(@(Get-Rows),$name); if($i -lt 0){ $script:o+="   script: no row $name"; return }; $x,$y=RowPt $i; [B]::Click($List,$x,$y,$keys); Start-Sleep -Milliseconds 350 }
 function Shut { foreach($n in 1..3){ if((Popup) -ne [IntPtr]::Zero){ [B]::Key((Popup),0x1B) }elseif((Field $List) -ne [IntPtr]::Zero){ [B]::Key((Field $List),0x1B) }elseif(Dialog){ [B]::Key((Dialog),0x1B) }else{ break }; Start-Sleep -Milliseconds 500 } }
@@ -21,10 +23,10 @@ function Set-Up([string[]]$what){ Shut; $null=Wait-Until {'p.png' -in @(Get-Rows
  $got=@(); $i=[int][B]::Send($List,0x100C,-1,2); while($i -ge 0){ $got+=[B]::ItemText($List,$i,0); $i=[int][B]::Send($List,0x100C,$i,2) }; if("$got" -ne "$($what|Sort-Object)" -or (Title) -ne 'p.png'){ $script:o+="   script: selected '$got' instead of '$what', on screen $(Title)" } }
 function Menu-Of($h,$x,$y,$item){ [B]::Post($h,0x204,2,[B]::XY($x,$y)); [B]::Post($h,0x205,0,[B]::XY($x,$y)); if(-not (Wait-Until {(Popup) -ne [IntPtr]::Zero} 2000)){ return 'no menu' }; Menu-Pick $item }
 # The toolbar is drawn by Blaze itself: its trash button is this many points from the left, and from the top of the window's inside.
-function Toolbar { $s=[B]::GetDpiForWindow($Main)/96; $p=New-Object B+RECT; [void][B]::GetWindowRect($Pane,[ref]$p); $at=[B]::Inside($Main); $x=[int](511*$s); $y=$p.T-$at[1]-[int](22*$s); foreach($d in 9,6,3){ [B]::Post($Main,0x200,0,[B]::XY($x-$d,$y-2)); Start-Sleep -Milliseconds 120 }; [B]::Post($Main,0x200,0,[B]::XY($x,$y)); [B]::Post($Main,0x201,1,[B]::XY($x,$y)); [B]::Post($Main,0x202,0,[B]::XY($x,$y)); 'clicked' }
+function Toolbar { $s=[B]::GetDpiForWindow($Main)/96; $p=New-Object B+RECT; [void][B]::GetWindowRect($Pane,[ref]$p); $at=[B]::Inside($Main); $x=[int](511*$s); $y=$p.T-$at[1]-[int](22*$s); [B]::Tap($Main,$x,$y); 'clicked' }
 $item=@{delete='Delete*';rename='Rename*';advanced='Advanced Rename*';copy='Copy*';forever='Delete Permanently*'}[$Case]; $bar=@{delete='File>Delete';rename='File>Rename*';advanced='File>Advanced*';copy='Edit>Copy';forever='File>Delete Perm*'}[$Case]
 $ways=[ordered]@{ key={ switch($Case){ 'delete'{[B]::Key($Main,0x2E)} 'rename'{[B]::Key($Main,0x71)} 'copy'{$null=[B]::CtrlKey($Main,$Main,0x43)} default{return 'no key'} }; 'pressed' }; 'menu bar'={ Cmd $bar }
- 'row menu'={ if($Case -eq 'copy'){ return 'no such item' }; $x,$y=RowPt ([array]::IndexOf(@(Get-Rows),$what[0])); Menu-Of $List $x $y $item }; toolbar={ if($Case -ne 'delete'){ return 'no button' }; Toolbar }; 'photo menu'={ Menu-Of $Main 1500 700 $item } }
+ 'row menu'={ if($Case -eq 'copy'){ return 'no such item' }; $x,$y=RowPt ([array]::IndexOf(@(Get-Rows),$what[0])); $of=if($Case -eq 'delete'){ if($what.Count -gt 1){"Delete $($what.Count) Items"}else{'Delete'} }else{ $item }; Menu-Of $List $x $y $of }; toolbar={ if($Case -ne 'delete'){ return 'no button' }; Toolbar }; 'photo menu'={ Menu-Of $Main 1500 700 $item } }
 function Outcome { switch($Case){
  'delete'{ Start-Sleep -Milliseconds 900; $q=''; if(Dialog){ $q=', after a question'; [B]::Key((Dialog),0x0D); Start-Sleep -Milliseconds 900 }; $script:note=$q; Disk }
  'forever'{ Start-Sleep -Milliseconds 600; Pic $Main "cmd-$PID-$n-$($what.Count)$($what[0])"; $q=if(Dialog){"a question '$([B]::Text((Dialog)))'; "}else{''}; Shut; "$q$(Disk)" }
@@ -48,12 +50,13 @@ if($Case -eq 'copy'){ $kept=Keep-Clipboard; $o+="   the clipboard had $(if($kept
 try{ Start-Bf $c "cmd-$Case-$PID" 1800 1200; Start-Sleep 1; $s0=Snap $c; $sets=@(,@('in')+,@('b.png')+,@('a.png','c.png'))
  if($In -eq 'checked'){ $sets=$sets[1..2]; Click-Row 'a.png'; foreach($n in 'b.png','c.png','p.png'){ Click-Row $n 8 }; $x,$y=RowPt ([array]::IndexOf(@(Get-Rows),'b.png')); $r=Menu-Of $List $x $y 'Check 4*'; Start-Sleep -Milliseconds 500; $t=@([B]::TreeItems($Tree)|Where-Object{$_.Name -like 'Checked*'})[0]; if(-not $t){ throw "no Checked in the sidebar ($r)" }; [B]::Click($Tree,$t.X,$t.Y); $null=Wait-Until {'in' -notin @(Get-Rows)} 4000 }
  if($In -eq 'viewed'){ $sets=$sets[1],$sets[2],$sets[0]; Go $c; $null=Wait-Until {'more' -in @(Get-Rows)} 4000; Start-Sleep -Milliseconds 500; Click-Row 'in'; Click-Row 'more' 8; [B]::Click((Ctl 7),20,10) }
- $null=Wait-Until {'p.png' -in @(Get-Rows)} 4000; Start-Sleep -Milliseconds 700; $r0=@(Get-Rows) -join ' '; $o+="   listed: $r0"
+ $null=Wait-Until {'p.png' -in @(Get-Rows)} 4000; Start-Sleep -Milliseconds 700; $r0=@(Get-Rows) -join ' '; Click-Row 'p.png'; $m0=In-Viewer; $o+="   listed: $r0; in the viewer: $m0"
  foreach($n in $ways.Keys){ if($Only -and $n -notin $Only){continue}; foreach($what in $sets){
   if($Case -eq 'advanced' -and $what.Count -gt 1 -and $n -ne 'photo menu'){ continue }   # several: Rename is the same dialog
   Set-Up $what; $seq=[B]::GetClipboardSequenceNumber(); $note=''; $did=& $ways[$n]; if("$did" -match '^(no |not in menu)'){ $o+="   ${n}: $("$did" -replace '^not in menu.*','no such item')"; Shut; break }
-  $got=Outcome; $b0=$bad; Expect "${n}, selected: $($what -join ', ')$note" $got (Wanted $what ($n -eq 'photo menu')); if($bad -gt $b0){ Pic $Main "cmd-$PID-wrong-$bad" }; if($Case -eq 'delete' -and (Title) -ne 'p.png'){ $o+="      now on screen: $([B]::Text($Main))" }; Shut
-  if($Case -eq 'delete' -and (Disk) -ne $same){ $null=Cmd 'Edit>Undo*'; if(-not (Wait-Until {(Disk) -eq $same} 4000)){ $bad++; $o+="   WRONG: Undo: $(Disk)"; break }; if(-not (Wait-Until {(@(Get-Rows) -join ' ') -eq $r0} 3000)){ $o+="      listed after Undo: $(@(Get-Rows) -join ' ')"; Pic $Main "cmd-$PID-undo-$($o.Count)" } } } }
+  $got=Outcome; for($t=1;$t -lt 4 -and $n -eq 'toolbar' -and $got -eq $same;$t++){ Set-Up $what; $null=& $ways[$n]; $got=Outcome; $note+=", a click got lost" }; $b0=$bad;   # see [B]::Tap
+  Expect "${n}, selected: $($what -join ', ')$note" $got (Wanted $what ($n -eq 'photo menu')); if($bad -gt $b0){ Pic $Main "cmd-$PID-wrong-$bad" }; if($Case -eq 'delete' -and (Title) -ne 'p.png'){ $o+="      now on screen: $([B]::Text($Main))" }; Shut
+  if($Case -eq 'delete' -and (Disk) -ne $same){ $null=Cmd 'Edit>Undo*'; if(-not (Wait-Until {(Disk) -eq $same} 4000)){ $bad++; $o+="   WRONG: Undo: $(Disk)"; break }; if(-not (Wait-Until {(@(Get-Rows) -join ' ') -eq $r0 -and (In-Viewer) -eq $m0} 3000)){ $bad++; $o+="   WRONG: after Undo, listed: $(@(Get-Rows) -join ' '); in the viewer: $(In-Viewer)"; Pic $Main "cmd-$PID-undo-$bad" } } } }
 }catch{ $o+="   script: line $($_.InvocationInfo.ScriptLineNumber) $_" }finally{
  if($Case -eq 'copy'){ try{ if($kept){ Clip {[Windows.Forms.Clipboard]::SetDataObject($kept,$true,30,100)} }else{ Clip {[Windows.Forms.Clipboard]::Clear()} }; $o+='   the clipboard is as it was' }catch{ $o+="   THE CLIPBOARD IS NOT AS IT WAS: $_" } }
  $o; "$checks checks, $bad wrong"; Shut; "stop: $(Stop-Bf)"; Get-Content "$BF\cmd-$Case-$PID.err" -EA SilentlyContinue|Select-Object -Last 4 }

@@ -2,6 +2,9 @@ using System;using System.Text;using System.Collections.Generic;using System.Run
 public static class B{
 [StructLayout(LayoutKind.Sequential)]public struct RECT{public int L,T,R,B;}
 [DllImport("user32.dll")]public static extern uint GetClipboardSequenceNumber();
+// A click on something that Blaze draws itself. The real pointer is somewhere else, so after a move Windows says that it left, and a press that comes after
+// that is lost, or counts as one on the photo. Many moves right before it bring the pointer back in time.
+public static void Tap(IntPtr h,int x,int y){for(int i=1;i<=8;i++){Post(h,0x200,0,XY(x+i%2,y));System.Threading.Thread.Sleep(5);}long at=XY(x,y);Post(h,0x200,0,at);Post(h,0x201,1,at);Post(h,0x202,0,at);}
 [DllImport("user32.dll")]static extern bool ClientToScreen(IntPtr h,int[] p);
 // Where a window's inside begins on the screen.
 public static int[] Inside(IntPtr h){var p=new int[2];ClientToScreen(h,p);return p;}
