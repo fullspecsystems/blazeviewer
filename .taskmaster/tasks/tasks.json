@@ -2759,6 +2759,24 @@
           387
         ],
         "subtasks": []
+      },
+      {
+        "id": 391,
+        "title": "A drive or share that goes away must never crash or hang Blaze",
+        "description": "The owner, 2026-12-30: \"we definitely don't want to crash if we're copying files and a drive disconnects or we lose access to a network share or whatever.\" Tried with a disk image torn away by force on the Mac (drive_gone_tests.rs, ignored, run by hand): copying and moving a film to it and from it, 400 photos, and a folder. Found and fixed: on the Mac a write error, also from a full disk, made copyfile try again for ever (the callback has to answer COPYFILE_ERR with QUIT); no reason was given; every remaining file was still tried; and the half file stayed on the drive (it goes with the next command now). Files aren't mapped into memory, which would crash. Left: the same with the real app on the Mac and on Windows, while a film plays, while Browse lists the drive, with an archive or PDF open, and with a network share, which can keep a call waiting for a long time.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 392,
+        "title": "File operations: a proper queue with progress, speed and time left",
+        "description": "The owner, 2026-12-30: they'd like a reasonably good job of copying, with a proper queue, a progress display and a time estimate, and have ForkLift, which is better at this than Finder in most ways. For later: it isn't what Blaze Viewer is about at the moment. Today: one file after the other in the order of the commands, a message with a percentage or \"12 of 60\", and Esc stops. To design with a mock-up first: a small panel with every command, pause and stop for each, speed and time left (measured over some seconds, by drive), what failed and why with Try Again, and conflicts asked about once for all of them. Commands between different drives could run side by side.",
+        "status": "deferred",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

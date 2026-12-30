@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -95,6 +95,32 @@ impl Meter {
     }
 }
 
+/// Halves that couldn't be taken away, because their drive had gone. Only ever names that Blaze has made up itself.
+static HALVES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Take away what's there of a copy that didn't come to its end: a file, or a folder with what's in it.
+pub(crate) fn take_away(half: &Path) {
+    if !taken_away(half) {
+        HALVES.lock().unwrap().push(half.to_path_buf());
+    }
+}
+
+/// Those that stayed, now that their drive may be there again. Before the next command, on the thread that copies.
+pub(crate) fn take_halves_away() {
+    let halves = std::mem::take(&mut *HALVES.lock().unwrap());
+    halves.iter().for_each(|half| take_away(half));
+}
+
+fn taken_away(half: &Path) -> bool {
+    let done = match std::fs::symlink_metadata(half) {
+        Ok(it) if it.is_dir() => std::fs::remove_dir_all(half),
+        Ok(_) => std::fs::remove_file(half),
+        Err(e) => Err(e),
+    };
+    // It was never made, if at least its folder is there.
+    done.is_ok() || !half.exists() && half.parent().is_some_and(Path::is_dir)
+}
+
 /// Whether what this thread is at has been stopped.
 pub(crate) fn is_stopped() -> bool {
     METER.with_borrow(|m| m.as_ref().is_some_and(|m| m.stop.load(Relaxed)))
@@ -159,11 +185,18 @@ mod system {
     const STATE_STATUS_CTX: u32 = 7;
     const STATE_COPIED: u32 = 8;
     const COPY_DATA: c_int = 4;
+    const ERR: c_int = 3;
     const PROGRESS: c_int = 4;
     const CONTINUE: c_int = 0;
     const QUIT: c_int = 2;
 
     type On<'a> = &'a dyn Fn(u64) -> bool;
+
+    struct Copy<'a> {
+        on: On<'a>,
+        /// Why it couldn't go on. The system forgets that when it's told to quit.
+        failed: Option<io::Error>,
+    }
 
     unsafe extern "C" fn each(
         what: c_int,
@@ -171,17 +204,24 @@ mod system {
         state: libc::copyfile_state_t,
         _: *const c_char,
         _: *const c_char,
-        on: *mut c_void,
+        copy: *mut c_void,
     ) -> c_int {
+        let why = io::Error::last_os_error(); // before anything else can change it
+                                              // SAFETY: it's the one below, which outlives the copy, and nobody else has it meanwhile.
+        let copy = unsafe { &mut *copy.cast::<Copy>() };
+        // The disk is full, or its drive has gone. To go on would be to try the same again, for ever, and nobody could stop it (torn away for a test,
+        // 2026-12-30).
+        if what == COPY_DATA && stage == ERR {
+            copy.failed = Some(why);
+            return QUIT;
+        }
         if what != COPY_DATA || stage != PROGRESS {
             return CONTINUE;
         }
         let mut done: libc::off_t = 0;
-        // SAFETY: the state is the one of this copy, and that's where it keeps the number. `on` is the one below, which outlives the copy.
-        let go_on = unsafe {
-            libc::copyfile_state_get(state, STATE_COPIED, (&raw mut done).cast());
-            (*on.cast::<On>())(done as u64)
-        };
+        // SAFETY: the state is the one of this copy, and that's where it keeps the number.
+        unsafe { libc::copyfile_state_get(state, STATE_COPIED, (&raw mut done).cast()) };
+        let go_on = (copy.on)(done as u64);
         if go_on {
             CONTINUE
         } else {
@@ -203,9 +243,27 @@ mod system {
         CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)
     }
 
+    /// TEST ONLY: what's answered when a write has failed with this number, and the reason that's kept.
+    #[cfg(test)]
+    pub fn told(errno: c_int) -> (c_int, Option<io::Error>) {
+        let on = |_: u64| true;
+        let mut copy = Copy {
+            on: &on,
+            failed: None,
+        };
+        let copy_at = (&raw mut copy).cast();
+        let (state, none) = (std::ptr::null_mut(), std::ptr::null());
+        // SAFETY: errno is this thread's own. On an error nothing is looked at but the copy.
+        let said = unsafe {
+            *libc::__error() = errno;
+            each(COPY_DATA, ERR, state, none, none, copy_at)
+        };
+        (said, copy.failed)
+    }
+
     pub fn by_bytes(from: &Path, to: &Path, on: On) -> io::Result<()> {
         let (from, to) = (text(from)?, text(to)?);
-        let mut on = on;
+        let mut copy = Copy { on, failed: None };
         // SAFETY: two paths that end with a nul, and a state that's given back at the end.
         unsafe {
             let state = libc::copyfile_state_alloc();
@@ -213,11 +271,14 @@ mod system {
                 return Err(io::Error::last_os_error());
             }
             libc::copyfile_state_set(state, STATE_STATUS_CB, each as *const c_void);
-            libc::copyfile_state_set(state, STATE_STATUS_CTX, (&raw mut on).cast());
+            libc::copyfile_state_set(state, STATE_STATUS_CTX, (&raw mut copy).cast());
             let all = libc::COPYFILE_METADATA | libc::COPYFILE_DATA | libc::COPYFILE_EXCL;
             let done = libc::copyfile(from.as_ptr(), to.as_ptr(), state, all);
             let why = io::Error::last_os_error();
             libc::copyfile_state_free(state);
+            if let Some(why) = copy.failed {
+                return Err(why);
+            }
             match (done, why.raw_os_error()) {
                 (0, _) => Ok(()),
                 (_, Some(libc::ECANCELED)) => Err(stopped()),
@@ -363,6 +424,15 @@ pub(crate) mod tests {
         }
         assert_eq!(meter.how_far(), Some((all * 2, None)));
         METER.set(None);
+    }
+
+    /// The disk is full, or its drive has gone: that ends it, with the reason. It went on trying for ever, and nobody could stop it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_error_ends_it_and_keeps_its_reason() {
+        let (said, why) = system::told(28); // ENOSPC
+        assert_eq!((said, why.unwrap().kind()), (2, io::ErrorKind::StorageFull));
+        // COPYFILE_QUIT
     }
 
     /// Not a clone: the bytes really go over, and somebody stops it on the way.

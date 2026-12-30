@@ -357,7 +357,7 @@ fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
             _ => e.to_string(),
         })
     });
-    done.inspect_err(|_| _ = std::fs::remove_dir_all(&temp))
+    done.inspect_err(|_| crate::copying::take_away(&temp))
 }
 
 fn copy_into(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {

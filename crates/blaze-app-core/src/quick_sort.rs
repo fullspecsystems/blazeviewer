@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::file_stamp::FileStamp;
-use crate::folder_work::FolderJob;
+use crate::folder_work::{FolderJob, FolderWork};
 use crate::rename::respelled;
 
 use serde::{Deserialize, Serialize};
@@ -683,7 +683,8 @@ impl SortedFile {
 }
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 13] = [
+const REASONS: [&str; 14] = [
+    DRIVE_GONE,
     TAKEN,
     crate::folder_work::NOT_EMPTY,
     crate::folder_work::LIBRARY,
@@ -704,6 +705,8 @@ const DISK_FULL: &str = "The disk is full.";
 const CHANGED: &str = "Another program has changed it.";
 pub(crate) const GONE: &str = "It's no longer there.";
 const NO_FOLDER: &str = "That folder can't be opened.";
+/// In the middle of it, as when somebody pulls a stick out or a server goes.
+pub(crate) const DRIVE_GONE: &str = "The drive or folder isn't there anymore.";
 
 /// The part of a sort's error that the person can use, if there is one.
 pub(crate) fn reason(error: &str) -> Option<&'static str> {
@@ -889,9 +892,7 @@ fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
         }
         commit_no_clobber(&temp, to).map_err(|e| format!("{e:?}"))
     };
-    copy().inspect_err(|_| {
-        let _ = std::fs::remove_file(&temp);
-    })
+    copy().inspect_err(|_| crate::copying::take_away(&temp))
 }
 
 /// Some network drives refuse a flush, and so does a read-only file on Windows. The size check
@@ -1097,6 +1098,17 @@ pub(crate) enum SortDone {
     },
 }
 
+impl SortDone {
+    fn failure(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Filed(_, result) => result.as_mut().err(),
+            Self::Trashed(_, result) => result.as_mut().err(),
+            Self::Folder(_, result) => result.as_mut().err(),
+            Self::Undone { .. } | Self::Restored { .. } => None,
+        }
+    }
+}
+
 /// Why a sort couldn't be undone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UndoError {
@@ -1116,9 +1128,36 @@ impl SortWork {
         }
     }
 
-    /// Its command was stopped before its turn, so nothing happens to it.
-    fn stays(self) -> SortDone {
-        let why = || crate::copying::STOPPED.to_string();
+    /// The file or folder it's about.
+    fn source(&self) -> Option<&Path> {
+        match self {
+            Self::File(job) => Some(&job.src),
+            Self::Trash(job) => Some(&job.path),
+            Self::Folder(job) => match &job.work {
+                FolderWork::Move { from, .. } | FolderWork::Copy { from, .. } => Some(from),
+                _ => None,
+            },
+            Self::Undo { .. } | Self::Restore { .. } => None,
+        }
+    }
+
+    /// The folders it needs: where that is, and where it goes.
+    fn folders(&self) -> Vec<PathBuf> {
+        let to = match self {
+            Self::File(job) => Some(job.dest_dir.as_path()),
+            Self::Folder(job) => match &job.work {
+                FolderWork::Move { to, .. } | FolderWork::Copy { to, .. } => to.parent(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let from = self.source().and_then(Path::parent);
+        from.into_iter().chain(to).map(Path::to_path_buf).collect()
+    }
+
+    /// Its command was stopped before its turn, or its drive has gone, so nothing happens to it.
+    fn stays(self, why: &str) -> SortDone {
+        let why = || why.to_string();
         match self {
             Self::File(job) => SortDone::Filed(job, Err(why())),
             Self::Trash(job) => SortDone::Trashed(job, Err(why())),
@@ -1362,6 +1401,9 @@ impl SortQueue {
             .name("blaze-quick-sort".into())
             .spawn(move || {
                 its_meter.of_this_thread();
+                // Folders that weren't there any more when something of a command failed.
+                let mut gone: Vec<(Option<Command>, PathBuf)> = Vec::new();
+                let mut tidied = None;
                 let mut along = WentAlong {
                     stop: stopped.clone(),
                     ..Default::default()
@@ -1370,9 +1412,39 @@ impl SortQueue {
                     if stopped.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
-                    let done = match its_meter.begin(work.command()) {
-                        true => along.run(work),
-                        false => work.stays(),
+                    let (command, folders) = (work.command(), work.folders());
+                    let source = work.source().map(Path::to_path_buf);
+                    // Once for each command: a server that's gone lets everybody wait.
+                    if std::mem::replace(&mut tidied, command) != command {
+                        crate::copying::take_halves_away();
+                    }
+                    let on = its_meter.begin(command);
+                    let lost = |f: &PathBuf| gone.contains(&(command, f.clone()));
+                    let done = if !on {
+                        work.stays(crate::copying::STOPPED)
+                    } else if folders.iter().any(lost) {
+                        // Each of a thousand files would wait for a server that's gone, before.
+                        work.stays(DRIVE_GONE)
+                    } else {
+                        let mut done = along.run(work);
+                        if let Some(why) = done
+                            .failure()
+                            .filter(|why| matches!(reason(why), None | Some(NO_FOLDER)))
+                        {
+                            let lost: Vec<_> = folders.iter().filter(|f| !f.is_dir()).collect();
+                            let now = match (lost.is_empty(), source.is_some_and(|s| !s.exists())) {
+                                (false, _) => Some(DRIVE_GONE),
+                                (true, true) => Some(GONE), // or only its drive, where that leaves an empty folder
+                                (true, false) => None,
+                            };
+                            if let Some(now) = now.filter(|_| !crate::batch::is_stop(why)) {
+                                let before = crate::console::reason(why);
+                                eprintln!("something has gone meanwhile: {before}");
+                                *why = now.into();
+                                gone.extend(lost.into_iter().map(|f| (command, f.clone())));
+                            }
+                        }
+                        done
                     };
                     if tx.send((deck, done)).is_err() {
                         break;

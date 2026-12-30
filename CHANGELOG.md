@@ -88,6 +88,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- When a drive is disconnected or a server goes away in the middle of moving or copying, Blaze says so and doesn't try the rest one by one. The files stay
+  where they are, and half a file left on the drive goes with the next copy.
 - A large video sent to another drive with a Quick Sort key says how far it is, and Esc stops it. Before, Esc quit Blaze or did nothing.
 - Quitting a second time while a large file is copied no longer leaves half of the file behind.
 - The Details panel shows the year of WMA, WavPack, Monkey's Audio and TTA files that were made with FFmpeg.

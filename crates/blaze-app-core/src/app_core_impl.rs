@@ -108,6 +108,8 @@ pub use waveform_zoom::{WaveformStrip, WaveformView, WaveformZoom};
 mod beside_tests;
 #[cfg(test)]
 mod details_read_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod drive_gone_tests;
 #[cfg(test)]
 mod opening_tests;
 #[cfg(all(test, feature = "ffprobe"))]
