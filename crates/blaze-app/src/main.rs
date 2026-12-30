@@ -6045,8 +6045,9 @@ impl ApplicationHandler for App {
             self.drain_effects(event_loop);
             return;
         }
-        // A click on the picture gives the viewer the keys again (task #260). The native pane is a window of its own, so
-        // whatever the main window hears is outside it; the egui pane is drawn in it, so a click there is Browse's.
+        // A click on the picture gives the viewer the keys again (task #260), and only a click on the picture: not on the
+        // toolbar or a panel, whose buttons decide for themselves (`browse_gives_way_to`). The trash button deleted the
+        // photo on screen while rows were selected in Browse, as the keys had gone before its command came (Armin).
         if matches!(
             event,
             WindowEvent::MouseInput {
@@ -6058,26 +6059,24 @@ impl ApplicationHandler for App {
             let native = self.browse_native.is_some();
             #[cfg(not(windows))]
             let native = false;
-            let beside = browse_pane::kind() == Some(browse_pane::Kind::Egui)
+            let pane = if native {
+                PressPane::Native
+            } else if browse_pane::kind() == Some(browse_pane::Kind::Egui)
                 && self.core.browse_on_screen()
-                && self
-                    .last_cursor_moved
-                    .is_some_and(|p| p.x >= f64::from(self.core.content_insets.left));
-            if native || beside {
-                self.core.browse_take_keys(false);
-            }
-        }
-        if matches!(
-            event,
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                ..
-            }
-        ) && browse_pane::kind() == Some(browse_pane::Kind::Egui)
-            && self.core.browse_on_screen()
-        {
-            let width = f64::from(self.browse_width_px());
-            if self.last_pointer.is_some_and(|(x, _)| x > width) {
+            {
+                PressPane::Egui {
+                    right: f64::from(self.browse_width_px()),
+                }
+            } else {
+                PressPane::None
+            };
+            let on_area = self.last_pointer.is_some_and(|(x, y)| {
+                self.egui_overlay
+                    .as_ref()
+                    .is_some_and(|o| o.physical_point_over_area(x, y))
+            });
+            let top = f64::from(self.core.content_insets.top);
+            if press_gives_the_photo_keys(self.last_pointer, top, on_area, pane) {
                 self.core.browse_take_keys(false);
             }
         }
@@ -7545,6 +7544,39 @@ fn cursor_icon(kind: contract::CursorKind) -> CursorIcon {
     }
 }
 
+/// Where Browse is, for whether a press in the main window is on the picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PressPane {
+    /// A window of its own: whatever the main window hears is outside it.
+    Native,
+    /// Drawn in the main window, up to `right` (physical pixels): a press left of that is Browse's.
+    Egui { right: f64 },
+    /// Not there.
+    None,
+}
+
+/// Whether a press in the main window at `point` (physical pixels) is on the picture, and gives the photo the keys back
+/// from Browse (task #260). Not above `top`, the toolbar's and the menu bar's, nor over a panel or a popup (`on_area`):
+/// their buttons decide for themselves, and the trash button deleted the photo while rows were selected (Armin).
+fn press_gives_the_photo_keys(
+    point: Option<(f64, f64)>,
+    top: f64,
+    on_area: bool,
+    pane: PressPane,
+) -> bool {
+    let Some((x, y)) = point else {
+        return pane == PressPane::Native;
+    };
+    if y < top || on_area {
+        return false;
+    }
+    match pane {
+        PressPane::Native => true,
+        PressPane::Egui { right } => x > right,
+        PressPane::None => false,
+    }
+}
+
 /// Map egui's desired hover cursor to the winit one, for the over-a-panel case of the shell's
 /// [`App::resolve_cursor`] (the panels use a small subset — pointer-hand, resize, text). The
 /// resize handles are already owned geometrically there, so `ResizeHorizontal` here is just a
@@ -8998,6 +9030,45 @@ mod tests {
             None, // displayed_item
             None, // compare_pin
         )
+    }
+
+    #[test]
+    fn a_press_on_the_picture_gives_the_photo_the_keys_and_one_on_the_toolbar_doesnt() {
+        let top = 90.0;
+        let egui = PressPane::Egui { right: 600.0 };
+        for pane in [PressPane::Native, egui] {
+            // The picture.
+            assert!(
+                press_gives_the_photo_keys(Some((900.0, 400.0)), top, false, pane),
+                "{pane:?}"
+            );
+            // The toolbar's trash button, its empty part, the path in it: all above the picture (Armin, Rowan).
+            for x in [30.0, 300.0, 900.0] {
+                assert!(
+                    !press_gives_the_photo_keys(Some((x, 60.0)), top, false, pane),
+                    "{pane:?} {x}"
+                );
+            }
+            // A panel or a popup over the picture.
+            assert!(
+                !press_gives_the_photo_keys(Some((900.0, 400.0)), top, true, pane),
+                "{pane:?}"
+            );
+        }
+        // The egui pane is drawn in the window: a press on it is Browse's.
+        assert!(!press_gives_the_photo_keys(
+            Some((300.0, 400.0)),
+            top,
+            false,
+            egui
+        ));
+        // No Browse, nothing to take.
+        assert!(!press_gives_the_photo_keys(
+            Some((900.0, 400.0)),
+            top,
+            false,
+            PressPane::None
+        ));
     }
 
     #[test]
