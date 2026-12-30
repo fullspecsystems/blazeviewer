@@ -161,6 +161,8 @@ final class BrowseModel {
     private(set) var address = BrowseAddressState()
     /// The tooltip of Go to Viewed, the button beside View Folder that leads to what's in the viewer (`showCurrent`). "": Browse is there, and there's no button.
     private(set) var viewedTip = ""
+    /// And of View Folder.
+    private(set) var opensTip = ""
     /// The folder in the tree that has the eye, as the photo in the viewer has it in the list. "": none.
     private(set) var eyeInTree = ""
     /// What the Mac adds to the sidebar. `nil` in a test: nobody's own folders belong in there.
@@ -281,6 +283,8 @@ final class BrowseModel {
         if new.visible { readSteps(new) }
         let tip = new.visible ? core.browse_viewed_tip().toString() : ""
         if tip != viewedTip { viewedTip = tip }
+        let opens = new.visible ? core.browse_opens_tip().toString() : ""
+        if opens != opensTip { opensTip = opens }
         let eye = new.visible ? core.browse_eye_in_tree().toString() : ""
         if eye != eyeInTree { eyeInTree = eye }
         if watched.version != new.version || watched.visible != new.visible {

@@ -305,14 +305,8 @@ struct BrowseBar: View {
         .accessibilityLabel(browse.goToViewed)
     }
 
-    /// The button is as wide for one folder as for another. Which one it is, is in the blue row, and here (the owner, 2026-12-30: a name "almost never fits").
-    private var loadsWhat: String {
-        guard state.selected > 0 else { return "Load everything in this folder into the viewer" }
-        guard state.selected == 1, let row = state.focus else { return "Load what's selected into the viewer" }
-        return "Load “\(browse.row(row).name)” into the viewer"
-    }
-
-    /// What's selected, or the folder that's listed when nothing is. The core says which, in the button's words.
+    /// What's selected, or the folder that's listed when nothing is. The core says which, in the button's words. It's as wide for one folder as for another: which one
+    /// it is, is in the blue row and in the tooltip (the owner, 2026-12-30: a name "almost never fits").
     func loads(tight: Bool) -> some View {
         Button { browse.viewPicked() } label: {
             HStack(spacing: 5) {
@@ -327,7 +321,7 @@ struct BrowseBar: View {
         .foregroundStyle(state.canView ? .primary : .tertiary)
         .browseGlass(Capsule())
         .disabled(!state.canView)
-        .help(loadsWhat)
+        .help(browse.opensTip)
         .accessibilityLabel(state.opens)
     }
 

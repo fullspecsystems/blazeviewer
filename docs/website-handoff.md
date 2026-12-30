@@ -76,6 +76,8 @@ Folder, Undo, deleting or moving files.
   Subfolders is on.
 - **Move 3 Checked Files Here, Copy 3 Checked Files Here:** in the File menu, and by right-clicking an empty part of the list or the grid. They're about the folder that's listed. With a folder
   selected, as right after New Folder, they say "to “Best”" and go there, as they do in the menu of a folder's row. What's been moved or copied isn't checked any more, and Undo brings both back. (The Mac first, Windows and Linux follow.)
+- **View Folder's tooltip** says what the button loads: "Load everything in this folder into the viewer", or the name of the selected folder. With a photo selected it named the photo.
+- **Browse on Linux:** the edge between the browser and the picture can be dragged, and Ctrl+click and Shift+click select several rows, as on the Mac and Windows.
 - **Several folders viewed together** are rows of the list, open, with their files below. The grid has all of their pictures side by side.
 - **Check in the menus** shows Command-K (Ctrl+K on Windows), because that works beside the photo and in the list. V still checks beside the photo, and is in Settings and Help.
 - **Checked:** always the last entry in Favorites, with the number of checked files. It lists them from all folders, with a column that says which. Shift-V leads there,

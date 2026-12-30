@@ -488,6 +488,26 @@ impl AppCore {
         (words, true)
     }
 
+    /// And its tooltip: which folder or files that loads, which the button's words never name (the owner, 2026-12-30).
+    pub fn browse_opens_tip(&self) -> String {
+        let one = || {
+            let focus = self.browse.focus.as_ref()?;
+            let folder = self.browse_rows()?.listing()?.folder(focus.entry)?;
+            let name = crate::browse_picks::short(&folder.name);
+            Some(format!("Load “{name}” into the viewer"))
+        };
+        let words = match (self.browse_opens(), &self.browse.picks.many) {
+            (Opens::Picked, None) => return one().unwrap_or_default(),
+            (Opens::Picked, Some(_)) => "Load what's selected into the viewer",
+            (Opens::Found(_), _) => "Load the files listed here into the viewer",
+            (Opens::Nothing, _) if self.browse.place == Place::Checked => {
+                "Load the files listed here into the viewer"
+            }
+            (Opens::Listed | Opens::Nothing, _) => "Load everything in this folder into the viewer",
+        };
+        words.into()
+    }
+
     /// Show the selected folder in the viewer, or all the selected files, or the folder that's listed. It's an Open, so it ends
     /// what's playing.
     pub fn browse_view_picked(&mut self) -> bool {

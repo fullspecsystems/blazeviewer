@@ -469,6 +469,8 @@ struct Shared {
     current_label: Option<String>,
     /// Its tooltip, which names what's in the viewer.
     viewed_tip: Option<String>,
+    /// And View's.
+    opens_tip: String,
     /// Its window, which the tooltip knows it by.
     viewed_button: isize,
     /// Browse's own keys from the keymap, for the filter, which has the keyboard then.
@@ -1982,10 +1984,14 @@ impl NativePane {
         // it; its words never change (the owner, 2026-12-30).
         let viewed_tip = core.browse_viewed_tip();
         let current = viewed_tip.is_some();
+        let opens_tip = core.browse_opens_tip();
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
             if s.viewed_tip != viewed_tip {
                 s.viewed_tip = viewed_tip;
+            }
+            if s.opens_tip != opens_tip {
+                s.opens_tip = opens_tip;
             }
         });
         if SHARED.with(|s| s.borrow().columns_changed) {
@@ -3656,13 +3662,7 @@ fn tip_text(id: usize) -> String {
                 None => "Close these".to_string(),
             };
         }
-        // As the Mac says it: which folder or file it loads, which its words never name.
-        let selected: Vec<&RowText> = s.rows.iter().filter(|r| r.selected).collect();
-        match selected.as_slice() {
-            [] => "Load everything in this folder into the viewer".to_string(),
-            [one] => format!("Load \u{201C}{}\u{201D} into the viewer", one.file_name),
-            _ => "Load what's selected into the viewer".to_string(),
-        }
+        s.opens_tip.clone()
     })
 }
 

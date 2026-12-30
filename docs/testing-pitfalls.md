@@ -96,6 +96,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   The quick check: the same steps without the resize. (Hit 2026-12-29: a helper that sizes the window some seconds after the start,
   and a question that comes up at the start.)
 
+- **No tooltip after a click, in anything egui draws, when the pointer jumps.** egui counts a pointer as moved only when it has a speed. A tool that puts it
+  somewhere in one step (`xdotool mousemove X Y`) gives it none, and after a click egui waits for a movement before it shows any tooltip, so none ever comes. Go there in
+  a dozen small steps some 10 ms apart, as a hand does. Before the first click a jump is enough, which makes it look as if the click had broken something. (Hit
+  2026-12-30, in the Linux app on Xvfb.)
+
 ## Updates (Velopack)
 
 - **Update.exe `apply` ends every process running from the install folder** before it swaps files, other

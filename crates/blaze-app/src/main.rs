@@ -770,6 +770,8 @@ struct App {
     /// Browse drawn with egui (`BLAZE_BROWSE=egui`), and what was done in it during the last frame.
     browse_egui: browse_egui::EguiBrowse,
     browse_egui_events: Vec<browse_pane::Event>,
+    /// The line between that pane and the picture, which can be dragged.
+    browse_edge: browse_pane::Edge,
     /// Browse's width in points, which its right edge can be dragged to change. For as long as the app runs.
     browse_width: f32,
     /// Somebody has dragged Browse's edge: its width is theirs from then on, not a share of the window.
@@ -1524,6 +1526,7 @@ impl App {
             browse_native: None,
             browse_egui: browse_egui::EguiBrowse::default(),
             browse_egui_events: Vec::new(),
+            browse_edge: Default::default(),
             browse_width: browse_pane::WIDTH,
             browse_width_set: false,
             inspector_width: 360.0,
@@ -1882,6 +1885,63 @@ impl App {
         wanted
             .min(window.saturating_sub(picture))
             .max(least.min(window))
+    }
+
+    /// Whether the pointer is at the line between Browse and the picture, where the window draws Browse itself (Linux).
+    fn over_browse_edge(&self) -> bool {
+        let egui = browse_pane::kind() == Some(browse_pane::Kind::Egui);
+        let Some((x, y)) = self.last_pointer.filter(|_| egui) else {
+            return false;
+        };
+        let popup = self
+            .egui_overlay
+            .as_ref()
+            .is_some_and(|o| o.is_over_popup(x, y));
+        let scale = f64::from(self.core.viewport.scale_factor);
+        self.core.browse_on_screen()
+            && self.dialog.is_none()
+            && !popup
+            && y >= f64::from(self.core.content_insets.top)
+            && browse_pane::Edge::reaches(x, f64::from(self.browse_width_px()), scale)
+    }
+
+    /// That line is dragged, and Browse is as wide as the pointer says. `true`: the event was for that, and nobody else hears of it.
+    fn browse_edge_event(&mut self, event: &WindowEvent) -> bool {
+        let scale = f64::from(self.core.viewport.scale_factor);
+        match event {
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if self.over_browse_edge() => {
+                let line = f64::from(self.browse_width_px());
+                let x = self.last_pointer.map_or(line, |(x, _)| x);
+                self.browse_edge.press(x, line);
+                true
+            }
+            WindowEvent::CursorMoved { position, .. } if self.browse_edge.is_held() => {
+                self.last_pointer = Some((position.x, position.y));
+                if let Some(points) = self.browse_edge.drag(position.x, scale) {
+                    (self.browse_width, self.browse_width_set) = (points, true);
+                    self.refresh_chrome_inset();
+                }
+                true
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            }
+            | WindowEvent::Focused(false)
+                if self.browse_edge.release() =>
+            {
+                // As wide as it could be made: there's always room for the picture.
+                self.browse_width = (f64::from(self.browse_width_px()) / scale) as f32;
+                self.core.browse_keep_widths(Some(self.browse_width), None);
+                matches!(event, WindowEvent::MouseInput { .. })
+            }
+            _ => false,
+        }
     }
 
     /// Whether this press is Browse's own key from the keymap (`Action::Browse`, Ctrl+B unless somebody changed it).
@@ -3030,7 +3090,9 @@ impl App {
         };
         // Gate each zone on its panel being open (a stale rect from a prior open is ignored).
         let left_open = self.core.tree_panel_visible() || self.core.thumbs_visible();
-        let over_resize = in_zone(self.left_pane_edge, left_open)
+        let over_resize = self.browse_edge.is_held()
+            || self.over_browse_edge()
+            || in_zone(self.left_pane_edge, left_open)
             || in_zone(self.inspector_edge, self.core.inspector_panel_visible());
 
         // Controls can appear under a stationary pointer between mouse events.
@@ -5917,6 +5979,11 @@ impl ApplicationHandler for App {
         #[cfg(windows)]
         if matches!(event, WindowEvent::KeyboardInput { .. }) && self.browse_native.is_some() {
             self.browse_events();
+        }
+        if self.browse_edge_event(&event) {
+            self.core.pointer_activity();
+            self.drain_effects(event_loop);
+            return;
         }
         // A click on the picture gives the viewer the keys again (task #260). The native pane is a window of its own, so
         // whatever the main window hears is outside it; the egui pane is drawn in it, so a click there is Browse's.

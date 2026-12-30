@@ -24,6 +24,41 @@ pub enum Kind {
     Egui,
 }
 
+/// How far beside the line between the pane and the picture that can be grabbed, in points: less on the pane's side, where the list has its scroll bar.
+pub const EDGE_IN: f32 = 2.0;
+pub const EDGE_OUT: f32 = 7.0;
+
+/// That line, where the window draws the pane itself and the system has none for it (Linux). All in the window's pixels.
+#[derive(Default, Debug)]
+pub struct Edge {
+    /// How far from the line it was taken: the line stays that far from the pointer, and doesn't jump to it.
+    held: Option<f64>,
+}
+
+impl Edge {
+    pub fn reaches(x: f64, line: f64, scale: f64) -> bool {
+        x >= line - f64::from(EDGE_IN) * scale && x <= line + f64::from(EDGE_OUT) * scale
+    }
+
+    pub fn press(&mut self, x: f64, line: f64) {
+        self.held = Some(x - line);
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Where the line belongs now, in points.
+    pub fn drag(&self, x: f64, scale: f64) -> Option<f32> {
+        Some((((x - self.held?) / scale) as f32).max(LEAST))
+    }
+
+    /// Whether it was held.
+    pub fn release(&mut self) -> bool {
+        self.held.take().is_some()
+    }
+}
+
 /// Which pane, if any. Read once.
 pub fn kind() -> Option<Kind> {
     static KIND: OnceLock<Option<Kind>> = OnceLock::new();
@@ -510,6 +545,27 @@ pub fn explorer_kb(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The line between Browse and the picture goes with the pointer from where it was taken, and never makes the pane too narrow. (Linux had none at all until
+    /// 2026-12-30.)
+    #[test]
+    fn the_edge_goes_with_the_pointer() {
+        use super::{Edge, LEAST};
+        let (line, scale) = (1200.0, 2.0);
+        let over = |x: f64| Edge::reaches(x, line, scale);
+        assert!(over(1196.0) && over(1200.0) && over(1214.0));
+        assert!(
+            !over(1195.0) && !over(1215.0),
+            "the scroll bar and the picture"
+        );
+        let mut edge = Edge::default();
+        assert_eq!(edge.drag(900.0, scale), None, "nobody has it");
+        edge.press(1210.0, line);
+        assert_eq!(edge.drag(1210.0, scale), Some(600.0), "it doesn't jump");
+        assert_eq!(edge.drag(1010.0, scale), Some(500.0));
+        assert_eq!(edge.drag(-40.0, scale), Some(LEAST));
+        assert!(edge.release() && !edge.is_held() && !edge.release());
+    }
+
     /// One file has its field and the dialog beside it; several have only the dialog, in the dialog's own words (task #369).
     #[test]
     fn the_menu_renames_one_or_several() {

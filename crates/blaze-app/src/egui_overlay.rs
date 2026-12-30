@@ -117,6 +117,15 @@ impl EguiOverlay {
         point_over_area(&self.ctx, x, y)
     }
 
+    /// Whether a menu, a tooltip or the like is there, over the panels. As [`physical_point_over_area`](Self::physical_point_over_area).
+    pub fn is_over_popup(&self, x: f64, y: f64) -> bool {
+        let ppp = self.ctx.pixels_per_point();
+        let at = self
+            .ctx
+            .layer_id_at(egui::pos2(x as f32 / ppp, y as f32 / ppp));
+        at.is_some_and(|id| id.order > egui::Order::Middle)
+    }
+
     pub fn owns_mouse(
         &self,
         consumed: bool,

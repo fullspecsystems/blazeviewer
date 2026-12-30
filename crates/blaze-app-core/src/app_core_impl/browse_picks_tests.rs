@@ -274,9 +274,12 @@ fn view_opens_what_is_selected() {
     let trip = root.join("trip");
     let mut core = viewing(&root, "trip", 0);
     let says = |core: &AppCore| core.browse_view().opens;
+    let tip = |core: &AppCore| core.browse_opens_tip();
     core.browse_click(at(&core, "a.jpg"));
     opened(&mut core);
     assert_eq!(says(&core), "View Folder");
+    // It said "Load “a.jpg”" there, and loaded the folder.
+    assert_eq!(tip(&core), "Load everything in this folder into the viewer");
     press(
         &mut core,
         if cfg!(target_os = "macos") {
@@ -288,12 +291,14 @@ fn view_opens_what_is_selected() {
     assert_eq!(opened(&mut core), Some(vec![trip.clone()]));
     core.browse_focus(at(&core, "out"));
     assert_eq!(says(&core), "View Folder", "which one is in the blue row");
+    assert_eq!(tip(&core), "Load “out” into the viewer");
     assert!(core.browse_view_picked());
     assert_eq!(opened(&mut core), Some(vec![trip.join("out")]));
     core.browse_click(at(&core, "d.jpg"));
     opened(&mut core);
     toggle(&mut core, "a.jpg");
     assert_eq!(says(&core), "View 2 Files");
+    assert_eq!(tip(&core), "Load what's selected into the viewer");
     let files = vec![trip.join("a.jpg"), trip.join("d.jpg")];
     assert_eq!(core.browse_picked(), files, "in the order they're listed");
     // Return does the same with several of them. Browse lists those, and Back leads to the folder with them still selected.
@@ -327,6 +332,7 @@ fn view_opens_what_is_selected() {
     filter(&mut core, "x");
     assert_eq!(rows(&core), ["in", "x.jpg"]);
     core.browse_pick_none();
+    assert_eq!(tip(&core), "Load the files listed here into the viewer");
     assert_eq!(
         (says(&core), core.browse_view().can_view),
         ("View 1 File".into(), true)

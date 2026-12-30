@@ -13,7 +13,7 @@ use blaze_ui::icon::{self, Icon};
 use blaze_ui::Palette;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke};
 
-use crate::browse_pane::{self, Event};
+use crate::browse_pane::{self, Event, EDGE_IN, EDGE_OUT};
 use crate::browse_places;
 use blaze_app_core::browse_picks::Pick;
 
@@ -288,8 +288,11 @@ pub fn pane(
                 events.push(Event::TakeKeys(true));
             }
         });
-    // The pane's own edge, which is the window's to drag, a little to both sides.
-    let edge = Rect::from_x_y_ranges(rect.right() - 6.0..=rect.right() + 6.0, rect.y_range());
+    // The pane's own edge, which is the window's to drag ([`crate::browse_pane::Edge`]), a little to both sides.
+    let edge = Rect::from_x_y_ranges(
+        rect.right() - EDGE_IN..=rect.right() + EDGE_OUT,
+        rect.y_range(),
+    );
     handles.push(edge);
     state.handles = handles;
 }
@@ -457,16 +460,7 @@ fn view_buttons(
     ui.painter()
         .with_clip_rect(r.shrink(6.0))
         .galley(at, label, tint);
-    // Which folder or file it loads, which its words never name (the owner, 2026-12-30), as the Mac says it.
-    let loads = match (view.selected, view.focus) {
-        (0, _) => "Load everything in this folder into the viewer".to_string(),
-        (1, Some(row)) => match core.browse_row(row) {
-            Some(r) => format!("Load \u{201C}{}\u{201D} into the viewer", r.name),
-            None => "Load what's selected into the viewer".to_string(),
-        },
-        _ => "Load what's selected into the viewer".to_string(),
-    };
-    if on && resp.on_hover_text(loads).clicked() {
+    if on && resp.on_hover_text(core.browse_opens_tip()).clicked() {
         events.push(Event::ViewPicked);
     }
 }
@@ -668,7 +662,13 @@ fn address(
         let mut first_whole = None;
         let mut clicked = None;
         for (i, r) in ranges.iter().enumerate() {
-            let lead = if r.start > 0 { room } else { 0.0 };
+            // Right after the root's slash there's no separator, so the field has no room there, either.
+            let after_root = i > 0 && ranges[i - 1].end == r.start;
+            let lead = if r.start > 0 && !after_root {
+                room
+            } else {
+                0.0
+            };
             let left = x0 + width_to(r.start) + lead - shift;
             let right = x0 + width_to(r.end) - shift;
             let button = Rect::from_min_max(
@@ -699,7 +699,7 @@ fn address(
                 clicked = Some(i);
             }
             // The separator after it: a chevron in the room the field gives its slash.
-            if let Some(next) = ranges.get(i + 1) {
+            if let Some(next) = ranges.get(i + 1).filter(|next| next.start > r.end) {
                 let a = x0 + width_to(r.end) - shift;
                 let b = x0 + width_to(next.start) + room - shift;
                 let chevron = Rect::from_center_size(
@@ -2081,11 +2081,12 @@ fn rows(
                 state.last_click = Some((version, row, std::time::Instant::now()));
                 // As in Explorer: Ctrl adds a row or takes it away, Shift reaches from the last one clicked, and
                 // Ctrl+Shift keeps what was selected too.
-                let m = ui.input(|i| i.modifiers);
-                events.push(match (m.command, m.shift) {
+                // egui hears of these keys only while somebody types in a field, so the core says whether they're down.
+                let m = core.mods;
+                events.push(match (m.ctrl, m.shift) {
                     (_, true) => Event::Pick {
                         at,
-                        how: Pick::Through { keep: m.command },
+                        how: Pick::Through { keep: m.ctrl },
                     },
                     (true, false) => Event::Pick {
                         at,
@@ -2150,6 +2151,21 @@ mod tests {
             (names_at - field_at).abs() <= 1.0,
             "{last} at {names_at} in the names, at {field_at} in the field"
         );
+        // And those before it, from the root on: "tmp" was drawn into the arrow after it (2026-12-30). On Windows the path there can be too long to be seen whole.
+        if cfg!(unix) {
+            let steps = crumbs.iter().map(|c| c.path.as_path());
+            let (text, ranges) = browse_pane::path_pieces(steps).unwrap();
+            for range in &ranges {
+                let name = &text[range.clone()];
+                let drawn = closed.iter().find(|(t, _)| t == name).expect(name);
+                let (names_at, field_at) =
+                    (drawn.1[0], field.1[text[..range.start].chars().count()]);
+                assert!(
+                    (names_at - field_at).abs() <= 1.0,
+                    "{name}: {names_at}, {field_at}"
+                );
+            }
+        }
     }
 
     /// The pane without a window: each frame gets what a mouse or a keyboard would have sent.
@@ -2321,6 +2337,45 @@ mod tests {
                 }]);
             }
         }
+    }
+
+    /// Ctrl and Shift select more than one row, as in Explorer. Until 2026-12-30 they did nothing here: the pane asked egui for them, which the window doesn't tell.
+    #[test]
+    fn ctrl_and_shift_select_several() {
+        let mut b = Bench::new(6);
+        b.frames();
+        let clicked = |b: &mut Bench, row: usize, ctrl: bool, shift: bool| {
+            (b.core.mods.ctrl, b.core.mods.shift) = (ctrl, shift);
+            b.events.clear();
+            // Beside the line that the sidebar ends at.
+            let long = b
+                .state
+                .handles
+                .iter()
+                .filter(|h| h.top() > 1.0 && h.height() > 100.0);
+            let list_top = long.map(|h| h.top()).fold(f32::MAX, f32::min);
+            let row_h = b.state.row_h.unwrap();
+            // The headers are above the first row.
+            b.press(egui::pos2(
+                500.0,
+                list_top + 26.0 + (row as f32 + 0.5) * row_h,
+            ));
+            let picks = b.events.iter().find_map(|e| match e {
+                Event::Click(at) => Some((at.row, None)),
+                Event::Pick { at, how } => Some((at.row, Some(*how))),
+                _ => None,
+            });
+            picks.expect("a click")
+        };
+        let (row, how) = clicked(&mut b, 1, false, false);
+        assert_eq!(how, None);
+        assert_eq!(
+            clicked(&mut b, 3, true, false),
+            (row + 2, Some(Pick::Toggle))
+        );
+        let through = |keep| Some(Pick::Through { keep });
+        assert_eq!(clicked(&mut b, 4, false, true).1, through(false));
+        assert_eq!(clicked(&mut b, 4, true, true).1, through(true));
     }
 
     /// Only somebody gives a name, never what goes on around the field (task #388).
