@@ -341,6 +341,9 @@ fn undoing_a_copy_can_be_tried_again() {
         std::fs::set_permissions(root.join("other"), rights).unwrap();
     };
     may(0o555);
+    if std::fs::write(root.join("other/probe"), "").is_ok() {
+        return may(0o755); // as root nothing is locked, and there's nothing to see
+    }
     core.undo();
     done(&mut core);
     may(0o755);
