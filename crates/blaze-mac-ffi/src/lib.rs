@@ -5730,7 +5730,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
         C::LeaveNativeFullscreen => E::LeaveNativeFullscreen,
         // Esc-teardown step 1: hide before quitting so nothing flashes.
         C::HideWindow => E::HideWindow,
-        C::TrashSound => E::TrashSound,
+        C::TrashSound { undone } => E::TrashSound(undone),
         // A chrome dialog, by kind name. "about" maps to the standard NSApplication
         // about panel (ADR-021's resolved choice); the rest arrive with the NS2 dialogs.
         C::ShowDialog(kind) => {
@@ -6883,8 +6883,8 @@ mod ffi {
         LeaveNativeFullscreen,
         // Hide the window (the Esc-teardown step before Quit).
         HideWindow,
-        // Something has gone to the Trash or has come back: Finder's sound.
-        TrashSound,
+        // Something has gone to the Trash, or has come back (true).
+        TrashSound(bool),
         // The menu check/enabled state changed — pull the new one via menu_state().
         MenuStateChanged,
         // A natively-presented rich panel (Help) changed visibility/content — call

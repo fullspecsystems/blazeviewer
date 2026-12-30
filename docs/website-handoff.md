@@ -71,6 +71,7 @@ Folder, Undo, deleting or moving files.
 **Unreleased · Rowan · A sound for the Trash (Mac)**
 
 - Moving something to the Trash, and undoing that, makes the same sound as in Finder: once for a command, however many files. Delete Immediately has none.
+  Silent until the owner has picked the right two of the Mac's sounds, one for the Trash and one for Undo. Don't publish this line before that.
 - **Empty Trash… (File menu, Shift-Command-Backspace)** is Finder's command. It empties everything in the Trash, not only what was deleted in Blaze, so it always asks.
   Finder does the work, and the first time macOS asks whether Blaze may control Finder. After a no, it's under Privacy & Security > Automation. Not tried by hand yet:
   whether Finder asks a second time, and whether its own sound comes with it.

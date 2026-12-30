@@ -275,37 +275,44 @@ fn an_empty_trash_leaves_undo_what_it_can_do() {
     assert_eq!(r.undo_title(), None);
 }
 
-/// The Mac's paper sound: once for a command, however many files it's about, and again when they come back.
+/// The Mac's sound for the Trash: once for a command, however many files it's about. Undoing it has another one.
 #[test]
 fn the_trash_sounds_once_for_a_command() {
     let sounds = |r: &mut Rig| {
-        let sound = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::TrashSound);
-        r.core.effects.drain(..).filter(sound).count()
+        let sound = |e| match e {
+            contract::CoreEffect::TrashSound { undone } => Some(undone),
+            _ => None,
+        };
+        r.core
+            .effects
+            .drain(..)
+            .filter_map(sound)
+            .collect::<Vec<_>>()
     };
     let mut r = rig("sound", &ABCDE);
     r.select(&["a.jpg", "b.jpg", "e.jpg"]);
     r.core.dispatch_action(Action::DeleteSelected);
-    assert_eq!(sounds(&mut r), 0, "not before it's done");
+    assert!(sounds(&mut r).is_empty(), "not before it's done");
     r.settle();
     // Elsewhere nothing says where the file is in the tests' own bin, so there's nothing to undo, and Blaze can't tell.
     if cfg!(target_os = "macos") {
-        assert_eq!(sounds(&mut r), 1);
+        assert_eq!(sounds(&mut r), [false]);
         r.core.undo();
         r.settle();
-        assert_eq!(sounds(&mut r), 1);
+        assert_eq!(sounds(&mut r), [true]);
         // Renaming one and taking that back is none.
         let a = r.core.source.path(0).unwrap().to_path_buf();
         r.core.rename_file(&a, "z.jpg").unwrap();
         r.settle();
         r.core.undo();
         r.settle();
-        assert_eq!(sounds(&mut r), 0);
+        assert!(sounds(&mut r).is_empty());
         // Whoever has muted Blaze hears nothing.
         r.core.settings.mute_live_audio = true;
         r.select(&["b.jpg"]);
         r.core.dispatch_action(Action::DeleteSelected);
         r.settle();
-        assert_eq!(sounds(&mut r), 0);
+        assert!(sounds(&mut r).is_empty());
     }
 }
 
