@@ -4851,7 +4851,7 @@ fn key_for_waiting_field(msg: u32, wp: WPARAM) -> Option<LRESULT> {
 
 /// Ctrl+Backspace in an edit control: the selection, or the word before the caret, goes. The control itself put an
 /// invisible U+007F in its text (Armin). `true`: the key was this one.
-pub(super) unsafe fn delete_word(h: HWND, msg: u32, wp: WPARAM) -> bool {
+pub(super) unsafe fn delete_word(h: HWND, msg: u32, wp: WPARAM, path: bool) -> bool {
     if msg != WM_CHAR || wp.0 != 0x7F {
         return false;
     }
@@ -4861,7 +4861,7 @@ pub(super) unsafe fn delete_word(h: HWND, msg: u32, wp: WPARAM) -> bool {
     let from = if a != b {
         a.min(b)
     } else {
-        word_start(&text, a)
+        word_start_in(&text, a, path)
     };
     send(h, EM_SETSEL, from, b.max(a) as isize);
     let nothing = [0u16];
@@ -4870,27 +4870,60 @@ pub(super) unsafe fn delete_word(h: HWND, msg: u32, wp: WPARAM) -> bool {
 }
 
 /// Each U+007F in a field's text (a Ctrl+Backspace that reached the bare control) taken out, with the word before it.
+/// The caret stays where it was, less what went before it (Armin: it stood where the word had been, so the next letter
+/// went in front of those typed after).
 pub(super) unsafe fn scrub_ctrl_backspace(h: HWND) {
     loop {
         let text: Vec<u16> = text_of(h).encode_utf16().collect();
         let Some(at) = text.iter().position(|&c| c == 0x7F) else {
             return;
         };
-        let start = word_start(&text, at);
-        send(h, EM_SETSEL, start, (at + 1) as isize);
+        let (start, end) = (word_start(&text, at), at + 1);
+        let sel = send(h, EM_GETSEL, 0, 0);
+        let (a, b) = ((sel & 0xFFFF) as usize, ((sel >> 16) & 0xFFFF) as usize);
+        send(h, EM_SETSEL, start, end as isize);
         let nothing = [0u16];
         send(h, EM_REPLACESEL, 1, nothing.as_ptr() as isize);
+        send(
+            h,
+            EM_SETSEL,
+            after_taking(a, start, end),
+            after_taking(b, start, end) as isize,
+        );
     }
 }
 
-/// Where the word before `at` begins, as Ctrl+Backspace takes it: the spaces before the caret, then the letters before
-/// those, up to a space or a sign that ends a word in a file's name (`.`, `-`, `_`).
+/// Where a place in a text is once `start..end` was taken out of it.
+fn after_taking(at: usize, start: usize, end: usize) -> usize {
+    if at >= end {
+        at - (end - start)
+    } else {
+        at.min(start)
+    }
+}
+
+/// Where the word before `at` begins, as Ctrl+Backspace takes it in a name: the spaces before the caret, then the letters
+/// before those, up to a space or a sign that ends a word in a file's name (`.`, `-`, `_`).
 fn word_start(text: &[u16], at: usize) -> usize {
+    word_start_in(text, at, false)
+}
+
+/// As [`word_start`], and in a `path` a folder's `\\` or `/` ends a word too (the address field).
+fn word_start_in(text: &[u16], at: usize, path: bool) -> usize {
     let at = at.min(text.len());
-    let ends_a_word = |c: u16| matches!(c, 0x20 | 0x2E | 0x2D | 0x5F);
+    let ends_a_word =
+        |c: u16| matches!(c, 0x20 | 0x2E | 0x2D | 0x5F) || (path && matches!(c, 0x5C | 0x2F));
     let mut i = at;
     while i > 0 && text[i - 1] == 0x20 {
         i -= 1;
+    }
+    // A folder's `\` (or `/`) goes with the name before it, as in Explorer's address bar: `C:\Users\` leaves `C:\`.
+    if path && i > 0 && matches!(text[i - 1], 0x5C | 0x2F) {
+        i -= 1;
+        while i > 0 && !ends_a_word(text[i - 1]) {
+            i -= 1;
+        }
+        return i;
     }
     if i > 0 && ends_a_word(text[i - 1]) {
         return i - 1;
@@ -5524,7 +5557,7 @@ unsafe fn name_field_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         }
         WM_CHAR if wp.0 == VK_TAB => return LRESULT(0),
         // Ctrl+Backspace: the word before the caret goes, as in Explorer's field.
-        WM_CHAR if delete_word(h, msg, wp) => return LRESULT(0),
+        WM_CHAR if delete_word(h, msg, wp, false) => return LRESULT(0),
         WM_KEYDOWN if wp.0 == VK_ESCAPE => SHARED.with(|s| s.borrow_mut().field_escaped = true),
         // The keyboard goes elsewhere. On purpose when it goes anywhere but the list or tree the field is in, or when a
         // mouse button is down on the rows of that list or tree (a click on another row). When the list or tree ends the
@@ -5605,7 +5638,7 @@ unsafe fn filter_proc_body(
     _data: usize,
 ) -> LRESULT {
     let root = || hwnd(SHARED.with(|s| s.borrow().root));
-    if delete_word(h, msg, wp) {
+    if delete_word(h, msg, wp, false) {
         return LRESULT(0);
     }
     // Browse's own key puts it away from here too, as from anywhere (Ctrl+B unless somebody changed it).
@@ -6055,6 +6088,17 @@ mod tests {
         words.typed_key(&[0x7F]);
         assert_eq!(words.typed, "Holiday photo .jpg");
         assert_eq!(word_start(&"a b".encode_utf16().collect::<Vec<_>>(), 3), 2);
+        // In a path, a folder at a time (Armin: the whole of `C:\Users\Public` went).
+        let path: Vec<u16> = r"C:\Users\Public".encode_utf16().collect();
+        assert_eq!(word_start_in(&path, path.len(), true), 9, r"C:\Users\");
+        assert_eq!(word_start_in(&path, 9, true), 3, r"C:\");
+        assert_eq!(word_start_in(&path, 3, true), 0);
+        // In a name, as before.
+        assert_eq!(word_start(&path, path.len()), 0);
+        // The caret after a word taken out before it: back by as much; inside it, at its start.
+        assert_eq!(after_taking(12, 4, 9), 7);
+        assert_eq!(after_taking(6, 4, 9), 4);
+        assert_eq!(after_taking(2, 4, 9), 2);
         assert_eq!(kept.typed, "\u{1F600}.jpg");
     }
 
