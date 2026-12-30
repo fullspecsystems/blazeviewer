@@ -96,6 +96,7 @@ pub fn files(from: HWND, at: POINT, paths: &[PathBuf]) {
         ) {
             let _ = helper.InitializeFromWindow(Some(from), Some(&at), &data);
         }
+        super::free_to_call("SHDoDragDrop");
         let _ = SHDoDragDrop(Some(from), &data, None, DROPEFFECT_COPY | DROPEFFECT_LINK);
     }
 }

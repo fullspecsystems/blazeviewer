@@ -363,7 +363,23 @@ fn hit(h: HWND, x: i32, y: i32) -> Option<(Node, bool)> {
     Some((node, info.flags.0 & TVHT_ONITEMBUTTON != 0))
 }
 
+/// [`tree_proc_body`], with a panic in it caught ([`super::guarded`]).
 pub(super) unsafe extern "system" fn tree_proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    super::guarded(
+        "tree_proc",
+        || unsafe { DefSubclassProc(h, msg, wp, lp) },
+        || unsafe { tree_proc_body(h, msg, wp, lp, id, data) },
+    )
+}
+
+unsafe fn tree_proc_body(
     h: HWND,
     msg: u32,
     wp: WPARAM,

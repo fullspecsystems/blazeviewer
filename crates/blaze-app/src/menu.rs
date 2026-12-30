@@ -630,7 +630,8 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
                 | Action::Rename
                 | Action::AdvancedRename
                 | Action::BrowseGrid
-                | Action::BrowseList),
+                | Action::BrowseList
+                | Action::GoToFolder),
             ) => MenuAction::Selection(a),
             _ => {
                 let slot = other.strip_prefix(SORT_SELECTED_PREFIX)?.parse().ok()?;
@@ -1419,6 +1420,13 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
             ids::OPEN_PARENT,
             &labeled(keymap, "Parent Folder", Action::OpenParent),
         ),
+        // Browse's address field (task #380): Ctrl+L and Alt+D, as in Explorer.
+        &MenuItem::with_id(
+            Action::GoToFolder.id(),
+            labeled(keymap, "Go to Folder\u{2026}", Action::GoToFolder),
+            crate::browse_pane::kind().is_some(),
+            None,
+        ),
         &sep(),
         &item(
             ids::PREV_FOLDER,
@@ -1979,6 +1987,11 @@ pub fn menu_bar_spec(
                     MenuAction::OpenParent,
                     &l("Parent Folder", Action::OpenParent),
                     true,
+                ),
+                item(
+                    MenuAction::Selection(Action::GoToFolder),
+                    &l("Go to Folder\u{2026}", Action::GoToFolder),
+                    crate::browse_pane::kind().is_some(),
                 ),
                 sep(),
                 item(

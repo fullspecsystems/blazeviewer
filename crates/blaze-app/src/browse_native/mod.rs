@@ -19,6 +19,7 @@
 //! reached. So the rows are copied here when their version changes ([`NativePane::sync`]), their dates, sizes, pictures
 //! and marks only for the rows in view, and what somebody did waits in [`take_events`] until the app's next turn.
 
+mod address;
 pub(crate) mod drag;
 pub(crate) mod drop;
 mod grid;
@@ -44,8 +45,8 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontIndirectW, CreatePen, CreateSolidBrush, DeleteObject,
     DrawTextW, Ellipse, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect, RoundRect,
     ScreenToClient, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DT_CENTER, DT_LEFT,
-    DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD,
-    HBRUSH, HDC, HFONT, HGDIOBJ, LOGFONTW, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT,
+    HGDIOBJ, LOGFONTW, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -65,10 +66,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW,
     LoadCursorW, PostMessageW, RegisterClassExW, SendMessageW, SetCursor, SetWindowPos,
-    SetWindowTextW, ShowWindow, TrackPopupMenu, HMENU, IDC_ARROW, IDC_SIZEWE, MENU_ITEM_FLAGS,
-    SM_CXDRAG, SM_CYDRAG, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
-    TRACK_POPUP_MENU_FLAGS, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_TABSTOP, WS_VISIBLE,
+    SetWindowTextW, ShowWindow, TrackPopupMenu, HMENU, HWND_TOP, IDC_ARROW, IDC_SIZEWE,
+    MENU_ITEM_FLAGS, SM_CXDRAG, SM_CYDRAG, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TRACK_POPUP_MENU_FLAGS, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_TABSTOP, WS_VISIBLE,
 };
 
 use crate::browse_pane::{self, group, Event};
@@ -87,6 +88,7 @@ const ID_TYPES: usize = 8;
 const ID_AS_LIST: usize = 9;
 const ID_AS_GRID: usize = 10;
 const ID_SHOW_CURRENT: usize = 11;
+const ID_ADDRESS: usize = 12;
 
 /// Explorer's colours, light and dark.
 pub(super) struct Colors {
@@ -144,9 +146,82 @@ pub(super) fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut core::ffi::c_void)
 }
 
+#[track_caller]
 pub(super) fn send(h: HWND, msg: u32, w: usize, l: isize) -> isize {
+    free_to_call("SendMessageW");
     // SAFETY: a message to one of our own windows, with arguments of the kind it takes.
     unsafe { SendMessageW(h, msg, Some(WPARAM(w)), Some(LPARAM(l))).0 }
+}
+
+/// Before a call into Windows that can come back into one of our window procedures, which would find [`SHARED`] borrowed
+/// and panic: nothing of it may be borrowed then. Checked whether or not it comes back this time, so that a debug build
+/// finds every such place the first time it's passed, with a stack.
+#[track_caller]
+pub(super) fn free_to_call(what: &str) {
+    debug_assert!(
+        SHARED.with(|s| s.try_borrow_mut().is_ok()),
+        "{what} while Browse's shared state is borrowed: a window procedure it calls back would find it so"
+    );
+}
+
+/// A window procedure's body, so that a panic in it never unwinds through Windows' frames, which would end the app. In a
+/// release build it's said without any file names, and the message goes to the default procedure; Blaze stays open. A build
+/// with debug assertions still stops, so that nothing is hidden from whoever looks for it.
+pub(super) fn guarded(
+    proc: &str,
+    default: impl FnOnce() -> LRESULT,
+    body: impl FnOnce() -> LRESULT,
+) -> LRESULT {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(result) => result,
+        Err(_) if cfg!(debug_assertions) => std::process::abort(),
+        Err(_) => {
+            eprintln!(
+                "browse: a panic in {proc} was caught; the message went to the default procedure"
+            );
+            default()
+        }
+    }
+}
+
+/// `SetFocus`, which tells the windows that lose and get the keyboard.
+#[track_caller]
+pub(super) unsafe fn set_focus(h: HWND) {
+    free_to_call("SetFocus");
+    let _ = SetFocus(Some(h));
+}
+
+/// `ShowWindow`, which can size, paint and move the keyboard.
+#[track_caller]
+pub(super) unsafe fn show_window(
+    h: HWND,
+    cmd: windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD,
+) -> windows::core::BOOL {
+    free_to_call("ShowWindow");
+    ShowWindow(h, cmd)
+}
+
+/// `SetWindowPos`, which sizes and so lays out and paints.
+#[track_caller]
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn set_window_pos(
+    h: HWND,
+    after: Option<HWND>,
+    x: i32,
+    y: i32,
+    cx: i32,
+    cy: i32,
+    flags: windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS,
+) -> windows::core::Result<()> {
+    free_to_call("SetWindowPos");
+    SetWindowPos(h, after, x, y, cx, cy, flags)
+}
+
+/// `SetWindowTextW`, which tells an edit's parent that the text changed.
+#[track_caller]
+pub(super) unsafe fn set_window_text(h: HWND, text: PCWSTR) -> windows::core::Result<()> {
+    free_to_call("SetWindowTextW");
+    SetWindowTextW(h, text)
 }
 
 /// The columns beside the name, which somebody can choose from the header's menu.
@@ -345,6 +420,15 @@ struct Shared {
     font: isize,
     icon_font: isize,
     small_icon_font: isize,
+    /// Semibold, for the address bar's current folder.
+    title_font: isize,
+    /// The address bar (task #380): the path's folders, what each part of the bar is on as it was drawn last, the part
+    /// under the pointer, whether the field is open in their place, and its offers.
+    crumbs: address::Crumbs,
+    crumb_hits: Vec<(RECT, address::Hit)>,
+    crumb_hover: Option<address::Hit>,
+    address_open: bool,
+    offers: address::Offers,
     /// The button the pointer is over.
     hover: usize,
     grid: bool,
@@ -472,7 +556,7 @@ pub(super) fn give_back_keyboard() {
     // SAFETY: the focus within our own window.
     unsafe {
         if GetFocus() == hwnd(filter) {
-            let _ = SetFocus(Some(hwnd(root)));
+            set_focus(hwnd(root));
         }
     }
 }
@@ -676,6 +760,7 @@ fn popup(owner: HWND, x: i32, y: i32, items: &[(usize, &str, u32)]) -> usize {
         let mut at = POINT { x, y };
         let _ = ClientToScreen(owner, &mut at);
         let flags = TRACK_POPUP_MENU_FLAGS(TPM_RETURNCMD | TPM_RIGHTBUTTON);
+        free_to_call("TrackPopupMenu");
         let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, owner, None).0;
         let _ = DestroyMenu(menu);
         chosen.max(0) as usize
@@ -899,6 +984,12 @@ pub struct NativePane {
     tree: Tree,
     buttons: Vec<(usize, HWND)>,
     filter: HWND,
+    /// The address bar's field, and the window with its offers below it; the openings and the version they were last set
+    /// up for.
+    address: HWND,
+    offers: HWND,
+    address_openings: Option<u64>,
+    address_version: Option<u64>,
     font: HFONT,
     icon_font: HFONT,
     small_icon_font: HFONT,
@@ -973,7 +1064,8 @@ impl NativePane {
                     WINDOW_EX_STYLE(0),
                     class,
                     text,
-                    WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
+                    // Clipped by their siblings: the address bar's offers lie over some of them.
+                    WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WINDOW_STYLE(style),
                     0,
                     0,
                     10,
@@ -1011,7 +1103,9 @@ impl NativePane {
             );
             let cue = wide("Filter by name");
             send(filter, EM_SETCUEBANNER, 1, cue.as_ptr() as isize);
-            let tree_style = TVS_HASBUTTONS
+            // Beside the address bar's offers, which lie over it, it mustn't paint where those are.
+            let tree_style = WS_CLIPSIBLINGS.0
+                | TVS_HASBUTTONS
                 | TVS_EDITLABELS
                 | TVS_LINESATROOT
                 | TVS_SHOWSELALWAYS
@@ -1021,7 +1115,9 @@ impl NativePane {
             let tree = child(w!("SysTreeView32"), PCWSTR::null(), tree_style, ID_TREE);
             let ex = TVS_EX_DOUBLEBUFFER | TVS_EX_FADEINOUTEXPANDOS;
             send(tree, TVM_SETEXTENDEDSTYLE, ex, ex as isize);
-            let list_style = LVS_REPORT
+            // Beside the address bar's offers, which lie over it, it mustn't paint where those are.
+            let list_style = WS_CLIPSIBLINGS.0
+                | LVS_REPORT
                 | LVS_OWNERDATA
                 | LVS_SHOWSELALWAYS
                 | LVS_SHAREIMAGELISTS
@@ -1033,6 +1129,20 @@ impl NativePane {
             let _ = SetWindowSubclass(list, Some(list_proc), 1, 0);
             let _ = SetWindowSubclass(tree, Some(tree::tree_proc), 1, 0);
             let _ = SetWindowSubclass(filter, Some(filter_proc), 1, 0);
+            // The address bar's field, hidden until it's opened, and its offers.
+            let address = child(w!("Edit"), PCWSTR::null(), ES_AUTOHSCROLL, ID_ADDRESS);
+            let _ = show_window(address, SW_HIDE);
+            let _ = SetWindowSubclass(address, Some(address::field_proc), 1, 0);
+            let offers_class = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(address::offers_proc),
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                lpszClassName: address::OFFERS_CLASS,
+                ..Default::default()
+            };
+            RegisterClassExW(&offers_class);
+            let offers = child(address::OFFERS_CLASS, PCWSTR::null(), WS_CLIPSIBLINGS.0, 0);
+            let _ = show_window(offers, SW_HIDE);
             // The system's small icons, shared with Explorer and never destroyed by the controls.
             let mut info = SHFILEINFOW::default();
             let small_icons = SHGetFileInfoW(
@@ -1063,6 +1173,10 @@ impl NativePane {
                 tree: Tree::new(tree),
                 buttons,
                 filter,
+                address,
+                offers,
+                address_openings: None,
+                address_version: None,
                 font: HFONT::default(),
                 icon_font: HFONT::default(),
                 small_icon_font: HFONT::default(),
@@ -1215,7 +1329,13 @@ impl NativePane {
         self.icon_font = font("Segoe Fluent Icons", 10.0, FW_NORMAL.0 as i32);
         self.small_icon_font = font("Segoe Fluent Icons", 6.5, FW_NORMAL.0 as i32);
         let f = self.font.0 as usize;
-        for h in [self.list, self.filter, self.header, self.tree.hwnd] {
+        for h in [
+            self.list,
+            self.filter,
+            self.address,
+            self.header,
+            self.tree.hwnd,
+        ] {
             send(h, WM_SETFONT, f, 1);
         }
         send(self.tree.hwnd, TVM_SETITEMHEIGHT, self.px(24.0) as usize, 0);
@@ -1224,6 +1344,7 @@ impl NativePane {
             s.font = self.font.0 as isize;
             s.icon_font = self.icon_font.0 as isize;
             s.small_icon_font = self.small_icon_font.0 as isize;
+            s.title_font = self.title_font.0 as isize;
             s.scale = scale;
         });
         for f in old.into_iter().filter(|f| !f.is_invalid()) {
@@ -1244,7 +1365,7 @@ impl NativePane {
     fn place(h: HWND, x: i32, y: i32, w: i32, height: i32) {
         // SAFETY: moving one of our own windows.
         unsafe {
-            let _ = SetWindowPos(
+            let _ = set_window_pos(
                 h,
                 None,
                 x,
@@ -1295,43 +1416,16 @@ impl NativePane {
                 button,
             );
         }
-        let view_w = self.view_w.max(self.px(108.0));
-        Self::place(
-            self.button(ID_VIEW_FOLDER),
-            right - view_w,
-            pad,
-            view_w,
-            button,
-        );
         let title_x = pad + 3 * (button + gap) + self.px(6.0);
-        // Where the viewer is, beside View folder (the owner, 2026-12-29): the eye and its folder's name, never the eye
-        // alone. The folder's name in the title gives way first.
-        let current_x = right - view_w - self.px(6.0) - current_w;
-        let current = self.button(ID_SHOW_CURRENT);
-        Self::place(current, current_x, pad, current_w, button);
-        // SAFETY: showing or hiding our own button.
-        unsafe {
-            let _ = ShowWindow(
-                current,
-                if current_w > 0 {
-                    SW_SHOWNOACTIVATE
-                } else {
-                    SW_HIDE
-                },
-            );
-        }
-        let title_right = if current_w > 0 {
-            current_x
-        } else {
-            right - view_w
-        };
         let title = RECT {
             left: title_x,
             top: pad,
-            right: title_right - self.px(8.0),
+            right,
             bottom: pad + button,
         };
-        // Its second line: the filter, the types and the two views.
+        // Its second line: the filter, the button with the eye, View folder, the types and the two views. The eye and View
+        // folder get a line of their own when the filter would be too narrow beside them, as far as the pane's width says:
+        // what the eye names changes with each photo, and the bar's height mustn't.
         let line = pad + button + self.px(6.0);
         let field_h = self.px(30.0);
         let as_grid_x = right - button;
@@ -1341,10 +1435,42 @@ impl NativePane {
         let types_w = if types_on { self.px(112.0) } else { button };
         let types_x = as_list_x - self.px(8.0) - types_w;
         Self::place(self.button(ID_TYPES), types_x, line, types_w, field_h);
+        let view_w = self.view_w.max(self.px(108.0));
+        let most_current = self.px(150.0);
+        let least_filter = self.px(140.0);
+        let own_line =
+            types_x - self.px(8.0) - pad - view_w - most_current - self.px(12.0) < least_filter;
+        let (view_y, view_right) = if own_line {
+            (line + field_h + self.px(6.0), right)
+        } else {
+            (line, types_x - self.px(8.0))
+        };
+        let view_x = view_right - view_w;
+        Self::place(self.button(ID_VIEW_FOLDER), view_x, view_y, view_w, field_h);
+        // Where the viewer is, beside View folder (the owner, 2026-12-29): the eye and its folder's name.
+        let current_x = view_x - self.px(6.0) - current_w;
+        let current = self.button(ID_SHOW_CURRENT);
+        Self::place(current, current_x, view_y, current_w, field_h);
+        // SAFETY: showing or hiding our own button.
+        unsafe {
+            let _ = show_window(
+                current,
+                if current_w > 0 {
+                    SW_SHOWNOACTIVATE
+                } else {
+                    SW_HIDE
+                },
+            );
+        }
+        let field_right = match (own_line, current_w > 0) {
+            (true, _) => types_x,
+            (false, true) => current_x,
+            (false, false) => view_x,
+        } - self.px(8.0);
         let field = RECT {
             left: pad,
             top: line,
-            right: types_x - self.px(8.0),
+            right: field_right,
             bottom: line + field_h,
         };
         let inner = self.px(10.0);
@@ -1357,7 +1483,7 @@ impl NativePane {
             text_h,
         );
         // The rows, the tree beside them, and the line at the bottom.
-        let top = line + field_h + self.px(8.0);
+        let top = view_y.max(line) + field_h + self.px(8.0);
         let foot_h = self.px(26.0);
         let foot = RECT {
             left: 0,
@@ -1396,7 +1522,7 @@ impl NativePane {
         };
         // SAFETY: showing or hiding our own control.
         unsafe {
-            let _ = ShowWindow(
+            let _ = show_window(
                 self.tree.hwnd,
                 if has_tree { SW_SHOWNOACTIVATE } else { SW_HIDE },
             );
@@ -1423,6 +1549,7 @@ impl NativePane {
         // SAFETY: repaint our own window.
         unsafe {
             // Everything, the controls that moved included: nothing of where they were stays behind.
+            free_to_call("RedrawWindow");
             let _ = windows::Win32::Graphics::Gdi::RedrawWindow(
                 Some(self.pane),
                 None,
@@ -1456,11 +1583,13 @@ impl NativePane {
             theme(self.header, w!("DarkMode_ItemsView"));
             theme(self.tree.hwnd, w!("DarkMode_Explorer"));
             theme(self.filter, w!("DarkMode_CFD"));
+            theme(self.address, w!("DarkMode_CFD"));
         } else {
             theme(self.list, w!("ItemsView"));
             theme(self.header, w!("ItemsView"));
             theme(self.tree.hwnd, w!("Explorer"));
             theme(self.filter, w!("CFD"));
+            theme(self.address, w!("CFD"));
         }
         send(self.list, LVM_SETBKCOLOR, 0, rgb(c.back).0 as isize);
         send(self.list, LVM_SETTEXTBKCOLOR, 0, rgb(c.back).0 as isize);
@@ -1617,7 +1746,7 @@ impl NativePane {
             self.shown = on;
             // SAFETY: showing or hiding our own window, without taking the activation.
             unsafe {
-                let _ = ShowWindow(self.pane, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
+                let _ = show_window(self.pane, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
             }
             if !on && self.filter_has_focus() {
                 self.give_back_focus();
@@ -1691,6 +1820,7 @@ impl NativePane {
         let grid = view.layout == Layout::Grid;
         self.view(grid, view.grid_size, view.list_size);
         self.tree.sync(core, &view.folder);
+        self.sync_address(core, &view);
         SHARED.with(|s| s.borrow_mut().pins = core.browse_pins().to_vec());
         if self.version != Some(view.version) {
             self.version = Some(view.version);
@@ -1794,7 +1924,7 @@ impl NativePane {
             SHARED.with(|s| s.borrow_mut().quiet = true);
             // SAFETY: text for our own control.
             unsafe {
-                let _ = SetWindowTextW(self.filter, PCWSTR(wide(&view.filter).as_ptr()));
+                let _ = set_window_text(self.filter, PCWSTR(wide(&view.filter).as_ptr()));
             }
             SHARED.with(|s| s.borrow_mut().quiet = false);
         }
@@ -1907,7 +2037,7 @@ impl NativePane {
         unsafe {
             match &what {
                 Renaming::Row { at, .. } => {
-                    let _ = SetFocus(Some(self.list));
+                    set_focus(self.list);
                     send(self.list, LVM_ENSUREVISIBLE, at.row, 0);
                     if send(self.list, LVM_EDITLABELW, at.row, 0) == 0 {
                         SHARED.with(|s| s.borrow_mut().renaming = None);
@@ -1915,7 +2045,7 @@ impl NativePane {
                     }
                 }
                 Renaming::Tree { path, .. } => {
-                    let _ = SetFocus(Some(self.tree.hwnd));
+                    set_focus(self.tree.hwnd);
                     if !self.tree.edit(path) {
                         SHARED.with(|s| s.borrow_mut().renaming = None);
                         self.give_back_focus();
@@ -2395,7 +2525,101 @@ impl NativePane {
         let root = SHARED.with(|s| s.borrow().root);
         // SAFETY: the keyboard back to the main window.
         unsafe {
-            let _ = SetFocus(Some(hwnd(root)));
+            set_focus(hwnd(root));
+        }
+    }
+
+    /// Tab in the address field: the chosen offer went in, and this is the text now, the caret at its end.
+    pub fn set_address_text(&mut self, text: &str) {
+        address::set_text(self.address, text);
+        let n = text.encode_utf16().count();
+        send(self.address, EM_SETSEL, n, n as isize);
+    }
+
+    /// The address bar after the core's turn: the path's folders, and the field and its offers while it's open.
+    fn sync_address(&mut self, core: &AppCore, view: &blaze_app_core::browse::View) {
+        let crumbs = address::Crumbs {
+            steps: core
+                .browse_crumbs()
+                .into_iter()
+                .map(|c| (c.name, c.path, c.opens))
+                .collect(),
+            title: view.title.clone(),
+        };
+        let bar = SHARED.with(|s| s.borrow().geometry.title);
+        let changed = SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            let changed = s.crumbs != crumbs;
+            s.crumbs = crumbs;
+            changed
+        });
+        let a = core.browse_address();
+        let was_open = SHARED.with(|s| std::mem::replace(&mut s.borrow_mut().address_open, a.open));
+        // SAFETY: our own controls, shown, hidden, moved and given the keyboard.
+        unsafe {
+            if changed || was_open != a.open {
+                let _ = InvalidateRect(Some(self.pane), Some(&bar), false);
+            }
+            if !a.open {
+                if was_open {
+                    // Asked first: hidden, the field would have handed the keyboard to the pane already.
+                    let had_keys = GetFocus() == self.address;
+                    SHARED.with(|s| s.borrow_mut().quiet = true);
+                    let _ = show_window(self.address, SW_HIDE);
+                    let _ = show_window(self.offers, SW_HIDE);
+                    if had_keys {
+                        self.give_back_focus();
+                    }
+                    SHARED.with(|s| s.borrow_mut().quiet = false);
+                }
+                return;
+            }
+            // In the bar, where the names were, after the small folder.
+            let inner = self.px(30.0);
+            let text_h = self.px(18.0);
+            Self::place(
+                self.address,
+                bar.left + inner,
+                (bar.top + bar.bottom - text_h) / 2,
+                bar.right - bar.left - inner - self.px(12.0),
+                text_h,
+            );
+            if self.address_openings != Some(a.openings) {
+                self.address_openings = Some(a.openings);
+                address::set_text(self.address, &a.text);
+                let _ = show_window(self.address, SW_SHOWNOACTIVATE);
+                set_focus(self.address);
+                send(self.address, EM_SETSEL, 0, -1);
+            }
+            if self.address_version != Some(a.version) {
+                self.address_version = Some(a.version);
+                let offers = SHARED.with(|s| {
+                    let mut s = s.borrow_mut();
+                    let top = address::keep_in_sight(s.offers.top, a.chosen, a.offers.len());
+                    s.offers = address::Offers {
+                        names: a.offers.clone(),
+                        chosen: a.chosen,
+                        trouble: a.trouble.to_string(),
+                        top,
+                    };
+                    s.offers.clone()
+                });
+                if offers.names.is_empty() && offers.trouble.is_empty() {
+                    let _ = show_window(self.offers, SW_HIDE);
+                } else {
+                    let h = address::offers_height(&offers, self.scale);
+                    let _ = set_window_pos(
+                        self.offers,
+                        Some(HWND_TOP),
+                        bar.left,
+                        bar.bottom + self.px(2.0),
+                        bar.right - bar.left,
+                        h,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                    let _ = InvalidateRect(Some(self.offers), None, false);
+                }
+            }
         }
     }
 
@@ -2403,7 +2627,7 @@ impl NativePane {
     pub fn focus_filter(&self) {
         // SAFETY: the keyboard to our own field.
         unsafe {
-            let _ = SetFocus(Some(self.filter));
+            set_focus(self.filter);
         }
         send(self.filter, EM_SETSEL, 0, -1);
     }
@@ -2416,6 +2640,7 @@ impl Drop for NativePane {
         self.drop_cells();
         // SAFETY: our own window and fonts, which nothing uses after this.
         unsafe {
+            free_to_call("DestroyWindow");
             let _ = DestroyWindow(self.pane);
             for f in [
                 self.font,
@@ -2564,7 +2789,16 @@ fn cursor_in(h: HWND) -> POINT {
     p
 }
 
+/// [`pane_proc_body`], with a panic in it caught ([`super::guarded`]).
 unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    guarded(
+        "pane_proc",
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+        || unsafe { pane_proc_body(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_NOTIFY => {
             // Copied out, so that nothing borrows the header while the notification is written through `lp` below.
@@ -2588,6 +2822,14 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             if code == BN_CLICKED {
                 button_clicked(h, id);
                 return LRESULT(0);
+            }
+            if (id, code) == (ID_ADDRESS, EN_CHANGE) {
+                let (quiet, open) = SHARED.with(|s| (s.borrow().quiet, s.borrow().address_open));
+                if !quiet && open {
+                    push(Event::AddressTyped(text_of(HWND(
+                        lp.0 as *mut core::ffi::c_void,
+                    ))));
+                }
             }
             if (id, code) == (ID_FILTER, EN_CHANGE) {
                 let (quiet, filter) = SHARED.with(|s| (s.borrow().quiet, s.borrow().filter));
@@ -2636,6 +2878,10 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }
         WM_LBUTTONDOWN => {
             let (x, y) = point_of(lp);
+            // The address bar: a folder of the path, its "…", or the field.
+            if address::click(h, x, y) {
+                return LRESULT(0);
+            }
             if on_slider(x, y) {
                 SHARED.with(|s| s.borrow_mut().resize = Some(Resize::Slider));
                 let _ = SetCapture(h);
@@ -2665,7 +2911,20 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
-            let (x, _) = point_of(lp);
+            let (x, y) = point_of(lp);
+            // A name of the address bar lights up under the pointer.
+            let over = address::hit(x, y);
+            if SHARED.with(|s| std::mem::replace(&mut s.borrow_mut().crumb_hover, over)) != over {
+                let bar = SHARED.with(|s| s.borrow().geometry.title);
+                let _ = InvalidateRect(Some(h), Some(&bar), false);
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: h,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut track);
+            }
             let (resize, scale) = SHARED.with(|s| (s.borrow().resize, s.borrow().scale.max(0.1)));
             match resize {
                 Some(Resize::Edge { x: from, width }) => {
@@ -2702,12 +2961,23 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             }
             return LRESULT(0);
         }
+        // The pane itself never keeps the keyboard: it passes no keys on. A field hidden while typed in hands it here.
+        WM_SETFOCUS => {
+            let _ = PostMessageW(Some(h), WM_APP_BOUNCE, WPARAM(0), LPARAM(0));
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            if SHARED.with(|s| s.borrow_mut().crumb_hover.take()).is_some() {
+                let bar = SHARED.with(|s| s.borrow().geometry.title);
+                let _ = InvalidateRect(Some(h), Some(&bar), false);
+            }
+        }
         WM_APP_BOUNCE => {
             // A field being typed in keeps the keyboard.
             let (root, renaming) =
                 SHARED.with(|s| (s.borrow().root, s.borrow().renaming.is_some()));
             if !renaming {
-                let _ = SetFocus(Some(hwnd(root)));
+                set_focus(hwnd(root));
             }
             return LRESULT(0);
         }
@@ -2763,7 +3033,7 @@ fn button_clicked(h: HWND, id: usize) {
     let root = SHARED.with(|s| s.borrow().root);
     // SAFETY: the keyboard back to the main window.
     unsafe {
-        let _ = SetFocus(Some(hwnd(root)));
+        set_focus(hwnd(root));
     }
 }
 
@@ -3391,7 +3661,7 @@ pub(super) unsafe fn field_opened(edit: HWND, text: &str, folder: bool, why: Opt
         crate::darkmode::allow_for_window(edit.0 as isize);
         let _ = SetWindowTheme(edit, w!("DarkMode_CFD"), PCWSTR::null());
     }
-    let _ = SetWindowTextW(edit, PCWSTR(wide(text).as_ptr()));
+    let _ = set_window_text(edit, PCWSTR(wide(text).as_ptr()));
     let end = match text.rfind('.') {
         Some(dot) if !folder && dot > 0 => text[..dot].encode_utf16().count(),
         _ => text.encode_utf16().count(),
@@ -3675,9 +3945,25 @@ fn list_hit(h: HWND, x: i32, y: i32) -> Option<(usize, bool)> {
     Some((row, x >= icon.left - side && x < icon.left))
 }
 
+/// [`list_proc_body`], with a panic in it caught ([`super::guarded`]).
+unsafe extern "system" fn list_proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    guarded(
+        "list_proc",
+        || unsafe { DefSubclassProc(h, msg, wp, lp) },
+        || unsafe { list_proc_body(h, msg, wp, lp, id, data) },
+    )
+}
+
 /// The list itself: clicks are answered from a hit test so that it never takes the keyboard, a row can be dragged out,
 /// and the header's text is light in the dark.
-unsafe extern "system" fn list_proc(
+unsafe fn list_proc_body(
     h: HWND,
     msg: u32,
     wp: WPARAM,
@@ -3969,8 +4255,24 @@ fn columns_menu(list: HWND) {
     push(Event::TakeKeys(true));
 }
 
-/// The filter: Return opens what the focus is at, Down and Tab go into the list, and Esc clears it, then leaves it.
+/// [`filter_proc_body`], with a panic in it caught ([`super::guarded`]).
 unsafe extern "system" fn filter_proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    guarded(
+        "filter_proc",
+        || unsafe { DefSubclassProc(h, msg, wp, lp) },
+        || unsafe { filter_proc_body(h, msg, wp, lp, id, data) },
+    )
+}
+
+/// The filter: Return opens what the focus is at, Down and Tab go into the list, and Esc clears it, then leaves it.
+unsafe fn filter_proc_body(
     h: HWND,
     msg: u32,
     wp: WPARAM,
@@ -3986,7 +4288,7 @@ unsafe extern "system" fn filter_proc(
             if SHARED.with(|s| s.borrow().browse_chords.contains(&chord)) {
                 // Held, it's once.
                 if lp.0 & (1 << 30) == 0 {
-                    let _ = SetFocus(Some(root()));
+                    set_focus(root());
                     push(Event::ToggleBrowse);
                 }
                 SHARED.with(|s| s.borrow_mut().ate_char = true);
@@ -4008,20 +4310,20 @@ unsafe extern "system" fn filter_proc(
             } else {
                 Event::OpenFound
             });
-            let _ = SetFocus(Some(root()));
+            set_focus(root());
             return LRESULT(0);
         }
         (WM_KEYDOWN, VK_DOWN | VK_TAB) => {
             push(Event::EnterRows);
-            let _ = SetFocus(Some(root()));
+            set_focus(root());
             return LRESULT(0);
         }
         (WM_KEYDOWN, VK_ESCAPE) => {
             // The field empties without saying so, the keys go back, and the core clears its filter or quits.
             SHARED.with(|s| s.borrow_mut().quiet = true);
-            let _ = SetWindowTextW(h, w!(""));
+            let _ = set_window_text(h, w!(""));
             SHARED.with(|s| s.borrow_mut().quiet = false);
-            let _ = SetFocus(Some(root()));
+            set_focus(root());
             push(Event::Escape);
             return LRESULT(0);
         }
@@ -4053,8 +4355,24 @@ fn chord_of(vk: usize) -> Option<blaze_app_core::KeyChord> {
     ))
 }
 
-/// The buttons light up under the pointer, as Explorer's do.
+/// [`button_proc_body`], with a panic in it caught ([`super::guarded`]).
 unsafe extern "system" fn button_proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    guarded(
+        "button_proc",
+        || unsafe { DefSubclassProc(h, msg, wp, lp) },
+        || unsafe { button_proc_body(h, msg, wp, lp, id, data) },
+    )
+}
+
+/// The buttons light up under the pointer, as Explorer's do.
+unsafe fn button_proc_body(
     h: HWND,
     msg: u32,
     wp: WPARAM,
@@ -4231,19 +4549,10 @@ unsafe fn paint_pane(h: HWND) {
     FillRect(hdc, &ps.rcPaint, HBRUSH(back as *mut core::ffi::c_void));
     SetBkMode(hdc, TRANSPARENT);
     let old_font = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
-    // The folder, shortened in the middle as Windows shortens a path.
-    SetTextColor(hdc, rgb(c.text));
-    let mut r = g.title;
-    // Never with no text: DrawTextW is given the empty slice's dangling pointer then, and reads it to shorten it.
-    if let Some(n) = title.iter().position(|&ch| ch == 0).filter(|&n| n > 0) {
-        let mut t = title[..n].to_vec();
-        DrawTextW(
-            hdc,
-            &mut t,
-            &mut r,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS,
-        );
-    }
+    // The address bar: the path's folders, or the field while it's typed in (task #380).
+    let _ = &title;
+    address::paint(hdc, g.title);
+    SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
     // The field round the filter.
     let pen = CreatePen(PS_SOLID, 1, rgb(c.edge));
     let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
@@ -4352,6 +4661,23 @@ unsafe fn paint_pane(h: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A call that can come back into a window procedure, made while the shared state is borrowed, is caught in a build
+    /// with debug assertions, whether anything comes back or not.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "while Browse's shared state is borrowed")]
+    fn a_call_while_borrowed_is_caught() {
+        SHARED.with(|s| {
+            let _held = s.borrow();
+            free_to_call("SendMessageW");
+        });
+    }
+
+    #[test]
+    fn a_call_while_nothing_is_borrowed_passes() {
+        free_to_call("SendMessageW");
+    }
 
     /// A folder's name with the eye after it is shortened at the end when the eye needs the room, never between the two
     /// halves of a character such as an emoji.
