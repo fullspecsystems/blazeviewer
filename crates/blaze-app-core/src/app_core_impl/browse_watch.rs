@@ -129,7 +129,9 @@ mod tests {
         assert!(due <= core.now + ONCE_MORE);
         std::fs::write(trip.join("d.jpg"), b"all of it").unwrap();
         after(&mut core, ONCE_MORE);
-        assert!(core.browse.watch.due.is_some(), "another size");
+        // Linux doesn't say sizes with the names, so there it ends with this second look.
+        let sizes = core.browse.listing.as_ref().unwrap().facts.is_some();
+        assert_eq!(core.browse.watch.due.is_some(), sizes, "another size");
         let version = core.browse_view().version;
         after(&mut core, LATEST);
         assert!(core.browse.watch.due.is_none(), "the same as before");

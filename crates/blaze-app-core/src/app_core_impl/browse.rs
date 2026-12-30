@@ -642,9 +642,12 @@ impl AppCore {
         };
         // Read again and found as it was: nothing is drawn anew for that, and whoever is in the middle of something isn't disturbed.
         let had = self.browse.listing.as_ref();
-        let same = matches!((&read, had), (Ok(now), Some(had)) if now.is_like(had));
-        self.browse_was_read(!same);
-        if same && self.browse.trouble.is_none() {
+        let same = match (&read, had) {
+            (Ok(now), Some(had)) => now.is_like(had),
+            _ => Some(false),
+        };
+        self.browse_was_read(same == Some(false));
+        if same == Some(true) && self.browse.trouble.is_none() {
             self.browse.reading = None;
             self.read_for_browse(); // something may have changed in there meanwhile
             return false;

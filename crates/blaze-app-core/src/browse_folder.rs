@@ -71,19 +71,20 @@ impl Listing {
         Listing::of_deck(&files)
     }
 
-    /// Whether it's the same as this one: the same names in the same folders, and as large and as old as they were.
-    pub fn is_like(&self, other: &Listing) -> bool {
-        let same_facts = match (&self.facts, &other.facts) {
-            (Some(a), Some(b)) => a == b,
-            _ => false, // nobody knows
-        };
+    /// Whether it's the same as this one: the same names in the same folders, and as large and as old as they were. `None`: the names are, and nobody knows
+    /// about the rest. Linux doesn't say it together with the names.
+    pub fn is_like(&self, other: &Listing) -> Option<bool> {
         let names = || (0..self.len()).all(|e| self.path_of(e) == other.path_of(e));
-        self.len() == other.len()
+        let same = self.len() == other.len()
             && self.folders.len() == other.folders.len()
             && self.whole == other.whole
             && self.above == other.above
-            && same_facts
-            && names()
+            && names();
+        match (same, &self.facts, &other.facts) {
+            (false, ..) => Some(false),
+            (true, Some(a), Some(b)) => Some(a == b),
+            _ => None,
+        }
     }
 
     fn path_of(&self, entry: usize) -> Option<&Path> {
