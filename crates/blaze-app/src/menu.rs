@@ -1127,6 +1127,10 @@ pub struct SelectionItems {
     delete: MenuItem,
     /// File ▸ Move Selected To.
     pub sort: Submenu,
+    /// While Browse has the keys, its selected rows, which Edit ▸ Deselect All is about; `None`: it's Uncheck All.
+    deselect_rows: std::cell::Cell<Option<usize>>,
+    /// How many files are checked, as the menu's state last said.
+    checked_count: std::cell::Cell<usize>,
     /// File ▸ Move and Copy Checked Files Here, below it (task #396).
     put_move: MenuItem,
     put_copy: MenuItem,
@@ -1168,9 +1172,25 @@ impl SelectionItems {
             deselect: new(Action::DeselectAll, "Uncheck All"),
             delete: new(Action::DeleteSelected, "Delete Checked"),
             sort: Submenu::new("Move Checked To", true),
+            deselect_rows: std::cell::Cell::new(None),
+            checked_count: std::cell::Cell::new(0),
             put_move: MenuItem::with_id(ids::PUT_CHECKED_MOVE, PUT_WORDS[0], false, None),
             put_copy: MenuItem::with_id(ids::PUT_CHECKED_COPY, PUT_WORDS[1], false, None),
         }
+    }
+
+    /// Edit ▸ Deselect All while Browse has the keys (`rows`: its selected rows), Uncheck All otherwise.
+    pub fn set_deselect(&self, keymap: &Keymap, rows: Option<usize>) {
+        self.deselect_rows.set(rows);
+        self.deselect.set_text(labeled(
+            keymap,
+            deselect_label(rows.is_some()),
+            Action::DeselectAll,
+        ));
+        self.deselect.set_enabled(match rows {
+            Some(rows) => rows > 0,
+            None => self.checked_count.get() > 0,
+        });
     }
 
     /// Move and Copy Checked Files as the core calls them now, or grey (`None`).
@@ -1195,7 +1215,11 @@ impl SelectionItems {
         self.toggle.set_enabled(s.compare_pin_enabled); // a photo is on screen
         self.show.set_checked(s.selection.only);
         self.all.set_enabled(s.compare_pin_enabled);
-        self.deselect.set_enabled(s.selection.count > 0);
+        self.deselect.set_enabled(match self.deselect_rows.get() {
+            Some(rows) => rows > 0,
+            None => s.selection.count > 0,
+        });
+        self.checked_count.set(s.selection.count);
         self.delete.set_enabled(s.selection.files);
         enable_sort_selected(&self.sort, s.selection.files);
     }
@@ -1259,6 +1283,15 @@ impl SelectionItems {
 
 /// Edit ▸ Select All by its other name: by the photo it checks them all; while Browse or a text field has the keys it
 /// selects rows or text (the owner, 2026-12-30). The keymap's name for it stays.
+/// Edit ▸ Uncheck All by the photo, Deselect All while Browse has the keys: then it's about the selected rows.
+pub fn deselect_label(rows: bool) -> &'static str {
+    if rows {
+        "Deselect All"
+    } else {
+        "Uncheck All"
+    }
+}
+
 pub fn all_label(rows_or_text: bool) -> &'static str {
     if rows_or_text {
         "Select All"
@@ -1716,6 +1749,8 @@ pub enum MenuRow {
 pub struct BrowseMenu {
     /// It has the keys.
     pub keys: bool,
+    /// Its selected rows, which Deselect All is about while it has the keys.
+    pub selected: usize,
     /// While it's on screen: whether its sidebar is, and its layout.
     pub shown: Option<(bool, blaze_app_core::browse::Layout)>,
     /// What Move and Copy are called for the checked files, when they have something to do.
@@ -1881,10 +1916,14 @@ pub fn menu_bar_spec(
                     "Select Checked Files",
                     browse_keys,
                 ),
+                // While Browse has the keys it's about its selected rows, and the checks stay (as on the Mac).
                 item(
                     MenuAction::Selection(Action::DeselectAll),
-                    &l("Uncheck All", Action::DeselectAll),
-                    s.selection.count > 0,
+                    &l(deselect_label(browse_keys), Action::DeselectAll),
+                    match browse_keys {
+                        true => browse.selected > 0,
+                        false => s.selection.count > 0,
+                    },
                 ),
                 sep(),
                 item(MenuAction::Copy, "Copy\tCtrl+C", true),

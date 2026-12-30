@@ -878,6 +878,7 @@ const RENAME_MANY: usize = 7;
 const SELECT_CHECKED: usize = 8;
 const CHECK: usize = 9;
 const PUT_MOVE: usize = 30;
+const TRASH: usize = 32;
 const PUT_COPY: usize = 31;
 
 /// A menu of the list's that has Move and Copy Checked Files, whose words only the core knows: main asks it, then opens
@@ -1003,7 +1004,14 @@ pub(super) fn folder_menu(
         put_items(&mut puts, put);
     }
     items.extend(puts.iter().map(|(id, w, f)| (*id, w.as_str(), *f)));
+    // The last file command, after a line, as Explorer has it; the tree's folder hasn't got it.
+    let trash = picked.map(|(count, _)| browse_pane::delete_words(count));
+    if let Some(words) = &trash {
+        items.push((0, "", 0));
+        items.push((TRASH, words.as_str(), 0));
+    }
     match popup(owner, x, y, &items) {
+        TRASH => push(Event::TrashPicked),
         n @ (PUT_MOVE | PUT_COPY) => push(Event::PutChecked {
             into: Some(path.to_path_buf()),
             moving: n == PUT_MOVE,
@@ -1059,15 +1067,19 @@ fn file_menu(
             .iter()
             .map(|(id, label, flags)| (*id, label.as_str(), *flags)),
     );
+    let trash = browse_pane::delete_words(picked.0);
     items.extend([
         (0, "", 0),
         (SHOW, "Show in File Explorer", on),
         (COPY, "Copy as path", on),
         (0, "", 0),
+        (TRASH, trash.as_str(), on),
+        (0, "", 0),
         (CHECK, check, on),
     ]);
     select_checked_item(&mut items, false);
     match (popup(owner, x, y, &items), path) {
+        (TRASH, Some(_)) => push(Event::TrashPicked),
         (OPEN, _) => push(Event::Open(at)),
         (SELECT_CHECKED, _) => push(Event::SelectChecked),
         (CHECK, Some(_)) => push(Event::CheckPicked),
@@ -2240,7 +2252,10 @@ impl NativePane {
             let w = self.text_width(&label);
             SHARED.with(|s| s.borrow_mut().view_label = label);
             // Room for what it says, as far as the bar has it: a long name is cut off with an ellipsis.
-            let view_w = (w + self.px(44.0)).clamp(self.px(108.0), self.px(240.0));
+            // Never narrower than "View 12 Folders": Go to Viewed, beside it, moved when the selection or the filter
+            // changed what it says, and somebody clicked the wrong one (Fabio).
+            let least = self.text_width("View 12 Folders") + self.px(44.0);
+            let view_w = (w + self.px(44.0)).clamp(least.max(self.px(108.0)), self.px(240.0));
             if view_w != self.view_w {
                 self.view_w = view_w;
                 self.layout_key = None;

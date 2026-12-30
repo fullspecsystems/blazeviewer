@@ -620,6 +620,8 @@ struct App {
     put_menu_shown: std::cell::RefCell<Option<Option<[String; 2]>>>,
     /// Whether Edit ▸ Select All says so now, or Check All.
     all_label_shown: Option<bool>,
+    /// What Edit ▸ Deselect All (or Uncheck All) was last set to: Browse's selected rows while it has the keys.
+    deselect_shown: Option<Option<usize>>,
     /// Whether the core knows the fixed drives yet, for the address bar's offers.
     told_own_drives: bool,
     /// The folders Browse lists are watched for new files (task #362).
@@ -1488,6 +1490,7 @@ impl App {
             rename_menu_shown: std::cell::RefCell::new(None),
             put_menu_shown: std::cell::RefCell::new(None),
             all_label_shown: None,
+            deselect_shown: None,
             told_own_drives: false,
             browse_watch: None,
             browse_menu_shown: None,
@@ -1895,6 +1898,7 @@ impl App {
         let shown = self.browse_menu_shown();
         menu::BrowseMenu {
             keys: self.browse_keys(),
+            selected: self.core.browse_view().selected,
             shown: shown.map(|sidebar| (sidebar, self.core.browse_layout())),
             put: self.core.browse_put_checked_titles(None),
         }
@@ -2213,6 +2217,14 @@ impl App {
             if let Some(items) = &self.selection_items {
                 items.set_all_label(&self.core.keymap, rows_or_text);
                 self.all_label_shown = Some(rows_or_text);
+            }
+        }
+        // Deselect All while Browse has the keys, about its selected rows (as on the Mac), Uncheck All otherwise.
+        let rows = self.browse_keys().then(|| self.core.browse_view().selected);
+        if self.deselect_shown != Some(rows) {
+            if let Some(items) = &self.selection_items {
+                items.set_deselect(&self.core.keymap, rows);
+                self.deselect_shown = Some(rows);
             }
         }
     }

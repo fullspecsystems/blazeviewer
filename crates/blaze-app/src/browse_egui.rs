@@ -380,7 +380,9 @@ fn view_widths(
             .size()
             .x
     };
-    let view_w = (wide(opens) + 24.0).clamp(80.0, 220.0);
+    // Never narrower than "View 12 Folders", so that Go to Viewed beside it stays where it is (Fabio).
+    let least = wide("View 12 Folders".to_string()) + 24.0;
+    let view_w = (wide(opens) + 24.0).clamp(least.min(220.0), 220.0);
     let current_w = match (core.browse_viewed_tip().is_some(), eye_alone) {
         (false, _) => 0.0,
         (true, false) => viewed_w(ui) + 6.0,
@@ -407,7 +409,13 @@ fn view_buttons(
     let galley = ui
         .painter()
         .layout_no_wrap(opens.clone(), FontId::proportional(TEXT), p.text);
-    let view_w = (galley.size().x + 24.0).clamp(80.0, 220.0);
+    let least = ui
+        .painter()
+        .layout_no_wrap("View 12 Folders".into(), FontId::proportional(TEXT), p.text)
+        .size()
+        .x
+        + 24.0;
+    let view_w = (galley.size().x + 24.0).clamp(least.min(220.0), 220.0);
     // Go to Viewed, beside View: its words never change and are never cut, and its tooltip names what's in the viewer (the
     // owner, 2026-12-30). Only where the two can't stand side by side is it the eye alone.
     if let Some(tip) = core.browse_viewed_tip() {
@@ -2108,6 +2116,15 @@ fn rows(
                 }
                 if let Some(folder) = core.browse_path(row).filter(|_| r.is_folder) {
                     put_items(ui, core, Some(folder), events);
+                }
+                // The last file command, after a line, as Explorer has it.
+                ui.separator();
+                if ui.button(browse_pane::delete_words(picked.0)).clicked() {
+                    if !r.selected {
+                        events.push(Event::Click(at));
+                    }
+                    events.push(Event::TrashPicked);
+                    ui.close_menu();
                 }
                 // A file's Check, and Select Checked Files right below it while some rows are checked (the owner,
                 // 2026-12-29); for a folder after a line.
