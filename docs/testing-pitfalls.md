@@ -26,6 +26,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   of the board's own graphics, while Blaze draws on the card, showed nothing until the fix in `render_monitor.rs`; one made
   on the card's monitor and moved there works. `BLAZE_GPU=dx12` drawing fine tells it apart. It looked like a scale
   problem, as that monitor also had another scale, but a monitor on the card at the same scale was fine. (Hit 2026-12-29.)
+- **A window playing a video captures as plain black, toolbar and messages included:** `PrintWindow` gets nothing of a
+  window whose picture a video's swap chain presents. Judge a message shown during playback by its effects, or pause first.
+  (Hit 2026-12-30: it looked like copying never showed its progress.)
 - **Every capture all white:** the Remote Desktop session is disconnected (`query session` says `Disc`). Use the
   headless shots (`--egui-shot`, `--settings-shot`), which render offscreen.
 - **Sizes that don't add up:** Remote Desktop replaces the physical display with a virtual one of another size and
@@ -33,6 +36,13 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   comparing captures from different days.
 
 ## Driving a test window
+
+- **Reading another process's edit control:** `GetWindowText` returns "" for an edit in another process, and
+  `WM_SETTEXT` with a pointer into your own process puts junk there. Send `WM_GETTEXT` into a buffer of the right size,
+  type the text as key presses, or judge from a capture. (Hit 2026-12-30: a field looked empty, and a path came out as
+  two odd characters.)
+- **Posted keys need their scan code** in `lParam` (`MapVirtualKey`): winit goes by it, so arrows posted with `lParam` 1
+  do nothing, and a test that "Right doesn't change the photo" proves nothing. (Hit 2026-12-30.)
 
 - **Post input only to windows the test launched**, never the real mouse or keyboard: the machine may be in use.
 - **A posted click must arrive in one burst** (mouse move, button down, button up, posted together). With pauses between
