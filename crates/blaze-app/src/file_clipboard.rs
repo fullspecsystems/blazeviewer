@@ -15,6 +15,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+/// Tests run side by side, and what's below is there once.
+#[cfg(all(test, windows))]
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 /// What Blaze itself last put on the clipboard: the files, a folder ending in a separator, and whether they were cut.
 static OURS: Mutex<Option<(Vec<PathBuf>, bool)>> = Mutex::new(None);
 /// The clipboard's sequence number right after Blaze put them there (Windows; `None` elsewhere).
@@ -307,6 +311,7 @@ thread_local! {
 #[test]
 #[cfg(windows)]
 fn a_later_copy_of_the_same_files_is_not_an_earlier_cut() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let paths = vec![PathBuf::from(r"C:\fixture\file.jpg")];
     *OURS.lock().unwrap() = Some((paths.clone(), true));
     *OURS_AT.lock().unwrap() = Some(7);
@@ -324,6 +329,7 @@ fn a_later_copy_of_the_same_files_is_not_an_earlier_cut() {
 #[test]
 #[cfg(windows)]
 fn the_clipboard_is_blazes_only_while_nobody_has_written_to_it() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let ours = vec![PathBuf::from(r"C:\p\a.jpg"), PathBuf::from(r"C:\p\trip\")];
     let listed = vec![PathBuf::from(r"C:\p\a.jpg"), PathBuf::from(r"C:\p\trip")];
     *OURS.lock().unwrap() = Some((ours.clone(), false));
