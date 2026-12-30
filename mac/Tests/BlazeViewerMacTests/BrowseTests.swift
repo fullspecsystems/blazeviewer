@@ -538,6 +538,69 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(side.rows.first, .head("Favorites"))
     }
 
+    /// The edge between Browse and the photo, and the sidebar's: from 4 points inside to 8 outside, every press there moves it, at any height, and the pointer says
+    /// so with every move (the owner, 2026-12-30: "half the time I can't grab it").
+    func testTheEdgesAreGrabbedEveryTime() throws {
+        open("Iceland")
+        wait("the tree") { browse.treeCount > 2 }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        browse.listWidth = 400
+        browse.treeWidth = 200
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 900).frame(height: 420).frame(width: 1000, alignment: .leading))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        func settle() {
+            for _ in 0..<10 {
+                core.tick()
+                browse.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+            view.layoutSubtreeIfNeeded()
+        }
+        settle()
+        func all(_ v: NSView) -> [ResizeEdge] { (v as? ResizeEdge).map { [$0] } ?? v.subviews.flatMap(all) }
+        func edges() -> [ResizeEdge] { all(view).sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX } }
+        XCTAssertEqual(edges().count, 2)
+        func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: 1))
+        }
+        for (i, name) in ["the sidebar's", "Browse's"].enumerated() {
+            let width = { i == 0 ? self.browse.treeWidth : self.browse.listWidth }
+            for by in stride(from: CGFloat(-12), through: 12, by: 1) {
+                let edge = edges()[i]
+                // Where the line is, by the widths.
+                let line = edge.convert(edge.bounds, to: nil).minX + ResizeEdge.inside
+                let (x, y) = (line + by + 0.5, by.truncatingRemainder(dividingBy: 2) == 0 ? CGFloat(20) : 300)
+                let there = by >= -4 && by < 8
+                XCTAssertEqual(edge.takes(try event(.mouseMoved, x, y)), there, "\(name) edge, \(by) points from it")
+                XCTAssertEqual(browse.pointerIsAtAnEdge, false, "that's the other model's")
+                XCTAssertEqual(model.desiredCursor == .resizeLeftRight, there)
+                let was = width()
+                XCTAssertEqual(edge.takes(try event(.leftMouseDown, x, y)), there)
+                XCTAssertEqual(edge.takes(try event(.leftMouseDragged, x + 9, y + 200)), there, "wherever the pointer goes now")
+                XCTAssertEqual(edge.takes(try event(.leftMouseUp, x + 9, y + 200)), there)
+                XCTAssertEqual(width(), was + (there ? 9 : 0), accuracy: 0.5, "\(name) edge, \(by) points from it")
+                settle()
+                if there { i == 0 ? (browse.treeWidth = was) : (browse.listWidth = was) }
+                settle()
+            }
+        }
+        // The line itself is where the pane ends.
+        let last = edges()[1]
+        XCTAssertEqual(last.convert(last.bounds, to: nil).minX + ResizeEdge.inside, 200 + 1 + 400, accuracy: 1)
+        // No narrower than it may be, and nothing that began elsewhere.
+        let x = last.convert(last.bounds, to: nil).midX
+        XCTAssertFalse(last.takes(try event(.leftMouseDragged, x, 100)))
+        XCTAssertTrue(last.takes(try event(.leftMouseDown, x, 100)))
+        XCTAssertTrue(last.takes(try event(.leftMouseDragged, 5, 100)))
+        XCTAssertTrue(last.takes(try event(.leftMouseUp, 5, 100)))
+        XCTAssertGreaterThanOrEqual(browse.listWidth, 100)
+    }
+
     /// The row of what's viewed together comes in above the part of the sidebar that scrolls. Whoever has scrolled down there still sees the same rows in the
     /// same place, and whoever is at the top sees the top (the owner, 2026-12-30: "it could also be annoying to scroll it on behalf of the user").
     func testTheRowOfWhatsViewedTogetherMovesNothing() throws {

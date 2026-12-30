@@ -151,6 +151,8 @@ impl AppCore {
             && self.settings.passing_date != PassingDate::Off
             && !self.panels.hidden
             && self.video_osd.is_none()
+            // An empty box stood there for a second, below the card of a photo that can't be read (Armin, 2026-12-30).
+            && !(self.failure_presented() && self.held_nav().is_none())
             && !(self.source.remote() && self.album_order() == 2);
         let stamp = || self.item_stamp(self.displayed_item?);
         up.then(|| stamp().unwrap_or_default())

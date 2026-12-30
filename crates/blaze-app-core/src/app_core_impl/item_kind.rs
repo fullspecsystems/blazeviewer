@@ -667,10 +667,13 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert!(core.video.is_none(), "failure clears the session");
-            assert!(
-                core.toast_native.is_some(),
-                "the failure surfaces to the user"
-            );
+            // A moment later, for its drive is asked first whether it's there at all.
+            while core.tick_still_there(core.now).is_some() && Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            let said = core.toast_native.as_ref().map(|t| t.message.as_str());
+            let why = "Can't play this video. The drive or folder isn't there anymore.";
+            assert_eq!(said, Some(why), "the failure surfaces to the user");
         }
         // macOS (task 79.9): `P` starts a `Native` backend and commands the shell's
         // AVPlayer via `PlayVideo` — no Rust producer/session.
