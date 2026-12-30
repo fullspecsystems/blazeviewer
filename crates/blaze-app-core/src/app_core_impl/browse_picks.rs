@@ -2,8 +2,9 @@
 //!
 //! Nothing here changes what the viewer shows, except [`AppCore::browse_view_picked`], which is for that.
 
+use super::compare::path_id;
 use super::*;
-use crate::browse::{At, Place, Rows, Spot};
+use crate::browse::{At, Named, Place, Rows, Spot};
 use crate::browse_picks::{short, Many, Pick};
 use crate::words::number;
 use std::collections::BTreeSet;
@@ -339,21 +340,40 @@ impl AppCore {
     /// Give the file or folder in this row another name (task #360). `Err`: why not, in words for the person, to say beside the field. The
     /// row stays selected. One that was drawn before the rows changed is nobody's.
     pub fn browse_rename(&mut self, at: At, name: &str) -> Result<(), String> {
-        let path = self.browse_spot(at).and_then(|spot| {
-            let listing = self.browse_rows()?.listing()?;
-            let folder = listing.folder(spot.entry).is_some();
-            Some((folder, listing.path(spot.entry)?.to_path_buf()))
-        });
-        match path {
+        match self.browse_named(at) {
             None => Err("That can't be renamed.".into()),
-            Some((true, folder)) => {
-                self.browse_focus(at);
-                self.rename_folder(&folder, name)
-            }
-            Some((false, path)) => {
-                self.browse_focus(at);
-                self.rename_file(&path, name)
-            }
+            Some(it) => self.browse_rename_it(&it, name),
+        }
+    }
+
+    /// What's in this row, for a field that opens there for its name. The field keeps this and not the row: other programs add and delete files while somebody
+    /// types, and then another file is in that row. With a row number a name went to the wrong file (Armin, 2026-12-30).
+    pub fn browse_named(&self, at: At) -> Option<Named> {
+        let spot = self.browse_spot(at)?;
+        let listing = self.browse_rows()?.listing()?;
+        Some(Named {
+            path: listing.path(spot.entry)?.to_path_buf(),
+            folder: listing.folder(spot.entry).is_some(),
+        })
+    }
+
+    /// Where it is now, for the field to go there. `None`: it isn't listed any more, and the field ends.
+    pub fn browse_row_of(&self, it: &Named) -> Option<At> {
+        let rows = self.browse_rows()?;
+        let id = path_id(&it.path);
+        let row = rows.row_of(rows.find(&Spot { entry: 0, id })?.entry)?;
+        let version = self.browse.version;
+        Some(At { version, row })
+    }
+
+    /// [`browse_rename`](Self::browse_rename), wherever its row is by now. If the file has gone meanwhile, a message says so, and no other gets the name.
+    pub fn browse_rename_it(&mut self, it: &Named, name: &str) -> Result<(), String> {
+        if let Some(at) = self.browse_row_of(it) {
+            self.browse_focus(at);
+        }
+        match it.folder {
+            true => self.rename_folder(&it.path, name),
+            false => self.rename_file(&it.path, name),
         }
     }
 

@@ -593,6 +593,61 @@ fn a_renamed_file_stays_selected() {
     );
 }
 
+/// Other programs add and delete files while somebody types a name. It goes to the file that the field was opened for, whatever is in its row by now, and to
+/// none if that one has gone (Armin, 2026-12-30: with row numbers, another file got it).
+#[test]
+fn a_name_goes_to_the_file_it_was_typed_for() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    // A folder that's open in the list has a file with the same name.
+    std::fs::write(root.join("trip/in/b.jpg"), b"the other b").unwrap();
+    std::fs::write(root.join("trip/b.jpg"), b"b").unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    assert!(core.browse_set_open(at(&core, "in"), true));
+    settle(&mut core);
+    let listed = |core: &AppCore| rows(core).iter().rposition(|n| n == "b.jpg").unwrap();
+    let old = At {
+        version: core.browse_view().version,
+        row: listed(&core),
+    };
+    let it = core.browse_named(old).unwrap();
+    assert_eq!((it.name().as_str(), it.is_folder()), ("b.jpg", false));
+    assert_eq!(core.browse_row_of(&it), Some(old));
+    // Files come in above it.
+    for n in 0..5 {
+        std::fs::write(root.join(format!("trip/a{n}.jpg")), b"new").unwrap();
+    }
+    core.browse_refresh();
+    settle(&mut core);
+    let now = core.browse_row_of(&it).unwrap();
+    assert_eq!(now.row, listed(&core));
+    assert!(now.row == old.row + 5 && now.version != old.version);
+    assert_eq!(
+        core.browse_named(old),
+        None,
+        "a row from before is nobody's"
+    );
+    core.browse_rename_it(&it, "typed.jpg").unwrap();
+    done(&mut core);
+    let read = |name: &str| std::fs::read(root.join("trip").join(name)).ok();
+    assert_eq!(read("typed.jpg").as_deref(), Some(&b"b"[..]));
+    assert_eq!(read("in/b.jpg").as_deref(), Some(&b"the other b"[..]));
+    // It goes away while somebody types. The one in the open folder, and the one in its row, stay as they are.
+    core.browse_refresh();
+    settle(&mut core);
+    let it = core.browse_named(at(&core, "c.jpg")).unwrap();
+    std::fs::remove_file(root.join("trip/c.jpg")).unwrap();
+    let before = there(&root, "trip");
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(core.browse_row_of(&it), None);
+    let _ = core.browse_rename_it(&it, "typed too.jpg");
+    done(&mut core);
+    assert_eq!(there(&root, "trip"), before);
+}
+
 /// Browse goes on where it was: at the row, in the folder, with what's open in the list, and Back still leads back.
 #[test]
 fn browse_follows_a_folder_with_another_name() {

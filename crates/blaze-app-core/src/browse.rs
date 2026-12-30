@@ -149,6 +149,25 @@ pub struct At {
     pub row: usize,
 }
 
+/// A file or folder whose name somebody is typing ([`browse_named`](crate::app_core::AppCore::browse_named)).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Named {
+    pub(crate) path: PathBuf,
+    pub(crate) folder: bool,
+}
+
+impl Named {
+    pub fn is_folder(&self) -> bool {
+        self.folder
+    }
+
+    /// The name it has.
+    pub fn name(&self) -> String {
+        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
+        name.to_string_lossy().into_owned()
+    }
+}
+
 /// What a host needs to draw Browse, apart from the rows themselves.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct View {
@@ -847,7 +866,7 @@ impl Browse {
 
 impl Rows {
     /// Where somebody was, in the listing of these rows, if it's among them.
-    fn find(&self, spot: &Spot) -> Option<Spot> {
+    pub(crate) fn find(&self, spot: &Spot) -> Option<Spot> {
         let entry = find(self.held.as_ref()?, spot)?;
         let id = spot.id.clone();
         self.has(entry).then_some(Spot { entry, id })
