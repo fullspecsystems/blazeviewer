@@ -14,6 +14,12 @@ impl AppCore {
     /// Give a file another name, whether the viewer has it or not. `Err`: why it can't have that one, in words for the person.
     /// Whether the name is taken turns out on the way, and is said then: this asks no drive.
     pub fn rename_file(&mut self, path: &Path, name: &str) -> Result<(), String> {
+        let old = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let name = match name.trim().is_empty() {
+            true => name.to_string(), // that's said below
+            false => crate::rename::with_ending(&old.unwrap_or_default(), name),
+        };
+        let name = name.as_str();
         if path.file_name().is_some_and(|n| n == name) {
             return Ok(()); // as it was
         }

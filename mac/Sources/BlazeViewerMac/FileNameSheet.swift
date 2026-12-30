@@ -46,7 +46,7 @@ struct FileNameSheetView: View {
 }
 
 /// SwiftUI's own field can't have only the name without its ending selected on macOS 14.
-private struct FileNameField: NSViewRepresentable {
+struct FileNameField: NSViewRepresentable {
     @Binding var name: String
     let submit: () -> Void
 
@@ -67,15 +67,30 @@ private struct FileNameField: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    /// It has the keys as soon as it's there.
-    private final class Field: NSTextField {
+    /// It has the keys as soon as it's there, with the name selected and not its ending, so that typing replaces just that.
+    final class Field: NSTextField {
+        private var typed = false
+
+        /// AppKit and SwiftUI select everything whenever the field gets the keys, also a moment after somebody else has chosen what's selected. Then the
+        /// first letter replaced the ending, too (found by Fabio, 2026-12-29). So it's decided here, where all of them end up.
+        override func selectText(_ sender: Any?) {
+            super.selectText(sender)
+            if !typed { currentEditor()?.selectedRange = BrowseRename.stem(of: stringValue, isFolder: false) }
+        }
+
+        override func textDidChange(_ notification: Notification) {
+            typed = true
+            super.textDidChange(notification)
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
             window.initialFirstResponder = self
             DispatchQueue.main.async { [weak self] in
-                guard let self, let window = self.window, self.currentEditor() == nil, window.makeFirstResponder(self) else { return }
-                self.currentEditor()?.selectedRange = BrowseRename.stem(of: self.stringValue, isFolder: false)
+                guard let self else { return }
+                if self.currentEditor() == nil { self.window?.makeFirstResponder(self) }
+                if !self.typed { self.selectText(nil) }
             }
         }
     }

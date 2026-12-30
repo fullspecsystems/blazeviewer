@@ -1614,7 +1614,7 @@ pub enum MenuRow {
 /// Build the egui menu-bar model for the current [`MenuState`]. Mirrors [`build_menu`]'s
 /// structure exactly (same groups, order, ids, labels), reading the check/enabled marks
 /// from `s`. Kept beside `build_menu` on purpose — this file is the one place the two menu
-/// presentations could drift, so they sit together.
+/// presentations could drift, so they sit together. `browse`: whether its sidebar is there, and its layout, while Browse is on screen.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn menu_bar_spec(
     keymap: &Keymap,
@@ -1622,10 +1622,10 @@ pub fn menu_bar_spec(
     chapter_steps: [bool; 2],
     has_titles: bool,
     browse_keys: bool,
-    browse_shown: Option<bool>,
-    browse_layout: Option<blaze_app_core::browse::Layout>,
+    browse: Option<(bool, blaze_app_core::browse::Layout)>,
     rename: &RenameMenu,
 ) -> Vec<MenuGroup> {
+    let (browse_shown, browse_layout) = (browse.map(|b| b.0), browse.map(|b| b.1));
     use crate::contract::ScaleMode;
     // A plain (uncheckable) item; `label` may carry a hardcoded "\tHint".
     let item = |action, label: &str, enabled| {

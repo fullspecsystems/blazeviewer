@@ -606,7 +606,6 @@ struct App {
     undo_item: Option<muda::MenuItem>,
     selection_items: Option<menu::SelectionItems>,
     /// Whether Browse had the keys when Select Checked Files was last enabled or not (task #361).
-    #[cfg(windows)]
     browse_menu_keys: Option<bool>,
     /// Whether Browse was on screen when the pane was last brought up to date.
     browse_synced: Option<bool>,
@@ -617,7 +616,6 @@ struct App {
     /// What File ▸ Rename says now, so that the native items change only when it does.
     rename_menu_shown: std::cell::RefCell<Option<menu::RenameMenu>>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
-    #[cfg(windows)]
     browse_menu_shown: Option<Option<bool>>,
     /// The layout View ▸ Browse as Grid and as List show checked: none while Browse is off screen.
     browse_menu_layout: Option<Option<blaze_app_core::browse::Layout>>,
@@ -1472,13 +1470,11 @@ impl App {
             cancel_scan_item: None,
             undo_item: None,
             selection_items: None,
-            #[cfg(windows)]
             browse_menu_keys: None,
             browse_synced: None,
             rename_dialog: rename_dialog::RenameDialog::default(),
             drops_arrive: true,
             rename_menu_shown: std::cell::RefCell::new(None),
-            #[cfg(windows)]
             browse_menu_shown: None,
             browse_menu_layout: None,
             context_hint_items: None,
@@ -2422,8 +2418,8 @@ impl App {
                     [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                     self.core.disc_menu_id() != 0,
                     self.browse_keys(),
-                    self.browse_menu_shown(),
-                    Some(self.core.browse_layout()),
+                    self.browse_menu_shown()
+                        .map(|sidebar| (sidebar, self.core.browse_layout())),
                     &self.rename_menu(),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
@@ -2840,8 +2836,8 @@ impl App {
                 [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                 self.core.disc_menu_id() != 0,
                 self.browse_keys(),
-                self.browse_menu_shown(),
-                Some(self.core.browse_layout()),
+                self.browse_menu_shown()
+                    .map(|sidebar| (sidebar, self.core.browse_layout())),
                 &self.rename_menu(),
             )
         });

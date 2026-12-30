@@ -303,6 +303,44 @@ final class RenameTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "Trip 02.jpg")
     }
 
+    /// The (i) of a note says its whole sentence, and Esc closes that before it closes the window (both found by Fabio, 2026-12-29).
+    func testANoteSaysAllOfItsSentence() {
+        func height(_ words: String) -> CGFloat { NSHostingView(rootView: RenameNote.explanation(words)).fittingSize.height }
+        let long = "Another file would get the same name, so this one gets a number at its end. Nothing is ever replaced."
+        XCTAssertGreaterThan(height(long), height("Short.") + 25, "three lines")
+        rename.explaining = 2
+        rename.escape()
+        XCTAssertNil(rename.explaining)
+    }
+
+    /// Whoever gives the small dialog's field the keys, and however often: the ending isn't selected, so typing never replaces it. Once somebody has typed,
+    /// what they select is theirs.
+    func testTheEndingIsNeverSelected() throws {
+        let host = NSHostingView(rootView: FileNameField(name: .constant("IMG_401.jpg")) {})
+        host.frame = NSRect(x: 0, y: 0, width: 300, height: 30)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func find(_ view: NSView) -> FileNameField.Field? {
+            view as? FileNameField.Field ?? view.subviews.lazy.compactMap(find).first
+        }
+        let field = try XCTUnwrap(find(host))
+        func selected() -> NSRange? { field.currentEditor()?.selectedRange }
+        for step in ["at first", "SwiftUI's turn", "again"] {
+            window.makeFirstResponder(field)
+            field.selectText(nil)
+            XCTAssertEqual(selected(), NSRange(location: 0, length: 7), step)
+            RunLoop.main.run(until: .now + 0.03)
+            XCTAssertEqual(selected(), NSRange(location: 0, length: 7), "\(step), a moment later")
+        }
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(field.stringValue, "x.jpg")
+        editor.selectAll(nil)
+        RunLoop.main.run(until: .now + 0.03)
+        XCTAssertEqual(selected()?.length, 5)
+    }
+
     /// File > Rename: the photo, the checked ones, or what's selected in Browse.
     func testTheFileMenuSaysWhatRenameIsAbout() {
         func titles(_ commands: [MenuBar.DeleteCommand]) -> [String] { commands.map { $0.title + ($0.enabled ? "" : " (gray)") } }

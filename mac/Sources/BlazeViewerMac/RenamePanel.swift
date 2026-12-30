@@ -66,6 +66,13 @@ final class RenamePanel: NSPanel, NSWindowDelegate {
         guard let viewer else { return }
         on(NSWindow.willBeginSheetNotification, viewer) { [weak self] in self?.takePlace(asking: true) }
         on(NSWindow.didEndSheetNotification, viewer) { [weak self] in self?.takePlace() }
+        // Leaving the Mac's full screen put the viewer in front, and nobody could find this one (Fabio).
+        for change in [NSWindow.didExitFullScreenNotification, NSWindow.didEnterFullScreenNotification] {
+            on(change, viewer) { [weak self] in
+                self?.takePlace()
+                self?.orderFront(nil)
+            }
+        }
         on(NSWindow.willCloseNotification, viewer) { [weak self] in self?.rename.cancel() }
     }
 

@@ -156,6 +156,19 @@ fn no_command_reaches_the_photo_while_browse_has_the_keys() {
     }
 }
 
+/// The one that has the eye, when nothing is selected beside it. The dialog says which file it is before anything happens to that.
+#[test]
+fn rename_without_a_blue_row_is_about_the_photo_in_the_list() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 1);
+    core.browse_take_keys(true);
+    core.browse_pick_none();
+    assert_eq!(core.browse_view().selected, 0);
+    press(&mut core, "F2");
+    let photo = core.source.path(1).unwrap().file_name().unwrap();
+    assert_eq!(core.file_to_name().as_deref(), photo.to_str());
+}
+
 /// The film can be paused, the sound muted and a panel opened from here.
 #[test]
 fn what_leaves_the_photo_alone_still_works() {

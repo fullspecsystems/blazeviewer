@@ -304,7 +304,7 @@ final class PatternTextView: NSTextView {
     override func insertTab(_ sender: Any?) { window?.selectNextKeyView(sender) }
     override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(sender) }
     override func insertNewline(_ sender: Any?) { model?.go() }
-    override func cancelOperation(_ sender: Any?) { model?.cancel() }
+    override func cancelOperation(_ sender: Any?) { model?.escape() }
 
     override func becomeFirstResponder() -> Bool {
         let yes = super.becomeFirstResponder()

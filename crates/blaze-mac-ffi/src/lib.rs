@@ -7865,6 +7865,8 @@ mod ffi {
         fn file_to_name(&self) -> String;
         // How many checked files Rename is about while the photo has the keys. 0: the file on screen.
         fn checked_to_rename(&self) -> usize;
+        // In Browse with nothing selected, Rename is about the photo on screen if that's in the list.
+        fn only_the_eye_is_meant(&self) -> bool;
         fn name_file(&mut self, name: &str) -> String;
         fn rename_go(&mut self);
         fn rename_cancel(&mut self);
