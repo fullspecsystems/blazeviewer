@@ -304,8 +304,14 @@ pub fn finished(renamed: usize, all: usize, skipped: usize) -> String {
     match (renamed, skipped) {
         (n, 0) if n == all => format!("Renamed {}", files(n)),
         (n, 0) => format!("Renamed {} of {}", number(n), files(all)),
+        // A sentence, so that it also stays long enough to be read.
+        (n, 1) => format!(
+            "Renamed {} of {}. One was skipped and has its old name.",
+            number(n),
+            files(all)
+        ),
         (n, s) => format!(
-            "Renamed {} of {}, skipped {}",
+            "Renamed {} of {}. {} were skipped and have their old names.",
             number(n),
             files(all),
             number(s)
@@ -500,7 +506,14 @@ mod tests {
             )
         );
         assert_eq!(finished(1200, 1200, 0), "Renamed 1,200 files");
-        assert_eq!(finished(7, 12, 2), "Renamed 7 of 12 files, skipped 2");
+        assert_eq!(
+            finished(7, 12, 2),
+            "Renamed 7 of 12 files. 2 were skipped and have their old names."
+        );
+        assert_eq!(
+            finished(2, 3, 1),
+            "Renamed 2 of 3 files. One was skipped and has its old name."
+        );
         assert_eq!(number(1_234_567), "1,234,567");
         let (_, text) = question("a.jpg", "Another program is using it.", 212, 1200);
         assert_eq!(

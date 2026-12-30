@@ -488,11 +488,32 @@ fn undoing_a_moved_folder_leaves_another_one_alone() {
     core.undo();
     done(&mut core);
     assert!(now.join("other.txt").is_file() && !old.exists());
-    assert!(
-        said(&core).contains("Another folder is in its place now"),
-        "{}",
-        said(&core)
+    assert_eq!(
+        said(&core),
+        "Couldn't move out back. Another folder is in its place now."
     );
+}
+
+/// Another folder has its old place. Once that's free again, Undo works.
+#[test]
+fn a_moved_folder_goes_back_once_its_name_is_free() {
+    let (_dir, root, mut core) = start("trip");
+    let old = root.join("trip/out");
+    assert!(core.browse_put(vec![old.clone()], &root.join("other"), Put::Move));
+    done(&mut core);
+    let now = root.join("other/out");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("other.txt"), b"different folder").unwrap();
+    core.undo();
+    done(&mut core);
+    assert_eq!(said(&core), "Couldn't move out back. That name is taken.");
+    assert!(now.is_dir() && old.join("other.txt").is_file());
+    let undo = core.undo_stack.last().map(|a| a.menu_label());
+    assert_eq!(undo.as_deref(), Some("Undo Move out"));
+    std::fs::rename(&old, root.join("kept")).unwrap();
+    core.undo();
+    done(&mut core);
+    assert!(!now.exists() && old.is_dir(), "{}", said(&core));
 }
 
 /// While the question is on screen another file takes the place of one of them. Yes was about the first one.

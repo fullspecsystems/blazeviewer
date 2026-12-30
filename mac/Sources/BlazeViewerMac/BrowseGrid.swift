@@ -477,14 +477,14 @@ struct BrowseGrid: NSViewRepresentable {
             } else if let f = now.focus, was?.focus != f || another, f / columns < table.numberOfRows {
                 table.scrollRowToVisible(f / columns)
             }
+            place.uncover(scroll, table, line: now.focus.map { $0 / columns }, bar: model.checkedActions != nil)
             DispatchQueue.main.async { [weak self] in self?.scrolled() }
         }
 
         private func renew() {
-            let lines = table.rows(in: table.visibleRect)
-            guard lines.length > 0 else { return }
-            for line in lines.location..<min(lines.location + lines.length, table.numberOfRows) {
-                if let cell = table.view(atColumn: 0, row: line, makeIfNecessary: false) as? BrowseLine { fill(cell, line) }
+            // Every line the table has made, as in the list.
+            table.enumerateAvailableRowViews { [self] view, line in
+                if line < table.numberOfRows, let cell = view.view(atColumn: 0) as? BrowseLine { fill(cell, line) }
             }
         }
 

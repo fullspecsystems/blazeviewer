@@ -388,6 +388,10 @@ impl FolderWork {
         match self {
             Self::Restore { .. } => format!("Undo Delete {name}"),
             Self::TakeBack { .. } => format!("Undo Move {name}"),
+            Self::Rename { from, to } if from.parent() != to.parent() => {
+                format!("Undo Move {name}")
+            }
+            Self::Rename { .. } => format!("Undo Rename {name}"),
             _ => "Undo".into(),
         }
     }

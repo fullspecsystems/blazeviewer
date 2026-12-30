@@ -4012,6 +4012,60 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowseMenu.trashTitle(1), "Move to Trash")
     }
 
+    /// The bar takes its room from the end of the list, and the file that brought it is often the last one there (Fabio, 2026-12-30). It stays in sight, and its check goes
+    /// away with it when it's unchecked, also while it's just out of sight.
+    func testTheBarDoesntCoverWhatWasJustChecked() throws {
+        let many = root.appending(path: "Many")
+        try FileManager.default.createDirectory(at: many, withIntermediateDirectories: true)
+        for i in 10..<50 { try Data().write(to: many.appending(path: "\(i).jpg")) }
+        open("Many")
+        let (list, table, show) = try aList()
+        let window = try XCTUnwrap(table.window)
+        let scroll = try XCTUnwrap(table.enclosingScrollView)
+        let check = { [unowned self] (row: Int) in
+            _ = core.browse_check(browse.state.version, UInt(row), false)
+            browse.refresh()
+            show()
+        }
+        let bar = { (there: Bool) in window.setContentSize(NSSize(width: 400, height: there ? 230 : 300)) }
+        let last = browse.state.rows - 1
+        XCTAssertEqual(last, 39)
+        list.click(row: last)
+        browse.refresh()
+        show()
+        XCTAssertTrue(table.visibleRect.contains(table.rect(ofRow: last)))
+        check(last)
+        XCTAssertNotNil(browse.checkedActions)
+        bar(true)
+        settle()
+        XCTAssertTrue(BrowseHold.sight(scroll).contains(table.rect(ofRow: last)), "the one that was checked")
+        let cell = { (row: Int) in table.view(atColumn: 0, row: row, makeIfNecessary: false) as? BrowseNameCell }
+        XCTAssertEqual(cell(last)?.showsCheck, true)
+
+        // Just below what's in sight.
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY - table.rowHeight * 2))
+        scroll.reflectScrolledClipView(clip)
+        table.layoutSubtreeIfNeeded()
+        XCTAssertFalse(table.visibleRect.intersects(table.rect(ofRow: last)))
+        XCTAssertNotNil(cell(last), "the table keeps it")
+        check(last)
+        XCTAssertNil(browse.checkedActions)
+        XCTAssertEqual(cell(last)?.showsCheck, false)
+
+        // A row at the top is checked, and nothing moves.
+        bar(false)
+        list.click(row: 0)
+        browse.refresh()
+        show()
+        table.scrollRowToVisible(0)
+        let top = clip.bounds.minY
+        check(0)
+        bar(true)
+        settle()
+        XCTAssertEqual(clip.bounds.minY, top, accuracy: 0.5)
+    }
+
     /// The bar for the checked files (task #396): there while something is checked, in whichever folder that is. With `BLAZE_BROWSE_SHOTS` there are pictures of it.
     func testTheBarForCheckedFiles() throws {
         try FileManager.default.createDirectory(at: root.appending(path: "Best of"), withIntermediateDirectories: true)

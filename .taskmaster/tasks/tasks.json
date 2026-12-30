@@ -2926,6 +2926,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 407,
+        "title": "A folder made by another program shows up in the sidebar's tree",
+        "description": "Fabio, 2026-12-30: a folder made in the shell inside a folder that's open in the sidebar's tree isn't in the tree until that folder is listed, while the list itself has it at once. Only what's listed is watched, it seems. Look at which folders the tree could have watched at no cost, on the Mac and on Windows, and never on another drive that could be slow.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

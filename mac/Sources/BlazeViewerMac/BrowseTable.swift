@@ -536,6 +536,22 @@ final class BrowseHold {
     /// The view says at once that it was scrolled, also when that was done from here.
     private var busy = false
 
+    /// The bar for checked files is there.
+    private var bar = false
+
+    /// The bar for checked files has come and takes its room from the end of the list. The rows stay where they are, except when it covers the selected one: that's
+    /// what somebody has just checked, and it would be gone (Fabio, 2026-12-30). Then the list scrolls by as little as it takes.
+    func uncover(_ scroll: NSScrollView, _ table: NSTableView, line: Int?, bar: Bool) {
+        let came = bar && !self.bar
+        self.bar = bar
+        guard came, let line, line < table.numberOfRows, Self.sight(scroll).contains(table.rect(ofRow: line)) else { return }
+        // Once it has been laid out.
+        DispatchQueue.main.async { [weak table] in
+            guard let table, line < table.numberOfRows else { return }
+            table.scrollRowToVisible(line)
+        }
+    }
+
     func scrolled(_ scroll: NSScrollView) {
         if !busy, let left, abs(left - scroll.contentView.bounds.minY) > 1 { (spot, self.left) = (nil, nil) }
     }
@@ -608,6 +624,7 @@ final class BrowseNameCell: NSTableCellView {
     private let image = NSImageView()
     private let name = browseLabel()
     private let check = NSImageView()
+    var showsCheck: Bool { !check.isHidden }
     /// The check's size in points. It has to be readable on a picture of 16 points, and not cover one of 64.
     private var badge: CGFloat = 12
     private let arrow = NSButton()
@@ -1023,6 +1040,7 @@ struct BrowseList: NSViewRepresentable {
             } else if let stays {
                 place.keep(stays, scroll, table)
             }
+            place.uncover(scroll, table, line: now.focus, bar: model.checkedActions != nil)
             DispatchQueue.main.async { [weak self] in self?.scrolled() }
         }
 
@@ -1168,14 +1186,15 @@ struct BrowseList: NSViewRepresentable {
             telling = false
         }
 
-        /// The rows in sight say it again: a picture has come, or another photo is on screen.
+        /// The rows say it again: a picture has come, or another photo is on screen.
         private func renew() {
-            let rows = table.rows(in: table.visibleRect)
-            guard rows.length > 0 else { return }
-            for row in rows.location..<min(rows.location + rows.length, table.numberOfRows) {
-                (table.rowView(atRow: row, makeIfNecessary: false) as? BrowseRowView)?.inViewer = outlined(row)
-                for (i, column) in table.tableColumns.enumerated() {
-                    guard let cell = table.view(atColumn: i, row: row, makeIfNecessary: false) else { continue }
+            // Every row the table has made, not only those in sight: it keeps some beyond either end, and shows them again as they are. The last one kept its check
+            // after the bar for checked files had covered it (Fabio, 2026-12-30).
+            table.enumerateAvailableRowViews { [self] line, row in
+                guard row < table.numberOfRows else { return }
+                (line as? BrowseRowView)?.inViewer = outlined(row)
+                for (i, column) in table.tableColumns.enumerated() where i < line.numberOfColumns {
+                    guard let cell = line.view(atColumn: i) as? NSView else { continue }
                     fill(cell, column, row)
                 }
             }

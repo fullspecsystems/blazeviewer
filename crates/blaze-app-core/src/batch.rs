@@ -286,7 +286,9 @@ impl Batch {
         let (work, expects) = (job.work, job.expects.unwrap_or_default());
         let at = work.path();
         let name = crate::fs_tree::display_name(&at);
-        if self.what == What::Undo && !self.again && why.starts_with(crate::folder_work::AWAY) {
+        // Its place can be there again, and its name free again. That's worth another try, and not more than one.
+        let may_pass = [crate::folder_work::AWAY, crate::quick_sort::TAKEN];
+        if self.what == What::Undo && !self.again && may_pass.iter().any(|p| why.starts_with(p)) {
             self.later.push(UndoAction::Folder(FolderBack {
                 work: work.clone(),
                 expects,
@@ -294,6 +296,10 @@ impl Batch {
         }
         let what = match work {
             FolderWork::New { .. } => "Couldn't make a folder here".to_string(),
+            // Taking a move back is a rename for the disk, and for nobody else.
+            FolderWork::Rename { from, to } if from.parent() != to.parent() => {
+                format!("Couldn't move {name} back")
+            }
             FolderWork::Rename { .. } => format!("Couldn't rename {name}"),
             FolderWork::Remove { .. } => format!("Couldn't remove {name}"),
             FolderWork::Move { .. } => format!("Couldn't move {name}"),
