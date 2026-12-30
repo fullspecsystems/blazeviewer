@@ -2790,7 +2790,7 @@
       {
         "id": 394,
         "title": "Browse's sidebar: a folder with thousands of subfolders freezes it",
-        "description": "Found by Ember on Windows, 2026-12-30, with a folder of about 7,000 subfolders: the sidebar has 7,600 rows then, and all of them are made anew each time the core reads another folder, 0.5 to 1 s each time. Typing came late and lost its capitals. It happens whenever somebody opens such a folder in the tree, and it's why the tree on Windows only hangs under its drive when it already begins there. The rows should change where something has changed, and only those in sight should cost anything. Measure the Mac (BrowseSideRow.all and reloadData for each version of the tree) and Linux with the same folder first.",
+        "description": "Found by Ember on Windows, 2026-12-30, with a folder of about 7,000 subfolders: the sidebar has 7,600 rows then, and all of them are made anew each time the core reads another folder, 0.5 to 1 s each time. Typing came late and lost its capitals. It happens whenever somebody opens such a folder in the tree, and it's why the tree on Windows only hangs under its drive when it already begins there. The rows should change where something has changed, and only those in sight should cost anything. The Mac, measured 2026-12-30 with 7,000 folders in a debug build: 50 to 100 ms at a time, two or three times for each folder that's opened, nearly all of it in the list's rows and not in the core (testManyFoldersInTheSidebar with BLAZE_MANY_FOLDERS=7000). No freeze, but more than a frame. Linux isn't measured yet.",
         "status": "pending",
         "priority": "medium",
         "dependencies": [],

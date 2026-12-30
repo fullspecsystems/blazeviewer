@@ -561,6 +561,48 @@ final class BrowseTests: XCTestCase {
         }
     }
 
+    /// How long the window's own thread is kept busy at a time by a folder with thousands of folders in the sidebar (task #394). BLAZE_MANY_FOLDERS=7000.
+    func testManyFoldersInTheSidebar() throws {
+        guard let many = ProcessInfo.processInfo.environment["BLAZE_MANY_FOLDERS"].flatMap(Int.init) else { throw XCTSkip("only on request") }
+        for i in 0..<many { try FileManager.default.createDirectory(at: root.appending(path: "Many/folder \(i)/in"), withIntermediateDirectories: true) }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        browse.listWidth = 400
+        browse.treeWidth = 200
+        open("Iceland")
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 900).frame(height: 700))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        func turns(_ what: String, for seconds: Double) {
+            var (times, coreTimes) = ([Double](), [Double]())
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                let from = CFAbsoluteTimeGetCurrent()
+                work()
+                let mid = CFAbsoluteTimeGetCurrent()
+                browse.refresh()
+                RunLoop.main.run(until: Date())
+                view.layoutSubtreeIfNeeded()
+                times.append((CFAbsoluteTimeGetCurrent() - from) * 1000)
+                coreTimes.append((mid - from) * 1000)
+                Thread.sleep(forTimeInterval: 0.004)
+            }
+            let slow = times.filter { $0 > 16 }
+            print(String(format: "LOOK %@: rows %d, longest %.0f ms (core %.0f), over 16 ms: %d, together %.0f ms", what, browse.treeCount, times.max()!, coreTimes.max()!, slow.count, slow.reduce(0, +)))
+        }
+        turns("before", for: 1)
+        core.browse_to(root.appending(path: "Many").path)
+        turns("the folder is listed", for: 3)
+        func row(_ name: String) -> BrowseTreeRow? { (0..<browse.treeCount).map { browse.treeRow($0) }.first { $0.name == name } }
+        for i in [3, 5000 % many, 6000 % many] {
+            guard let r = row("folder \(i)") else { print("LOOK no row for", i); continue }
+            browse.toggleTree(r)
+            turns("folder \(i) opened in the tree", for: 1.5)
+        }
+        core.browse_to(root.appending(path: "Many/folder 40").path)
+        turns("into one of them", for: 1.5)
+    }
+
     /// The edge between Browse and the photo, and the sidebar's: from 4 points inside to 8 outside, every press there moves it, at any height, and the pointer says
     /// so with every move (the owner, 2026-12-30: "half the time I can't grab it").
     func testTheEdgesAreGrabbedEveryTime() throws {
