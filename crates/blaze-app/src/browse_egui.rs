@@ -1724,7 +1724,12 @@ fn rows(
                 if !r.is_folder || view.checked > 0 {
                     ui.separator();
                 }
-                if !r.is_folder && ui.button(&check).clicked() {
+                let hint = crate::menu::check_hint(&core.keymap);
+                if !r.is_folder
+                    && ui
+                        .add(egui::Button::new(&check).shortcut_text(hint))
+                        .clicked()
+                {
                     if !r.selected {
                         events.push(Event::Click(at));
                     }

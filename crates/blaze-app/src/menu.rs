@@ -679,10 +679,25 @@ fn check_item(id: &str, label: &str) -> CheckMenuItem {
 /// Next's key and Play/Pause shows Next's, because that's what those keys do then. The
 /// rule lives in the core ([`Keymap::menu_hint`]) so every shell's menu says the same thing.
 fn shortcut_hint(keymap: &Keymap, action: Action, space_toggles_video: bool) -> String {
-    keymap
-        .menu_hint(action, space_toggles_video)
+    // Check shows the key that works in both places (task #384): in Browse's list a bare V leads to a name, Ctrl+K checks.
+    // As the core finds it (`AppCore::browse_check_key`): Check's first key with a modifier.
+    let chord = match action {
+        Action::ToggleSelected => keymap
+            .bindings_for(action)
+            .iter()
+            .find(|k| k.ctrl || k.logo || k.alt)
+            .copied(),
+        _ => None,
+    };
+    chord
+        .or_else(|| keymap.menu_hint(action, space_toggles_video))
         .map(|c| c.word_label())
         .unwrap_or_default()
+}
+
+/// Check's shortcut, for the row menus: the one that works in Browse's list as well (task #384).
+pub fn check_hint(keymap: &Keymap) -> String {
+    shortcut_hint(keymap, Action::ToggleSelected, false)
 }
 
 /// A menu label with the action's current shortcut appended as a `\t` hint
