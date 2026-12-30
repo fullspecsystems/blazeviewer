@@ -130,9 +130,10 @@ impl AppCore {
     /// What the empty list says. An entry that leads to nothing should at least say how something gets there.
     pub(super) fn nothing_checked_words(&self) -> Option<String> {
         let empty = self.browse.place == Place::Checked && self.browse_checked().count == 0;
-        empty.then(|| match &*self.shortcut_for(Action::ToggleSelected) {
-            "" => "Nothing is checked".to_string(),
-            key => format!("Nothing is checked. Press {key} to check a file."),
+        // A bare V is a name's in the list, and this one works beside the photo as well.
+        empty.then(|| match self.browse_check_key() {
+            None => "Nothing is checked".to_string(),
+            Some(key) => format!("Nothing is checked. Press {key} to check a file."),
         })
     }
 

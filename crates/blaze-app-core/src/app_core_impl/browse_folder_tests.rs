@@ -1178,3 +1178,23 @@ fn browse_goes_on_into_the_next_folder() {
     to(&mut core, 4);
     assert_eq!(core.browse_view().folder, Some(root.join("all/1")));
 }
+
+/// Windows gives a card reader's empty slot a letter, and "can’t be read" sounds as if something were broken (the owner clicked one, 2026-12-30).
+#[test]
+fn a_drive_without_a_card_says_so() {
+    use crate::browse_folder::{why, Trouble};
+    let error = std::io::Error::from_raw_os_error;
+    assert_eq!(why(&error(21), true), Trouble::NoDisk);
+    assert_eq!(why(&error(1112), true), Trouble::NoDisk);
+    assert_ne!(
+        why(&error(21), false),
+        Trouble::NoDisk,
+        "that's another error elsewhere"
+    );
+    let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+    assert_eq!(why(&gone, true), Trouble::Gone);
+    assert_eq!(
+        Trouble::NoDisk.words(),
+        "There’s no card or disk in this drive"
+    );
+}

@@ -91,7 +91,11 @@ fn unchecking_and_undoing_that() {
         .browse_view()
         .trouble
         .expect("how something gets there");
-    assert!(says.starts_with("Nothing is checked. Press V"), "{says}");
+    let key = core.browse_check_key().unwrap();
+    assert_eq!(
+        says,
+        format!("Nothing is checked. Press {key} to check a file.")
+    );
     let view = core.browse_view();
     assert_eq!((&*view.opens, view.can_view), ("View Files", false));
     core.undo();

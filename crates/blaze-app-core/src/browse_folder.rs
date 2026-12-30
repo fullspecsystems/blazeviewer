@@ -219,6 +219,8 @@ pub(crate) enum Trouble {
     Gone,
     NotAllowed,
     Unreadable,
+    /// A card reader without a card, or a disc drive without a disc. Windows gives those a letter all the time.
+    NoDisk,
 }
 
 impl Trouble {
@@ -227,11 +229,22 @@ impl Trouble {
             Trouble::Gone => "This folder isn’t there anymore",
             Trouble::NotAllowed => "Blaze isn’t allowed to look in this folder",
             Trouble::Unreadable => "This folder can’t be read",
+            Trouble::NoDisk => "There’s no card or disk in this drive",
         }
     }
 }
 
 pub(crate) type Read = Result<Listing, Trouble>;
+
+/// What a drive's answer means. The numbers are Windows': "not ready" and "no media in drive".
+pub(crate) fn why(e: &std::io::Error, windows: bool) -> Trouble {
+    match (e.raw_os_error(), e.kind()) {
+        (Some(21 | 1112), _) if windows => Trouble::NoDisk,
+        (_, ErrorKind::NotFound | ErrorKind::NotADirectory) => Trouble::Gone,
+        (_, ErrorKind::PermissionDenied) => Trouble::NotAllowed,
+        _ => Trouble::Unreadable,
+    }
+}
 
 /// What's in `folder`, for as long as nobody says `off`. It asks its drive, so never on the app's own thread.
 pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
@@ -239,11 +252,8 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
     if blaze_source::is_photo_library(folder) {
         return Err(Trouble::Unreadable);
     }
-    let entries = crate::folder_list::list(folder, off).map_err(|e| match e.kind() {
-        ErrorKind::NotFound | ErrorKind::NotADirectory => Trouble::Gone,
-        ErrorKind::PermissionDenied => Trouble::NotAllowed,
-        _ => Trouble::Unreadable,
-    })?;
+    let entries =
+        crate::folder_list::list(folder, off).map_err(|e| why(&e, cfg!(target_os = "windows")))?;
     let (mut folders, mut files, mut songs) = (Vec::new(), Vec::new(), Vec::new());
     for (entry, facts) in entries {
         if entry.is_folder() {
