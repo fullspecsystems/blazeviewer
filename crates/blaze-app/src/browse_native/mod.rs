@@ -43,7 +43,7 @@ use windows::Win32::Globalization::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontIndirectW, CreatePen, CreateSolidBrush, DeleteObject,
-    DrawTextW, Ellipse, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect, RoundRect,
+    DrawTextW, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect, RoundRect,
     ScreenToClient, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DT_CENTER, DT_LEFT,
     DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT,
     HGDIOBJ, LOGFONTW, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
@@ -4142,37 +4142,23 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
                     ((icon.bottom - icon.top) * 3 / 5).clamp(8, (14.0 * scale) as i32)
                 };
                 let (x, y) = (icon.right - side, icon.bottom - side);
-                let brush = CreateSolidBrush(rgb(accent()));
-                let pen = CreatePen(PS_SOLID, (scale.round() as i32).max(1), rgb(c.back));
-                let (ob, op) = (
-                    SelectObject(hdc, HGDIOBJ(brush.0)),
-                    SelectObject(hdc, HGDIOBJ(pen.0)),
-                );
                 if checked {
-                    let _ = Ellipse(hdc, x, y, x + side, y + side);
-                    let glyph = wide("\u{E73E}");
-                    let old = SelectObject(hdc, HGDIOBJ(small as *mut core::ffi::c_void));
-                    SetBkMode(hdc, TRANSPARENT);
-                    SetTextColor(hdc, rgb(0xFFFFFF));
-                    let mut r = RECT {
+                    let at = RECT {
                         left: x,
                         top: y,
                         right: x + side,
                         bottom: y + side,
                     };
-                    let n = glyph.len() - 1;
-                    DrawTextW(
-                        hdc,
-                        &mut glyph.clone()[..n],
-                        &mut r,
-                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                    );
-                    SelectObject(hdc, old);
+                    ringed_disc(hdc, at, side, accent(), c.back, scale);
+                    // A larger share of a small badge, or the check is too thin to see in the list.
+                    let share = if side < (20.0 * scale) as i32 {
+                        0.68
+                    } else {
+                        0.56
+                    };
+                    let check = (side as f64 * share).round() as i32;
+                    draw_icon(hdc, at, check, 0xFFFFFF, blaze_ui::icon::Icon::Check);
                 }
-                SelectObject(hdc, ob);
-                SelectObject(hdc, op);
-                let _ = DeleteObject(HGDIOBJ(brush.0));
-                let _ = DeleteObject(HGDIOBJ(pen.0));
             }
             if let Some(n) = count.filter(|_| folder) {
                 paint_count(hdc, hwnd(list), row, icon, grid, n, dark, scale, small);
@@ -4342,21 +4328,13 @@ unsafe fn paint_eye(hdc: HDC, icon: RECT, grid: bool, dark: bool, scale: f64, fo
     if grid {
         let side = (22.0 * scale) as i32;
         let (x, y) = (icon.left, icon.bottom - side);
-        let brush = CreateSolidBrush(rgb(0x2B2B2B));
-        let pen = CreatePen(
-            PS_SOLID,
-            (scale.round() as i32).max(1),
-            rgb(colors(dark).back),
-        );
-        let (ob, op) = (
-            SelectObject(hdc, HGDIOBJ(brush.0)),
-            SelectObject(hdc, HGDIOBJ(pen.0)),
-        );
-        let _ = Ellipse(hdc, x, y, x + side, y + side);
-        SelectObject(hdc, ob);
-        SelectObject(hdc, op);
-        let _ = DeleteObject(HGDIOBJ(brush.0));
-        let _ = DeleteObject(HGDIOBJ(pen.0));
+        let at = RECT {
+            left: x,
+            top: y,
+            right: x + side,
+            bottom: y + side,
+        };
+        ringed_disc(hdc, at, side, 0x2B2B2B, colors(dark).back, scale);
         let r = RECT {
             left: x,
             top: y,
@@ -5035,12 +5013,53 @@ pub(super) unsafe fn draw_icon(
     }) else {
         return;
     };
+    let coverage: Vec<u8> = white.chunks_exact(4).map(|p| p[3]).collect();
+    blend_coverage(hdc, r, side, color, &coverage);
+}
+
+/// A disc, `side` pixels across, centred in `r`, in `color`, with smooth edges: GDI's `Ellipse` has none, and at the
+/// size of a small icon it came out as an octagon (JD, 2026-12-30, of Checked's).
+pub(super) unsafe fn draw_disc(hdc: HDC, r: RECT, side: i32, color: u32) {
+    let side = side.clamp(2, 256);
+    blend_coverage(hdc, r, side, color, &disc_coverage(side));
+}
+
+/// A badge: a disc of `fill` with a thin ring of `ring` round it (the background, to part it from the picture), smooth.
+pub(super) unsafe fn ringed_disc(hdc: HDC, r: RECT, side: i32, fill: u32, ring: u32, scale: f64) {
+    let width = (scale.round() as i32).max(1);
+    draw_disc(hdc, r, side, ring);
+    draw_disc(hdc, r, side - 2 * width, fill);
+}
+
+/// How much of each pixel of a `side` square a disc filling it covers, 0 to 255, from 4 × 4 samples in each.
+fn disc_coverage(side: i32) -> Vec<u8> {
+    let n = side as usize;
+    let radius = side as f64 / 2.0;
+    let mut out = Vec::with_capacity(n * n);
+    for y in 0..n {
+        for x in 0..n {
+            let mut inside = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let dx = x as f64 + (sx as f64 + 0.5) / 4.0 - radius;
+                    let dy = y as f64 + (sy as f64 + 0.5) / 4.0 - radius;
+                    inside += u32::from(dx * dx + dy * dy <= radius * radius);
+                }
+            }
+            out.push((inside * 255 / 16) as u8);
+        }
+    }
+    out
+}
+
+/// `color` put over `hdc`, a `side` square centred in `r`, as much in each pixel as `coverage` says.
+unsafe fn blend_coverage(hdc: HDC, r: RECT, side: i32, color: u32, coverage: &[u8]) {
     let (red, green, blue) = ((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
-    // Premultiplied BGRA, the eye's coverage in its alpha.
-    let pixels: Vec<u32> = white
-        .chunks_exact(4)
-        .map(|p| {
-            let a = u32::from(p[3]);
+    // Premultiplied BGRA, the coverage in its alpha.
+    let pixels: Vec<u32> = coverage
+        .iter()
+        .map(|&a| {
+            let a = u32::from(a);
             (a << 24) | ((red * a / 255) << 16) | ((green * a / 255) << 8) | (blue * a / 255)
         })
         .collect();
