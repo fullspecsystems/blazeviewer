@@ -2603,6 +2603,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 375,
+        "title": "Linux: files dropped on the window don't arrive on Wayland",
+        "description": "Dowd and Dom, 2026-12-29: winit 0.30.13 has drag and drop on X11, Windows and macOS, and not on Wayland, which Blaze uses wherever it's there. So \"or drag and drop here\" on the start screen promises something that most current Linux desktops can't do, and so did the guides. For 0.12: the start screen says it only where it works, and the Linux guides name Open File, Open With and a terminal. Then the thing itself: a wl_data_device of our own on winit's connection with its own event queue, as smithay-clipboard does it for the clipboard, or a winit that has it. PB_BACKEND=x11 is a way round for somebody who asks. Also: the .desktop file has no inode/directory, so a file manager can't open a folder with Blaze. Adding it may make Blaze the standard program for folders on some desktops, so check that first.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
