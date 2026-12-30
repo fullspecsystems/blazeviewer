@@ -700,6 +700,8 @@ mod tests {
         };
         (core.fit, core.targets, core.target_item) = (Some(fit), vec![0], Some(0));
         core.ring = blaze_core::ResidentRing::new(4);
+        // Only what's handed in below comes back. On Windows a worker chooses the film's picture, and this film has none.
+        core.results = std::sync::mpsc::channel().1;
         let picture = |core: &mut AppCore, stand_in: bool| {
             let mut img = crate::engine::video_placeholder(crate::video::VideoContainer::Mp4);
             img.is_preview = stand_in;

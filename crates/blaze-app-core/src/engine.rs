@@ -576,7 +576,8 @@ pub fn decode_item(
 /// selection wants only when true, so the other platforms keep the legacy
 /// per-consumer poster walks bit-for-bit until the parity phase (plan §phases).
 pub fn poster_select_supported() -> bool {
-    cfg!(windows)
+    // The tests can go the Windows way on any system: BLAZE_WINDOWS_POSTERS=1.
+    cfg!(windows) || cfg!(test) && std::env::var_os("BLAZE_WINDOWS_POSTERS").is_some()
 }
 
 /// The phase-2 walk-variant lever (`PB_POSTER_WALK=native|fitted`): variant A

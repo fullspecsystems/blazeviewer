@@ -70,6 +70,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   ListView cancels its label edit when the list is moved or sized (`SetWindowPos`, even to the same place) or when an
   item's state changes (`LVM_SETITEMSTATE`), and a pane that lays itself out or applies the selection on its next turn
   does both. A backtrace from `LVN_ENDLABELEDIT` shows only system frames. Hold those back while the field is open.
+- **A core test with a film in its deck passes on the Mac and on Linux, and fails on Windows**, in different places from
+  run to run. Only on Windows does the core have a film's picture chosen by a worker of its own
+  (`poster_select_supported`), and that worker's answer about a made-up film arrives in the middle of the test. Run the
+  tests that way on any system with `BLAZE_WINDOWS_POSTERS=1 cargo test -p blaze-app-core --lib`. A test that hands in
+  its pictures itself replaces `core.results`, so that nothing else arrives. (Hit 2026-12-30.)
 - **A letter posted to a name's field is lost now and then while the field ends and opens again**, as Browse's does when
   files come in around it: one in five runs lost one letter of a word typed while files kept arriving. A posted key
   belongs to the window it was posted to, and when that window is destroyed before the key is read, the key goes with it.
