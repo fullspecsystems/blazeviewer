@@ -800,8 +800,14 @@ pub fn build(
     // panels: centring in that gap drifts the card toward the narrower panel, which reads as
     // off (owner, 2026-07-17). If a wide panel on a narrow window ever overlaps it, the panel
     // draws on top — a rare, graceful collision, preferred to a permanently off-centre card.
+    // Browse is not such a panel: it takes its width from the picture, which is fitted beside
+    // it, so the card (and a song's card and waveform) is centred where the picture would be
+    // (owner, 2026-12-30: the archive's card sat half under Browse).
     let content = egui::Rect::from_min_max(
-        egui::pos2(screen.left(), screen.top() + frame.top_inset),
+        egui::pos2(
+            screen.left() + frame.left_inset,
+            screen.top() + frame.top_inset,
+        ),
         screen.right_bottom(),
     );
     if let Some(card) = &frame.door {

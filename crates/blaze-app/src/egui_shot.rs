@@ -1006,7 +1006,11 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             dark,
             panel_alpha: shot_alpha(dark),
             top_inset: 0.0,
-            left_inset: 0.0,
+            // `PB_SHOT_LEFT=<points>`: Browse open at the left, as wide as that.
+            left_inset: std::env::var("PB_SHOT_LEFT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0),
             tree_fade: 1.0,
             inspector_fade: 1.0,
             pane_width: 280.0,
