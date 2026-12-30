@@ -2849,6 +2849,36 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 401,
+        "title": "Photo quality: suggest the best shot among similar ones",
+        "description": "Among near-identical frames, show which ones are sharp and catch the faces well, as a first pass before somebody chooses by eye. On the Mac, Apple's Vision framework does the scoring on the device. The owner asked for it (2026-12-30).",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "For photographers who go through thousands of frames after a shoot. Blaze suggests and the person decides: nothing is deleted, moved or checked by itself.\n\nWhat Vision offers, read from the macOS SDK headers:\n- VNDetectFaceCaptureQualityRequest (macOS 10.15, a better revision from macOS 14): 0 to 1 for each face. Meant for comparing shots of the same person, not one person with another. It isn't a blink detector.\n- VNCalculateImageAestheticsScoresRequest (macOS 15): -1 to 1 for the whole image, and isUtility for pictures such as screenshots and receipts.\n- VNGenerateImageFeaturePrintRequest (macOS 10.15): a distance between two images. Together with the capture time, it can group similar frames.\n\nWhat follows is a first proposal. Nothing of it is decided:\n- Compare within a group of similar frames. A score for a photo on its own is a matter of taste.\n- Say why, such as eyes closed or face out of focus, rather than show a bare number.\n- Runs only when somebody asks for it, in the background, and gives way to viewing. Scores a reduced decode, never the full RAW.\n- Fits with Compare (Y), Quick Sort and checked photos.\n\nWindows and Linux have no such system framework. Blur can be measured from the pixels, and a small face landmark model could find closed eyes on the CPU. A bundled model needs a licence that allows commercial use, and many face models don't.\n\nOpen: where scores are kept, given the promise to leave no trace. Whether star ratings in .xmp files, which other photo programs read, should be a task of their own.",
+        "testStrategy": "Real bursts with a known best frame, among them closed eyes, motion blur, focus on the wrong person, groups, profiles and photos without faces. Compare the suggestions with a person's choice. Measure the time and memory for 3,000 photos, and check that held-key navigation isn't slower meanwhile.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Try Vision's scores on real bursts",
+            "description": "A small tool outside the app. Do the scores agree with a person's choice, and how long does a photo take? Decide from that whether to go on.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Group similar frames",
+            "description": "By capture time and feature print. Shared logic in the core, with the scores coming from each system.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Mockup: how a suggestion is shown",
+            "description": "Before anything visible is built.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
