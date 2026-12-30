@@ -1199,7 +1199,7 @@ impl AppCore {
     }
 
     /// Somebody has clicked this file of the deck there is, so whatever was being opened mustn't take its place.
-    fn stop_what_opens(&mut self, clicked: usize) {
+    pub(super) fn stop_what_opens(&mut self, clicked: usize) {
         self.stop_opening();
         if self.something_opens() {
             let slow = self.bg.cancel();

@@ -26,8 +26,9 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct Plan {
     /// Which question it answers, counted by [`Desk::ask`].
     pub answers: u64,
-    /// The names as they are.
+    /// The names as they are, and where the files are.
     pub names: Arc<Vec<String>>,
+    pub paths: Arc<Vec<PathBuf>>,
     pub rows: Arc<Vec<Row>>,
     /// The numbers of those with a mark.
     pub marked: Arc<Vec<usize>>,
@@ -61,12 +62,35 @@ impl Desk {
         offset: Offset,
         wake: Wake,
     ) -> std::io::Result<Desk> {
+        Self::start(files, folders, offset, wake, None)
+    }
+
+    /// The same once more, after something has happened to them: what isn't there any more is left out. Its plans count on from this number.
+    pub fn again(
+        files: Vec<PathBuf>,
+        folders: Vec<PathBuf>,
+        offset: Offset,
+        after: u64,
+    ) -> std::io::Result<Desk> {
+        Self::start(files, folders, offset, Arc::new(|| {}), Some(after))
+    }
+
+    fn start(
+        files: Vec<PathBuf>,
+        folders: Vec<PathBuf>,
+        offset: Offset,
+        wake: Wake,
+        after: Option<u64>,
+    ) -> std::io::Result<Desk> {
         let (tell, hear) = channel();
         // Which files they are is known at once: the title, and what somebody can choose for them.
-        let known = Known::new(files, folders);
-        let plan = Arc::new(Mutex::new((1, known.plan())));
+        let mut known = Known::new(files, folders);
+        let plan = Arc::new(Mutex::new((after.unwrap_or(0) + 1, known.plan())));
         let shared = plan.clone();
         let work = move || {
+            if after.is_some() {
+                known.leave_out_whats_gone();
+            }
             let mut planner = Planner::new(known, offset);
             let publish = |plan: Plan| {
                 let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -146,12 +170,24 @@ impl Known {
         }
     }
 
+    fn leave_out_whats_gone(&mut self) {
+        let gone = |p: &PathBuf| {
+            let there = std::fs::symlink_metadata(p);
+            there.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        let paths = std::mem::take(&mut self.paths).into_iter();
+        let both = paths.zip(std::mem::take(&mut self.files));
+        (self.paths, self.files) = both.filter(|(p, _)| !gone(p)).unzip();
+        self.folders = self.files.iter().any(|f| f.is_folder);
+    }
+
     fn plan(&self) -> Plan {
         let names = self.files.iter().map(|f| f.name.clone()).collect();
         let places: HashSet<&str> = self.files.iter().map(|f| f.folder.as_str()).collect();
         let first = self.files.first().and_then(|f| f.has.get("folder"));
         Plan {
             names: Arc::new(names),
+            paths: Arc::new(self.paths.clone()),
             place: crate::rename_words::place(places.len(), first.map_or("", String::as_str)),
             kinds: self.kinds,
             folders: self.folders,

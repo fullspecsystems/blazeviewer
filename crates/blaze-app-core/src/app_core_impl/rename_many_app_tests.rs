@@ -597,3 +597,76 @@ fn advanced_rename_takes_the_file_on_screen() {
     let said = core.toast_native.as_ref().map(|t| t.message.as_str());
     assert_eq!(said, Some("This can't be renamed"));
 }
+
+/// "I kind of wanted to look at the media I'm renaming" (the owner, 2026-12-29): the window holds nothing up, a row shows its file, and the list goes
+/// along with what happens to the files, with what was typed.
+#[test]
+fn the_window_leaves_the_viewer_alone_and_follows_its_files() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+    core.rename_many.has_window = true;
+    core.mark_resolved(0);
+    let three = trip.at(&["a.jpg", "b.jpg", "c.jpg"]);
+    core.rename_many(three, Vec::new());
+    assert!(!core.dialog_open);
+    let text = "x-".to_string();
+    core.rename_ask(Way::Add { text, after: false }, Duplicates::Number);
+    let rows = |core: &AppCore| -> Vec<String> {
+        let plan = core.rename_plan().map(|(_, plan)| plan);
+        let rows = plan.map(|p| p.rows.iter().map(|r| r.name.clone()).collect());
+        rows.unwrap_or_default()
+    };
+    until(&mut core, "the names", |c| c.rename_can_go());
+    assert_eq!(rows(&core), ["x-a.jpg", "x-b.jpg", "x-c.jpg"]);
+    // A row shows its file.
+    core.rename_show(2, false);
+    assert_eq!(core.target_item, Some(2));
+    core.rename_show(7, false);
+    assert_eq!(core.target_item, Some(2));
+    // One of them gets another name, and one goes.
+    let before = core.rename_view().unwrap().version;
+    core.rename_file(&trip.0.join("b.jpg"), "ferry.jpg")
+        .unwrap();
+    until(&mut core, "the new name", |c| {
+        c.poll_quick_sort();
+        c.rename_can_go() && rows(c)[1] == "x-ferry.jpg"
+    });
+    assert!(core.rename_view().unwrap().version > before);
+    std::fs::remove_file(trip.0.join("a.jpg")).unwrap();
+    core.rename_window_looks_again();
+    until(&mut core, "two of them", |c| {
+        c.rename_can_go() && rows(c) == ["x-ferry.jpg", "x-c.jpg"]
+    });
+    assert_eq!(core.rename_view().unwrap().title, "Rename 2 Files");
+    // The button closes no other dialog that may be up.
+    core.effects.clear();
+    core.rename_go();
+    let closed = |e: &_| matches!(e, contract::CoreEffect::CloseDialog);
+    assert!(core.rename_view().is_none() && !core.effects.iter().any(closed));
+    until(&mut core, "the renaming", |core| {
+        !core.batch_running() && core.rename_many.work.is_none()
+    });
+    assert_eq!(
+        trip.now(),
+        ["d.jpg=d.jpg", "x-c.jpg=c.jpg", "x-ferry.jpg=b.jpg"]
+    );
+}
+
+/// It's about other files now, or none are left.
+#[test]
+fn the_window_takes_other_files_and_goes_with_the_last_one() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+    core.rename_many.has_window = true;
+    core.rename_many(trip.at(&["a.jpg"]), Vec::new());
+    let first = core.rename_view().unwrap();
+    core.rename_many(trip.at(&["a.jpg", "b.jpg"]), Vec::new());
+    let second = core.rename_view().unwrap();
+    assert!(second.version > first.version);
+    assert_eq!((first.rows, second.title.as_str()), (0, "Rename 2 Files"));
+    for name in ["a.jpg", "b.jpg"] {
+        std::fs::remove_file(trip.0.join(name)).unwrap();
+    }
+    core.rename_window_looks_again();
+    until(&mut core, "the end of the window", |c| {
+        c.rename_view().is_none()
+    });
+}

@@ -70,6 +70,10 @@ impl AppCore {
             .map(|(old, new)| (path_id(old), path_id(new)))
             .collect();
         self.selection.rename(renamed, &ids);
+        self.rename_window_follows(|p| {
+            let new = renamed.iter().find(|(old, _)| old == p);
+            new.map(|(_, new)| new.clone())
+        });
         self.browse.rename(&ids);
         self.video_resume.follow(|key| ids.get(key).cloned());
         if self.scanning {
@@ -163,6 +167,7 @@ impl AppCore {
     /// Every path below it begins with another name now, wherever Blaze has one. Undo's entries have followed already.
     pub(super) fn folder_was_renamed(&mut self, m: &Moved) {
         self.selection.follow(m);
+        self.rename_window_follows(|p| m.path(p));
         self.video_resume.follow(|key| m.id(key));
         self.browse.follow(m);
         self.trees_follow(m);

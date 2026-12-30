@@ -634,6 +634,7 @@ impl AppCore {
             self.browse_folder_made(folder);
         }
         self.files_were_renamed(&b.renamed);
+        self.rename_window_looks_again();
         // The folder that's open now may be the one they had been sorted into, or have that below it.
         self.take_out_paths(&b.withdrawn);
         let kept = std::mem::take(&mut b.kept);

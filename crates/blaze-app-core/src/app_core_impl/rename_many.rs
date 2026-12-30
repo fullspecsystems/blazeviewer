@@ -17,9 +17,15 @@ use crate::rename_work::{Job, News, Renaming};
 pub struct RenameMany {
     /// The host has the dialog. Without it several files can't be renamed at once.
     pub has_dialog: bool,
+    /// And it's a window beside the viewer that holds nothing up: somebody looks at the files, or deletes one, while it's open (the owner,
+    /// 2026-12-29). It goes when there's no [`AppCore::rename_view`] any more, without a `CloseDialog`.
+    pub has_window: bool,
     /// The file on screen that somebody types another name for in the small dialog.
     naming: Option<PathBuf>,
     desk: Option<Desk>,
+    /// The files and folders it's about, and what was asked last, for when something has happened to them.
+    of: (Vec<PathBuf>, Vec<PathBuf>),
+    asked: Option<(Way, Duplicates)>,
     /// The last plan that the host was told about.
     seen: u64,
     work: Option<Work>,
@@ -127,11 +133,20 @@ impl AppCore {
             return self.show_toast(&why);
         }
         let offset = std::sync::Arc::new(crate::dates::local_offset);
-        match Desk::open(files, folders, offset, std::sync::Arc::new(|| {})) {
+        let of = (files.clone(), folders.clone());
+        // In its window there may be other files, and now it's about these.
+        let last = self.rename_many.desk.as_ref().map(|d| d.plan().0);
+        let desk = match last {
+            Some(last) => Desk::again(files, folders, offset, last),
+            None => Desk::open(files, folders, offset, std::sync::Arc::new(|| {})),
+        };
+        match desk {
             Ok(desk) => {
                 self.rename_many.desk = Some(desk);
+                self.rename_many.of = of;
+                self.rename_many.asked = None;
                 self.rename_many.seen = 0;
-                self.dialog_open = true;
+                self.dialog_open = !self.rename_many.has_window;
                 let kind = contract::DialogKind::RenameMany;
                 self.effects.push(contract::CoreEffect::ShowDialog(kind));
             }
@@ -205,7 +220,57 @@ impl AppCore {
     /// Somebody has typed or chosen something in the dialog.
     pub fn rename_ask(&mut self, way: Way, duplicates: Duplicates) {
         if let Some(desk) = &mut self.rename_many.desk {
-            desk.ask(way, duplicates);
+            desk.ask(way.clone(), duplicates);
+            self.rename_many.asked = Some((way, duplicates));
+        }
+    }
+
+    /// Somebody has chosen the `n`th row, or the `n`th of those with a mark: the viewer shows that file, so that they see what they rename.
+    pub fn rename_show(&mut self, n: usize, marked: bool) {
+        let Some((_, plan)) = self.rename_plan() else {
+            return;
+        };
+        let n = if marked { plan.marked.get(n) } else { Some(&n) };
+        let path = n.and_then(|&n| plan.paths.get(n));
+        let shows = |p: &&PathBuf| crate::video::classify_library_file(p).is_some();
+        let Some(path) = path.filter(shows) else {
+            return; // nothing to see, or a folder
+        };
+        self.flush_pending_delete();
+        match self.index_of_path(path) {
+            Some(item) if Some(item) == self.displayed_item => {}
+            Some(item) => {
+                self.stop_what_opens(item);
+                self.thumb_jump(item);
+            }
+            None => self.open_to_look(vec![path.clone()]),
+        }
+    }
+
+    /// Files that the window is about have other names now.
+    pub(super) fn rename_window_follows(&mut self, new: impl Fn(&Path) -> Option<PathBuf>) {
+        let (files, folders) = &mut self.rename_many.of;
+        for path in files.iter_mut().chain(folders) {
+            if let Some(new) = new(path) {
+                *path = new;
+            }
+        }
+    }
+
+    /// Something was renamed, moved or deleted while the window is open. It begins again with what's left of its files, and with what somebody has
+    /// typed. Nobody sees that, unless a row is another now.
+    pub(super) fn rename_window_looks_again(&mut self) {
+        let many = &mut self.rename_many;
+        let Some(last) = many.desk.as_ref().map(|d| d.plan().0) else {
+            return;
+        };
+        let offset = std::sync::Arc::new(crate::dates::local_offset);
+        let (files, folders) = many.of.clone();
+        if let Ok(mut desk) = Desk::again(files, folders, offset, last) {
+            if let Some((way, duplicates)) = many.asked.clone() {
+                desk.ask(way, duplicates);
+            }
+            many.desk = Some(desk);
         }
     }
 
@@ -280,6 +345,13 @@ impl AppCore {
         plan.map_or(Vec::new(), |(_, plan)| words::presets(plan.kinds))
     }
 
+    /// The window with the list goes, or the dialog that it is elsewhere.
+    fn close_rename_list(&mut self) {
+        if !self.rename_many.has_window {
+            self.close_rename_dialog();
+        }
+    }
+
     fn close_rename_dialog(&mut self) {
         self.dialog_open = false;
         self.effects.push(contract::CoreEffect::CloseDialog);
@@ -306,7 +378,7 @@ impl AppCore {
 
     pub fn rename_cancel(&mut self) {
         if self.rename_many.desk.take().is_some() {
-            self.close_rename_dialog();
+            self.close_rename_list();
             self.emit_panels_changed();
         }
     }
@@ -322,7 +394,7 @@ impl AppCore {
         let Some((_, plan)) = self.rename_many.desk.take().map(|d| d.plan()) else {
             return;
         };
-        self.close_rename_dialog();
+        self.close_rename_list();
         let units = plan.units.to_vec();
         self.start_renaming(units, Vec::new(), None, Why::Rename);
         self.emit_panels_changed();
@@ -424,8 +496,10 @@ impl AppCore {
             self.ask_about_an_interrupted_one();
         }
         if let Some(desk) = &self.rename_many.desk {
-            let (version, _) = desk.plan();
-            if std::mem::replace(&mut self.rename_many.seen, version) != version {
+            let (version, plan) = desk.plan();
+            if plan.names.is_empty() {
+                self.rename_cancel(); // they're all gone
+            } else if std::mem::replace(&mut self.rename_many.seen, version) != version {
                 self.emit_panels_changed();
             }
         }

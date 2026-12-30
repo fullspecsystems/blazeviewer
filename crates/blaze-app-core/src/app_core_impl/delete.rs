@@ -305,6 +305,7 @@ impl AppCore {
             Some(crate::delete::RecycleOutcome::Permanent) => ToastIcon::Delete,
         };
         self.show_toast_icon("", icon);
+        self.rename_window_looks_again();
         self.pending_delete = item.map(|item| (self.now + DELETE_ADVANCE_DELAY, item));
     }
 
