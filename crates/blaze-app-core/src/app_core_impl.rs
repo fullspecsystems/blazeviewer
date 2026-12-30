@@ -2122,6 +2122,7 @@ impl AppCore {
 
         // 4b. Transient status toast: hold then fade; clears itself when expired.
         let toast_active = self.tick_toast(now);
+        let toast_known = self.toast_seq;
 
         // 4c. The "not-ready" loading pie while the next photo is still decoding.
         let pie_active = self.tick_pie(now);
@@ -2300,6 +2301,8 @@ impl AppCore {
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
         let still_there_wake = self.tick_still_there(now);
+        // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
+        let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
         let browse_wake = self.tick_browse(now);
         let wake = [
             model_list_wake,
@@ -2316,6 +2319,7 @@ impl AppCore {
             notes_wake,
             browse_wake,
             still_there_wake,
+            toast_wake,
             poster_wake,
             text_wake,
             base_wake,

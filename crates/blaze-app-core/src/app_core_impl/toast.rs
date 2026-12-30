@@ -30,10 +30,10 @@ impl AppCore {
     /// gets the message + icon as data and draws a SwiftUI pill. Always redraws (HUD path), so a
     /// caller that also changed the view (e.g. `rotate`) renders even without a system font.
     pub fn show_toast_icon(&mut self, msg: &str, kind: ToastIcon) {
+        self.toast_seq = self.toast_seq.wrapping_add(1);
         self.nav_tip.showing = false; // whatever comes up now, it isn't the tip
                                       // Native shell: hand the shell the data and let it render the pill; no CPU raster.
         if self.native_toast {
-            self.toast_seq = self.toast_seq.wrapping_add(1);
             self.toast_native = Some(NativeToast {
                 message: msg.to_string(),
                 icon: kind,

@@ -23,6 +23,8 @@ pub struct StillThere {
 #[derive(Default)]
 struct Lost {
     asking: Option<(usize, Receiver<Looked>)>,
+    /// Another card has come up meanwhile, or the same one again. What the drive says now may be from before that.
+    asked_again: bool,
     /// Some weren't there when one was looked for last.
     some: bool,
     again: Option<Instant>,
@@ -107,6 +109,14 @@ impl AppCore {
     }
 
     fn look_again_on(&mut self, drive: &Path) {
+        // What couldn't be read of the one on screen, like how long a song is.
+        let here = self.displayed_item.filter(|&i| {
+            let path = self.source.path(i);
+            path.is_some_and(|p| p.starts_with(drive))
+        });
+        if let Some(item) = here {
+            self.details_come_up(item);
+        }
         if (self.browse_view().folder).is_some_and(|f| f.starts_with(drive)) {
             self.browse_refresh();
         }
@@ -138,6 +148,7 @@ impl AppCore {
     /// The card of a photo that can't be shown is up: is its file there at all? One question at a time, however fast they go by.
     pub(super) fn look_for_the_file(&mut self, item: usize) {
         if self.still_there.lost.asking.is_some() {
+            self.still_there.lost.asked_again = true;
             return;
         }
         let Some(path) = self.viewed_from(item) else {
@@ -165,8 +176,16 @@ impl AppCore {
                 Ok(looked) => (*item, Some(looked)),
             };
             (lost.asking, lost.again) = (None, Some(now + AGAIN));
+            let too_early = std::mem::take(&mut lost.asked_again);
             if let Some(looked) = looked {
                 self.looked_for(item, looked);
+            }
+            if let Some(card) = self
+                .displayed_item
+                .filter(|_| too_early && self.failure_presented())
+            {
+                self.look_for_the_file(card);
+                return Some(now + SOON);
             }
         }
         let card = self.displayed_item.filter(|i| self.failed.contains(i));
@@ -529,5 +548,81 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(core.failed.contains(&1));
+    }
+
+    /// A film on its way to another folder left the viewer. Its drive goes, so it stays where it is, and the viewer was black, without a word, also when the
+    /// drive was back (Fabio, 2026-12-30).
+    #[test]
+    fn a_film_whose_move_fails_has_a_card() {
+        for others in [0, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let (there, away) = (dir.path().join("Trips"), dir.path().join("away"));
+            std::fs::create_dir(&there).unwrap();
+            let names = ["film.mp4", "x.mp4", "y.mp4"];
+            let paths: Vec<_> = names[..=others].iter().map(|n| there.join(n)).collect();
+            paths.iter().for_each(|p| std::fs::write(p, "x").unwrap());
+            let mut core = test_core();
+            core.native_toast = true;
+            let deck = Arc::new(FsSource::new(paths.clone()));
+            core.rebuild_playlist(deck, there.clone(), Some(there.clone()), false, 0);
+            let until = |core: &mut AppCore, what: &str, so: &dyn Fn(&AppCore) -> bool| {
+                let end = Instant::now() + Duration::from_secs(10);
+                while !so(core) {
+                    assert!(Instant::now() < end, "{what}, {others} others");
+                    core.now += Duration::from_millis(16);
+                    core.tick();
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            until(
+                &mut core,
+                "it's no film, so it has a card",
+                &AppCore::failure_presented,
+            );
+            core.pending_delete = Some((core.now, 0));
+            core.flush_pending_delete();
+            assert_eq!(core.source.len(), others);
+            std::fs::rename(&there, &away).unwrap();
+            core.photo_restored(0, &paths[0], "film.mp4");
+            assert_eq!(core.source.len(), others + 1);
+            until(&mut core, "the card", &AppCore::failure_presented);
+            let says = |core: &AppCore| {
+                let reason = core.failed_reason.get(&0);
+                reason.is_some_and(|r| r.text == DRIVE_GONE)
+            };
+            until(&mut core, "the reason", &says);
+            std::fs::rename(&away, &there).unwrap();
+            until(&mut core, "another try", &|core: &AppCore| !says(core));
+        }
+    }
+
+    /// With nothing else to do, the loop sleeps until it's told to wake. The message has to be taken away all the same.
+    #[test]
+    fn the_message_goes_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = film(dir.path());
+        core.video = None;
+        core.mark_resolved(0);
+        core.say_why_it_wont_play(0, "Can't play this video", "broken");
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut said = false;
+        loop {
+            assert!(Instant::now() < end);
+            core.effects.clear();
+            core.tick();
+            let up = core.toast_native.is_some();
+            if said && !up {
+                break;
+            }
+            said |= up;
+            // As a host does it.
+            let wake = core.effects.iter().find_map(|e| match e {
+                contract::CoreEffect::SetWake(at) => Some(*at),
+                _ => None,
+            });
+            let at = wake.flatten().expect("it sleeps with a message up");
+            core.now = at.max(core.now);
+            std::thread::yield_now();
+        }
     }
 }

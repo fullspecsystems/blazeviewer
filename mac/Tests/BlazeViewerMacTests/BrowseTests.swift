@@ -538,6 +538,29 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(side.rows.first, .head("Favorites"))
     }
 
+    /// A film is sorted away with a key, but its folder has gone meanwhile. It's still in the viewer then, with a card that says what's wrong and not in plain black, and
+    /// with its folder it comes back (Fabio, 2026-12-30).
+    func testAFilmWhoseMoveFailsHasACard() throws {
+        let film = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../crates/blaze-decode/tests/fixtures/video/color_with_tone.mp4").standardized
+        for others in [0, 1] {
+            let (films, away) = (root.appending(path: "Films\(others)"), root.appending(path: "away\(others)"))
+            try FileManager.default.createDirectory(at: films, withIntermediateDirectories: true)
+            for name in ["film.mp4", "other.mp4"].prefix(others + 1) {
+                try FileManager.default.copyItem(at: film, to: films.appending(path: name))
+            }
+            browse.openPlace(films.path)
+            wait("the film") { core.current_file_name().toString() == "film.mp4" }
+            core.quick_sort_set_slot(0, root.appending(path: "Rome").path, "", 0)
+            try FileManager.default.moveItem(at: films, to: away)
+            core.menu_action("quick_sort_1")
+            wait("the card") { core.current_decode_error().toString() == "The drive or folder isn't there anymore." }
+            XCTAssertEqual(core.current_file_name().toString(), "film.mp4")
+            try FileManager.default.moveItem(at: away, to: films)
+            wait("it's back") { core.current_decode_error().toString().isEmpty }
+        }
+    }
+
     /// The edge between Browse and the photo, and the sidebar's: from 4 points inside to 8 outside, every press there moves it, at any height, and the pointer says
     /// so with every move (the owner, 2026-12-30: "half the time I can't grab it").
     func testTheEdgesAreGrabbedEveryTime() throws {

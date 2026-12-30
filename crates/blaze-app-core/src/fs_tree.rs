@@ -470,7 +470,10 @@ impl FsTree {
     pub(crate) fn lose(&mut self, folder: &Path) {
         self.nodes.retain(|path, _| !path.starts_with(folder));
         if self.root.starts_with(folder) {
-            return; // the next one is made where somebody is then
+            // The next one is made where somebody is then. Until that, nothing is known of what's in this one.
+            let root = self.nodes.entry(self.root.clone()).or_default();
+            root.expanded = true;
+            return self.changed();
         }
         self.nodes.entry(self.root.clone()).or_default();
         self.put(DiskTarget::Directory(folder.to_path_buf()), false);
@@ -1291,6 +1294,22 @@ mod tests {
         assert!(crumbs(Path::new(r"C:Photos")).is_empty());
         assert!(!crumb_opens(Path::new(r"C:\")));
         assert!(crumb_opens(Path::new(r"C:\Photos")));
+    }
+
+    /// The drive that the tree begins on has gone. What was on it isn't shown any more, and it's read again when it's back.
+    #[test]
+    fn a_tree_whose_beginning_is_lost_has_nothing_in_it() {
+        let mut tree = FsTree::new(p("/stick/trips"));
+        tree.set_children(
+            &p("/stick/trips"),
+            vec![d("/stick/trips/a"), d("/stick/trips/b")],
+        );
+        assert_eq!(tree.rows().len(), 3);
+        let before = tree.version();
+        tree.lose(&p("/stick"));
+        assert_ne!(tree.version(), before, "a host hears of it");
+        assert_eq!(tree.rows().len(), 1);
+        assert_eq!(tree.unread(), [p("/stick/trips")]);
     }
 
     /// A folder that's gone has no row, and nothing in it has: also where nobody is, so that nothing reads it again.

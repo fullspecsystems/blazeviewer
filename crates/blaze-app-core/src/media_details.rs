@@ -560,6 +560,10 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         .map(|r| r.size())
         .or_else(|| source.size_hint(item));
     let mut details = probe(source, item, generation, size.unwrap_or(0));
+    if revision.is_none() && source.media_path(item).is_some() {
+        // Its name says what it is, but it couldn't be looked at. That's worth another try, and takes nothing away from what's known.
+        details.probe_state = ProbeState::Failed;
+    }
     details.from = revision.map(|revision| Origin { revision, read });
     details
 }

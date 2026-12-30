@@ -174,7 +174,8 @@ pub fn card(tags: &Tags, name: &str, size: u64, facts: &AudioFacts) -> SongCard 
     }
     rows.push(("Format", format.join(", ")));
     rows.extend(length(facts).map(|d| ("Duration", d)));
-    if bare {
+    // Nobody knows it for a file that isn't there any more.
+    if bare && size > 0 {
         rows.push(("Size", crate::meta::human_bytes(size)));
     }
     if facts.module.is_none() {
