@@ -221,6 +221,43 @@ final class RenameTests: XCTestCase {
         panel.close()
     }
 
+    /// Somebody can type as soon as it's open, in the first field of whichever way it is, and the columns fit beside a scroll bar that's always there, as on
+    /// a Mac with a mouse (both found by Fabio).
+    func testTheFirstFieldHasTheKeysAndTheColumnsFit() throws {
+        open()
+        let panel = RenamePanel(rename: rename, over: nil, remembers: false)
+        defer { panel.close() }
+        func laidOut() {
+            for _ in 0..<12 {
+                pump()
+                panel.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: .now + 0.02)
+            }
+        }
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        for way in RenameModel.Way.allCases {
+            rename.way = way
+            laidOut()
+            panel.makeFirstResponder(nil)
+            panel.enterFirstField()
+            let text = try XCTUnwrap(panel.firstResponder as? NSTextView, "\(way)")
+            XCTAssertTrue(text.isEditable, "\(way)")
+            if way == .replace {
+                let all = views(try XCTUnwrap(panel.contentView)).compactMap { $0 as? PatternTextView }
+                XCTAssertEqual(all.count, 2)
+                XCTAssertTrue(text === all.min { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }, "Find, not Replace with")
+            }
+        }
+        for size in [RenameView.size, RenameView.least] {
+            panel.setContentSize(size)
+            let table = try XCTUnwrap(views(try XCTUnwrap(panel.contentView)).compactMap { $0 as? NSTableView }.first)
+            let scroll = try XCTUnwrap(table.enclosingScrollView)
+            scroll.scrollerStyle = .legacy
+            laidOut()
+            XCTAssertLessThanOrEqual(table.frame.width, scroll.contentSize.width + 1, "\(size)")
+        }
+    }
+
     /// A click on a heading sorts the list, the third one takes that back, and no name is another because of it.
     func testTheHeadingsSortAndRowsAreCopied() throws {
         open()

@@ -2673,7 +2673,7 @@ final class CoreModel {
         case "rename_many":
             rename.begin()
             if renamePanel == nil { renamePanel = RenamePanel(rename: rename, over: hostWindow) }
-            renamePanel?.makeKeyAndOrderFront(nil)
+            renamePanel?.show()
         case "name_file":
             fileToName = core.file_to_name().toString()
             activeSheet = .fileName

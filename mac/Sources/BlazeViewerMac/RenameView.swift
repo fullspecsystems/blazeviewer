@@ -253,11 +253,11 @@ struct RenameList: View {
                 let r = rename.row(row)
                 Text(r.old.toString()).lineLimit(1).truncationMode(.middle).help(r.old.toString()).id(version)
             }
-            .width(min: 120, ideal: 220)
+            .width(min: 120, ideal: 190)
             TableColumn("New name", sortUsing: RenameSort(by: .new)) { row in RenameNewName(row: rename.row(row)).id(version) }
-                .width(min: 160, ideal: 380)
+                .width(min: 160, ideal: 330)
             TableColumn("Note", sortUsing: RenameSort(by: .note)) { row in RenameNote(row: rename.row(row)).id(version) }
-                .width(min: 90, ideal: 120)
+                .width(min: 90, ideal: 110)
         }
         .tableStyle(.inset(alternatesRowBackgrounds: false))
         .contextMenu(forSelectionType: Int.self) { rows in

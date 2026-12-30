@@ -66,6 +66,34 @@ final class RenamePanel: NSPanel, NSWindowDelegate {
         on(NSWindow.willCloseNotification) { [weak self] in self?.rename.cancel() }
     }
 
+    /// It comes to the front, and somebody can type at once. If they're typing in it already, they go on.
+    func show() {
+        makeKeyAndOrderFront(nil)
+        // SwiftUI makes its fields with the first layout, and gives none of them the keys (Fabio, 2026-12-29).
+        DispatchQueue.main.async { [weak self] in self?.enterFirstField() }
+    }
+
+    func enterFirstField() {
+        guard !(firstResponder is NSTextView) else { return }
+        contentView?.layoutSubtreeIfNeeded()
+        guard let field = contentView.flatMap(Self.firstField) else { return }
+        makeFirstResponder(field)
+    }
+
+    /// The topmost one that takes text, and of several beside each other the left one: Find, or Name, or the pattern.
+    static func firstField(in view: NSView) -> NSView? {
+        func all(_ view: NSView) -> [NSView] {
+            if view.isHidden || view is NSTableView { return [] }
+            if view is PatternTextView || (view as? NSTextField)?.isEditable == true { return [view] }
+            return view.subviews.flatMap(all)
+        }
+        func place(_ field: NSView) -> (CGFloat, CGFloat) {
+            let frame = field.convert(field.bounds, to: nil)
+            return (-frame.maxY.rounded(), frame.minX)
+        }
+        return all(view).min { place($0) < place($1) }
+    }
+
     override func close() {
         watching.forEach(NotificationCenter.default.removeObserver)
         watching = []
