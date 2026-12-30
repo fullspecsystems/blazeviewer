@@ -96,6 +96,8 @@ Check empty, loading, error, paused, resized and fullscreen states where applica
   the photo, because in Browse's list they find a name. So:
   - Whatever people want in both places has a combination, and menus show that one. A bare key may do the same.
     No new command gets only a bare key.
+  - A command that would be about something else than the selected rows, such as Export or Recursive, does nothing
+    from the list and says where the keys are.
   - A bare letter or number never moves, copies, renames or deletes a file. 1 to 5 are kept free for ratings.
   - Esc closes Blaze at once, in the file browser too. Only a dialog, typing and work that would be sad to
     lose come first.

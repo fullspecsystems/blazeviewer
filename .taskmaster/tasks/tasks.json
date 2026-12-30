@@ -2944,6 +2944,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 409,
+        "title": "A short tap on + or - hardly zooms",
+        "description": "Armin, 2026-12-30, on Windows: without Ctrl, + and - zoom only while they're held, and a tap of about 90 ms leaves the photo as good as it was. With Ctrl one tap is a clear step. It was the same before today. His window was mostly in the background, so try it by hand first. If it's so, a tap could go one step as well, and holding goes on smoothly from there.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
