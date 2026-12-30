@@ -51,7 +51,8 @@ Since that night, letters typed in Browse's list go to a name (#384), so bare le
 
 ## Open, for the owner to decide
 
-- PageUp and PageDown from file to file instead of folder to folder.
+- PageUp and PageDown for the pages while a PDF is open. PageUp leaves the document today. Everywhere else they stay with the folders: going from file to file has enough keys (the
+  owner asked, 2026-12-30).
 - Command-Return and Ctrl+Enter beside the photo only while the Export panel is open.
 - J, K and L for films and songs.
 - Whether Quick Sort from the list is wanted at all. Its commands say "The keys are in the file list" there today.
