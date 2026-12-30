@@ -537,6 +537,39 @@ mod tests {
     /// builds the core around it). The selection must still learn its folder then, or the first
     /// change of deck, such as deleting a photo, takes it for another folder and puts the checks
     /// away.
+    /// Looking at a photo in a cloud folder downloads that one and its neighbours. While somebody holds the key to go through them, it reads as far ahead as
+    /// ever (the owner, 2026-12-29).
+    #[test]
+    fn only_the_neighbours_are_worth_a_download() {
+        let mut core = test_core();
+        let files = (0..100)
+            .map(|i| format!("/made up/{i:03}.jpg").into())
+            .collect();
+        core.rebuild_playlist(
+            Arc::new(FsSource::new(files)),
+            "/made up".into(),
+            None,
+            false,
+            50,
+        );
+        core.displayed_item = Some(50);
+        core.request_prefetch();
+        let near = |core: &AppCore| {
+            let mut near = core.pool.near()?;
+            near.sort_unstable();
+            near.dedup();
+            Some(near)
+        };
+        assert_eq!(near(&core).unwrap(), [49, 50, 51]);
+        assert!(core.targets.len() > 20, "it still wants the others");
+        core.pointer_nav = Some(Action::Next);
+        core.request_prefetch();
+        assert_eq!(near(&core), None);
+        core.pointer_nav = None;
+        core.request_prefetch();
+        assert_eq!(near(&core).unwrap(), [49, 50, 51]);
+    }
+
     #[test]
     fn a_selection_made_after_a_launch_with_files_survives_a_delete() {
         let dir = std::env::temp_dir().join(format!("blaze_launch_sel_{}", std::process::id()));

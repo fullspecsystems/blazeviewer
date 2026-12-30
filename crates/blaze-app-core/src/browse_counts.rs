@@ -136,6 +136,10 @@ pub(crate) fn mac_would_ask(home: &Path, listed: &Path, folder: &Path) -> bool {
         })
 }
 
+/// The files right in a folder with this name count as being only in the cloud, for tests on a computer without one.
+#[cfg(test)]
+pub(crate) const TEST_CLOUD: &str = "only in the cloud";
+
 /// Folders that belong to a program of Apple's: `Photos Library.photoslibrary`, `Music Library.musiclibrary` and the like.
 fn is_a_library(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
@@ -155,6 +159,13 @@ fn stays_closed(folder: &Path) -> bool {
 /// Whether this file is only in the cloud, so that reading it would download it (OneDrive's "online-only", iCloud's
 /// evicted files). Its attributes say so without anything being read. It asks the drive, so never on the app's thread.
 pub(crate) fn only_in_the_cloud(path: &Path) -> bool {
+    #[cfg(test)]
+    if path
+        .parent()
+        .is_some_and(|folder| folder.ends_with(TEST_CLOUD))
+    {
+        return true;
+    }
     std::fs::metadata(path).is_ok_and(|about| in_the_cloud(&about))
 }
 

@@ -2616,8 +2616,8 @@
       {
         "id": 376,
         "title": "A folder that's only in the cloud: opening one photo downloads about sixty",
-        "description": "Measured by Ember on Windows, 2026-12-29 (c441a425, 100 made-up photos marked offline, window 1280x775 at 125%): opening one photo and leaving it alone reads 62 files, the photo itself, 48 ahead and 13 behind. After ten steps it's 72. The strip and Details read nothing more. So OneDrive or iCloud Drive downloads 61 photos that nobody has asked for. It was always so, but since Browse opens in Pictures on a new installation, and OneDrive often keeps Pictures, many more people will meet it. Suggested: a read-ahead job in the decode pool for a file that's only in the cloud (`browse_counts::only_in_the_cloud`, on the worker) waits unless the file is close to the current photo. While somebody holds the key to blaze, it reads ahead as far as now. The owner decides whether, and whether for 0.12.",
-        "status": "pending",
+        "description": "Measured by Ember on Windows, 2026-12-29 (c441a425, 100 made-up photos marked offline, window 1280x775 at 125%): opening one photo and leaving it alone reads 62 files, the photo itself, 48 ahead and 13 behind. After ten steps it's 72. The strip and Details read nothing more. So OneDrive or iCloud Drive downloads 61 photos that nobody has asked for. It was always so, but since Browse opens in Pictures on a new installation, and OneDrive often keeps Pictures, many more people will meet it. Suggested: a read-ahead job in the decode pool for a file that's only in the cloud (`browse_counts::only_in_the_cloud`, on the worker) waits unless the file is close to the current photo. While somebody holds the key to blaze, it reads ahead as far as now. The owner decides whether, and whether for 0.12. The owner said yes for 0.12. Done 2026-12-29: DecodePool::set_near. A job whose file is only in the cloud stays in the queue unless its item is on screen or one step away, or a key is held. To measure once more on Windows with the 100 offline photos.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2675,6 +2675,17 @@
         "priority": "medium",
         "dependencies": [
           381
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 383,
+        "title": "Small pictures of files that are only in the cloud",
+        "description": "Since #376 nothing far away is downloaded, and Browse has shown only an icon for such files since 0.12 anyway. Both systems keep small pictures of them that cost no download: Quick Look's thumbnails on the Mac (iCloud Drive), IShellItemImageFactory on Windows (OneDrive). Ask those for the tiles of Browse and of the Thumbnails strip, on a worker. Check first that asking really downloads nothing.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          376
         ],
         "subtasks": []
       }
