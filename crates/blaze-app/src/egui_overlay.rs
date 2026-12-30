@@ -128,6 +128,7 @@ impl EguiOverlay {
 
     /// Where its menus, tooltips and other popups are, in physical pixels of the window: what's above the panels. The
     /// native Browse pane, a window of its own over the picture, leaves those places uncovered, or they'd be under it.
+    #[cfg(windows)]
     pub fn popup_rects(&self) -> Vec<(i32, i32, i32, i32)> {
         let ppp = self.ctx.pixels_per_point();
         self.ctx.memory(|m| {
