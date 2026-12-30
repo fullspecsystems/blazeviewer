@@ -1879,16 +1879,20 @@ fn bottom_aligned_quad(
 }
 
 /// The four corners of the bottom-center toast quad: `panel_w`×`panel_h` px,
-/// horizontally centered and `bottom_margin` px up from the bottom edge.
+/// horizontally centered on the photo's part of the surface (between `insets`' left and right, so that a pane such as
+/// Browse doesn't cover it) and `bottom_margin` px up from the bottom edge.
 fn toast_quad_vertices(
     panel_w: u32,
     panel_h: u32,
     screen_w: u32,
     screen_h: u32,
     bottom_margin: u32,
+    insets: Insets,
 ) -> [Vertex; 4] {
     let (sw, sh) = (screen_w as f32, screen_h as f32);
-    let x0 = ((sw - panel_w as f32) * 0.5).max(0.0);
+    let (left, right) = (insets.left as f32, insets.right as f32);
+    let room = (sw - left - right).max(0.0);
+    let x0 = (left + (room - panel_w as f32) * 0.5).clamp(0.0, (sw - panel_w as f32).max(0.0));
     let x1 = x0 + panel_w as f32;
     let y1 = sh - bottom_margin as f32;
     let y0 = y1 - panel_h as f32;
@@ -3863,7 +3867,21 @@ impl Renderer for WgpuRenderer {
     }
 
     fn set_content_insets(&mut self, insets: Insets) {
+        if insets == self.content_insets {
+            return;
+        }
         self.content_insets = insets;
+        // A toast that's up moves with them, as when Browse opens or closes under it.
+        if let Some(t) = &self.toast {
+            let (width, height) = (self.config.width, self.config.height);
+            self.queue.write_buffer(
+                &t.vbuf,
+                0,
+                bytemuck::cast_slice(&toast_quad_vertices(
+                    t.panel_w, t.panel_h, width, height, t.margin, insets,
+                )),
+            );
+        }
     }
 
     /// Set or clear the transient bottom-center status toast (tasks.json #10). It
@@ -3897,6 +3915,7 @@ impl Renderer for WgpuRenderer {
                             self.config.width,
                             self.config.height,
                             bottom_margin,
+                            self.content_insets,
                         )),
                         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     });
@@ -4102,7 +4121,12 @@ impl Renderer for WgpuRenderer {
                 &t.vbuf,
                 0,
                 bytemuck::cast_slice(&toast_quad_vertices(
-                    t.panel_w, t.panel_h, width, height, t.margin,
+                    t.panel_w,
+                    t.panel_h,
+                    width,
+                    height,
+                    t.margin,
+                    self.content_insets,
                 )),
             );
         }
@@ -5805,6 +5829,41 @@ mod tests {
 
     /// `BLAZE_GPU` forces one backend where the platform has it; unset or unknown keeps
     /// `PRIMARY`, exactly as before the lever (task #224).
+    /// A toast is centred on the photo's part of the window: with Browse open beside it, not under it.
+    #[test]
+    fn a_toast_is_centred_beside_a_pane() {
+        let x = |v: [Vertex; 4]| {
+            (
+                (v[0].pos[0] + 1.0) / 2.0 * 1000.0,
+                (v[1].pos[0] + 1.0) / 2.0 * 1000.0,
+            )
+        };
+        let (a, b) = x(toast_quad_vertices(
+            200,
+            40,
+            1000,
+            600,
+            20,
+            Insets::default(),
+        ));
+        assert!(
+            (a - 400.0).abs() < 0.5 && (b - 600.0).abs() < 0.5,
+            "centred on the window: {a}..{b}"
+        );
+        let pane = Insets {
+            left: 400,
+            ..Insets::default()
+        };
+        let (a, b) = x(toast_quad_vertices(200, 40, 1000, 600, 20, pane));
+        assert!(
+            (a - 600.0).abs() < 0.5 && (b - 800.0).abs() < 0.5,
+            "centred beside the pane: {a}..{b}"
+        );
+        // Wider than what's left beside the pane: it stays on the window.
+        let (a, _) = x(toast_quad_vertices(900, 40, 1000, 600, 20, pane));
+        assert!((a - 100.0).abs() < 0.5, "{a}");
+    }
+
     #[test]
     fn blaze_gpu_picks_a_backend_or_keeps_primary() {
         assert_eq!(backends_from(None), wgpu::Backends::PRIMARY);

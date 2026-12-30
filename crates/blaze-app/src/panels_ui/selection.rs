@@ -361,7 +361,10 @@ pub(super) fn filter_bar(
     let count = core.selection.len();
     let labels = match count {
         0 => ["All".to_string(), "Selected".to_string()],
-        n => ["All".to_string(), format!("Selected {n}")],
+        n => [
+            "All".to_string(),
+            format!("Selected {}", blaze_app_core::words::number(n)),
+        ],
     };
     for ((seg, label), only) in [left, right].into_iter().zip(&labels).zip([false, true]) {
         let resp = ui.interact(

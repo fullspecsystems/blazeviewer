@@ -243,15 +243,7 @@ pub fn foot_text(view: &blaze_app_core::browse::View, says: Option<&str>) -> Str
 
 /// A number with commas between its thousands.
 pub fn group(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+    blaze_app_core::words::number(n)
 }
 
 /// The name a row is listed under. In "Viewing", with files from more than one folder, each says its own folder, by the

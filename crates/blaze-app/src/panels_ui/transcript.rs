@@ -235,7 +235,8 @@ fn field(
         let number = if count == 0 {
             String::new()
         } else {
-            format!("{} of {count}", search.at + 1)
+            let words = |n| blaze_app_core::words::number(n);
+            format!("{} of {}", words(search.at + 1), words(count))
         };
         ui.add_space(6.0);
         ui.label(
@@ -616,7 +617,7 @@ fn footer(
     let status = match found {
         Some((0, _)) => "Not found".to_string(),
         Some((1, _)) => "1 place".to_string(),
-        Some((n, _)) => format!("{n} places"),
+        Some((n, _)) => format!("{} places", blaze_app_core::words::number(*n)),
         None if view.page.paragraphs.is_empty() => String::new(),
         None => view.status.clone(),
     };
