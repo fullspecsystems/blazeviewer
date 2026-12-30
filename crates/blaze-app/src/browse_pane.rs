@@ -91,8 +91,6 @@ pub const PICTURE: f32 = 240.0;
 // The egui pane, the only one on Linux, doesn't do all of it yet.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum Event {
-    /// A row's Delete: what's selected goes, as with the Delete key, with the question for more than one.
-    TrashPicked,
     /// The checked files moved, or copied, into this folder, or into where they go by themselves: the selected folder,
     /// or else the one listed (task #396).
     PutChecked {
@@ -382,15 +380,6 @@ pub fn sort_after(now: Sort, by: SortBy) -> Sort {
     }
 }
 
-/// What a row's Delete says: "Delete" for one, "Delete 3 Items" for several selected rows, so that the menu says how many
-/// it's about (as on the Mac).
-pub fn delete_words(count: usize) -> String {
-    match count {
-        0 | 1 => "Delete".to_string(),
-        n => format!("Delete {} Items", blaze_app_core::words::number(n)),
-    }
-}
-
 pub fn apply(core: &mut AppCore, event: Event) {
     match event {
         Event::Click(at) => _ = core.browse_click(at),
@@ -461,10 +450,6 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::NameTreeFolder(_) => {}
         #[cfg(windows)]
         Event::Menu(_) => {}
-        Event::TrashPicked => {
-            core.browse_take_keys(true);
-            core.browse_trash_picked();
-        }
         Event::PutChecked { into, moving } => _ = core.browse_put_checked(into.as_deref(), moving),
         Event::NewFolder => {
             if let Err(why) = core.browse_new_folder() {

@@ -2117,15 +2117,6 @@ fn rows(
                 if let Some(folder) = core.browse_path(row).filter(|_| r.is_folder) {
                     put_items(ui, core, Some(folder), events);
                 }
-                // The last file command, after a line, as Explorer has it.
-                ui.separator();
-                if ui.button(browse_pane::delete_words(picked.0)).clicked() {
-                    if !r.selected {
-                        events.push(Event::Click(at));
-                    }
-                    events.push(Event::TrashPicked);
-                    ui.close_menu();
-                }
                 // A file's Check, and Select Checked Files right below it while some rows are checked (the owner,
                 // 2026-12-29); for a folder after a line.
                 if !r.is_folder || view.checked > 0 {
