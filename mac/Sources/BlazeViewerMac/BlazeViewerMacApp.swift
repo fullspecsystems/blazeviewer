@@ -209,6 +209,9 @@ struct BlazeViewerMacApp: App {
         Window(appName, id: "viewer") {
             ContentView(model: model)
         }
+        // Only for the very first window, as on Windows and Linux: with SwiftUI's own 900 by 450, Browse took more than half of it. After that
+        // it's as somebody left it.
+        .defaultSize(width: 1280, height: 800)
         // ⌘, / App menu ▸ Settings… — reached via ShowDialog("settings") →
         // `openSettingsAction` (installed by ContentView; only a view can grab the
         // environment's openSettings action).

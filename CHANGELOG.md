@@ -31,11 +31,12 @@ with any pre-release suffix carried only by the tag.
   A long renaming shows how far it is, and Esc stops it.
 - Patterns for names can be typed or pasted as text, too, such as `%artist%/[%album%/]%title%`, and Find takes regular expressions.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
-- Browse opens again with the first folder you open if you left it open.
+- Browse is open when Blaze is new on a computer. After that, it opens again with the first folder you open, or when you start Blaze with
+  nothing to open, if you left it open. Double-clicking a photo shows just the photo.
 
 ### Changed
 
-- The screen with nothing open has a button for Browse instead of Open Folder, which is still in the File menu with the same key. You
+- The screen with nothing open has a button that shows and hides Browse instead of Open Folder, which is still in the File menu with the same key. You
   can also drop a folder on the window, as before.
 - Keys without Ctrl or Command go by what's printed on them, on every keyboard: on a French keyboard, M mutes from the key marked M. Menus, tooltips, Help and Settings call each key what's printed on it, such as Ù or ^. Linux still shows the US names.
 - On a French or German keyboard, a key that the keyboard doesn't print, and whose place prints another shortcut's sign, can't be pressed there any more: Keyboard Shortcuts (/), and on a German keyboard also Slideshow Slower (]). Both are in the menus, and can be given another key in Settings > Shortcuts. Z and X, for random photos, aren't side by side on a French keyboard any more.

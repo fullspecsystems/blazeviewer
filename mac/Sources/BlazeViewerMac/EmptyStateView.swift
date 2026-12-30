@@ -55,7 +55,6 @@ struct EmptyStateView: View {
             // 2026-07-11). Re-enter measuring mode whenever the metrics' inputs change:
             // the backing scale (display move) or the keycap strings (keymap edit).
             .onChange(of: displayScale) { openButtonWidth = 0 }
-            .onChange(of: model.browse.state.visible) { openButtonWidth = 0 }
             .onChange(
                 of: ["open_file", "open_folder", "browse", "open_library"].map(model.shortcut).joined()
             ) {
