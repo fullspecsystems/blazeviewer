@@ -2738,13 +2738,27 @@ fn quick_sort_tab(
     ui.add_space(pbui::GAP);
 
     pbui::group_card(ui, p, Some("Slots"), |ui| {
-        for slot in 0..SLOT_COUNT {
-            // The live chord for this slot's action, or a quiet placeholder for the last
-            // two, which ship unbound by design (no free chords left worth spending).
-            let chord = keymap
+        // The live chord for a slot's action, or a quiet placeholder for the last two, which ship unbound by design (no
+        // free chords left worth spending).
+        let chord_of = |slot: usize| {
+            keymap
                 .slot(Action::QuickSort(slot as u8), 0)
                 .map(|c| c.to_string())
-                .unwrap_or_else(|| "\u{2014}".to_string());
+                .unwrap_or_else(|| "\u{2014}".to_string())
+        };
+        let chord_font = egui::FontId::new(13.0, egui::FontFamily::Name(pbui::SEMIBOLD.into()));
+        // As wide as the widest chord ("Shift+1" and the like since 0.12), for every row: each label's own width put the
+        // name fields at different places (Rowan).
+        let column = (0..SLOT_COUNT)
+            .map(|slot| {
+                ui.painter()
+                    .layout_no_wrap(chord_of(slot), chord_font.clone(), p.text_secondary)
+                    .size()
+                    .x
+            })
+            .fold(62.0_f32, |a, w| a.max(w + 8.0));
+        for slot in 0..SLOT_COUNT {
+            let chord = chord_of(slot);
             let s = &mut d.quick_sort[slot];
 
             ui.horizontal(|ui| {
@@ -2754,9 +2768,11 @@ fn quick_sort_tab(
                 // neither. The width fits the longest default chord ("Shift+1"), so the
                 // name fields still all begin at one x.
                 ui.allocate_ui_with_layout(
-                    egui::vec2(62.0, pbui::CONTROL_H),
+                    egui::vec2(column, pbui::CONTROL_H),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
+                        // The whole column, whatever this chord's width.
+                        ui.set_min_width(column);
                         ui.label(
                             egui::RichText::new(&chord)
                                 .font(egui::FontId::new(
