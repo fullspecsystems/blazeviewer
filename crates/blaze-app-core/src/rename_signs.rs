@@ -77,6 +77,23 @@ pub fn find(text: &str, regex: bool) -> Signs {
     signs
 }
 
+/// Why Find is no expression yet, in words.
+pub fn whats_wrong(find_: &str) -> &'static str {
+    let wrong = find(find_, true)
+        .into_iter()
+        .find(|(_, s)| *s == Sign::Wrong);
+    let class = find(find_, true).into_iter().any(|(at, s)| {
+        s == Sign::OneOf && find_[at.clone()].starts_with('[') && class_ends(&find_[at]).is_none()
+    });
+    match wrong.map(|(at, _)| find_[at].starts_with('(')) {
+        _ if class => "There's a [ without its ].",
+        Some(true) => "There's a ( without its ).",
+        Some(false) => "There's a ) without its (.",
+        None if find_.ends_with('\\') => "There's nothing after the \\.",
+        None => "That isn't a regular expression yet.",
+    }
+}
+
 /// How many ( ) Find has whose finds can be put back.
 pub fn groups(find_: &str) -> usize {
     let numbers = find(find_, true).into_iter().map(|(_, sign)| match sign {
@@ -148,6 +165,10 @@ fn escape(rest: &str) -> usize {
 
 /// `[^a-z\]]`, or as far as there is of it.
 fn class(rest: &str) -> usize {
+    class_ends(rest).unwrap_or(rest.len())
+}
+
+fn class_ends(rest: &str) -> Option<usize> {
     let mut signs = rest.char_indices().skip(1).peekable();
     signs.next_if(|(_, c)| *c == '^');
     signs.next_if(|(_, c)| *c == ']'); // right at the beginning it's a sign like any other
@@ -159,13 +180,13 @@ fn class(rest: &str) -> usize {
             ']' => {
                 deep -= 1;
                 if deep == 0 {
-                    return at + 1;
+                    return Some(at + 1);
                 }
             }
             _ => {}
         }
     }
-    rest.len()
+    None
 }
 
 fn repeat(rest: &str) -> Option<usize> {
@@ -221,8 +242,8 @@ pub const COMMON: [(&str, &str); 14] = [
     (r"\d+", "A number, however long"),
     (r"\w", "A letter, a digit, or _"),
     (r"\s", "A space"),
-    (r"\.", r"The dot itself. The same with \( and other signs"),
-    ("[abc]", "One of these. [a-z] is one of a to z"),
+    (r"\.", r"A dot. The same with \( and other signs"),
+    ("[abc]", "One of these, or [a-z] for one of a to z"),
     ("[^abc]", "Any one but these"),
     ("a?", "An a, or none"),
     ("^", "The beginning of the name"),
@@ -230,7 +251,7 @@ pub const COMMON: [(&str, &str); 14] = [
     ("a|b", "This or that"),
     (
         "( )",
-        "Keeps what's found: $1 in Replace with puts it back, $2 the second one",
+        "Remembers what it finds. $1 in Replace with puts it back",
     ),
 ];
 
@@ -307,6 +328,20 @@ mod tests {
         );
         assert_eq!(shown(r"\2026", &with(r"\2026", None, 0)), [(r"\", Folder)]);
         assert_eq!(shown("**", &with("**", None, 1)), [("*", Often)]);
+    }
+
+    #[test]
+    fn it_says_what_is_missing() {
+        for (text, why) in [
+            (r"(a\d+", "There's a ( without its )."),
+            ("a)", "There's a ) without its (."),
+            ("(a[bc", "There's a [ without its ]."),
+            ("a\\", "There's nothing after the \\."),
+            ("+a", "That isn't a regular expression yet."),
+        ] {
+            assert!(regex::Regex::new(text).is_err(), "{text}");
+            assert_eq!(whats_wrong(text), why, "{text}");
+        }
     }
 
     /// Each sign for the "?" is a whole expression, and has a colour.

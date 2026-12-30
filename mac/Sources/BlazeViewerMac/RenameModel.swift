@@ -65,13 +65,12 @@ struct RenameSpot: Equatable {
         return group == 0 ? .secondaryLabelColor : all[(group - 1) % all.count]
     }
 
-    /// A sign's colour, by the number the core gives it.
+    /// A sign's colour, by the number the core gives it. Red is only for what's wrong.
     static func colour(sign: Int) -> NSColor {
         switch sign {
         case 1: .linkColor
-        case 2, 3: .systemOrange
-        case 4: .systemBlue
-        case 5: .systemRed
+        case 2, 3, 4: .systemOrange
+        case 5: .systemBlue
         case 6: .systemIndigo
         case 8: .systemRed
         case 20...: colour(group: sign - 20)
@@ -140,7 +139,9 @@ final class RenameModel {
     static let endingNames = names(rename_endings)
 
     private static func names(_ of: (UInt) -> RustString) -> [String] {
-        (0...).lazy.map { of(UInt($0)).toString() }.prefix { !$0.isEmpty }.map { $0 }
+        var all: [String] = []
+        while case let name = of(UInt(all.count)).toString(), !name.isEmpty { all.append(name) }
+        return all
     }
 
     /// The signs that most people need in an expression, with what they mean.

@@ -563,7 +563,7 @@ pub fn new_names(
                 Doing::Same => same(),
                 Doing::Pattern(pattern) => row(pattern.fill(&filling))?,
                 Doing::Replace { find, regex, with } => {
-                    let wrong = |_| "That isn't a regular expression yet.".to_string();
+                    let wrong = |_| crate::rename_signs::whats_wrong(find).to_string();
                     match expression(find, *regex, &filling, &mut last).map_err(wrong)? {
                         Some(re) if re.is_match(stem) => {
                             let (filled, found) = replace(&re, with, &filling);

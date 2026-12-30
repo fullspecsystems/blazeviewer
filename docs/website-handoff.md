@@ -53,6 +53,9 @@ Folder, Undo, deleting or moving files.
 - **Browse and the viewer:** they go together until somebody goes elsewhere in Browse. Then a button beside View Folder has an eye and the name of
   the viewer's folder, and leads there. The same eye marks the photo in the list and the folder in the tree.
   When the photo is inside a folder that's listed, the eye is right after that folder's name.
+- **Rename, new:** *Capitals* and *Extension* below the list, for all four ways and by themselves (Common form: .jpeg, .jpe and .jfif to .jpg, .tiff to .tif, .mpeg to .mpg,
+  .aiff to .aif; two files with one name never come out the same, one is marked "Still .jpeg"). What Find has found is highlighted in both names. With Regular
+  expression on, each ( ) has a color, `\1` is the same as `$1`, and a ? lists the common signs. "Duplicate names" is called "Duplicates" now. The Mac so far.
 - **The address bar** at the top, in place of the folder's name: the folders of the path from the drive on. A click on one goes there. What doesn't fit is a menu
   behind "…". A click beside the names, Go > Go to Folder… or Shift-Command-G (Windows and Linux: Ctrl+L, Alt+D) makes a field of it. It takes `~`, paths in
   quotation marks, `file:` addresses, `..`, and names in the current folder. The arrows and Tab choose a suggested folder, Return goes there, Esc leaves. The

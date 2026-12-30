@@ -165,6 +165,57 @@ final class RenameTests: XCTestCase {
         XCTAssertEqual(try names().count, 6)
     }
 
+    /// #381: what an expression finds has the same colour in Find, in Replace with and in both names.
+    func testWhatIsFoundIsColoured() throws {
+        open()
+        rename.way = .replace
+        rename.regex = true
+        rename.find = #"(IMG)_(\d+)"#
+        rename.with = #"$2-\1"#
+        until("the expression") { rename.refresh(); return rename.row(0).head.toString() == "4021-IMG.jpg" }
+        let first = rename.order[0]
+        let at = { (spots: [RenameSpot]) in spots.map { [$0.range.location, $0.range.length, $0.number] } }
+        XCTAssertEqual(at(rename.spots(first, new: false)), [[0, 8, 0], [0, 3, 1], [4, 4, 2]])
+        XCTAssertEqual(at(rename.spots(first, new: true)), [[0, 8, 0], [0, 4, 2], [5, 3, 1]])
+        XCTAssertEqual(rename.spots(rename.order[4], new: false), [], "scan003 has nothing of it")
+        XCTAssertEqual(at(rename.signs(rename.find, in: .find)), [[0, 1, 21], [4, 1, 21], [6, 1, 22], [7, 2, 3], [9, 1, 5], [10, 1, 22]])
+        XCTAssertEqual(at(rename.signs(rename.with, in: .with)), [[0, 2, 22], [3, 2, 21]])
+        XCTAssertEqual(at(rename.signs("$3", in: .with)), [[0, 2, 8]], "there's no third one")
+        // Letters outside of the first plane count twice for the Mac.
+        XCTAssertEqual(at(rename.signs("😀.", in: .find)), [[2, 1, 4]])
+        let shown = RenameNewName(row: rename.row(first), spots: rename.spots(first, new: true))
+        XCTAssertEqual(String(shown.name.characters), "\u{2068}4021-IMG.jpg\u{2069}")
+        XCTAssertGreaterThan(Set(shown.name.runs.map { $0.appKit.backgroundColor }).count, 2)
+        // One too many: the message says what to do.
+        rename.with = #"\3"#
+        until("the trouble") { rename.refresh(); return !rename.state.trouble.isEmpty }
+        XCTAssertEqual(rename.state.trouble, #"Find has only 2 pairs of ( ), so there's no \3. For a folder, write a / before the 3."#)
+        rename.regex = false
+        until("a folder") { rename.refresh(); return rename.state.trouble.isEmpty }
+    }
+
+    /// #382 and capitals: by themselves, without anything in the fields, and with Undo.
+    func testEndingsAndCapitals() throws {
+        XCTAssertEqual(RenameModel.capitalNames, ["Keep", "lowercase", "UPPERCASE", "Every Word", "First word"])
+        XCTAssertEqual(RenameModel.endingNames, ["Keep", "lowercase", "Common form"])
+        try FileManager.default.moveItem(at: root.appending(path: "scan003.jpg"), to: root.appending(path: "scan003.JPEG"))
+        open()
+        rename.way = .replace
+        XCTAssertFalse(rename.state.canGo, "nothing is typed or chosen")
+        rename.endings = 2
+        until("the ending") { rename.refresh(); return rename.state.canGo }
+        XCTAssertEqual(rename.state.button, "Rename 1 File")
+        rename.capitals = 1
+        until("small letters") { rename.refresh(); return rename.row(0).head.toString() == "img_4021.jpg" }
+        rename.capitals = 0
+        until("only the ending") { rename.refresh(); return rename.state.canGo && rename.state.button == "Rename 1 File" }
+        rename.go()
+        until("the file") { (try? names().contains("scan003.jpg")) == true && core.menu_state().undo_label.toString().hasPrefix("Undo Rename") }
+        XCTAssertEqual(core.menu_state().undo_label.toString(), "Undo Rename 1 File")
+        core.menu_action("undo")
+        until("the old name") { (try? names().contains("scan003.JPEG")) == true }
+    }
+
     /// The key that opened the sheet is still held.
     func testAKeyThatRepeatsRenamesNothing() throws {
         open()
@@ -480,12 +531,15 @@ final class RenameTests: XCTestCase {
             for (name, prepare) in [
                 ("metadata", { self.rename.way = .metadata; self.rename.asText = false }), ("pattern", { self.rename.asText = true }),
                 ("replace", { self.rename.way = .replace; self.rename.find = "IMG_*"; self.rename.with = "%city% *" }),
-                ("number", { self.rename.way = .number; self.rename.name = "Trip " }),
+                ("regex", { self.rename.regex = true; self.rename.find = #"(IMG)_(\d+)"#; self.rename.with = #"%city%-$2 $1"#; self.rename.endings = 2 }),
+                ("wrong", { self.rename.find = #"(IMG_\d+"# }),
+                ("number", { self.rename.way = .number; self.rename.name = "Trip "; self.rename.regex = false; self.rename.endings = 0 }),
             ] as [(String, () -> Void)] {
                 prepare()
                 settled()
                 try shoot(RenameView(rename: rename), "rename-\(name)-\(dark ? "dark" : "light")", dark, to)
             }
+            try shoot(CommonSigns { _ in }, "rename-signs-\(dark ? "dark" : "light")", dark, to)
             try shoot(AddFieldList(rename: rename) { _ in }, "rename-fields-\(dark ? "dark" : "light")", dark, to)
         }
     }

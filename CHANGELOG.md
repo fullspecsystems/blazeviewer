@@ -43,6 +43,10 @@ with any pre-release suffix carried only by the tag.
 - Rename is in the File menu, too, and on F2. It works without Browse: for the photo on screen, or for all the photos you've checked.
   If you leave out the ending of a name, the file keeps the one it had.
 - Patterns for names can be typed or pasted as text, too, such as `%artist%/[%album%/]%title%`, and Find takes regular expressions.
+- What Find has found is highlighted in the current and in the new name. In a regular expression each ( ) has its own color, and so do the `$1` or `\1` that
+  puts it back and the letters it stands for. The ? beside Regular expression lists the most common signs.
+- Capitals writes the new names in lowercase, UPPERCASE, Every Word or First word. Extension makes the endings lowercase, or gives them the common form:
+  .jpeg becomes .jpg. Each works by itself, too.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
 - On the Mac, Empty Trash is in the File menu, with Finder's shortcut, Shift-Command-Backspace. Blaze asks Finder to do it, so macOS asks once
   whether Blaze may control Finder.

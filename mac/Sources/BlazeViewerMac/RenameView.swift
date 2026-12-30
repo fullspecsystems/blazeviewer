@@ -232,13 +232,13 @@ struct CommonSigns: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        Text(meaning).fixedSize(horizontal: false, vertical: true)
+                        Text(meaning).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
         }
         .padding(14)
-        .frame(width: 380)
+        .frame(width: 430)
     }
 }
 

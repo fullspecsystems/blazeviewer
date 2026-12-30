@@ -662,7 +662,7 @@ fn what_makes_no_sense_yet_is_said() {
         says(Way::Pattern("[%title%".into())),
         "There's a [ without its ]."
     );
-    assert_eq!(says(regex("(", "")), "That isn't a regular expression yet.");
+    assert_eq!(says(regex("(", "")), "There's a ( without its ).");
     assert_eq!(says(regex("a", "$nmu(1)")), "Blaze doesn't know $nmu.");
     let empty = show(
         &music()[..1],
