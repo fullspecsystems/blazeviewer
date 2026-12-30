@@ -4860,6 +4860,14 @@ impl Kept {
                 text.drain(from..to);
                 from
             }
+            // A letter beyond the first 65,536 is two units: both go (Armin found half of an emoji left in a name).
+            0x08 if from > 1
+                && (0xDC00..0xE000).contains(&text[from - 1])
+                && (0xD800..0xDC00).contains(&text[from - 2]) =>
+            {
+                text.drain(from - 2..from);
+                from - 2
+            }
             0x08 if from > 0 => {
                 text.remove(from - 1);
                 from - 1
@@ -5960,6 +5968,10 @@ mod tests {
             (kept.typed.as_str(), kept.sel),
             ("\u{1F600}.jpg", 2 | (2 << 16))
         );
+        // Backspace after it takes both halves, not one.
+        kept.typed_key(&[0x08]);
+        assert_eq!((kept.typed.as_str(), kept.sel), (".jpg", 0));
+        kept.typed_key(&face);
         kept.typed_key(&[0x0D]); // a control key changes nothing
         assert_eq!(kept.typed, "\u{1F600}.jpg");
     }

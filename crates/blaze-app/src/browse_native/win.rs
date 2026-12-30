@@ -155,6 +155,8 @@ pub const TVM_SETTEXTCOLOR: u32 = 0x111E;
 pub const TVM_SETEXTENDEDSTYLE: u32 = 0x112C;
 pub const TVM_INSERTITEMW: u32 = 0x1132;
 pub const TVM_GETITEMW: u32 = 0x113E;
+/// A tree item's parts changed (its place in `Shared::tree_nodes`, after rows before it came or went).
+pub const TVM_SETITEMW: u32 = 0x113F;
 pub const TVSIL_NORMAL: usize = 0;
 pub const TVM_GETIMAGELIST: u32 = 0x1108;
 /// Ends the list's label edit without a name (as Esc does).
@@ -169,7 +171,8 @@ pub const TVE_TOGGLE: usize = 0x0003;
 pub const TVGN_FIRSTVISIBLE: usize = 0x0005;
 pub const TVGN_CARET: usize = 0x0009;
 pub const TVI_ROOT: isize = -0x10000;
-pub const TVI_LAST: isize = -0xFFFE;
+/// A tree item goes first among its siblings.
+pub const TVI_FIRST: isize = -0xFFFF;
 pub const TVIF_TEXT: u32 = 0x0001;
 pub const TVIF_IMAGE: u32 = 0x0002;
 pub const TVIF_PARAM: u32 = 0x0004;
