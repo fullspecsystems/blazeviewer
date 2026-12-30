@@ -2808,7 +2808,7 @@
       {
         "id": 396,
         "title": "Browse: move or copy what's checked into the folder that's listed",
-        "description": "Found by Fabio as a newcomer, 2026-12-30: after checking photos and making a new folder for them, no command brings them there. File > Move Checked To only offers the Quick Sort folders, and without any it says No Folders Configured. Dropping them on the folder works. Idea: two commands, \"Move 3 Checked Files Here\" and \"Copy 3 Checked Files Here\", in the menu of the list's empty part and in File, for the folder that's listed. It's visible UI, so the owner decides first. The owner agreed on 2026-12-30 (\"commands to move or copy checked files makes some sense\", listed in the menu). Built: the core (browse_put_checked, browse_put_checked_titles) and the Mac's menus. They go into the folder that's selected, as the new one is, or else into the one that's listed. The menus on Windows (Ember) and Linux followed the same day. Left: buttons \"somewhere convenient\", of which the owner sees a picture first.",
+        "description": "Found by Fabio as a newcomer, 2026-12-30: after checking photos and making a new folder for them, no command brings them there. File > Move Checked To only offers the Quick Sort folders, and without any it says No Folders Configured. Dropping them on the folder works. Idea: two commands, \"Move 3 Checked Files Here\" and \"Copy 3 Checked Files Here\", in the menu of the list's empty part and in File, for the folder that's listed. It's visible UI, so the owner decides first. The owner agreed on 2026-12-30 (\"commands to move or copy checked files makes some sense\", listed in the menu). Built: the core (browse_put_checked, browse_put_checked_titles) and the Mac's menus. They go into the folder that's selected, as the new one is, or else into the one that's listed. The menus on Windows (Ember) and Linux followed the same day. Left: buttons \"somewhere convenient\", of which the owner sees a picture first. The bar with buttons at the foot of the list is the owner's choice of 2026-12-30: built on the Mac, Windows and egui to follow. What's copied stays checked.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
@@ -2879,6 +2879,24 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 402,
+        "title": "Browse: the list's place after the grid, with folders viewed together",
+        "description": "Three folders together, the list at its top, a click on a row in sight, Command-1 and Command-2: the list comes back scrolled by about 200 points, though the row was in sight before (Fabio, 2026-12-30, a697e654). With nothing selected, or a row near the top, it stays.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 403,
+        "title": "File commands: ask a drive nothing on the app's own thread",
+        "description": "Whether a drive has a Recycle Bin is asked once for each folder before a delete, on the app's thread. With a share that has stopped answering the window would wait. It belongs on the worker, with the question coming when the answer is there. From the review of the file commands, 2026-12-30.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

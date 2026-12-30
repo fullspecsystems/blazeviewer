@@ -12,7 +12,7 @@ struct BrowseCheckedBar: View {
     /// From here on everything is in one line.
     static let inLine: CGFloat = 440
     /// Below that the buttons say only "Move" and "Copy". The icon stays: who has used them before knows them by it (the owner, 2026-12-30).
-    static let roomy: CGFloat = 310
+    static let roomy: CGFloat = 260
 
     var body: some View {
         VStack(spacing: 6) {
