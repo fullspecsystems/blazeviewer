@@ -131,10 +131,11 @@ impl AppCoreHandle {
         self.core.browse_trash_checked();
     }
 
-    pub(crate) fn browse_paste(&mut self, files: Vec<String>, moving: bool) -> bool {
+    /// `ours`: nobody has put anything on the pasteboard since Blaze did.
+    pub(crate) fn browse_paste(&mut self, files: Vec<String>, moving: bool, ours: bool) -> bool {
         self.core.now = Instant::now();
         let files = files.into_iter().map(PathBuf::from).collect();
-        self.core.browse_paste(files, moving)
+        self.core.browse_paste_from(files, moving, ours)
     }
 
     pub(crate) fn browse_sidebar(&self) -> bool {

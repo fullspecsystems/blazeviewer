@@ -23,6 +23,17 @@ struct One {
     len: u64,
     /// In seconds since 1970.
     modified: i64,
+    /// Which one it is, so that one of the same size and time in its place is noticed, too.
+    which: u64,
+}
+
+/// The disk's own number for it. Windows would have to open each of the files for that, thousands of them twice, so there it's the time when the file was made. A
+/// new one in the place of one that's gone gets the old one's for some seconds. All that this is for goes to the Recycle Bin and not for good.
+fn which(about: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    return std::os::unix::fs::MetadataExt::ino(about);
+    #[cfg(windows)]
+    return std::os::windows::fs::MetadataExt::creation_time(about);
 }
 
 /// Some shares and memory cards keep times to two seconds, and say them more exactly for a moment.
@@ -84,6 +95,7 @@ impl Contents {
             name: name.finish(),
             len: if file { about.len() } else { 0 },
             modified,
+            which: if file { which(&about) } else { 0 },
         });
     }
 
@@ -96,7 +108,8 @@ impl Contents {
     /// Nothing more, nothing less, and nothing edited.
     pub fn is_like(&self, other: &Self) -> bool {
         let same = |(a, b): (&One, &One)| {
-            (a.name, a.len) == (b.name, b.len) && a.modified.abs_diff(b.modified) <= ROUGHLY
+            (a.name, a.len, a.which) == (b.name, b.len, b.which)
+                && a.modified.abs_diff(b.modified) <= ROUGHLY
         };
         !self.unknown
             && !other.unknown
@@ -135,7 +148,16 @@ mod tests {
         assert!(before.is_like(&now()));
 
         type Change<'a> = (&'a str, &'a dyn Fn(), &'a dyn Fn());
-        let changes: [Change; 6] = [
+        // The very same file has to come back, so it only steps aside.
+        let kept = dir.path().join("kept.jpg");
+        let away = || fs::rename(root.join("a.jpg"), &kept).unwrap();
+        let back = || fs::rename(&kept, root.join("a.jpg")).unwrap();
+        let replace = || {
+            away();
+            write("a.jpg", "two");
+        };
+        let changes: [Change; 7] = [
+            ("another one, just as large and as old", &replace, &back),
             ("a new file", &|| write("in/new.txt", "x"), &|| {
                 fs::remove_file(root.join("in/new.txt")).unwrap()
             }),
@@ -144,11 +166,7 @@ mod tests {
                 &|| fs::create_dir(root.join("n")).unwrap(),
                 &|| fs::remove_dir(root.join("n")).unwrap(),
             ),
-            (
-                "one that's gone",
-                &|| fs::remove_file(root.join("a.jpg")).unwrap(),
-                &|| write("a.jpg", "one"),
-            ),
+            ("one that's gone", &away, &back),
             (
                 "an edit of the same length",
                 &|| fs::write(root.join("a.jpg"), "eno").unwrap(),
@@ -165,10 +183,10 @@ mod tests {
                 &|| fs::rename(root.join("in/a.jpg"), root.join("a.jpg")).unwrap(),
             ),
         ];
-        for (what, change, back) in changes {
+        for (what, change, undo) in changes {
             change();
             assert!(!before.is_like(&now()), "{what}");
-            back();
+            undo();
             assert!(before.is_like(&now()), "{what}, and back");
         }
         // What couldn't be looked at is never the same.

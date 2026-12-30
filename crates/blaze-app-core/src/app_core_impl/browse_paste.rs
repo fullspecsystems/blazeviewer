@@ -50,7 +50,15 @@ impl AppCore {
 
     /// The clipboard's files go into the listed folder. A folder has a slash at its end. `moving`: they were cut, or somebody wants them to
     /// leave where they are (Option-Command-V). A copy into the folder they're in is a second one beside the first.
+    ///
+    /// Whether they're what Blaze itself has copied is told by the paths, for a host that can't tell.
     pub fn browse_paste(&mut self, files: Vec<PathBuf>, moving: bool) -> bool {
+        self.browse_paste_from(files, moving, true)
+    }
+
+    /// `ours`: nobody has put anything on the clipboard since Blaze did. Another program can have copied the very same files after that, and then it's about exactly
+    /// those (Armin, 2026-12-30).
+    pub fn browse_paste_from(&mut self, files: Vec<PathBuf>, moving: bool, ours: bool) -> bool {
         if self.dialog_open || self.quitting() {
             return false;
         }
@@ -62,7 +70,7 @@ impl AppCore {
         let plain = |files: &[PathBuf]| -> Vec<PathBuf> {
             files.iter().map(|f| f.components().collect()).collect()
         };
-        let ours = plain(&files) == plain(&self.browse.copied);
+        let ours = ours && plain(&files) == plain(&self.browse.copied);
         let (mut files, mut folders) = self.sort_out_folders(files);
         let library = |p: &PathBuf| blaze_source::photo_library_of(p).is_some();
         if blaze_source::photo_library_of(&folder).is_some() {

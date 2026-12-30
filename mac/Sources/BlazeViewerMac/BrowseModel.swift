@@ -718,9 +718,10 @@ final class BrowseModel {
     }
 
     /// The clipboard's files into the listed folder. Whether that has begun. What can't be done is said in a message.
-    @discardableResult func paste(_ files: [String], moving: Bool) -> Bool {
+    /// `ours`: Blaze itself has put them there. From another program it's exactly those files.
+    @discardableResult func paste(_ files: [String], moving: Bool, ours: Bool = true) -> Bool {
         var begun = false
-        self.do { begun = core.browse_paste(list(files), moving) }
+        self.do { begun = core.browse_paste(list(files), moving, ours) }
         return begun
     }
 

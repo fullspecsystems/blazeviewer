@@ -7836,7 +7836,7 @@ mod ffi {
         fn browse_checked_bar(&self) -> BrowseCheckedBarFfi;
         fn browse_put_checked_here(&mut self, moving: bool) -> bool;
         fn browse_trash_checked(&mut self);
-        fn browse_paste(&mut self, files: Vec<String>, moving: bool) -> bool;
+        fn browse_paste(&mut self, files: Vec<String>, moving: bool, ours: bool) -> bool;
         // Whether the column with the places and folders is beside the list. Remembered.
         fn browse_sidebar(&self) -> bool;
         fn browse_set_sidebar(&mut self, on: bool);

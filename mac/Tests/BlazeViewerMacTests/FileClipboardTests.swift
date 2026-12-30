@@ -33,4 +33,18 @@ final class FileClipboardTests: XCTestCase {
         pasteboard.writeObjects([NSURL(string: "https://example.com/a.jpg")!])
         XCTAssertEqual(FileClipboard.read(from: pasteboard), [])
     }
+
+    /// The very same files by another program aren't Blaze's own any more: then it's about exactly those, without what belongs to them.
+    func testWhoeverWroteLast() {
+        let pasteboard = NSPasteboard(name: .init("blaze-test-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        XCTAssertFalse(FileClipboard.isOurs(pasteboard))
+        let files = ["/Volumes/Nobody/a.jpg"]
+        XCTAssertTrue(FileClipboard.write(files, to: pasteboard))
+        XCTAssertTrue(FileClipboard.isOurs(pasteboard))
+        pasteboard.clearContents()
+        pasteboard.writeObjects([NSURL(fileURLWithPath: files[0])])
+        XCTAssertEqual(FileClipboard.read(from: pasteboard), files)
+        XCTAssertFalse(FileClipboard.isOurs(pasteboard))
+    }
 }
