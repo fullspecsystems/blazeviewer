@@ -430,6 +430,8 @@ struct Shared {
     pretending: bool,
     /// The list had the real keyboard for a moment and gave it back: it's told again that it has the keys.
     tell_keys_again: bool,
+    /// What the list was last told: whether it has the keys.
+    told_keys: Option<bool>,
     tree_quiet: bool,
     tree_nodes: Vec<Node>,
     /// The sidebar's headings somebody folded ("Drives"), while Blaze runs.
@@ -2184,6 +2186,7 @@ impl NativePane {
         }
         if !renaming && self.has_keys != Some(view.has_keys) {
             self.has_keys = Some(view.has_keys);
+            SHARED.with(|s| s.borrow_mut().told_keys = Some(view.has_keys));
             // The list draws its selection in the accent while it has the focus, and in grey without. It's told so,
             // and never given the keyboard: the keys stay with the main window and go to the core.
             SHARED.with(|s| s.borrow_mut().pretending = true);
@@ -3826,6 +3829,14 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             });
             if !renaming {
                 set_focus(hwnd(root));
+                // And the list is told at once that it still has the keys, if it has: after a double-click between two
+                // headings there may be no sync to do it (Armin). The next sync tells it again in any case.
+                let (list, told) = SHARED.with(|s| (s.borrow().list, s.borrow().told_keys));
+                if told == Some(true) {
+                    SHARED.with(|s| s.borrow_mut().pretending = true);
+                    send(hwnd(list), WM_SETFOCUS, 0, 0);
+                    SHARED.with(|s| s.borrow_mut().pretending = false);
+                }
             }
             return LRESULT(0);
         }
