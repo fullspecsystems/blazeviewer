@@ -1237,7 +1237,9 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let save_rotation = MenuItem::with_id(ids::SAVE_ROTATION, "Save Rotation\tCtrl+S", false, None);
     // Disabled until an item is displayed (toggled at runtime, task #89). Enters Export
     // mode (`E` toggles it); in the mode, exports.
-    let export = MenuItem::with_id(ids::EXPORT, "Export…\tCtrl+Enter", false, None);
+    // Ctrl+Enter does it, too, and exports at once where the panel is open.
+    let export = labeled(keymap, "Export…", Action::ExportMode);
+    let export = MenuItem::with_id(ids::EXPORT, export, false, None);
     // Disabled until something was exported this session (toggled at runtime).
     let reveal_last_export = MenuItem::with_id(
         ids::REVEAL_LAST_EXPORT,
@@ -1367,7 +1369,10 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     // The docked windowed toolbar (#61) — unbound by default, so no shortcut hint.
     let toolbar = check_item(ids::TOOLBAR, "Show Toolbar");
     let info = check_item(ids::INFO, &labeled(keymap, "Show Image Info", Action::Info));
-    let full_exif = check_item(ids::FULL_EXIF, "Show Detailed Info\tShift+I");
+    let full_exif = check_item(
+        ids::FULL_EXIF,
+        &labeled(keymap, "Show Detailed Info", Action::FullExif),
+    );
     let toggle_panels = check_item(ids::TOGGLE_PANELS, "Hide Panels\tTab");
     let mute_live_audio = check_item(ids::MUTE_LIVE_AUDIO, "Mute\tM");
     let subtitles = check_item(ids::TOGGLE_SUBTITLES, "Subtitles\tC");
@@ -1741,7 +1746,7 @@ pub fn menu_bar_spec(
                 ),
                 item(
                     MenuAction::Export,
-                    &l("Export…", Action::Export),
+                    &l("Export…", Action::ExportMode),
                     s.export_enabled,
                 ),
                 item(
@@ -1961,7 +1966,7 @@ pub fn menu_bar_spec(
                 ),
                 check(
                     MenuAction::FullExif,
-                    "Show Detailed Info\tShift+I",
+                    &l("Show Detailed Info", Action::FullExif),
                     true,
                     s.info_full,
                 ),
