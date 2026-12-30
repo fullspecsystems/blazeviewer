@@ -5051,6 +5051,12 @@ impl App {
     /// 3. Exit the loop; `run_app` returns and `Drop` then frees the renderer
     ///    (VRAM) and joins the decode pool — all while the window is already gone.
     fn begin_exit(&mut self) {
+        // A name being typed in Browse isn't given by quitting, nor by the question before it, which takes the keyboard
+        // from its field (only a confirmed name counts; hidden, the window would take it too).
+        #[cfg(windows)]
+        if let Some(pane) = self.browse_native.as_mut() {
+            pane.drop_field();
+        }
         // Files still being sorted are finished first. The core quits when they're done, or when
         // someone has said that the selection may be lost.
         if self.core.asks_about_selection() || !self.core.may_quit() {
@@ -5062,12 +5068,6 @@ impl App {
         #[cfg(windows)]
         if !single_instance::close_for_exit() {
             return;
-        }
-        // A name being typed in Browse isn't given by closing (hidden, the window takes the keyboard from its field, which
-        // gives the name then): only a confirmed name counts.
-        #[cfg(windows)]
-        if let Some(pane) = self.browse_native.as_mut() {
-            pane.drop_field();
         }
         if let Some(a) = self.window.as_ref() {
             a.set_visible(false);
