@@ -677,6 +677,7 @@ impl AppCoreHandle {
     }
 
     /// What a key prints. Whether the list has taken it, and it's no shortcut any more.
+    #[allow(clippy::too_many_arguments)] // like `key_down`: Swift has no struct for the four modifiers
     pub(crate) fn browse_type(
         &mut self,
         key: &str,
