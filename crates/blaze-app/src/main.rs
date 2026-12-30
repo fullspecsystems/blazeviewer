@@ -3061,6 +3061,12 @@ impl App {
             }
         }
         self.core.set_movie_bar(movie_bar);
+        // The native Browse pane is a window over the picture: where a tooltip or a menu of the overlay's is, it leaves the
+        // place uncovered, or the toolbar's tooltips were under it (JD, 2026-12-30).
+        #[cfg(windows)]
+        if let (Some(pane), Some(ov)) = (self.browse_native.as_mut(), self.egui_overlay.as_ref()) {
+            pane.uncover(&ov.popup_rects());
+        }
         // Hand the (retained) texture to the renderer for compositing. `pointer_over_panel` is
         // NOT refreshed here — it tracks the *live* pointer in the event handler; deriving it from
         // egui's stored (one-frame-late) pointer here was the source of the right-to-left flicker.
