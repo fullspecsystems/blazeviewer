@@ -353,13 +353,8 @@ pub fn foot_text(view: &blaze_app_core::browse::View, says: Option<&str>) -> Str
         1 => "    1 item selected".to_string(),
         n => format!("    {} items selected", group(n)),
     };
-    // In the Checked list it's no news.
-    let checked = match view.checked {
-        _ if view.is_checked_list => String::new(),
-        0 => String::new(),
-        n => format!("    {} checked", group(n)),
-    };
-    format!("{listed}{selected}{checked}")
+    // How many are checked is the bar's to say, which is there while any are (task #396): said here too, it was there twice.
+    format!("{listed}{selected}")
 }
 
 /// A number with commas between its thousands.
@@ -664,9 +659,9 @@ mod tests {
         assert_eq!(check_words(12, true), "Uncheck 12 Files");
     }
 
-    /// The foot says how many are checked, but not in the Checked list, where that's all of them.
+    /// The foot doesn't say how many are checked: the bar for checked files says it, and it's there while any are.
     #[test]
-    fn the_checked_list_doesnt_say_how_many_are_checked() {
+    fn the_foot_leaves_the_checks_to_the_bar() {
         use blaze_app_core::browse::View;
         let view = View {
             rows: 4,
@@ -674,7 +669,7 @@ mod tests {
             checked: 4,
             ..View::default()
         };
-        assert_eq!(super::foot_text(&view, None), "4 items    4 checked");
+        assert_eq!(super::foot_text(&view, None), "4 items");
         let list = View {
             is_checked_list: true,
             ..view

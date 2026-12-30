@@ -1828,11 +1828,20 @@ fn checked_bar(
         };
         painter.rect_filled(r, r.height() / 2.0, fill);
         let ink = if on { p.text } else { mix(ground, p.text, 0.4) };
+        // The icon and the words together in the middle, as on the Mac: on a line of their own the buttons are wide.
         let glyph_at = match label {
-            Some(_) => Rect::from_min_size(
-                egui::pos2(r.left() + 9.0, r.center().y - 7.0),
-                egui::Vec2::splat(14.0),
-            ),
+            Some(label) => {
+                let words = ui
+                    .painter()
+                    .layout_no_wrap(label.to_string(), FontId::proportional(TEXT), ink)
+                    .size()
+                    .x;
+                let left = r.center().x - (14.0 + 5.0 + words) / 2.0;
+                Rect::from_min_size(
+                    egui::pos2(left, r.center().y - 7.0),
+                    egui::Vec2::splat(14.0),
+                )
+            }
             None => Rect::from_center_size(r.center(), egui::Vec2::splat(14.0)),
         };
         icon::paint_tinted(ui, glyph_at, glyph, ink);

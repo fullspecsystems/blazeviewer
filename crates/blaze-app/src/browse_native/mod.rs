@@ -6522,12 +6522,19 @@ unsafe fn paint_checked(hdc: HDC, g: CheckedGeometry, dark: bool, line: HBRUSH) 
         let _ = DeleteObject(HGDIOBJ(pen.0));
         let ink = if on { c.text } else { mix(ground, c.text, 0.4) };
         let icon_side = px(14.0);
+        // The icon and the words together in the middle, as on the Mac: on a line of their own the buttons are wide.
         let icon_at = match words {
-            Some(_) => RECT {
-                left: r.left + px(9.0),
-                right: r.left + px(9.0) + icon_side,
-                ..r
-            },
+            Some(w) => {
+                let t: Vec<u16> = w.encode_utf16().collect();
+                let mut size = SIZE::default();
+                let _ = GetTextExtentPoint32W(hdc, &t, &mut size);
+                let left = (r.left + r.right) / 2 - (icon_side + px(5.0) + size.cx) / 2;
+                RECT {
+                    left,
+                    right: left + icon_side,
+                    ..r
+                }
+            }
             None => r,
         };
         draw_icon(hdc, icon_at, icon_side, ink, icon);
