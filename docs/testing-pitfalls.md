@@ -70,6 +70,13 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   ListView cancels its label edit when the list is moved or sized (`SetWindowPos`, even to the same place) or when an
   item's state changes (`LVM_SETITEMSTATE`), and a pane that lays itself out or applies the selection on its next turn
   does both. A backtrace from `LVN_ENDLABELEDIT` shows only system frames. Hold those back while the field is open.
+- **A letter posted to a name's field is lost now and then while the field ends and opens again**, as Browse's does when
+  files come in around it: one in five runs lost one letter of a word typed while files kept arriving. A posted key
+  belongs to the window it was posted to, and when that window is destroyed before the key is read, the key goes with it.
+  A key from the keyboard belongs to no window until it's read, and goes to whichever has the keyboard then. To tell
+  them apart, note the window each letter was posted to and ask `IsWindow` a moment later: the lost letters went to a
+  field that was gone. The app's own share (a key in the gap between two fields) was real, and fixed; what's left is the
+  test's. (Hit 2026-12-30.)
 - **A posted mouse move is undone at once when the real pointer is elsewhere**: Windows follows with `WM_MOUSELEAVE`,
   which winit turns into `CursorLeft`, so state set by the move ("where the pointer is") is cleared before the posted
   click arrives. A test of a click by position needs what the move left that a leave doesn't clear, or the click's own
