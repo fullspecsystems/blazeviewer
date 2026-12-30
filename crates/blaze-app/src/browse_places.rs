@@ -137,10 +137,7 @@ mod platform {
         let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
             return Vec::new();
         };
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".config"));
-        let dirs = std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
+        let dirs = blaze_app_core::user_folders::xdg_config(&home);
         super::user_dirs(&dirs, &home)
     }
 
@@ -159,21 +156,7 @@ fn user_dirs(text: &str, home: &std::path::Path) -> Vec<Place> {
         path: home.to_path_buf(),
         kind: Kind::Home,
     }];
-    let named = |key: &str| {
-        text.lines().find_map(|line| {
-            let (k, v) = line.trim().split_once('=')?;
-            if k.trim() != key {
-                return None;
-            }
-            let v = v.trim().trim_matches('"');
-            let path = match v.strip_prefix("$HOME") {
-                Some(rest) => home.join(rest.trim_start_matches('/')),
-                None if v.starts_with('/') => PathBuf::from(v),
-                None => return None,
-            };
-            (path != home).then_some(path)
-        })
-    };
+    let named = |key: &str| blaze_app_core::user_folders::xdg_dir(text, home, key);
     for (key, fallback) in [
         ("XDG_DESKTOP_DIR", "Desktop"),
         ("XDG_DOWNLOAD_DIR", "Downloads"),

@@ -438,3 +438,24 @@ fn a_late_picture_never_lands_on_another_file() {
         assert_eq!(tile.rgba[0], shade(name), "{name}");
     }
 }
+
+/// A file that's only in the cloud gets no tile, and nobody reads it: that would download it (OneDrive's folder backup
+/// makes Pictures such a folder). Made up here with FILE_ATTRIBUTE_OFFLINE, the one a program may set; the others have
+/// their tiles.
+#[cfg(windows)]
+#[test]
+fn a_file_only_in_the_cloud_gets_no_tile_and_isnt_read() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_OFFLINE};
+    let (_dir, root) = many(6);
+    let away = root.join("trip").join("0002.jpg");
+    let wide: Vec<u16> = away.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a nul-terminated path to a file of our own.
+    unsafe { SetFileAttributesW(PCWSTR(wide.as_ptr()), FILE_ATTRIBUTE_OFFLINE).unwrap() };
+    let (mut core, made) = browsing_where(&root, true);
+    look(&mut core, 0..=5, 64);
+    let read = made.lock().unwrap().clone();
+    assert!(!read.iter().any(|n| n.ends_with("0002.jpg")), "{read:?}");
+    assert_eq!(has_tile(&core), [true, true, false, true, true, true]);
+}

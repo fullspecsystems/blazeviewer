@@ -141,6 +141,12 @@ fn stays_closed(folder: &Path) -> bool {
     !about.is_dir() || in_the_cloud(&about)
 }
 
+/// Whether this file is only in the cloud, so that reading it would download it (OneDrive's "online-only", iCloud's
+/// evicted files). Its attributes say so without anything being read. It asks the drive, so never on the app's thread.
+pub(crate) fn only_in_the_cloud(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|about| in_the_cloud(&about))
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn in_the_cloud(about: &std::fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
@@ -202,6 +208,29 @@ pub(crate) fn look(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A made-up file marked offline, as OneDrive marks one that's only in the cloud, is known as such from its attributes;
+    /// one that's here isn't. (FILE_ATTRIBUTE_OFFLINE can be set on any file; the recall ones only a cloud filter sets.)
+    #[cfg(windows)]
+    #[test]
+    fn a_file_only_in_the_cloud_is_told_apart() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_OFFLINE};
+        let dir = tempfile::tempdir().unwrap();
+        let (here, away) = (dir.path().join("here.jpg"), dir.path().join("away.jpg"));
+        std::fs::write(&here, b"made up").unwrap();
+        std::fs::write(&away, b"made up").unwrap();
+        let wide: Vec<u16> = away.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: a nul-terminated path to a file of our own.
+        unsafe { SetFileAttributesW(PCWSTR(wide.as_ptr()), FILE_ATTRIBUTE_OFFLINE).unwrap() };
+        assert!(!only_in_the_cloud(&here));
+        assert!(only_in_the_cloud(&away));
+        assert!(
+            !only_in_the_cloud(&dir.path().join("none.jpg")),
+            "not there: nothing to download"
+        );
+    }
 
     /// Nobody is asked for permission because of a number that they didn't ask for.
     #[test]

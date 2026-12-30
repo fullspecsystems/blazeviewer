@@ -686,6 +686,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 // `PB_SHOT_BROWSE=1`: the welcome screen with Browse Files in Open Folder's place.
                 browse_key: std::env::var_os("PB_SHOT_BROWSE").map(|_| "Ctrl+B".into()),
                 browse_open: std::env::var_os("PB_SHOT_BROWSE").is_some_and(|v| v == "open"),
+                drops: true,
                 browse: std::env::var_os("PB_SHOT_BROWSE").is_some(),
             }),
             failure: None,

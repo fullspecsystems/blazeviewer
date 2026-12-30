@@ -612,6 +612,8 @@ struct App {
     browse_synced: Option<bool>,
     /// The dialog for renaming many files (task #369): what somebody typed in it stays while Blaze runs.
     rename_dialog: rename_dialog::RenameDialog,
+    /// Files dropped on the window arrive here: winit has drops on Windows and X11, not yet on Wayland (task #375).
+    drops_arrive: bool,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
     #[cfg(windows)]
     browse_menu_shown: Option<Option<bool>>,
@@ -1467,6 +1469,7 @@ impl App {
             browse_menu_keys: None,
             browse_synced: None,
             rename_dialog: rename_dialog::RenameDialog::default(),
+            drops_arrive: true,
             #[cfg(windows)]
             browse_menu_shown: None,
             context_hint_items: None,
@@ -2748,6 +2751,9 @@ impl App {
         // (task #260): egui would push one that's too wide back over it.
         let scale = self.core.viewport.scale_factor.max(0.1);
         frame.left_inset = self.content_insets_px().left as f32 / scale;
+        if let Some(welcome) = frame.welcome.as_mut() {
+            welcome.drops = self.drops_arrive;
+        }
         let window_pts = self
             .window
             .as_ref()
@@ -5444,6 +5450,7 @@ impl ApplicationHandler for App {
                 .create_window(attrs)
                 .expect("failed to create window"),
         );
+        self.drops_arrive = drops_arrive(&window);
         // Point the window icon at the exe's multi-size .ico so the small title-bar
         // size is its purpose-rendered 16px bitmap, not a crude downscale of one
         // big image (winit's `Icon` is single-size). See apply_native_window_icon.
@@ -7381,6 +7388,13 @@ fn set_display_awake(on: bool) {
 /// The window's Win32 `HWND` as an `isize` (what muda's `init_for_hwnd` expects),
 /// via the same `RawWindowHandle::Win32` path as `apply_native_window_icon`.
 #[cfg(windows)]
+/// Whether files dropped on this window arrive: winit has drops on Windows and X11, and not yet on Wayland (task #375).
+fn drops_arrive(window: &Window) -> bool {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = window.window_handle().map(|h| h.as_raw());
+    !matches!(handle, Ok(RawWindowHandle::Wayland(_)))
+}
+
 fn hwnd_of(window: &Window) -> Option<isize> {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = window.window_handle().ok()?;
