@@ -613,6 +613,31 @@ final class BrowseTests: XCTestCase {
         _ = table
     }
 
+    /// Folders that are viewed together are listed with their files below, from the first folder on: its row isn't out of sight above its first photo (#393).
+    func testFoldersViewedTogetherAreRows() throws {
+        browse.listWidth = 400
+        open("Iceland")
+        core.browse_to(root.path)
+        wait("the folders") { names().contains("Rome") }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        let folders = names().enumerated().filter { ["Iceland", "Rome"].contains($0.element) }.map(\.offset)
+        browse.pickRows(browse.state.version, IndexSet(folders), keep: false)
+        browse.viewPicked()
+        wait("together") { browse.viewing?.here == true && browse.state.rows > 6 }
+        XCTAssertEqual(names().filter { ["Iceland", "Rome", "Fountain.jpg", "Geyser.jpg"].contains($0) }, ["Iceland", "Geyser.jpg", "Rome", "Fountain.jpg"])
+        XCTAssertEqual((0..<browse.state.rows).map { browse.row($0).depth }.max(), 1)
+        // A pane that has just been opened, as with a drop on Blaze.
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 700).frame(height: 300))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        for _ in 0..<30 { work(); browse.refresh(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        view.layoutSubtreeIfNeeded()
+        let list = try XCTUnwrap(self.table(in: view).first { $0.numberOfRows == browse.state.rows })
+        let sight = BrowseHold.sight(try XCTUnwrap(list.enclosingScrollView))
+        XCTAssertGreaterThanOrEqual(list.rect(ofRow: 0).minY, sight.minY - 1, "Iceland's row is in sight")
+    }
+
     /// Edit > Redo is for text that has one. It could always be chosen and did nothing (Fabio, 2026-12-30).
     func testRedoIsOnlyForText() throws {
         let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")

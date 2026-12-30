@@ -1011,8 +1011,14 @@ struct BrowseList: NSViewRepresentable {
             if was?.folder != now.folder || (was?.filter != now.filter && was?.version != now.version) {
                 // Somewhere else: where somebody was, or at the top.
                 let top = was?.folder != now.folder ? now.top ?? 0 : 0
-                if top < now.rows { scroll(to: top) }
-                if let f = now.focus { table.scrollRowToVisible(f) }
+                let begin = { [weak self] in
+                    guard let self, shown?.version == now.version else { return }
+                    if top < now.rows { scroll(to: top) }
+                    if let f = now.focus { table.scrollRowToVisible(f) }
+                }
+                // Before it has been laid out there's no room for any row, and the selected one would come to the very top, with what's above it out of sight.
+                begins = scroll.contentSize.height > 1 ? nil : begin
+                if begins == nil { begin() }
             } else if let f = now.focus, was?.focus != f || was?.version != now.version && was?.focus != nil {
                 table.scrollRowToVisible(f)
             } else if let stays {
@@ -1085,6 +1091,9 @@ struct BrowseList: NSViewRepresentable {
             table.frame.size.width = width
             table.sizeToFit()
         }
+
+        /// Where the list begins, until there's room for it to begin anywhere.
+        private var begins: (() -> Void)?
 
         private func scroll(to row: Int) {
             let y = table.rect(ofRow: row).minY - scroll.contentView.contentInsets.top
@@ -1191,6 +1200,10 @@ struct BrowseList: NSViewRepresentable {
         }
 
         @objc private func scrolled() {
+            if scroll.contentSize.height > 1, let begin = begins {
+                begins = nil
+                begin()
+            }
             // While a key is held the rows fly past. What's in sight is said once, when it's let go.
             guard let now = shown, now.rows > 0, !following else { return }
             let rows = table.rows(in: BrowseHold.sight(scroll))
