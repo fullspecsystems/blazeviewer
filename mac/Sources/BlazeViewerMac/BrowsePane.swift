@@ -210,6 +210,16 @@ struct BrowseBar: View {
     private var among: BrowseViewing? { viewing.flatMap { $0.here ? $0 : nil } }
     private var views: Bool { among == nil || state.canView }
 
+    /// How wide the words of the two buttons are beside the filter: as they are, or shortened. Of a wide pane they get more than their least, and the filter
+    /// has the rest.
+    private var words: (there: CGFloat, loads: CGFloat) {
+        func wide(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width) + 1 }
+        let more = max(width - Self.inLine, 0) * 0.3
+        let loads = min(wide(state.opens), Self.usualWords + more)
+        let left = Self.leastName + more + max(Self.usualWords + more - loads, 0)
+        return (min(wide(viewerName), left), loads)
+    }
+
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
@@ -220,19 +230,19 @@ struct BrowseBar: View {
             if width < Self.sideBySide {
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    if views { loads(measured: false) }
+                    if views { loads(nil) }
                 }
                 .frame(height: BrowsePane.bar)
                 HStack(spacing: 0) {
-                    if !viewerName.isEmpty { there }
+                    if !viewerName.isEmpty { there(nil) }
                     Spacer(minLength: 0)
                 }
                 .frame(height: BrowsePane.bar)
             } else if width < Self.inLine {
                 HStack(spacing: 6) {
-                    if !viewerName.isEmpty { there }
+                    if !viewerName.isEmpty { there(nil) }
                     Spacer(minLength: 0)
-                    if views { loads(measured: false) }
+                    if views { loads(nil) }
                 }
                 .frame(height: BrowsePane.bar)
             }
@@ -242,8 +252,8 @@ struct BrowseBar: View {
                 BrowseTypes(browse: browse)
                 if width >= Self.inLine {
                     HStack(spacing: 6) {
-                        if !viewerName.isEmpty { there.frame(maxWidth: 190).fixedSize(horizontal: false, vertical: true) }
-                        if views { loads(measured: true).layoutPriority(1) }
+                        if !viewerName.isEmpty { there(words.there) }
+                        if views { loads(words.loads) }
                     }
                 }
                 HStack(spacing: 0) {
@@ -292,12 +302,12 @@ struct BrowseBar: View {
     }
 
     /// Where the viewer is, when Browse is somewhere else: the eye that marks the photo in the list, and the folder's
-    /// name. A click lists that folder.
-    private var there: some View {
+    /// name. A click lists that folder. `width`: of the name, or as much as there is.
+    private func there(_ width: CGFloat?) -> some View {
         Button { browse.showCurrent() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "eye")
-                Text(viewerName).lineLimit(1).truncationMode(.middle)
+                Text(viewerName).lineLimit(1).truncationMode(.middle).frame(width: width)
             }
             .padding(.horizontal, 11)
             .frame(height: BrowsePane.bar)
@@ -310,12 +320,11 @@ struct BrowseBar: View {
     }
 
     /// What's selected, or the folder that's listed when nothing is. The core says which, in the button's words.
-    /// `measured`: it shares its line with the filter, so a long name of a folder is shortened.
-    private func loads(measured: Bool) -> some View {
+    private func loads(_ width: CGFloat?) -> some View {
         Button { browse.viewPicked() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "photo")
-                Text(state.opens).lineLimit(1).truncationMode(.middle).frame(maxWidth: measured ? 150 : nil)
+                Text(state.opens).lineLimit(1).truncationMode(.middle).frame(width: width)
             }
             .padding(.horizontal, 11)
             .frame(height: BrowsePane.bar)

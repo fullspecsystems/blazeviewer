@@ -2626,7 +2626,7 @@
         "id": 377,
         "title": "Say \"Checked\" everywhere for photos with a check, not \"Selected\"",
         "description": "Seen by Giz when the owner asked how checked and selected items relate, 2026-12-29. In Browse the blue rows are selected and the photos with a check are checked. The viewer's own menus still call those selected: Select, Show Selected, Move Selected to Trash, Move Selected To, Favorite Selected, Add Selected to Album, and the shortcuts Select or deselect and Show selected. Change all of them, on all three systems, with the guides and pictures. Waits for the owner's word, and it's best done before 0.12, since Browse makes the two words matter.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2652,8 +2652,8 @@
       {
         "id": 380,
         "title": "Browse: an address bar with the folders of the path, which can also be typed into",
-        "description": "The owner, 2026-12-29, with Finder's path bar and Directory Opus as examples: 'you can click and type in an address or click on a parent to navigate there'. They were on the fence about top or bottom. Suggested with a mock-up, waiting for their answer: at the top, in place of the folder's name, so there's no extra line; View Folder moves down beside the filter. The folder somebody is in always stays readable, and what doesn't fit is a menu behind an ellipsis. A click beside the names, or Shift-Command-G (Finder's Go to Folder) and Ctrl+L or Alt+D (Explorer's), makes it a field with the path selected. It offers the folders that fit, Return goes there, Esc puts the names back, and a path to a file goes to its folder and selects it. The app's thread never asks a disk while somebody types, and nothing typed is kept. Parts that exist: FolderBreadcrumb.swift and blaze-ui's breadcrumb.rs, made for the Thumbnails strip.",
-        "status": "pending",
+        "description": "The owner, 2026-12-29, with Finder's path bar and Directory Opus as examples: 'you can click and type in an address or click on a parent to navigate there'. They were on the fence about top or bottom. Suggested with a mock-up, waiting for their answer: at the top, in place of the folder's name, so there's no extra line; View Folder moves down beside the filter. The folder somebody is in always stays readable, and what doesn't fit is a menu behind an ellipsis. A click beside the names, or Shift-Command-G (Finder's Go to Folder) and Ctrl+L or Alt+D (Explorer's), makes it a field with the path selected. It offers the folders that fit, Return goes there, Esc puts the names back, and a path to a file goes to its folder and selects it. The app's thread never asks a disk while somebody types, and nothing typed is kept. Parts that exist: FolderBreadcrumb.swift and blaze-ui's breadcrumb.rs, made for the Thumbnails strip. 2026-12-29: the owner chose the top (\"Yes, address bar at the top\"). Core (address.rs, app_core_impl/browse_address.rs) and Mac (BrowseAddress.swift) built on branch address-bar; Windows and Linux are Ember's.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []

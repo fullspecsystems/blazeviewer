@@ -730,11 +730,11 @@ final class BrowseTests: XCTestCase {
 
     // MARK: Where the viewer is (task #260)
 
-    /// The bar's first line as it's drawn at this width, and how high it comes out.
-    private func drawn(_ head: BrowseHead, width: CGFloat) throws -> (picture: Data, height: CGFloat) {
-        let view = NSHostingView(rootView: head.frame(width: width))
+    /// The bar as it's drawn at this width, and how high it comes out.
+    private func drawn(_ bar: (CGFloat) -> BrowseBar, width: CGFloat) throws -> (picture: Data, height: CGFloat) {
+        let view = NSHostingView(rootView: bar(width).frame(width: width))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: width, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 160), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = view
@@ -748,43 +748,123 @@ final class BrowseTests: XCTestCase {
 
     /// The button that leads to where the viewer is, and the one that loads into it, never become an icon alone, however
     /// narrow the pane is (the owner, 2026-12-29, who took a reticle without words for the button that resets the zoom).
-    /// When it gets tight the folder's name is shortened first, and then the two go into a line of their own.
+    /// They're beside the filter while there's room, with the folder's name shortened first, and then they have a line of their own.
     func testTheButtonsOfTheBarAlwaysHaveTheirWords() throws {
-        var state = BrowseState()
-        (state.visible, state.title, state.folder, state.opens, state.canView, state.canGoUp) =
-            (true, "Iceland", "/Pictures/Iceland", "View Folder", true, true)
-        func head(_ name: String, _ opens: String = "View Folder") -> BrowseHead {
-            var now = state
-            now.opens = opens
-            return BrowseHead(state: now, viewing: nil, viewerName: name)
+        open("Iceland")
+        func bar(_ name: String, _ opens: String = "View Folder") -> (CGFloat) -> BrowseBar {
+            var now = browse.state
+            (now.opens, now.canView) = (opens, true)
+            return { [browse] in BrowseBar(browse: browse!, state: now, viewing: nil, viewerName: name, width: $0) }
         }
         let (long, other) = ("1_Primary photos of the trip", "9_Primary photos of the tri9")
-        for width: CGFloat in [600, 430, 300, BrowsePane.leastList] {
-            let (a, again) = (try drawn(head(long), width: width), try drawn(head(long), width: width))
+        for width: CGFloat in [660, 501, 330, BrowsePane.leastList] {
+            let (a, again) = (try drawn(bar(long), width: width), try drawn(bar(long), width: width))
             XCTAssertEqual(a.picture, again.picture, "the same twice, or the rest says nothing (\(width))")
-            XCTAssertNotEqual(a.picture, try drawn(head(other), width: width).picture, "the folder's name is drawn at \(width)")
+            XCTAssertNotEqual(a.picture, try drawn(bar(other), width: width).picture, "the folder's name is drawn at \(width)")
             XCTAssertNotEqual(
-                a.picture, try drawn(head(long, "View 3 Files"), width: width).picture, "the other button's words at \(width)")
-            XCTAssertNotEqual(a.picture, try drawn(head(""), width: width).picture, "no button without a name (\(width))")
+                a.picture, try drawn(bar(long, "View 3 Files"), width: width).picture, "the other button's words at \(width)")
+            XCTAssertNotEqual(a.picture, try drawn(bar(""), width: width).picture, "no button without a name (\(width))")
         }
-        // One line while it fits, with the name shortened first, then the buttons in a line of their own, and in the
-        // narrowest pane a line each.
-        let line = BrowsePane.bar
-        let high = { (width: CGFloat) in try self.drawn(head(long), width: width).height }
-        XCTAssertEqual(try high(600), line, accuracy: 1)
-        XCTAssertEqual(try high(430), line, accuracy: 1, "the name is shortened before anything moves")
-        XCTAssertEqual(try high(300), line * 2 + 6, accuracy: 1, "the buttons below the heading")
-        XCTAssertEqual(try high(BrowsePane.leastList), line * 3 + 12, accuracy: 1, "a line each")
+        // Two lines in a pane of the usual size, then three, and in the narrowest one a line for each button.
+        let lines = { (n: CGFloat) in n * BrowsePane.bar + (n - 1) * 6 + 16 }
+        let high = { (width: CGFloat) in try self.drawn(bar(long), width: width).height }
+        XCTAssertEqual(try high(660), lines(2), accuracy: 1)
+        XCTAssertEqual(try high(501), lines(2), accuracy: 1, "the usual width, with the name shortened")
+        XCTAssertEqual(try high(330), lines(3), accuracy: 1, "the buttons in a line of their own")
+        XCTAssertEqual(try high(BrowsePane.leastList), lines(4), accuracy: 1, "a line each")
         // A click on a row changes what's in the viewer and what View says. The bar is as high after it as before, at
         // every width, or the list would move under the pointer.
-        for width: CGFloat in [600, 430, 395, 300, 225, BrowsePane.leastList] {
+        for width: CGFloat in [660, 501, BrowseBar.inLine, 395, 300, 225, BrowsePane.leastList] {
             let usual = try high(width)
-            XCTAssertEqual(try drawn(head(""), width: width).height, usual, "without the viewer's button at \(width)")
-            XCTAssertEqual(try drawn(head("Rome"), width: width).height, usual, "with a short name at \(width)")
+            XCTAssertEqual(try drawn(bar(""), width: width).height, usual, "without the viewer's button at \(width)")
+            XCTAssertEqual(try drawn(bar("Rome"), width: width).height, usual, "with a short name at \(width)")
             XCTAssertEqual(
-                try drawn(head(long, "View \u{201C}1_Primary photos of the trip\u{201D}"), width: width).height, usual,
+                try drawn(bar(long, "View \u{201C}1_Primary photos of the trip\u{201D}"), width: width).height, usual,
                 "with a long name on View at \(width)")
         }
+    }
+
+    // MARK: The address bar (task #380)
+
+    /// The folder somebody is in always stays, and the nearest ones before those that are far.
+    func testWhatDoesntFitIsBehindTheEllipsis() {
+        let names = ["Macintosh HD", "Users", "me", "Pictures", "Trips", "Iceland"]
+        XCTAssertEqual(BrowseAddress.hidden(names, into: 900), 0)
+        XCTAssertEqual(BrowseAddress.hidden(names, into: 10), 5)
+        XCTAssertEqual(BrowseAddress.hidden([], into: 100), 0)
+        var last = names.count
+        for width in stride(from: 40 as CGFloat, through: 900, by: 5) {
+            let hidden = BrowseAddress.hidden(names, into: width)
+            XCTAssertLessThanOrEqual(hidden, last, "more room never shows less (\(width))")
+            last = hidden
+        }
+    }
+
+    /// The names lead up. A click beside them, or Shift-Command-G, makes a field of them, with the folders that fit below it.
+    func testTheAddressBar() throws {
+        open("Iceland")
+        XCTAssertEqual(browse.steps.last?.name, "Iceland")
+        XCTAssertEqual(browse.steps.first?.name, "Macintosh HD", "the drive by its name")
+        XCTAssertFalse(browse.steps.last!.opens)
+        let above = try XCTUnwrap(browse.steps.dropLast().last)
+        XCTAssertTrue(above.opens)
+        browse.goAbove(above.path)
+        wait("the folder above") { browse.state.folder == above.path }
+        XCTAssertEqual(browse.steps.last?.path, above.path)
+        browse.back()
+        wait("back") { BrowsePane.title(browse.state) == "Iceland" }
+
+        // In a window: the field has the keys and the whole path selected.
+        let bar = { [browse] in BrowseBar(browse: browse!, state: browse!.state, viewing: nil, viewerName: "", width: 501) }
+        let view = NSHostingView(rootView: bar().frame(width: 501, height: 400, alignment: .top))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 501, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        func settle() {
+            for _ in 0..<20 {
+                core.tick()
+                browse.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+            view.layoutSubtreeIfNeeded()
+        }
+        func field() -> NSTextField? {
+            func find(_ v: NSView) -> NSTextField? {
+                (v as? NSTextField).flatMap { $0.accessibilityLabel() == "Path" ? $0 : nil } ?? v.subviews.lazy.compactMap(find).first
+            }
+            return find(view)
+        }
+        settle()
+        XCTAssertNil(field())
+        core.menu_action("go_to_folder")
+        settle()
+        let typing = try XCTUnwrap(field())
+        let editor = try XCTUnwrap(typing.currentEditor() as? NSTextView)
+        XCTAssertEqual(typing.stringValue, browse.state.folder)
+        XCTAssertEqual(editor.selectedRange().length, (browse.state.folder as NSString).length, "all of it, so that typing replaces it")
+        let trips = (browse.state.folder as NSString).deletingLastPathComponent + "/"
+        editor.insertText(trips + "Ro", replacementRange: editor.selectedRange())
+        wait("an offer") { browse.address.offers == ["Rome"] }
+        XCTAssertEqual(browse.address.chosen, 0)
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(typing.currentEditor()?.string, trips + "Rome/")
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        wait("Rome") { BrowsePane.title(browse.state) == "Rome" && !browse.address.open }
+        settle()
+        XCTAssertNil(field(), "the names are back")
+
+        // Esc, and a path that leads nowhere.
+        browse.openAddress()
+        settle()
+        let again = try XCTUnwrap(field()?.currentEditor() as? NSTextView)
+        again.insertText("/nowhere/at/all", replacementRange: again.selectedRange())
+        again.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        wait("it says so") { !browse.address.trouble.isEmpty }
+        XCTAssertTrue(browse.address.open)
+        again.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        settle()
+        XCTAssertFalse(browse.address.open)
+        XCTAssertEqual(BrowsePane.title(browse.state), "Rome")
     }
 
     /// The folder the viewer is in has the eye in the sidebar's tree, at the row the core names, and nowhere else. Among
@@ -3500,7 +3580,21 @@ final class BrowseTests: XCTestCase {
         let views: [(String, CGFloat, () -> Void)] = [
             ("wide", 560, { self.browse.click(2) }), ("checked", 700, { _ = self.core.browse_check(self.browse.state.version, 3, false); self.browse.listWidth = 480 }), ("least", 180, {}),
             ("grid", 560, { self.browse.setGrid(true) }), ("gridleast", 180, {}),
+            ("address", 700, { self.browse.setGrid(false) }),
+            ("addressnarrow", 330, {}),
+            ("addresstyping", 501, {
+                self.browse.openAddress()
+                self.browse.addressTyped(self.root.path + "/")
+                self.wait("offers") { !self.browse.address.offers.isEmpty }
+                self.browse.addressMove(back: false)
+            }),
+            ("addressnowhere", 501, {
+                self.browse.addressTyped("/nowhere")
+                self.browse.addressGo()
+                self.wait("trouble") { !self.browse.address.trouble.isEmpty }
+            }),
             ("checkedlist", 700, {
+                self.browse.closeAddress()
                 self.browse.setGrid(false)
                 self.browse.listWidth = 480
                 for i in [2, 5] { _ = self.core.browse_check(self.browse.state.version, UInt(i), false) }
