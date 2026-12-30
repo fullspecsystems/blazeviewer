@@ -779,6 +779,7 @@ pub(super) unsafe fn label_edit(code: u32, lp: LPARAM) -> isize {
                     what,
                     typed,
                     sel: 0,
+                    tries: 0,
                 })
             });
         }

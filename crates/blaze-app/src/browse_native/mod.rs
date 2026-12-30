@@ -353,6 +353,8 @@ pub struct Kept {
     what: Renaming,
     typed: String,
     sel: isize,
+    /// How many times the list didn't open it again.
+    tries: u32,
 }
 
 /// A box being drawn over the rows.
@@ -2118,6 +2120,7 @@ impl NativePane {
             what,
             typed,
             sel: end << 16,
+            tries: 0,
         };
         match SHARED.with(|s| s.borrow().version) == at.version {
             true => self.reopen(at, kept),
@@ -2206,6 +2209,7 @@ impl NativePane {
             what,
             typed: text_of(edit),
             sel: send(edit, EM_GETSEL, 0, 0),
+            tries: 0,
         })
     }
 
@@ -2214,6 +2218,12 @@ impl NativePane {
     /// same row the field stays; on another, or ended by the list as the rows were told again, it opens there with what
     /// was typed and the selection it had. When the file isn't listed any more, the field ends as Esc ends it.
     fn field_follows(&mut self, core: &AppCore, version: u64, kept: Option<Kept>) {
+        // While the folder is being read there may be no rows for its file for a moment (as the Mac's field knows): then it
+        // waits for the next sync, and doesn't end. Armin's field ended for good when ten files above went at once.
+        let reading = {
+            let view = core.browse_view();
+            view.reading || view.pending
+        };
         let Some(kept) = kept else {
             return;
         };
@@ -2225,6 +2235,13 @@ impl NativePane {
             .filter(|now| now.version == version);
         let edit = HWND(send(self.list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
         let still_open = !edit.is_invalid();
+        if now.is_none() && reading {
+            match still_open {
+                true => SHARED.with(|s| s.borrow_mut().renaming = Some(kept.what)),
+                false => SHARED.with(|s| s.borrow_mut().reopen = Some(kept)),
+            }
+            return;
+        }
         if still_open && now.is_some_and(|now| now.row == at.row) {
             let mut back = kept.what;
             if let Renaming::Row { at, .. } = &mut back {
@@ -2267,6 +2284,7 @@ impl NativePane {
             self.give_back_focus();
             return;
         };
+        let what_again = what.clone();
         self.open_field(Renaming::Row {
             at,
             what,
@@ -2276,6 +2294,27 @@ impl NativePane {
         });
         let edit = HWND(send(self.list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
         if edit.is_invalid() {
+            // The list didn't open it now (it may be scrolling): again with the next sync, a few times.
+            let tries = kept.tries + 1;
+            if tries < 20 {
+                let what = Renaming::Row {
+                    at,
+                    what: what_again,
+                    text: String::new(),
+                    folder,
+                    why,
+                };
+                let typed = kept.typed;
+                let sel = kept.sel;
+                SHARED.with(|s| {
+                    s.borrow_mut().reopen = Some(Kept {
+                        what,
+                        typed,
+                        sel,
+                        tries,
+                    })
+                });
+            }
             return;
         }
         let typed = wide(&kept.typed);
@@ -2283,6 +2322,8 @@ impl NativePane {
         send(edit, EM_REPLACESEL, 1, typed.as_ptr() as isize);
         let (from, to) = (kept.sel & 0xFFFF, (kept.sel >> 16) & 0xFFFF);
         send(edit, EM_SETSEL, from as usize, to);
+        // Seen like this already, before the field's own procedure is on it.
+        SHARED.with(|s| s.borrow_mut().field_seen = Some((kept.typed.clone(), kept.sel)));
         // What was typed replaced the text, and with it what's said beside the field: why the core refused it says again.
         if let Some(why) = why {
             balloon(edit, Some(&why));
@@ -3027,6 +3068,7 @@ fn cursor_in(h: HWND) -> POINT {
 
 /// [`pane_proc_body`], with a panic in it caught ([`super::guarded`]).
 unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _pressing = Pressing::on(msg);
     guarded(
         "pane_proc",
         || unsafe { DefWindowProcW(h, msg, wp, lp) },
@@ -3419,6 +3461,7 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
                             what: row,
                             typed,
                             sel,
+                            tries: 0,
                         })
                     });
                 }
@@ -4011,6 +4054,8 @@ pub(super) unsafe fn field_opened(edit: HWND, text: &str, folder: bool, why: Opt
         _ => text.encode_utf16().count(),
     };
     send(edit, EM_SETSEL, 0, end as isize);
+    // Seen like this from the start: if the list ends it before a key is pressed, it comes back with the name selected.
+    SHARED.with(|s| s.borrow_mut().field_seen = Some((text.to_string(), (end as isize) << 16)));
     if let Some(why) = why {
         balloon(edit, Some(why));
     }
@@ -4321,8 +4366,30 @@ impl Pressing {
         );
         if down {
             SHARED.with(|s| s.borrow_mut().pressing = true);
+            give_the_name();
         }
         Pressing(down)
+    }
+}
+
+/// A mouse button went down in Browse, outside a name's field that's open: somebody clicked elsewhere, which gives the name,
+/// as in Explorer. The field ends now, before the click does anything: the list and the tree answer their clicks themselves
+/// and wouldn't end it, and a click on another folder would list that one first, which ended the field without its name
+/// (Armin, 2026-12-30). The keyboard goes to the field's own list or tree, which ends it with the name.
+pub(super) fn give_the_name() {
+    let (owner, open) = SHARED.with(|s| {
+        let mut s = s.borrow_mut();
+        let owner = match &s.renaming {
+            Some(Renaming::Row { .. }) => s.list,
+            Some(Renaming::Tree { .. }) => s.tree,
+            None => return (0, false),
+        };
+        s.field_confirmed = true;
+        (owner, true)
+    });
+    if open {
+        // SAFETY: the keyboard to our own list or tree.
+        unsafe { set_focus(hwnd(owner)) };
     }
 }
 
@@ -4716,7 +4783,26 @@ unsafe fn name_field_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         }
         _ => {}
     }
-    DefSubclassProc(h, msg, wp, lp)
+    let done = DefSubclassProc(h, msg, wp, lp);
+    // What's in it and where the caret is, after each key, click or edit: when the list ends the field by itself, it comes
+    // back like that (Armin: after the list scrolled, the caret was at the start, and the next letter went in front).
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WM_CLEAR, WM_CUT, WM_KEYUP, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PASTE, WM_UNDO,
+    };
+    let changes = matches!(
+        msg,
+        WM_KEYDOWN | WM_KEYUP | WM_CHAR | WM_LBUTTONUP | WM_PASTE | WM_CUT | WM_CLEAR | WM_UNDO
+    ) || (msg == WM_MOUSEMOVE && wp.0 & 1 != 0)
+        || msg == EM_SETSEL
+        || msg == EM_REPLACESEL;
+    if changes
+        && windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(h)).as_bool()
+        && SHARED.with(|s| s.borrow().renaming.is_some())
+    {
+        let seen = seen();
+        SHARED.with(|s| s.borrow_mut().field_seen = Some(seen));
+    }
+    done
 }
 
 /// The keyboard left for another program (Alt+Tab, a click in another window): Blaze's window isn't in front any more.
@@ -4836,6 +4922,7 @@ unsafe extern "system" fn button_proc(
     id: usize,
     data: usize,
 ) -> LRESULT {
+    let _pressing = Pressing::on(msg);
     guarded(
         "button_proc",
         || unsafe { DefSubclassProc(h, msg, wp, lp) },
