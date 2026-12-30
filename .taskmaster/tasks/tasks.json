@@ -2688,6 +2688,28 @@
           376
         ],
         "subtasks": []
+      },
+      {
+        "id": 384,
+        "title": "Browse: typing letters goes to the file with that name",
+        "description": "The owner, 2026-12-30: \"Typing letters does not navigate to the item with those letters. And it should.\" Proposed: letters and digits belong to whoever has the keys, the list or the photo. Return on a photo hands it the keys, Command-K (Ctrl+K) checks files in both places, signs such as + and / stay shortcuts unless a name is being typed, Space within a second of a letter belongs to the name, and what's typed is shown below the list. Waiting for the owner's answer about Return and Command-K. In the core (browse_keys.rs), for all three systems.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          260
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 385,
+        "title": "Checked files in other folders: should the viewer's commands mean them, too?",
+        "description": "Found by Fabio, 2026-12-30: the sidebar says Checked 3, and beside the photo the File menu says Rename 1 Checked File, because the viewer's commands only mean the checked files in its own folder. Either they mean all of them, with the number and the folders in every question before deleting, or their words say that it's only those here. The owner decides.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          377
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {
