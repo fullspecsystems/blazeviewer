@@ -156,3 +156,170 @@ fn the_folder_they_have_in_common() {
     assert_eq!(all(&["/p/trip"]), "/p/trip");
     assert_eq!(all(&[]), "");
 }
+
+// ── The commands beside the photo mean all of them (task #385, the owner, 2026-12-30) ──
+
+fn done(core: &mut AppCore) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while core.batch_running() {
+        core.poll_quick_sort();
+        assert!(std::time::Instant::now() < end, "it never ended");
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+    settle(core);
+}
+
+fn said(core: &AppCore) -> String {
+    let toast = core.toast_native.as_ref();
+    toast.map(|t| t.message.clone()).unwrap_or_default()
+}
+
+fn asked(core: &mut AppCore) -> Option<(String, bool, bool)> {
+    let effects = std::mem::take(&mut core.effects);
+    effects.into_iter().find_map(|e| match e {
+        contract::CoreEffect::ShowDeleteConfirm {
+            name,
+            many,
+            to_trash,
+        } => Some((name, many, to_trash)),
+        _ => None,
+    })
+}
+
+fn answer(core: &mut AppCore, yes: bool) {
+    core.dialog_open = false; // the host has closed it
+    let answer = contract::DialogResult::ConfirmAnswered(yes);
+    core.handle(contract::CoreEvent::DialogResolved(answer));
+}
+
+/// Three in three folders, and the photo has the keys. `three` of a kind: what's there and what isn't.
+fn beside_the_photo() -> (tempfile::TempDir, PathBuf, AppCore) {
+    let (dir, root, mut core) = gathered();
+    core.native_toast = true;
+    core.persist_prefs = false;
+    core.browse_take_keys(false);
+    core.effects.clear();
+    (dir, root, core)
+}
+
+#[test]
+fn the_number_beside_the_photo_is_that_of_the_list() {
+    let (_dir, root, mut core) = beside_the_photo();
+    assert_eq!(core.checked_count(), core.browse_checked().count);
+    assert_eq!((core.checked_count(), core.checked_to_rename()), (3, 3));
+    assert_eq!(core.selection_words(), "3 photos");
+    assert_eq!(core.checked_elsewhere_words(), "2 in other folders");
+    assert_eq!(core.selection_count_here(), Some(3));
+    assert_eq!(
+        core.selection.len(),
+        1,
+        "the panel shows those of its folder"
+    );
+    // In a folder without any.
+    core.open_paths(vec![root.join("trip/day 1")], None);
+    settle(&mut core);
+    core.dispatch_action(Action::ToggleSelected);
+    settle(&mut core);
+    assert_eq!(
+        core.checked_count(),
+        2,
+        "c.jpg was the only one, and isn't any more"
+    );
+    assert_eq!(core.checked_elsewhere_words(), "In other folders");
+    assert!(core.can_act_on_selected() && core.selection_state().count == 2);
+    // Uncheck All leaves none, and Undo brings them all back.
+    core.deselect_all();
+    assert_eq!(
+        (core.checked_count(), core.can_act_on_selected()),
+        (0, false)
+    );
+    core.undo();
+    assert_eq!(core.checked_count(), 2);
+}
+
+/// Nobody has the other two in view, so it says how many there are and in how many folders before anything leaves.
+#[test]
+fn deleting_them_says_in_how_many_folders() {
+    let (_dir, root, mut core) = beside_the_photo();
+    let files = ["trip/a.jpg", "trip/day 1/c.jpg", "trip/day 2/e.jpg"].map(|f| root.join(f));
+    let there = || files.iter().filter(|f| f.exists()).count();
+    core.trash_selected();
+    let question = ("3 photos in 3 folders".to_string(), true, true);
+    assert_eq!(asked(&mut core), Some(question.clone()));
+    assert!(!core.batch_running());
+    answer(&mut core, false);
+    done(&mut core);
+    assert_eq!(
+        (there(), core.checked_count()),
+        (3, 3),
+        "No leaves everything"
+    );
+    core.trash_selected();
+    assert_eq!(asked(&mut core), Some(question));
+    answer(&mut core, true);
+    done(&mut core);
+    assert_eq!((there(), core.checked_count()), (0, 0));
+    assert!(root.join("trip/day 2/d.jpg").exists() && root.join("trip/b.jpg").exists());
+    core.undo();
+    done(&mut core);
+    assert_eq!(there(), 3);
+    assert_eq!(core.checked_count(), 3, "checked, as they were");
+    // Only those in view: no question, as ever.
+    core.uncheck_all_files();
+    core.dispatch_action(Action::ToggleSelected);
+    core.effects.clear();
+    core.trash_selected();
+    assert_eq!(asked(&mut core), None);
+    done(&mut core);
+    assert_eq!(there(), 2);
+}
+
+#[test]
+fn moving_and_renaming_mean_all_of_them() {
+    let (_dir, root, mut core) = beside_the_photo();
+    let to = root.join("keepers");
+    core.settings.quick_sort[0] = crate::quick_sort::QuickSortSlot {
+        folder: Some(to.clone()),
+        label: String::new(),
+        mode: crate::quick_sort::SortMode::Move,
+    };
+    core.sort_selected(0);
+    assert_eq!(
+        asked(&mut core),
+        None,
+        "moving can be undone, so nobody is asked"
+    );
+    done(&mut core);
+    assert_eq!(said(&core), "3 photos moved to keepers");
+    let mut names: Vec<_> = std::fs::read_dir(&to)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a.jpg", "c.jpg", "e.jpg"]);
+    core.undo();
+    done(&mut core);
+    assert!(root.join("trip/day 2/e.jpg").exists() && root.join("trip/a.jpg").exists());
+    assert_eq!(core.checked_count(), 3);
+    core.dispatch_action(Action::Rename);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while core.rename_view().is_none_or(|v| v.rows == 0) && std::time::Instant::now() < end {
+        core.tick();
+    }
+    let view = core.rename_view().expect("the list for many");
+    assert_eq!((view.title.as_str(), view.rows), ("Rename 3 Files", 3));
+}
+
+/// What's in an archive is only known in there, and its commands are about that. Files on disk aren't touched from in there.
+#[test]
+fn in_an_archive_its_only_whats_in_there() {
+    let (_dir, _root, core) = beside_the_photo();
+    let mut selection = core.selection;
+    assert_eq!(selection.not_in_the_deck(|i| i.to_string()).len(), 3);
+    selection.arrive(
+        crate::selection::Deck::Packed,
+        std::path::Path::new("/made/up.zip"),
+        std::iter::empty,
+    );
+    assert!(selection.not_in_the_deck(|i| i.to_string()).is_empty());
+}

@@ -1474,7 +1474,15 @@ impl AppCoreHandle {
     }
 
     fn selection_count(&self) -> usize {
+        self.core.checked_count()
+    }
+
+    fn selection_count_in_panel(&self) -> usize {
         self.core.selection.len()
+    }
+
+    fn checked_elsewhere_words(&self) -> String {
+        self.core.checked_elsewhere_words()
     }
 
     fn selection_only(&self) -> bool {
@@ -7974,7 +7982,11 @@ mod ffi {
         fn thumb_failed(&self, i: usize) -> bool;
         fn thumb_items(&self) -> Vec<usize>;
         fn selection_changes(&self) -> u64;
+        // How many the commands mean, in other folders, too. The panel's Checked view shows only those of its own folder, and the words say how many of them
+        // are in others.
         fn selection_count(&self) -> usize;
+        fn selection_count_in_panel(&self) -> usize;
+        fn checked_elsewhere_words(&self) -> String;
         fn selection_only(&self) -> bool;
         fn selection_count_shown(&self) -> bool;
         fn point_at_count(&mut self, on: bool);

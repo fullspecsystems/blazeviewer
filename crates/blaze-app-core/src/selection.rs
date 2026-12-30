@@ -73,6 +73,8 @@ pub struct Selection {
     pub(crate) next_batch: u64,
     /// What to call them, and which `changes` that was for.
     pub(crate) words: std::cell::RefCell<Option<(u64, String)>>,
+    /// Those in other folders ([`not_in_the_deck`](Self::not_in_the_deck)), and which `changes` that was for.
+    pub(crate) others: std::cell::RefCell<Option<(u64, Arc<[PathBuf]>)>>,
     /// How many of them are files on disk, wherever, and which `changes` that was for.
     pub(crate) on_disk_count: std::cell::Cell<Option<(u64, usize)>>,
     /// The pointer is on the small count in the corner.
@@ -82,6 +84,8 @@ pub struct Selection {
     /// With that question asked before anything left (a drive that deletes for good, known
     /// beforehand): the others, which go to the Trash only if the answer is yes.
     pub(crate) recycle_after: Vec<std::path::PathBuf>,
+    /// The question on screen is whether these checked files go to the Trash, some of which are in other folders.
+    pub(crate) to_trash: Option<Vec<PathBuf>>,
     /// The command being given, or asked about, is for rows of Browse and not for the selection.
     pub(crate) for_rows: bool,
     /// It's a Paste, so a file that's copied into its own folder gets a second one beside it.
@@ -120,6 +124,19 @@ impl Selection {
             ids.iter().filter(at_home)
         });
         here.chain(elsewhere).filter(file).map(String::as_str)
+    }
+
+    /// The checked files on disk that the viewer doesn't have, in the order of their paths. None while it has an archive or a library: the commands are about
+    /// what's checked in there then. `id`: of an item in the deck.
+    pub(crate) fn not_in_the_deck(&self, id: impl Fn(usize) -> String) -> Vec<PathBuf> {
+        if self.deck == Deck::Packed || !self.missing && self.elsewhere.is_empty() {
+            return Vec::new();
+        }
+        let there: HashSet<String> = self.items.iter().map(|&i| id(i)).collect();
+        let others = self.on_disk().filter(|id| !there.contains(*id));
+        let mut others: Vec<PathBuf> = others.map(PathBuf::from).collect();
+        others.sort();
+        others
     }
 
     /// Take the checks away from all of those. Which they were. `id`: of an item in the deck.

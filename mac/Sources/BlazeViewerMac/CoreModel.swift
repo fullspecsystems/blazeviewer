@@ -613,7 +613,11 @@ final class CoreModel {
     /// What's selected (task #259). `thumbItems` = the photos in the Selected view, `nil` = all.
     private(set) var thumbItems: [Int]?
     private(set) var selectionChanges: UInt64 = 0
+    /// The checked files that commands mean, in other folders, too. And those that the Thumbnails panel can show, which are the ones of its folder.
     private(set) var selectedCount = 0
+    private(set) var selectedInPanel = 0
+    /// "2 in other folders", or "".
+    private(set) var selectedElsewhere = ""
     private(set) var selectedOnly = false
     /// "Move to…", or "Copy to…" when all of Quick Sort's folders get copies.
     private(set) var sortSelectedButton = "Move to…"
@@ -2241,6 +2245,8 @@ final class CoreModel {
             thumbItems = only ? core.thumb_items().map { Int($0) } : nil
             selectedOnly = only
             selectedCount = Int(core.selection_count())
+            selectedInPanel = Int(core.selection_count_in_panel())
+            selectedElsewhere = core.checked_elsewhere_words().toString()
             selectedFiles = core.selection_has_files()
             selectedWords = core.selection_words().toString()
             refreshSortSelected()

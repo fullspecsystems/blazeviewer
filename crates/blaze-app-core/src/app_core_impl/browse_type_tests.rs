@@ -123,6 +123,30 @@ fn one_letter_goes_from_each_to_the_next() {
     assert_eq!(seen, names);
 }
 
+/// "al" on Album one led to Album two when it was typed once more (Fabio, 2026-12-30).
+#[test]
+fn a_name_typed_again_stays() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = list(&root);
+    for _ in 0..3 {
+        type_in(&mut core, "img");
+        assert_eq!(focused(&core).as_deref(), Some("img 4021.jpg"));
+        wait(&mut core, 5000);
+    }
+    // Somebody is on the second one already.
+    press(&mut core, "Down");
+    assert_eq!(focused(&core).as_deref(), Some("img 4102.jpg"));
+    type_in(&mut core, "i");
+    assert_eq!(focused(&core).as_deref(), Some("img 4102.jpg"));
+    wait(&mut core, 5000);
+    type_in(&mut core, "i");
+    assert_eq!(
+        focused(&core).as_deref(),
+        Some("img 4021.jpg"),
+        "and the same letter goes on"
+    );
+}
+
 /// The line below the list says what's typed, and that there's none. Then nothing moves.
 #[test]
 fn it_says_what_is_typed() {

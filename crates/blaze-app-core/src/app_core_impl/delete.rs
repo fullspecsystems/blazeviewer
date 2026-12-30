@@ -123,6 +123,7 @@ impl AppCore {
     pub(super) fn forget_delete_question(&mut self) {
         self.pending_confirm_delete = None;
         self.browse.to_trash = None;
+        self.selection.to_trash = None;
         self.selection.refused.clear();
         self.selection.recycle_after.clear();
     }
@@ -131,7 +132,10 @@ impl AppCore {
     /// wherever the photo now sits in the deck. If it has left the deck, nothing is deleted. A
     /// movie that turned up or was edited since, or no longer belongs to the photo, stays.
     pub(super) fn answer_delete_confirm(&mut self, confirmed: bool) {
-        if self.answer_browse_trash(confirmed) || self.answer_batch_confirm(confirmed) {
+        if self.answer_browse_trash(confirmed)
+            || self.answer_trash_checked(confirmed)
+            || self.answer_batch_confirm(confirmed)
+        {
             return;
         }
         let Some(named) = self.pending_confirm_delete.take().filter(|_| confirmed) else {

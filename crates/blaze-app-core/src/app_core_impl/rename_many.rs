@@ -195,7 +195,7 @@ impl AppCore {
             let path = self.source.path(item);
             path.is_some_and(|p| blaze_source::photo_library_of(p).is_none())
         };
-        self.selection.items().iter().filter(on_disk).count()
+        self.selection.items().iter().filter(on_disk).count() + self.checked_elsewhere().len()
     }
 
     /// The checked files, in the list for many (the owner, 2026-12-29). Nothing happens before somebody has seen them all there.
