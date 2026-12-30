@@ -607,3 +607,82 @@ mod tests {
         assert_eq!(explorer_kb(1_234_567_890), "1,205,633 KB");
     }
 }
+
+/// The address bar's names, cut out of the path as its field shows it (the last step's): each step's place in that text.
+/// So both show the same text in the same places, and a click on the bar changes nothing but the separators (the owner,
+/// 2026-12-30: "less layout shift"). The root of a Unix path is its first slash, as on the Mac: `0..1`. `None` when the
+/// steps aren't one path (an archive's inside, which has a step without a path).
+pub fn path_pieces<'a>(
+    paths: impl IntoIterator<Item = &'a std::path::Path>,
+) -> Option<(String, Vec<std::ops::Range<usize>>)> {
+    let paths: Vec<&std::path::Path> = paths.into_iter().collect();
+    let text = paths.last()?.display().to_string();
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    for path in paths {
+        let p = path.display().to_string();
+        if p.is_empty() {
+            return None;
+        }
+        let trimmed = p.trim_end_matches(['\\', '/']);
+        if trimmed.is_empty() {
+            // The root: its slash, before every name.
+            if from != 0 || !text.starts_with(['/', '\\']) {
+                return None;
+            }
+            ranges.push(0..1);
+            from = 1;
+            continue;
+        }
+        let end = trimmed.len();
+        if !text.starts_with(trimmed) || end <= from {
+            return None;
+        }
+        // After the separator before it; a drive is its letter and colon.
+        let begin = trimmed.rfind(['\\', '/']).map_or(0, |i| i + 1).max(from);
+        if begin >= end {
+            return None;
+        }
+        ranges.push(begin..end);
+        from = end;
+    }
+    Some((text, ranges))
+}
+
+#[cfg(test)]
+mod path_pieces_tests {
+    use super::path_pieces;
+    use std::path::Path;
+
+    #[test]
+    fn a_windows_path_is_its_drive_and_folders() {
+        let steps = [
+            r"C:\",
+            r"C:\Users",
+            r"C:\Users\jd",
+            r"C:\Users\jd\Holiday photos",
+        ];
+        let (text, ranges) = path_pieces(steps.iter().map(Path::new)).unwrap();
+        assert_eq!(text, r"C:\Users\jd\Holiday photos");
+        let names: Vec<&str> = ranges.iter().map(|r| &text[r.clone()]).collect();
+        assert_eq!(names, ["C:", "Users", "jd", "Holiday photos"]);
+    }
+
+    #[test]
+    fn a_unix_path_begins_with_its_root_slash() {
+        let steps = ["/", "/home", "/home/jd", "/home/jd/Pictures"];
+        let (text, ranges) = path_pieces(steps.iter().map(Path::new)).unwrap();
+        assert_eq!(text, "/home/jd/Pictures");
+        let names: Vec<&str> = ranges.iter().map(|r| &text[r.clone()]).collect();
+        assert_eq!(names, ["/", "home", "jd", "Pictures"]);
+    }
+
+    #[test]
+    fn steps_that_arent_one_path_have_no_pieces() {
+        // An archive's inside: its last step has no path.
+        let steps = [r"C:\", r"C:\Album.zip", ""];
+        assert!(path_pieces(steps.iter().map(Path::new)).is_none());
+        let others = [r"C:\Users", r"D:\Media"];
+        assert!(path_pieces(others.iter().map(Path::new)).is_none());
+    }
+}

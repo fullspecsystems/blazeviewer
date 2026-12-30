@@ -38,8 +38,6 @@ pub(super) enum Node {
     Pin(PathBuf),
     /// "Favorites", "Drives" or "Viewing", over those. A click on it or its arrow folds it.
     Heading(&'static str),
-    /// "Viewing": the files viewed together (task #360), at the very top.
-    Viewing,
     /// "Checked": all checked files, the last row of Favorites (the owner, 2026-12-30).
     Checked,
     /// One of the user's own folders, or a drive: it can be gone to, but not dragged out.
@@ -56,7 +54,7 @@ impl Node {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Node::Pin(path) | Node::Folder { path, .. } | Node::Place(path) => Some(path),
-            Node::Pinned | Node::Heading(_) | Node::Up | Node::Viewing | Node::Checked => None,
+            Node::Pinned | Node::Heading(_) | Node::Up | Node::Checked => None,
         }
     }
 
@@ -196,21 +194,9 @@ impl Tree {
         let mut expand = Vec::new();
         // A heading somebody folded stays folded while Blaze runs.
         let folded = |title: &str| SHARED.with(|s| s.borrow().tree_folded.contains(title));
-        // The files viewed together, at the very top, as on the Mac: a click lists them, a right-click goes back.
-        let mut viewing_row = None;
-        let mut viewing_top = None;
-        if let Some((name, here)) = &viewing {
-            let header = add(TVI_ROOT, "Viewing", NO_ICON, true, Node::Heading("Viewing"));
-            let icon = shell_kind("jpg", false).0;
-            let row = add(header, name, icon, false, Node::Viewing);
-            if *here {
-                viewing_row = Some(row);
-                viewing_top = Some(header);
-            }
-            if !folded("Viewing") {
-                expand.push(header);
-            }
-        }
+        // The files viewed together aren't in the tree: they're the Viewing row above it (`paint_viewing`), always in
+        // sight while they're there.
+        let viewing_row: Option<isize> = None;
         if !pins.is_empty() {
             let header = add(TVI_ROOT, "Pinned", NO_ICON, true, Node::Pinned);
             for pin in pins {
@@ -346,10 +332,6 @@ impl Tree {
             moved || same_top.is_none() || viewing_row.is_some(),
         ) {
             send(h, TVM_ENSUREVISIBLE, 0, item);
-        }
-        // In "Viewing", the tree begins with it, its heading in sight.
-        if let Some(top) = viewing_top {
-            send(h, TVM_SELECTITEM, TVGN_FIRSTVISIBLE, top);
         }
         send(h, WM_SETREDRAW, 1, 0);
         self.items = items;
@@ -495,7 +477,6 @@ unsafe fn tree_proc_body(
                 Some((node, false)) => {
                     let click = match &node {
                         Node::Pinned | Node::Heading(_) => None,
-                        Node::Viewing => Some(Event::AllOpen),
                         // Its x, at the end where the number is, unchecks them all.
                         Node::Checked if on_checked_x(h, x) => Some(Event::UncheckAll),
                         Node::Checked => Some(Event::ToChecked),
@@ -557,10 +538,6 @@ unsafe fn tree_proc_body(
         WM_CAPTURECHANGED => SHARED.with(|s| s.borrow_mut().press = None),
         WM_RBUTTONDOWN => {
             super::give_back_keyboard();
-            if let Some((Node::Viewing, _)) = hit(h, x, y) {
-                super::viewing_menu(h, x, y);
-                return LRESULT(0);
-            }
             if let Some((Node::Checked, _)) = hit(h, x, y) {
                 super::checked_menu(h, x, y);
                 return LRESULT(0);
@@ -814,7 +791,6 @@ fn has_eye(node: &Node) -> bool {
     SHARED.with(|s| {
         let s = s.borrow();
         match node {
-            Node::Viewing => s.viewing_eye,
             Node::Folder { path, .. } => s.tree_eye.as_deref() == Some(path.as_path()),
             _ => false,
         }

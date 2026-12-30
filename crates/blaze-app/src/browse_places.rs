@@ -37,6 +37,11 @@ pub fn drives() -> Vec<Place> {
     platform::drives()
 }
 
+/// A drive came or went: what's in the drives is asked about again at the next look, not after a while.
+pub fn drives_changed() {
+    platform::drives_changed();
+}
+
 /// Another number whenever what's known of the drives changed (a card put in, a name read): the sidebar is drawn again.
 pub fn drives_version() -> u64 {
     platform::drives_version()
@@ -164,6 +169,10 @@ mod platform {
         survey::version()
     }
 
+    pub fn drives_changed() {
+        survey::forget_when();
+    }
+
     /// What's in each drive, and its name, asked on a thread of its own: never by the thread that draws (a card reader or
     /// a disc drive can take a while to say it's empty). Network drives aren't asked, so that none is woken for a name.
     mod survey {
@@ -197,6 +206,15 @@ mod platform {
         pub fn seen(root: &str) -> Option<Option<String>> {
             let s = SURVEY.lock().ok()?;
             s.as_ref()?.seen.get(root).cloned()
+        }
+
+        /// Asked again at the next look.
+        pub fn forget_when() {
+            if let Ok(mut s) = SURVEY.lock() {
+                if let Some(s) = s.as_mut() {
+                    s.asked = None;
+                }
+            }
         }
 
         pub fn version() -> u64 {
@@ -290,6 +308,8 @@ mod platform {
         let dirs = blaze_app_core::user_folders::xdg_config(&home);
         super::user_dirs(&dirs, &home)
     }
+
+    pub fn drives_changed() {}
 
     pub fn drives_version() -> u64 {
         0

@@ -89,6 +89,8 @@ const ID_AS_LIST: usize = 9;
 const ID_AS_GRID: usize = 10;
 const ID_SHOW_CURRENT: usize = 11;
 const ID_ADDRESS: usize = 12;
+/// The tooltip of the Viewing row's x: a part of the pane, not a window.
+const TIP_CLOSE_VIEWING: usize = 1;
 
 /// Explorer's colours, light and dark.
 pub(super) struct Colors {
@@ -406,6 +408,8 @@ struct Geometry {
     slider: RECT,
     /// Where the count at the foot has to end.
     count_right: i32,
+    /// The Viewing row above the sidebar, and its x.
+    viewing: Option<(RECT, RECT)>,
 }
 
 /// What the window procedures read and write, on the app's one thread.
@@ -524,6 +528,11 @@ struct Shared {
     /// What's viewed together, while Browse lists it, for the line at the foot, and where back from it leads.
     viewing_says: Option<String>,
     viewing_from: Option<String>,
+    /// The Viewing row above the sidebar: what's viewed ("6 Files"), and whether Browse lists it.
+    viewing_row: Option<(String, bool)>,
+    /// The pane's tooltip window, and the words it was given last (kept until it asks again).
+    tip: isize,
+    tip_words: Vec<u16>,
     tree: isize,
     /// A box being drawn from beside the rows: where it began, in the list's content (scrolled) pixels, the corner
     /// the pointer is at, in the list's client pixels, and whether it keeps what was selected.
@@ -1013,7 +1022,7 @@ fn copy_path(owner: HWND, path: &Path) {
 }
 
 /// What the pane was last laid out for: its rectangle, the tree's width, the types, Show current photo and the sidebar.
-type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, bool);
+type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, (bool, bool));
 
 /// The pane and its controls.
 pub struct NativePane {
@@ -1253,7 +1262,61 @@ impl NativePane {
             me.rescale(scale);
             me.tree_width = me.px(150.0);
             drop::register(me.list, me.tree.hwnd);
+            me.tips();
             Some(me)
+        }
+    }
+
+    /// The pane's tooltips: the View button says which folder it loads (its words never name one, the owner, 2026-12-30), and
+    /// the Viewing row's x where it goes back to. Their words are asked for when they're shown (`tip_text`).
+    fn tips(&mut self) {
+        use windows::Win32::UI::Controls::{TOOLTIP_FLAGS, TTTOOLINFOW};
+        const TTS_ALWAYSTIP: u32 = 0x01;
+        const TTS_NOPREFIX: u32 = 0x02;
+        const TTF_IDISHWND: u32 = 0x01;
+        const TTF_SUBCLASS: u32 = 0x10;
+        const TTM_ADDTOOLW: u32 = 0x0400 + 50;
+        const TTM_SETMAXTIPWIDTH: u32 = 0x0400 + 24;
+        // SAFETY: a tooltip window of our own, owned by the pane, with tools on our own windows.
+        unsafe {
+            let Ok(tip) = windows::Win32::UI::WindowsAndMessaging::CreateWindowExW(
+                windows::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST,
+                w!("tooltips_class32"),
+                PCWSTR::null(),
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                    windows::Win32::UI::WindowsAndMessaging::WS_POPUP.0
+                        | TTS_ALWAYSTIP
+                        | TTS_NOPREFIX,
+                ),
+                0,
+                0,
+                0,
+                0,
+                Some(self.pane),
+                None,
+                None,
+                None,
+            ) else {
+                return;
+            };
+            send(tip, TTM_SETMAXTIPWIDTH, 0, self.px(320.0) as isize);
+            let add = |flags: u32, id: usize| {
+                let info = TTTOOLINFOW {
+                    cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+                    uFlags: TOOLTIP_FLAGS(flags),
+                    hwnd: self.pane,
+                    uId: id,
+                    lpszText: windows::core::PWSTR(-1isize as *mut u16), // LPSTR_TEXTCALLBACKW
+                    ..Default::default()
+                };
+                send(tip, TTM_ADDTOOLW, 0, &info as *const _ as isize);
+            };
+            add(
+                TTF_IDISHWND | TTF_SUBCLASS,
+                self.button(ID_VIEW_FOLDER).0 as usize,
+            );
+            add(TTF_SUBCLASS, TIP_CLOSE_VIEWING);
+            SHARED.with(|s| s.borrow_mut().tip = tip.0 as isize);
         }
     }
 
@@ -1428,6 +1491,7 @@ impl NativePane {
         current_w: i32,
         sidebar: bool,
     ) {
+        let viewing = SHARED.with(|s| s.borrow().viewing_row.is_some());
         let key = (
             rect.0,
             rect.1,
@@ -1436,7 +1500,7 @@ impl NativePane {
             self.tree_width,
             types_on,
             current_w,
-            sidebar,
+            (sidebar, viewing),
         );
         if self.layout_key == Some(key) {
             return;
@@ -1556,7 +1620,16 @@ impl NativePane {
             self.tree_width = self
                 .tree_width
                 .clamp(least_tree, w - edge - split_zone - least_list);
-            Self::place(self.tree.hwnd, 0, top + 1, self.tree_width, body);
+            // What's viewed together: a row above the part that scrolls, always in sight while it's there (the owner,
+            // 2026-12-30: scrolled down, he never saw it come). The tree is below it.
+            let strip = if viewing { self.px(34.0) } else { 0 };
+            Self::place(
+                self.tree.hwnd,
+                0,
+                top + 1 + strip,
+                self.tree_width,
+                body - strip,
+            );
             (
                 self.tree_width + split_zone,
                 Some((self.tree_width, self.tree_width + split_zone)),
@@ -1571,6 +1644,20 @@ impl NativePane {
                 if has_tree { SW_SHOWNOACTIVATE } else { SW_HIDE },
             );
         }
+        let viewing_rects = (has_tree && viewing).then(|| {
+            let strip = RECT {
+                left: 0,
+                top: top + 1,
+                right: self.tree_width,
+                bottom: top + 1 + self.px(34.0),
+            };
+            let x = RECT {
+                left: strip.right - self.px(26.0),
+                right: strip.right - self.px(6.0),
+                ..strip
+            };
+            (strip, x)
+        });
         let list_w = w - edge - list_x;
         Self::place(self.list, list_x, top + 1, list_w, body);
         self.columns(list_w);
@@ -1587,8 +1674,22 @@ impl NativePane {
                 edge: (w - edge, w),
                 slider,
                 count_right,
+                viewing: viewing_rects,
             };
             s.pane_width = w;
+            if s.tip != 0 {
+                const TTM_NEWTOOLRECTW: u32 = 0x0400 + 52;
+                let info = windows::Win32::UI::Controls::TTTOOLINFOW {
+                    cbSize: std::mem::size_of::<windows::Win32::UI::Controls::TTTOOLINFOW>() as u32,
+                    hwnd: self.pane,
+                    uId: TIP_CLOSE_VIEWING,
+                    rect: viewing_rects.map_or(RECT::default(), |(_, x)| x),
+                    ..Default::default()
+                };
+                let tip = hwnd(s.tip);
+                drop(s);
+                send(tip, TTM_NEWTOOLRECTW, 0, &info as *const _ as isize);
+            }
         });
         // SAFETY: repaint our own window.
         unsafe {
@@ -1831,6 +1932,18 @@ impl NativePane {
             let mut s = s.borrow_mut();
             s.viewing_says = viewing.as_ref().filter(|v| v.here).map(|v| v.says.clone());
             s.viewing_from = viewing.as_ref().and_then(|v| v.from.clone());
+            let row = viewing.as_ref().map(|v| (v.name.clone(), v.here));
+            if s.viewing_row != row {
+                s.viewing_row = row;
+                let g = s.geometry.viewing;
+                drop(s);
+                if let Some((strip, _)) = g {
+                    // SAFETY: repaint part of our own window.
+                    unsafe {
+                        let _ = InvalidateRect(Some(self.pane), Some(&strip), false);
+                    }
+                }
+            }
         });
         // Browse's key, as the filter has to know it while it has the keyboard.
         let chords = core.keymap.bindings_for(blaze_app_core::Action::Browse);
@@ -1971,7 +2084,7 @@ impl NativePane {
             self.repaint_pane();
         }
         let label = if view.opens.is_empty() {
-            "View folder".to_string()
+            "View Folder".to_string()
         } else {
             view.opens.clone()
         };
@@ -2497,6 +2610,20 @@ impl NativePane {
         self.followed = Some(now);
     }
 
+    /// The height of a line in the pane's font, in pixels.
+    fn line_height(&self) -> i32 {
+        // SAFETY: the pane's own DC, given back at once.
+        unsafe {
+            let dc = windows::Win32::Graphics::Gdi::GetDC(Some(self.pane));
+            let old = SelectObject(dc, HGDIOBJ(self.font.0));
+            let mut tm = windows::Win32::Graphics::Gdi::TEXTMETRICW::default();
+            let _ = windows::Win32::Graphics::Gdi::GetTextMetricsW(dc, &mut tm);
+            SelectObject(dc, old);
+            windows::Win32::Graphics::Gdi::ReleaseDC(Some(self.pane), dc);
+            tm.tmHeight
+        }
+    }
+
     /// How wide some words are in the pane's font, in pixels.
     fn text_width(&self, words: &str) -> i32 {
         let w: Vec<u16> = words.encode_utf16().collect();
@@ -3018,21 +3145,40 @@ impl NativePane {
                 }
                 return;
             }
-            // In the bar, where the names were, after the small folder.
-            let inner = self.px(30.0);
-            let text_h = self.px(18.0);
+            // Where the names are, its text where theirs was: no margins, the same font, as tall as a line of it and
+            // centred as they are (`DT_VCENTER` centres by the same height).
+            let scale = SHARED.with(|s| s.borrow().scale);
+            let (x0, x1) = (
+                address::text_left(bar, scale),
+                address::text_right(bar, scale),
+            );
+            let line = self.line_height();
             Self::place(
                 self.address,
-                bar.left + inner,
-                (bar.top + bar.bottom - text_h) / 2,
-                bar.right - bar.left - inner - self.px(12.0),
-                text_h,
+                x0,
+                (bar.top + bar.bottom - line) / 2,
+                (x1 - x0).max(1),
+                line,
             );
             if self.address_openings != Some(a.openings) {
                 self.address_openings = Some(a.openings);
+                const EC_LEFTMARGIN: usize = 1;
+                const EC_RIGHTMARGIN: usize = 2;
+                const EM_SETMARGINS: u32 = 0x00D3;
+                send(
+                    self.address,
+                    EM_SETMARGINS,
+                    EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                    0,
+                );
                 address::set_text(self.address, &a.text);
                 let _ = show_window(self.address, SW_SHOWNOACTIVATE);
                 set_focus(self.address);
+                // Its end in sight, where the names' end was, and all of it selected.
+                let n = a.text.encode_utf16().count();
+                send(self.address, EM_SETSEL, n, n as isize);
+                const EM_SCROLLCARET: u32 = 0x00B7;
+                send(self.address, EM_SCROLLCARET, 0, 0);
                 send(self.address, EM_SETSEL, 0, -1);
             }
             if self.address_version != Some(a.version) {
@@ -3252,6 +3398,18 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let hdr = &*(lp.0 as *const NMHDR);
                 (hdr.idFrom, hdr.code)
             };
+            const TTN_GETDISPINFOW: u32 = (-530i32) as u32;
+            if code == TTN_GETDISPINFOW {
+                let words = tip_text(id);
+                let info = &mut *(lp.0 as *mut windows::Win32::UI::Controls::NMTTDISPINFOW);
+                let ptr = SHARED.with(|s| {
+                    let mut s = s.borrow_mut();
+                    s.tip_words = wide(&words);
+                    s.tip_words.as_mut_ptr()
+                });
+                info.lpszText = windows::core::PWSTR(ptr);
+                return LRESULT(0);
+            }
             if id == ID_LIST {
                 if let Some(r) = list_notify(code, lp) {
                     return LRESULT(r);
@@ -3328,6 +3486,19 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             // it does anything else (a folder of the address bar would list another folder first).
             if !on_slider(x, y) && resize_at(x, y).is_none() {
                 give_the_name();
+            }
+            // The Viewing row: its x goes back to the folder from before; anywhere else on it lists what's viewed.
+            if let Some((strip, close)) = SHARED.with(|s| s.borrow().geometry.viewing) {
+                let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+                if inside(strip) {
+                    push(if inside(close) {
+                        Event::CloseViewing
+                    } else {
+                        Event::AllOpen
+                    });
+                    push(Event::TakeKeys(true));
+                    return LRESULT(0);
+                }
             }
             // The address bar: a folder of the path, its "…", or the field.
             if address::click(h, x, y) {
@@ -3449,6 +3620,119 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         _ => {}
     }
     DefWindowProcW(h, msg, wp, lp)
+}
+
+/// What a tooltip says, by its tool: the View button, or the Viewing row's x.
+fn tip_text(id: usize) -> String {
+    SHARED.with(|s| {
+        let s = s.borrow();
+        if id == TIP_CLOSE_VIEWING {
+            return match &s.viewing_from {
+                Some(from) => format!("Close these and go back to \u{201C}{from}\u{201D}"),
+                None => "Close these".to_string(),
+            };
+        }
+        // As the Mac says it: which folder or file it loads, which its words never name.
+        let selected: Vec<&RowText> = s.rows.iter().filter(|r| r.selected).collect();
+        match selected.as_slice() {
+            [] => "Load everything in this folder into the viewer".to_string(),
+            [one] => format!("Load \u{201C}{}\u{201D} into the viewer", one.file_name),
+            _ => "Load what's selected into the viewer".to_string(),
+        }
+    })
+}
+
+/// The Viewing row above the sidebar, as the Mac has it: the stack in the accent, "Viewing" in grey, what's viewed in the
+/// text colour, its x always there, a thin line below, and grey behind it while Browse lists them.
+unsafe fn paint_viewing(hdc: HDC, strip: RECT, x: RECT, dark: bool, line: HBRUSH) {
+    let (row, scale, font) = SHARED.with(|s| {
+        let s = s.borrow();
+        (s.viewing_row.clone(), s.scale, s.font)
+    });
+    let Some((name, here)) = row else {
+        return;
+    };
+    let c = colors(dark);
+    let px = |points: f64| (points * scale).round() as i32;
+    let back = CreateSolidBrush(rgb(c.back));
+    FillRect(hdc, &strip, back);
+    let _ = DeleteObject(HGDIOBJ(back.0));
+    let inner = RECT {
+        left: strip.left + px(5.0),
+        top: strip.top + px(4.0),
+        right: strip.right - px(5.0),
+        bottom: strip.bottom - px(4.0),
+    };
+    if here {
+        let fill = CreateSolidBrush(rgb(c.hover));
+        let pen = CreatePen(PS_SOLID, 1, rgb(c.hover));
+        let (ob, op) = (
+            SelectObject(hdc, HGDIOBJ(fill.0)),
+            SelectObject(hdc, HGDIOBJ(pen.0)),
+        );
+        let round = px(6.0);
+        let _ = RoundRect(
+            hdc,
+            inner.left,
+            inner.top,
+            inner.right,
+            inner.bottom,
+            round,
+            round,
+        );
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        let _ = DeleteObject(HGDIOBJ(fill.0));
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+    let icon = RECT {
+        left: inner.left + px(4.0),
+        right: inner.left + px(22.0),
+        ..inner
+    };
+    draw_icon(hdc, icon, px(14.0), accent(), blaze_ui::icon::Icon::Images);
+    SetBkMode(hdc, TRANSPARENT);
+    let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
+    let mut words = RECT {
+        left: icon.right + px(5.0),
+        right: x.left - px(2.0),
+        ..inner
+    };
+    let flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+    let lead = wide("Viewing");
+    let mut size = SIZE::default();
+    let _ = GetTextExtentPoint32W(hdc, &lead[..lead.len() - 1], &mut size);
+    let both = size.cx + px(4.0) + {
+        let n = wide(&name);
+        let mut s2 = SIZE::default();
+        let _ = GetTextExtentPoint32W(hdc, &n[..n.len() - 1], &mut s2);
+        s2.cx
+    };
+    // "Viewing" first, if both fit; otherwise only what's viewed.
+    if both <= words.right - words.left {
+        SetTextColor(hdc, rgb(c.dim));
+        let mut lead_r = words;
+        DrawTextW(hdc, &mut lead.clone()[..lead.len() - 1], &mut lead_r, flags);
+        words.left += size.cx + px(4.0);
+    }
+    SetTextColor(hdc, rgb(c.text));
+    let mut n = wide(&name);
+    let len = n.len() - 1;
+    if len > 0 {
+        DrawTextW(
+            hdc,
+            &mut n[..len],
+            &mut words,
+            flags | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS,
+        );
+    }
+    SelectObject(hdc, old);
+    draw_icon(hdc, x, px(9.0), c.dim, blaze_ui::icon::Icon::Xmark);
+    let under = RECT {
+        top: strip.bottom - 1,
+        ..strip
+    };
+    FillRect(hdc, &under, line);
 }
 
 /// Whether a point of the pane is on the size slider, its knob's overhang at the ends included.
@@ -4593,23 +4877,31 @@ impl Kept {
 }
 
 thread_local! {
-    /// The eye's white sprites, by their size in pixels.
-    static EYES: RefCell<std::collections::HashMap<i32, Vec<u8>>> = RefCell::default();
+    /// The icons' white sprites, by icon and size in pixels.
+    static SPRITES: RefCell<std::collections::HashMap<(blaze_ui::icon::Icon, i32), Vec<u8>>> = RefCell::default();
 }
 
 /// The eye, Font Awesome's solid one as on the Mac (the owner, 2026-12-30: rather a solid icon, like the Mac's, than
 /// Segoe's outline), `side` pixels square, centred in `r`, in `color`.
 pub(super) unsafe fn draw_eye(hdc: HDC, r: RECT, side: i32, color: u32) {
+    draw_icon(hdc, r, side, color, blaze_ui::icon::Icon::Eye);
+}
+
+/// An icon of blaze-ui's (Font Awesome Free solid), `side` pixels square, centred in `r`, in `color`, drawn with GDI.
+pub(super) unsafe fn draw_icon(
+    hdc: HDC,
+    r: RECT,
+    side: i32,
+    color: u32,
+    icon: blaze_ui::icon::Icon,
+) {
     let side = side.clamp(4, 256);
-    let Some(white) = EYES.with(|e| {
+    let Some(white) = SPRITES.with(|e| {
         let mut e = e.borrow_mut();
-        if let std::collections::hash_map::Entry::Vacant(slot) = e.entry(side) {
-            slot.insert(blaze_ui::icon::white_rgba(
-                blaze_ui::icon::Icon::Eye,
-                side as u32,
-            )?);
+        if let std::collections::hash_map::Entry::Vacant(slot) = e.entry((icon, side)) {
+            slot.insert(blaze_ui::icon::white_rgba(icon, side as u32)?);
         }
-        e.get(&side).cloned()
+        e.get(&(icon, side)).cloned()
     }) else {
         return;
     };
@@ -4942,6 +5234,13 @@ unsafe fn list_proc_body(
         }),
         WM_RBUTTONDOWN => {
             give_back_keyboard();
+            // On the Viewing row: back to the folder from before, as its x does.
+            let (x, y) = point_of(lp);
+            if let Some((strip, _)) = SHARED.with(|s| s.borrow().geometry.viewing) {
+                if x >= strip.left && x < strip.right && y >= strip.top && y < strip.bottom {
+                    viewing_menu(h, x, y);
+                }
+            }
             return LRESULT(0);
         }
         WM_RBUTTONUP => {
@@ -5549,6 +5848,9 @@ unsafe fn paint_pane(h: HWND) {
     if let Some((a, b)) = g.split {
         let x = (a + b) / 2;
         FillRect(hdc, &rect(x, g.content_top, x + 1, g.foot.top), line);
+    }
+    if let Some((strip, x)) = g.viewing {
+        paint_viewing(hdc, strip, x, dark, line);
     }
     let _ = DeleteObject(HGDIOBJ(line.0));
     SelectObject(hdc, old_pen);

@@ -17,6 +17,10 @@ use std::sync::{Arc, Mutex};
 /// What changed since the app last asked, by folder.
 type Changed = Arc<Mutex<Vec<PathBuf>>>;
 
+/// Drives the system said came (`true`) or went (`false`), by their root, since the app last asked (`Watcher::take_drives`).
+#[cfg_attr(not(windows), allow(dead_code))]
+static DRIVES: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
+
 pub struct Watcher {
     changed: Changed,
     watched: Vec<PathBuf>,
@@ -41,6 +45,12 @@ impl Watcher {
             self.watched = folders.clone();
             self.platform.watch(folders);
         }
+    }
+
+    /// The drives that came (`true`) or went (`false`) since the last time, by their root, in order: a USB stick put in or
+    /// pulled out, which Browse's list and tree hear of at once (Rowan: "300 items" stayed after a drive had gone).
+    pub fn take_drives(&self) -> Vec<(PathBuf, bool)> {
+        std::mem::take(&mut *DRIVES.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// The folders in which something changed since the last time, each once.
@@ -93,8 +103,8 @@ mod platform {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, MsgWaitForMultipleObjectsEx,
-        PeekMessageW, PostMessageW, RegisterClassExW, HWND_MESSAGE, MSG, MWMO_INPUTAVAILABLE,
-        PM_REMOVE, QS_ALLINPUT, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_QUIT, WNDCLASSEXW,
+        PeekMessageW, PostMessageW, RegisterClassExW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE,
+        QS_ALLINPUT, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_DEVICECHANGE, WM_QUIT, WNDCLASSEXW,
     };
 
     /// The shell's word that something changed.
@@ -136,8 +146,9 @@ mod platform {
             std::thread::Builder::new()
                 .name("browse-watch".into())
                 .spawn(move || {
-                    // SAFETY: a message-only window of this thread's own, and its loop, which also runs the reads'
-                    // completions (an alertable wait).
+                    // SAFETY: a window of this thread's own, never shown, and its loop, which also runs the reads'
+                    // completions (an alertable wait). Not a message-only one: the system says that a drive came or went
+                    // only to top-level windows.
                     unsafe {
                         let class = w!("BlazeBrowseWatch");
                         let wc = WNDCLASSEXW {
@@ -147,16 +158,18 @@ mod platform {
                             ..Default::default()
                         };
                         RegisterClassExW(&wc);
+                        const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+                        const WS_POPUP: u32 = 0x8000_0000;
                         let window = CreateWindowExW(
-                            WINDOW_EX_STYLE(0),
+                            WINDOW_EX_STYLE(WS_EX_TOOLWINDOW),
                             class,
                             PCWSTR::null(),
-                            WINDOW_STYLE(0),
+                            WINDOW_STYLE(WS_POPUP),
                             0,
                             0,
                             0,
                             0,
-                            Some(HWND_MESSAGE),
+                            None,
                             None,
                             None,
                             None,
@@ -200,6 +213,12 @@ mod platform {
                 .ok()?;
             let window = told.recv().ok().filter(|&w| w != 0)?;
             Some(Watch { window, wanted })
+        }
+
+        /// The watch thread's window, for a test to send it what the system would.
+        #[cfg(test)]
+        pub fn window(&self) -> isize {
+            self.window
         }
 
         pub fn watch(&mut self, folders: Vec<PathBuf>) {
@@ -249,8 +268,57 @@ mod platform {
                 }
                 LRESULT(0)
             }
+            WM_DEVICECHANGE => {
+                if std::panic::catch_unwind(|| unsafe { device_changed(wp, lp) }).is_err() {
+                    eprintln!("browse-watch: a panic was caught while reading a drive's change");
+                }
+                LRESULT(1) // TRUE: nothing here says no to a drive going
+            }
             _ => DefWindowProcW(h, msg, wp, lp),
         }
+    }
+
+    /// A volume came or went: its letters, from the unit mask, for the app (`Watcher::take_drives`).
+    unsafe fn device_changed(wp: WPARAM, lp: LPARAM) {
+        const DBT_DEVICEARRIVAL: usize = 0x8000;
+        const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
+        const DBT_DEVTYP_VOLUME: u32 = 2;
+        #[repr(C)]
+        struct Volume {
+            size: u32,
+            device_type: u32,
+            reserved: u32,
+            unit_mask: u32,
+            flags: u16,
+        }
+        let came = match wp.0 {
+            DBT_DEVICEARRIVAL => true,
+            DBT_DEVICEREMOVECOMPLETE => false,
+            _ => return,
+        };
+        if lp.0 == 0 {
+            return;
+        }
+        let volume = &*(lp.0 as *const Volume);
+        if volume.device_type != DBT_DEVTYP_VOLUME {
+            return;
+        }
+        let roots: Vec<(PathBuf, bool)> = (0..26u8)
+            .filter(|i| volume.unit_mask & (1 << i) != 0)
+            .map(|i| (PathBuf::from(format!("{}:\\", char::from(b'A' + i))), came))
+            .collect();
+        if roots.is_empty() {
+            return;
+        }
+        super::DRIVES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(roots);
+        HERE.with(|here| {
+            if let Some(here) = here.borrow().as_ref() {
+                (here.wake)();
+            }
+        });
     }
 
     /// Let go of the folders no longer wanted, and watch those that are new.
@@ -593,5 +661,65 @@ mod tests {
         watcher.take();
         std::fs::remove_file(last.join("c.jpg")).unwrap();
         assert!(told(&watcher, last), "deleted");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// The system's word that a volume came or went reaches the app as its root, in order, and wakes it: as Windows sends
+    /// it when a USB stick is put in or pulled out (here sent to the watch thread's window directly).
+    #[test]
+    fn a_drive_that_comes_and_goes_is_told() {
+        let woke = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = woke.clone();
+        let watcher = Watcher::start(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })
+        .expect("the watch thread");
+        #[repr(C)]
+        struct Volume {
+            size: u32,
+            device_type: u32,
+            reserved: u32,
+            unit_mask: u32,
+            flags: u16,
+        }
+        let e = Volume {
+            size: std::mem::size_of::<Volume>() as u32,
+            device_type: 2, // DBT_DEVTYP_VOLUME
+            reserved: 0,
+            unit_mask: 1 << 4, // E:
+            flags: 0,
+        };
+        let window =
+            windows::Win32::Foundation::HWND(watcher.platform.window() as *mut core::ffi::c_void);
+        for event in [0x8000usize, 0x8004] {
+            // SAFETY: a message to our own window, with a structure that lives until it has been read.
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    window,
+                    windows::Win32::UI::WindowsAndMessaging::WM_DEVICECHANGE,
+                    Some(windows::Win32::Foundation::WPARAM(event)),
+                    Some(windows::Win32::Foundation::LPARAM(
+                        &e as *const Volume as isize,
+                    )),
+                );
+            }
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut told = Vec::new();
+        while told.len() < 2 && Instant::now() < end {
+            told.extend(watcher.take_drives());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let e_root = PathBuf::from("E:\\");
+        assert_eq!(told, vec![(e_root.clone(), true), (e_root, false)]);
+        assert!(
+            woke.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+            "the app was woken"
+        );
     }
 }
