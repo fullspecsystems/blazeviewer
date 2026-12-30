@@ -17,6 +17,8 @@ pub const WM_SYSCHAR: u32 = 0x0106;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_CTLCOLOREDIT: u32 = 0x0133;
 pub const WM_CTLCOLORSTATIC: u32 = 0x0138;
+/// The colour a button is erased with before it's drawn.
+pub const WM_CTLCOLORBTN: u32 = 0x0135;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;

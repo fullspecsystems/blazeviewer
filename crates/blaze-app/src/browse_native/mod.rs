@@ -2597,7 +2597,9 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             }
             return LRESULT(0);
         }
-        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+        // The buttons too: moved or sized, a button is erased before it's drawn, in white unless it's told otherwise. That
+        // was the white flashing while Browse's edge was dragged (the owner, 2026-12-30).
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             let dark = SHARED.with(|s| s.borrow().dark);
             let c = colors(dark);
             let hdc = HDC(wp.0 as *mut core::ffi::c_void);
