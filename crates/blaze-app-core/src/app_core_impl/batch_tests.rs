@@ -1518,9 +1518,10 @@ fn some_names_are_refused_before_anything_happens() {
         );
     }
     if cfg!(target_os = "windows") {
-        for name in ["CON.jpg", "lpt1", "a?.jpg", "trailing. ", "a:b.jpg"] {
+        for name in ["CON.jpg", "lpt1", "a?.jpg", "a:b.jpg"] {
             r.rename("photos/a.jpg", name).unwrap_err();
         }
+        assert!(crate::rename::name_trouble("trailing. ").is_some()); // a folder's, say
     }
     let library = beside(&r, "Old.photoslibrary/originals", &["x.jpg"]);
     assert!(r.core.rename_file(&library[0], "y.jpg").is_err());

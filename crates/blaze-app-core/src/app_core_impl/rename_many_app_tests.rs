@@ -750,6 +750,8 @@ fn a_photo_keeps_its_ending() {
     for (old, typed, new) in [
         ("a.jpg", "x", "x.jpg"),
         ("a.jpg", "x.", "x.jpg"),
+        ("a.jpg", "trailing. ", "trailing.jpg"),
+        ("a.jpg", "b.jpg ", "b.jpg"),
         ("a.JPG", "Day 1.5", "Day 1.5.JPG"),
         ("a.jpg", "Trip v.2 final", "Trip v.2 final.jpg"),
         ("a.jpg", "b.jpg", "b.jpg"),
