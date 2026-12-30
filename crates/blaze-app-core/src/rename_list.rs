@@ -139,6 +139,10 @@ impl List {
                 // Another Blaze that looks for lists may have it for a moment. Some network folders have no locks.
                 let _ = file.lock();
                 file.write_all(&text)?;
+                // Against a power failure, which no test can tell. Thousands of them hold up every other test on that disk.
+                if cfg!(test) {
+                    return Ok(());
+                }
                 file.sync_all()
             });
             if let Some(Err(e)) = written {
