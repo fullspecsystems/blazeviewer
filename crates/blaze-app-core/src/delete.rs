@@ -386,6 +386,10 @@ mod windows_bin {
     /// The shell shows nothing here. Where it would ask whether to delete for good, because the drive has no bin, it stops instead. That's the same answer as for
     /// any other delete that was stopped, so it only counts as "no bin" on a drive of a kind that has none.
     pub fn recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
+        // Whoever calls this has mostly asked before. Nobody knows whether the shell says so by itself for a drive that's set to delete for good.
+        if !super::will_recycle(path) {
+            return Err(NotTrashed::NoBin("it's turned off for this drive".into()));
+        }
         let mut told = Told::default();
         match recycle_or_stop(path, &mut told) {
             // Whatever the shell says about it then.
@@ -673,12 +677,13 @@ mod win {
             return Some(false);
         }
         let guid = volume_guid(path)?;
-        let volume_nuke = read_dword(
-            HKEY_CURRENT_USER,
-            &format!("{BITBUCKET_VOLUME}{guid}"),
-            "NukeOnDelete",
-        )
-        .map(|v| v != 0);
+        let key = format!("{BITBUCKET_VOLUME}{guid}");
+        let of_drive = |name| read_dword(HKEY_CURRENT_USER, &key, name);
+        // A bin of no size keeps nothing, either.
+        let volume_nuke = match of_drive("MaxCapacity") {
+            Some(0) => Some(true),
+            _ => of_drive("NukeOnDelete").map(|v| v != 0),
+        };
         Some(super::recycle_decision(policy_nuke, volume_nuke))
     }
 
