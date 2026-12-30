@@ -44,6 +44,7 @@ final class BrowseTests: XCTestCase {
         let settings = home.appending(path: "Library/Application Support/BlazeViewer/settings.toml")
         let text = (try? String(contentsOf: settings, encoding: .utf8)) ?? ""
         XCTAssertFalse(text.contains(root.deletingLastPathComponent().lastPathComponent), "a test wrote in the settings")
+        browse?.watch.watch([]) // its folder goes away below
         browse = nil
         core = nil
         try? FileManager.default.removeItem(at: root.deletingLastPathComponent())
@@ -65,6 +66,7 @@ final class BrowseTests: XCTestCase {
 
     /// As the app does with every frame. Taking the effects also begins what the core wants done, such as reading a folder.
     private func work() {
+        guard let core else { return } // somebody has something to say after the test is over
         core.tick()
         while let effect = core.next_effect() {
             // The core asks for the clipboard's files. A test has none to give, and never looks at the real one.
