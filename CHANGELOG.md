@@ -28,6 +28,7 @@ with any pre-release suffix carried only by the tag.
 - Rename many files at once. Select them in Browse and choose Rename: replace text, add text, number them, or build the names
   from what's in the files, such as Artist / Album / 01 Title for music, or Year / Month / Date for photos. A list shows every new name
   before anything changes, a slash makes folders, and one Undo brings all the old names back. For one file it's Advanced Rename.
+  A long renaming shows how far it is, and Esc stops it.
 - Patterns for names can be typed or pasted as text, too, such as `%artist%/[%album%/]%title%`, and Find takes regular expressions.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
 - Browse opens again with the first folder you open if you left it open.
@@ -41,6 +42,7 @@ with any pre-release suffix carried only by the tag.
 - A single-key shortcut you recorded on a non-US keyboard may now be on the key that prints its letter. If one moved, record it again in Settings > Shortcuts.
 - Thumbnails of JPEG photos on a network drive come up faster. Blaze reads only the beginning of each photo, where most cameras and
   phones put a small picture, and not all of it.
+- Large numbers in messages, menus and buttons are easier to read, such as 1,200 photos.
 - Undo still works after you open another folder. A deleted, moved or copied photo, or a saved rotation, can be undone from anywhere,
   and the message says which folder the photo went back to.
 - When you come back to Blaze after deleting or moving the file on screen with another program, a message says that it's gone. The
