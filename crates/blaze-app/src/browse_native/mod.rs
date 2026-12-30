@@ -4232,7 +4232,8 @@ unsafe fn paint_pane(h: HWND) {
     // The folder, shortened in the middle as Windows shortens a path.
     SetTextColor(hdc, rgb(c.text));
     let mut r = g.title;
-    if let Some(n) = title.iter().position(|&ch| ch == 0) {
+    // Never with no text: DrawTextW is given the empty slice's dangling pointer then, and reads it to shorten it.
+    if let Some(n) = title.iter().position(|&ch| ch == 0).filter(|&n| n > 0) {
         let mut t = title[..n].to_vec();
         DrawTextW(
             hdc,
@@ -4329,7 +4330,7 @@ unsafe fn paint_pane(h: HWND) {
         right: g.count_right,
         ..g.foot
     };
-    if let Some(n) = foot.iter().position(|&ch| ch == 0) {
+    if let Some(n) = foot.iter().position(|&ch| ch == 0).filter(|&n| n > 0) {
         let mut t = foot[..n].to_vec();
         DrawTextW(
             hdc,

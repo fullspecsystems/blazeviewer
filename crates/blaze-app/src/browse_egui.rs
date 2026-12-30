@@ -56,7 +56,7 @@ pub struct EguiBrowse {
     picked: Option<((u64, usize), (usize, bool))>,
     /// And for its Check: how many of the selected rows are files, and whether all of them are checked, asked again when
     /// the rows, the selection or the checks change.
-    check_picked: Option<((u64, usize, usize), (usize, bool))>,
+    check_picked: Option<(CheckKey, (usize, bool))>,
     /// The sidebar's width once somebody has dragged its edge, in points.
     side_w: Option<f32>,
     /// The places above the folders, and when they were read.
@@ -67,6 +67,9 @@ pub struct EguiBrowse {
     /// The row clicked last, and when: a double-click is two clicks on the same one, close together.
     last_click: Option<(u64, usize, std::time::Instant)>,
 }
+
+/// The rows' version, how many are selected and how many checked: when those change, the row menu's Check is asked again.
+type CheckKey = (u64, usize, usize);
 
 /// How the photo on screen is marked, as in the Windows pane: an eye where a folder has its arrow (the owner, 2026-12-29,
 /// as a try), or the outline round the row it replaced, kept to go back to.
