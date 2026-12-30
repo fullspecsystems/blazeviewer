@@ -56,9 +56,13 @@ impl AppCore {
             return None; // explicit lists and archives are routed elsewhere by `open_plan`
         };
         let name = crate::dir_scan::scan_display_name(&roots);
-        let begins_in = roots.first().cloned();
-        let root = roots.first().cloned().unwrap_or_else(|| PathBuf::from("."));
-        let scan_root = roots.first().cloned();
+        let (root, scan_root) = crate::scan::root_of(&roots);
+        let begins_in = scan_root.clone();
+        let together = if roots.len() > 1 {
+            roots.clone()
+        } else {
+            Vec::new()
+        };
         // Whether archives and songs are shown, read at spawn time.
         let shown = self.settings.shown();
         let progress = crate::scan::ScanProgress::new();
@@ -85,6 +89,7 @@ impl AppCore {
         if let Some(scan) = &mut self.dir_scan {
             scan.remember_folder = remember_folder && self.settings.picker_dir.is_none();
             (scan.root, scan.recursive) = (begins_in, recursive);
+            scan.together = together;
         }
         superseded
     }
@@ -112,15 +117,21 @@ impl AppCore {
         self.emit_rescan_at(recursive, self.current_photo_cursor());
     }
 
+    /// The folder that's open, or the folders and files that somebody has opened together. Empty for a list of files, an archive or an album.
+    fn can_read_again(&self) -> Vec<PathBuf> {
+        match &self.scan_root {
+            Some(root) => vec![root.clone()],
+            None => self.browse.together.clone(),
+        }
+    }
+
     fn emit_rescan_at(&mut self, recursive: bool, cursor: blaze_core::open::Cursor) {
-        let Some(root) = self.scan_root.clone() else {
+        let roots = self.can_read_again();
+        if roots.is_empty() {
             return;
-        };
+        }
         self.effects.push(contract::CoreEffect::BeginDirScan {
-            source: blaze_core::open::Source::Scan {
-                roots: vec![root],
-                recursive,
-            },
+            source: blaze_core::open::Source::Scan { roots, recursive },
             cursor,
             remember_folder: false,
         });
@@ -139,7 +150,7 @@ impl AppCore {
     /// View > Refresh: what has come, gone or changed since the folder or album was read. Nothing
     /// watches a folder, and a library only says what has left. The photo on screen stays.
     pub(super) fn refresh_cmd(&mut self) {
-        if self.scan_root.is_some() {
+        if !self.can_read_again().is_empty() {
             self.rescan_current_folder();
         } else if !self.refresh_library() && !self.source.is_empty() {
             // Only the Mac opens a photo library.
@@ -158,7 +169,7 @@ impl AppCore {
     /// first batch bootstraps, so this only re-arms the walk + acknowledges with a toast.
     /// (#131 A.1 — inverted off `ShellFlowAction`; was duplicated in both shells.)
     pub fn toggle_recursive(&mut self) {
-        if self.scan_root.is_none() {
+        if self.can_read_again().is_empty() {
             return; // nothing to re-walk
         }
         let recursive = !self.recursive;

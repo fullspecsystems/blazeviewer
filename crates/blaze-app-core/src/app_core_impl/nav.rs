@@ -111,6 +111,7 @@ impl AppCore {
         recursive: bool,
         start: usize,
     ) {
+        self.browse.together.clear();
         self.install_playlist(source, root, scan_root, recursive, start, true);
     }
 

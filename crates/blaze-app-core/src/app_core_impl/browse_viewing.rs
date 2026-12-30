@@ -23,31 +23,51 @@ pub struct Viewing {
     pub from: Option<String>,
 }
 
+/// Where the viewer's files are from.
+#[derive(Clone)]
+pub(crate) struct DeckFrom {
+    /// For which deck that was, and how much of it.
+    deck: (u64, usize),
+    /// How many folders they're in, and the first of those.
+    folders: usize,
+    first: PathBuf,
+    /// How many of them somebody has chosen themselves, among the folders.
+    chosen_files: usize,
+}
+
 impl AppCore {
     /// What's being viewed together. `None`: the viewer has a folder open, an archive or an album.
     pub fn browse_viewing(&self) -> Option<Viewing> {
         let files = self.viewed_files()?;
-        let (folders, first) = self.folders_of_deck();
-        let (word, words) = match files {
-            1 => ("File", "file"),
-            _ => ("Files", "files"),
+        let from = self.deck_from();
+        let count = |n: usize, what: &str| match n {
+            1 => format!("1 {what}"),
+            n => format!("{} {what}s", number(n)),
         };
-        let place = match folders {
-            1 => crate::fs_tree::display_name(&first),
-            n => format!("{} folders", number(n)),
+        let chosen = self.browse.together.len();
+        let (name, place) = match (chosen, from.chosen_files) {
+            (0, _) => (
+                count(files, "File"),
+                match from.folders {
+                    1 => crate::fs_tree::display_name(&from.first),
+                    n => count(n, "folder"),
+                },
+            ),
+            (n, 0) => (count(n, "Folder"), count(n, "folder")),
+            (n, _) => (count(n, "Item"), count(n, "item")),
         };
-        let from = self.browse.viewed_from.as_ref();
-        let from = from.and_then(|stop| match &stop.place {
+        let back = self.browse.viewed_from.as_ref();
+        let back = back.and_then(|stop| match &stop.place {
             Place::Folder(folder) => Some(crate::fs_tree::display_name(folder)),
             Place::Checked => Some("Checked".into()),
             Place::Deck => None,
         });
         Some(Viewing {
-            name: format!("{} {word}", number(files)),
+            name,
             here: self.browse.place == Place::Deck,
-            folders,
-            says: format!("{} {words} from {place}", number(files)),
-            from,
+            folders: from.folders,
+            says: format!("{} from {place}", count(files, "file")),
+            from: back,
         })
     }
 
@@ -55,25 +75,35 @@ impl AppCore {
     fn viewed_files(&self) -> Option<usize> {
         let on_disk = self.scan_root.is_none() && self.source.path(0).is_some();
         let files = self.source.len();
-        let some = files > 1 || files == 1 && self.browse.viewed_from.is_some();
+        let chosen = !self.browse.together.is_empty() || self.browse.viewed_from.is_some();
+        let some = files > 1 || files == 1 && chosen;
         let plain = self.source.container().is_none() && !self.source.remote();
         (on_disk && plain && some).then_some(files)
     }
 
-    /// How many folders the open files are in, and the first of those. Counted once for each deck.
-    fn folders_of_deck(&self) -> (usize, PathBuf) {
-        let mut known = self.browse.deck_folders.borrow_mut();
-        if let Some((deck, folders, first)) = &*known {
-            if *deck == self.content_gen {
-                return (*folders, first.clone());
-            }
+    /// Looked up once for each deck, and again when more of it has come.
+    fn deck_from(&self) -> DeckFrom {
+        let mut known = self.browse.deck_from.borrow_mut();
+        let deck = (self.content_gen, self.source.len());
+        if let Some(from) = known.as_ref().filter(|from| from.deck == deck) {
+            return from.clone();
         }
-        let paths = (0..self.source.len()).filter_map(|i| self.source.path(i)?.parent());
-        let first = self.source.path(0).and_then(Path::parent);
-        let first = first.map(Path::to_path_buf).unwrap_or_default();
-        let folders = paths.collect::<HashSet<_>>().len();
-        *known = Some((self.content_gen, folders, first.clone()));
-        (folders, first)
+        let paths = || (0..self.source.len()).filter_map(|i| self.source.path(i));
+        let chosen: HashSet<&Path> = self.browse.together.iter().map(PathBuf::as_path).collect();
+        let first = paths().next().and_then(Path::parent);
+        let from = DeckFrom {
+            deck,
+            folders: paths()
+                .filter_map(Path::parent)
+                .collect::<HashSet<_>>()
+                .len(),
+            first: first.map(Path::to_path_buf).unwrap_or_default(),
+            chosen_files: match chosen.is_empty() {
+                true => 0,
+                false => paths().filter(|p| chosen.contains(p)).count(),
+            },
+        };
+        known.insert(from).clone()
     }
 
     /// Open these together. Browse goes along, and Back leads here again.

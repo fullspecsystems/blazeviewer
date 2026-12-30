@@ -1350,6 +1350,8 @@ impl AppCore {
             let start = first.then(|| self.launch_start_index(&*resolved.source));
             let start = start.flatten().unwrap_or(resolved.start);
             let remember = self.dir_scan.as_ref().is_none_or(|s| s.remember_folder);
+            let scan = self.dir_scan.as_ref();
+            self.browse.together = scan.map(|s| s.together.clone()).unwrap_or_default();
             self.install_playlist(
                 resolved.source,
                 resolved.root,
@@ -1358,7 +1360,10 @@ impl AppCore {
                 start,
                 remember,
             );
-        } else if self.archive_scope.is_some() || resolved.scan_root != self.scan_root {
+        } else if self.archive_scope.is_some()
+            || resolved.scan_root != self.scan_root
+            || resolved.root != self.root
+        {
             // Cross-deck open race (Codex-diagnosed 2026-07-17): a folder-scan worker keeps
             // running when an *archive* open (a different worker type, so it doesn't supersede
             // the scan) installs a new deck. A late cumulative batch from that still-alive scan

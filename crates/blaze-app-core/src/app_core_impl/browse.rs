@@ -1322,7 +1322,10 @@ impl AppCore {
     /// being read again isn't one.
     fn something_opens(&self) -> bool {
         let scan = self.dir_scan.as_ref().filter(|_| !self.scan_bootstrapped);
-        let another = scan.is_some_and(|s| s.root.is_some() && s.root != self.scan_root);
+        let another = scan.is_some_and(|s| {
+            let several = !s.together.is_empty() && s.together != self.browse.together;
+            several || s.root.is_some() && s.root != self.scan_root
+        });
         self.opening.is_some() || another || self.bg.active_is_archive()
     }
 
