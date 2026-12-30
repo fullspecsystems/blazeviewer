@@ -97,6 +97,9 @@ pub struct RenameDialog {
     focus_pattern: bool,
     /// Add Field's list opened with this frame's click.
     opened_now: bool,
+    /// Where Add Field's button is, and the field being typed in, for the list to open under.
+    anchor: Option<Rect>,
+    typing_in: Option<Rect>,
 }
 
 impl Default for RenameDialog {
@@ -136,6 +139,8 @@ impl Default for RenameDialog {
             after_percent: None,
             focus_pattern: false,
             opened_now: false,
+            anchor: None,
+            typing_in: None,
         }
     }
 }
@@ -457,7 +462,7 @@ impl RenameDialog {
 
     fn number(&mut self, ui: &mut egui::Ui, p: &Palette) {
         ui.horizontal(|ui| {
-            let w = (ui.available_width() - 90.0 - 150.0 - 2.0 * SPACE_3).max(120.0);
+            let w = (ui.available_width() - 90.0 - 150.0 - 3.0 * SPACE_3).max(120.0);
             Self::labelled(ui, p, "Name", w, |ui| {
                 ui.add(blaze_ui::text_field(ui, &mut self.name, "").desired_width(w));
             });
@@ -473,6 +478,7 @@ impl RenameDialog {
             Self::labelled(ui, p, "Digits", 150.0, |ui| {
                 let names = ["1", "01", "001", "0001"];
                 egui::ComboBox::from_id_salt("rename_digits")
+                    .width(110.0)
                     .selected_text(names[self.digits.clamp(1, 4) - 1])
                     .show_ui(ui, |ui| {
                         for (n, name) in names.iter().enumerate() {
@@ -546,6 +552,7 @@ impl RenameDialog {
             }
             if self.row.has_focus() {
                 self.editor = Editor::Pattern;
+                self.typing_in = self.row.rect();
             }
             // Edit as Pattern, from a capsule's menu.
             if self.row.take_as_text() {
@@ -563,6 +570,7 @@ impl RenameDialog {
             Editor::Pattern => &self.pattern,
         };
         if ui.memory(|m| m.has_focus(out.response.id)) {
+            self.typing_in = Some(out.response.rect);
             self.editor = editor;
             if let Some(range) = &out.cursor_range {
                 let caret = range.primary.ccursor.index;
@@ -579,7 +587,12 @@ impl RenameDialog {
     }
 
     fn add_field_button(&mut self, ui: &mut egui::Ui, editor: Editor) {
-        if blaze_ui::secondary_button(ui, "Add Field\u{2026}").clicked() {
+        let button = blaze_ui::secondary_button(ui, "Add Field\u{2026}");
+        if self.adding && self.editor == editor {
+            self.anchor = Some(button.rect);
+        }
+        if button.clicked() {
+            self.anchor = Some(button.rect);
             self.adding = !self.adding;
             self.opened_now = self.adding;
             self.editor = editor;
@@ -702,10 +715,22 @@ impl RenameDialog {
             self.after_percent = None;
             return;
         }
-        let at = ctx.screen_rect().center() - egui::vec2(170.0, 120.0);
+        // Under Add Field, its right edge with the button's, as a popover; after a %, under the field being typed in.
+        let screen = ctx.screen_rect();
+        let at = match self.anchor {
+            Some(r) if !from_percent => egui::pos2(r.right() - 356.0, r.bottom() + 4.0),
+            _ => match self.typing_in {
+                Some(r) => egui::pos2(r.left() + 8.0, r.bottom() + 4.0),
+                None => screen.center() - egui::vec2(178.0, 120.0),
+            },
+        };
+        let at = egui::pos2(
+            at.x.clamp(screen.left() + 8.0, (screen.right() - 364.0).max(8.0)),
+            at.y,
+        );
         let area = egui::Area::new(egui::Id::new("rename_fields_list"))
             .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(at.x, 150.0_f32.min(at.y)))
+            .fixed_pos(at)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).fill(p.card).show(ui, |ui| {
                     ui.set_width(340.0);

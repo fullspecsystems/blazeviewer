@@ -36,6 +36,7 @@ pub struct PatternRow {
     as_text: bool,
     /// Whether one of the capsules' menus was open in the last frame.
     menu_open: bool,
+    rect: Option<Rect>,
 }
 
 impl PatternRow {
@@ -50,6 +51,11 @@ impl PatternRow {
 
     pub fn text(&self) -> String {
         join(&self.pieces)
+    }
+
+    /// Where the box was in the last frame.
+    pub fn rect(&self) -> Option<Rect> {
+        self.rect
     }
 
     /// A capsule's menu is open.
@@ -399,6 +405,7 @@ impl PatternRow {
             }
         }
         self.caret = caret_now;
+        self.rect = Some(out.response.rect);
         self.menu_open = ui.memory(|m| m.any_popup_open());
         if self.put_caret.is_some() {
             ui.ctx().request_repaint();

@@ -647,7 +647,7 @@ fn geometry(kind: DialogKind) -> (f64, f64, bool, String) {
         DialogKind::Loading => (500.0, 210.0, false, "Opening File".to_string()),
         DialogKind::RenameMany => (780.0, 620.0, true, "Rename".to_string()),
         DialogKind::RenameQuestion | DialogKind::RenameInterrupted => {
-            (500.0, 220.0, false, blaze_app_core::APP_NAME.to_string())
+            (500.0, 240.0, false, blaze_app_core::APP_NAME.to_string())
         } // A touch taller than Loading for the extra current-folder line under the count.
     }
 }
@@ -659,6 +659,8 @@ pub(crate) fn dialog_shot(tab: &str) -> Option<(f64, f64, DialogKind)> {
         "lose-selection" => DialogKind::LoseSelection,
         "quit" => DialogKind::QuitPrompt,
         "confirm" => DialogKind::Confirm,
+        "rename-question" => DialogKind::RenameQuestion,
+        "rename-interrupted" => DialogKind::RenameInterrupted,
         _ => return None,
     };
     let (w, h, ..) = geometry(kind);
@@ -679,6 +681,29 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
                 ctx,
                 &sample("To leave full screen instead, press F."),
                 &mut false,
+            );
+        }
+        DialogKind::RenameQuestion => {
+            let (title, text) = blaze_app_core::rename_words::question(
+                "Canoe at dawn.jpg",
+                "Another program is using it.",
+                3,
+                9,
+            );
+            rename_question(
+                ctx,
+                &sample(&format!("{title}\n{text}")),
+                ["Skip This File", "Try Again", "Stop Renaming"],
+                Some(("Skip others with the same problem", &mut false)),
+            );
+        }
+        DialogKind::RenameInterrupted => {
+            let (title, text) = blaze_app_core::rename_words::interrupted(4, 12);
+            rename_question(
+                ctx,
+                &sample(&format!("{title}\n{text}")),
+                ["Put Old Names Back", "Finish Renaming", "Leave as It Is"],
+                None,
             );
         }
         _ => {

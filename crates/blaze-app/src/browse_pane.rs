@@ -451,6 +451,20 @@ pub fn explorer_kb(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// One file has its field and the dialog beside it; several have only the dialog, in the dialog's own words (task #369).
+    #[test]
+    fn the_menu_renames_one_or_several() {
+        use super::{rename_items, RenameItem};
+        let one: Vec<String> = rename_items(1, false).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(one, ["Rename", "Advanced Rename\u{2026}"]);
+        let files = rename_items(12, false);
+        assert_eq!(
+            files,
+            [(RenameItem::Many, "Rename 12 Files\u{2026}".to_string())]
+        );
+        assert_eq!(rename_items(3, true)[0].1, "Rename 3 Items\u{2026}");
+    }
+
     #[test]
     fn the_heading_is_the_path_or_else_the_name() {
         use blaze_app_core::browse::View;
