@@ -2054,6 +2054,14 @@ impl NativePane {
         self.open_field(what);
     }
 
+    /// The list's own field for a name has three traps, each of which cost an evening (2026-12-30):
+    /// - Telling the list its rows again (`LVM_SETITEMCOUNT`, as `rows_in_view` does) ends any field that's open, without a
+    ///   name. Keep what was typed before that, and open the field again after ([`field_kept`](Self::field_kept)).
+    /// - `LVM_CANCELEDITLABEL` arrives late: sent while another field opens, it ends the new one. Move the keyboard instead,
+    ///   which ends the old field at once, with no row set so that its name goes nowhere.
+    /// - The list gives no name (`pszText` null, as for Esc) when the field's text is still what it began with, even if that
+    ///   isn't the file's name. A field opened with something typed must begin with the file's own name and have the typed
+    ///   text put in as typing would (`EM_REPLACESEL`).
     fn open_field(&mut self, what: Renaming) {
         // The keyboard to the control first: a field that's open still ends with the row it was opened for, keeping what
         // was typed, as a click elsewhere does. Told the new row before, it gave that row the other one's name.
