@@ -82,6 +82,11 @@ impl UndoStack {
         Some(self.done.remove(at))
     }
 
+    /// The Trash has been emptied, so what was in it can't come back. An entry for many goes if all of it was there.
+    pub(crate) fn trash_is_empty(&mut self) {
+        while self.take(UndoAction::is_in_the_trash).is_some() {}
+    }
+
     /// The deck is another one now, so no place in it means anything to what was done before.
     pub(crate) fn leave_deck(&mut self) {
         self.done.iter_mut().for_each(UndoAction::leave_deck);
@@ -298,6 +303,16 @@ impl UndoAction {
     /// middle-elided (`elide_name`) so the menu item stays a sane width on both shells; both the
     /// winit menu (muda) and the macOS `NSMenuItem` take an arbitrary title string, so this is
     /// portable. Returns an owned `String` because the file name is per-entry, not static.
+    fn is_in_the_trash(&self) -> bool {
+        use crate::folder_work::FolderWork;
+        match self {
+            UndoAction::Deletion { .. } => true,
+            UndoAction::Folder(work) => matches!(work, FolderWork::Restore { .. }),
+            UndoAction::Batch { entries, .. } => entries.iter().all(Self::is_in_the_trash),
+            _ => false,
+        }
+    }
+
     pub fn menu_label(&self) -> String {
         match self {
             UndoAction::SaveRotation { path, .. } => {

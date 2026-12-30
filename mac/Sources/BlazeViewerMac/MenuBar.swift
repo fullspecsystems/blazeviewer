@@ -500,6 +500,23 @@ final class MenuBar: NSObject {
         return item
     }
 
+    /// Finder's command and Finder's key for it (the owner, 2026-12-29).
+    private func emptyTrashItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Empty Trash…", action: #selector(emptyTrash), keyEquivalent: "\u{8}")
+        item.keyEquivalentModifierMask = [.command, .shift]
+        item.target = self
+        return item
+    }
+
+    @objc private func emptyTrash() {
+        // While somebody types, the key is the text's, like Command-Backspace.
+        if let event = NSApp.currentEvent, event.type == .keyDown {
+            if let text = TextFocus.view, text.isEditable { return text.keyDown(with: event) }
+            if event.isARepeat { return }
+        }
+        model?.emptyTrash()
+    }
+
     private var newFolder: NSMenuItem?
     @objc private func makeNewFolder() { model?.browse.makeFolder() }
 
@@ -750,6 +767,7 @@ final class MenuBar: NSObject {
             item("delete", "Move to Trash", key: backspace),
             item("delete_selected", "Move Selected to Trash", enabled: false),
             item("delete_permanent", "Delete Immediately…", key: backspace, mods: [.command, .option]),
+            emptyTrashItem(),
         ]))
 
         fileMenu = main.items.last?.submenu

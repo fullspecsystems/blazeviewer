@@ -254,6 +254,27 @@ fn a_copy_leaves_the_photos_where_they_are() {
     assert_eq!(r.deck(), ABCDE);
 }
 
+/// What was in the Trash can't come back once it's empty, and Undo goes on with what can.
+#[test]
+#[cfg(target_os = "macos")]
+fn an_empty_trash_leaves_undo_what_it_can_do() {
+    let mut r = rig("emptied", &ABCDE);
+    let a = r.core.source.path(0).unwrap().to_path_buf();
+    r.core.rename_file(&a, "z.jpg").unwrap();
+    r.settle();
+    r.trash_one("b.jpg");
+    r.select(&["c.jpg", "d.jpg"]);
+    r.core.dispatch_action(Action::DeleteSelected);
+    r.settle();
+    assert_eq!(r.undo_title().unwrap(), "Undo Delete 2 Photos");
+    r.core.trash_was_emptied();
+    assert_eq!(r.undo_title().unwrap(), "Undo Rename");
+    r.core.undo();
+    r.settle();
+    assert!(r.files("photos").contains(&"a.jpg".to_string()));
+    assert_eq!(r.undo_title(), None);
+}
+
 /// The Mac's paper sound: once for a command, however many files it's about, and again when they come back.
 #[test]
 fn the_trash_sounds_once_for_a_command() {

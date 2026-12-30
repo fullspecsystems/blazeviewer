@@ -51,11 +51,14 @@ final class RenamePanel: NSPanel, NSWindowDelegate {
     }
 
     /// A click on the viewer brings that to the front, and this one stays above it. It goes with the viewer.
+    ///
+    /// Not as the viewer's child window, which would be dragged along with it. The notifications are heard at once: on a queue it took until the click had
+    /// been dealt with, and the viewer covered this window for up to 43 ms (measured by Fabio, 2026-12-29).
     private func follow() {
         guard let viewer else { return }
         func on(_ name: Notification.Name, _ what: @escaping @MainActor () -> Void) {
             watching.append(
-                NotificationCenter.default.addObserver(forName: name, object: viewer, queue: .main) { _ in MainActor.assumeIsolated(what) })
+                NotificationCenter.default.addObserver(forName: name, object: viewer, queue: nil) { _ in MainActor.assumeIsolated(what) })
         }
         let above = { [weak self] in
             guard let self, self.isVisible, let viewer = self.viewer else { return }

@@ -255,6 +255,12 @@ impl AppCore {
     }
 
     /// A deleted photo is back on disk: put it back in the deck, at `index`.
+    /// Finder has emptied the Trash for Blaze. Undo is about what was done before that and can still be undone.
+    pub fn trash_was_emptied(&mut self) {
+        self.undo_stack.trash_is_empty();
+        self.show_toast_icon("Trash emptied", ToastIcon::Delete);
+    }
+
     pub(super) fn photo_restored(&mut self, index: usize, path: &Path, name: &str) {
         self.call_off_movie_of(path);
         // Undone at once, the photo is still on its way out of the deck. Let it leave first, or

@@ -2787,6 +2787,32 @@ final class CoreModel {
         }
     }
 
+    /// File > Empty Trash… (task #379). It's about everything in the Trash, also what other apps have put there, and nobody can take it back. So it always
+    /// asks.
+    func emptyTrash() {
+        guard !alertUp, activeSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Are you sure you want to empty the Trash?"
+        alert.informativeText = "Everything in it will be deleted, not only what you deleted in Blaze. You can’t undo this action."
+        alert.alertStyle = .critical
+        alert.addButton(withTitle: "Empty Trash").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        presentAlert(alert) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { [weak self] in
+                let outcome = await FinderTrash.empty()
+                guard let self else { return }
+                switch outcome {
+                case .emptied: self.core.trash_was_emptied()
+                case .failed(let why): self.core.toast(why)
+                case .cancelled: return
+                }
+                self.kick()
+                self.drainEffects()
+            }
+        }
+    }
+
     /// Esc in full screen (task #244). Return quits. Esc closes the question, so pressing it
     /// twice never quits.
     private func presentQuitPrompt(_ message: String) {

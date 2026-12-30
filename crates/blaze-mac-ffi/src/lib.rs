@@ -1975,6 +1975,11 @@ impl AppCoreHandle {
 
     /// Show a HUD toast — the host's feedback line after it executes a platform op
     /// (clipboard written, etc.), mirroring the winit shell's post-write toasts.
+    fn trash_was_emptied(&mut self) {
+        self.core.now = Instant::now();
+        self.core.trash_was_emptied();
+    }
+
     fn toast(&mut self, msg: &str) {
         self.core.show_toast(msg);
     }
@@ -7431,6 +7436,8 @@ mod ffi {
         fn double_tap(&mut self);
         fn work_pending(&self) -> bool;
         fn toast(&mut self, msg: &str);
+        // Finder has emptied the Trash for Blaze: nothing in it can be undone any more.
+        fn trash_was_emptied(&mut self);
         fn album_title(&self) -> String;
         fn archive_title(&self) -> String;
         fn current_photo_path(&self) -> String;

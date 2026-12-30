@@ -34,6 +34,8 @@ with any pre-release suffix carried only by the tag.
 - Rename is in the File menu, too, and on F2. It works without Browse: for the photo on screen, or for all the photos you've checked.
 - Patterns for names can be typed or pasted as text, too, such as `%artist%/[%album%/]%title%`, and Find takes regular expressions.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
+- On the Mac, Empty Trash is in the File menu, with Finder's shortcut, Shift-Command-Backspace. Blaze asks Finder to do it, so macOS asks once
+  whether Blaze may control Finder.
 - Browse is open when Blaze is new on a computer. After that, it opens again with the first folder you open, or when you start Blaze with
   nothing to open, if you left it open. Double-clicking a photo shows just the photo.
 
