@@ -63,6 +63,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   owner's own Blaze. Filter on `$_.Path` under the test's folder.
 - **A menu's check mark moves when the item is chosen**, before the player has done anything. To see whether a
   track switch was confirmed, read `PB_AUDIO_TRACE=1` output ("active row -> N") from the redirected stderr.
+- **A question is a huge pane of glass with its words in one corner (macOS 27):** the test gave the window another size while the
+  question hung from it. Nobody can do that by hand, since a window with a question can't be resized. The Mac keeps the question's own
+  window at its size and place, and stretches what's drawn. Size the window before anything can ask, or start the app with a saved size.
+  The quick check: the same steps without the resize. (Hit 2026-12-29: a helper that sizes the window some seconds after the start,
+  and a question that comes up at the start.)
 
 ## Updates (Velopack)
 
