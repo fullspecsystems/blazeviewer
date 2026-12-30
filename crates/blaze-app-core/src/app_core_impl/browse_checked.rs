@@ -45,7 +45,7 @@ impl AppCore {
     pub fn browse_to_checked(&mut self) {
         if self.browse.place != Place::Checked {
             self.browse.leave_a_trail();
-            self.go_in_browse(crate::browse::Stop {
+            self.step_in_browse(crate::browse::Stop {
                 place: Place::Checked,
                 ..Default::default()
             });

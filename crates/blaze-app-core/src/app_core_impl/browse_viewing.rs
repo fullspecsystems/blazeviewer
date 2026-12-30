@@ -126,7 +126,7 @@ impl AppCore {
                 self.browse.back.pop();
             }
             self.browse.forward.clear();
-            self.go_in_browse(from.unwrap_or(crate::browse::Stop {
+            self.step_in_browse(from.unwrap_or(crate::browse::Stop {
                 place,
                 ..Default::default()
             }));

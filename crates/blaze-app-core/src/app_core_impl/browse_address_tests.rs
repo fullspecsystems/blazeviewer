@@ -113,6 +113,24 @@ fn it_offers_the_folders_that_fit() {
     assert_eq!(folder(&core), root.join("Trips/2026/Iceland"));
 }
 
+/// Whoever goes to another folder isn't typing any more. But with Go to Folder Browse opens, and only then finds out where it begins: that would have closed the
+/// field in the middle of a word.
+#[test]
+fn a_step_elsewhere_ends_the_typing_and_browses_own_doesnt() {
+    let (_dir, root, mut core) = iceland();
+    core.browse_open_address();
+    core.browse_address_typed("/some");
+    core.begin_browse_in(vec![root.join("Trips")]);
+    settle(&mut core);
+    assert_eq!(folder(&core), root.join("Trips"));
+    let field = core.browse_address();
+    assert!(field.open && field.text == "/some", "{field:?}");
+    core.browse_to(root.join("Trips/2025"));
+    assert!(!core.browse_address().open);
+    core.browse_open_address();
+    assert!(core.browse_back() && !core.browse_address().open);
+}
+
 #[test]
 fn return_goes_there() {
     let (_dir, root, mut core) = iceland();
