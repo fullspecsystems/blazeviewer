@@ -1038,6 +1038,66 @@ pub fn slider_stepped<Num: egui::emath::Numeric>(
 /// height. Purely visual — no interaction; the caller draws any caption (a percentage,
 /// byte counts) around it. Mirrors the slider's accent fill so it reads as one family.
 /// Used by the archive-loading dialog.
+/// A small **segmented control**: two or three choices side by side in one rounded frame, for a choice inside a row of
+/// other controls (the rename dialog's Fields / Pattern). The chosen one has the neutral hover fill and full-strength
+/// text, never the accent, so that the window's [`primary_button`] stays the one thing that stands out; the others are
+/// quiet [`text_secondary`](Palette::text_secondary) labels. Returns `true` if the choice changed this frame.
+pub fn segmented<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    current: &mut T,
+    choices: &[(T, &str)],
+) -> bool {
+    const PAD: f32 = 12.0;
+    let font = TextStyle::Body.resolve(ui.style());
+    let widths: Vec<f32> = choices
+        .iter()
+        .map(|(_, label)| {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label.to_string(), font.clone(), p.text);
+            galley.size().x + 2.0 * PAD
+        })
+        .collect();
+    let total: f32 = widths.iter().sum();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(total, CONTROL_H), egui::Sense::hover());
+    let painter = ui.painter();
+    let radius = 6.0;
+    painter.rect_filled(rect, radius, p.control);
+    let mut changed = false;
+    let mut x = rect.left();
+    for (n, ((value, label), w)) in choices.iter().zip(&widths).enumerate() {
+        let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, CONTROL_H));
+        let id = ui.id().with(("segmented", n));
+        let resp = ui.interact(cell, id, egui::Sense::click());
+        let selected = *current == *value;
+        if selected {
+            painter.rect_filled(cell.shrink(2.0), radius - 2.0, p.control_hover);
+        } else if resp.hovered() {
+            painter.rect_filled(
+                cell.shrink(2.0),
+                radius - 2.0,
+                p.control_hover.gamma_multiply(0.5),
+            );
+        }
+        let color = if selected { p.text } else { p.text_secondary };
+        painter.text(
+            cell.center(),
+            egui::Align2::CENTER_CENTER,
+            *label,
+            font.clone(),
+            color,
+        );
+        if resp.clicked() && !selected {
+            *current = *value;
+            changed = true;
+        }
+        x += w;
+    }
+    painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, p.card_stroke));
+    changed
+}
+
 /// A **pivot-style tab strip** for top-level section navigation (the Settings pages).
 /// Unlike a button group it draws **no background fills**: the selected tab is the
 /// semibold, full-strength label carrying a 2px accent underline that rides on a

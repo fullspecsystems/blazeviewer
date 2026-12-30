@@ -127,6 +127,8 @@ pub enum Event {
     Escape,
     /// Browse's own key from the keymap, pressed in the native filter, which has the keys then (task #260).
     ToggleBrowse,
+    /// Advanced Rename, or Rename for several: the dialog for what's selected (task #369).
+    RenameMany,
     /// A drag of Browse's edge (`pane`) or of its sidebar's has ended: the width it left, in points, to be kept.
     KeepWidths {
         pane: Option<f32>,
@@ -179,6 +181,33 @@ pub fn heading_text(view: &blaze_app_core::browse::View) -> String {
         None if !view.title.is_empty() => view.title.clone(),
         None => "Everything open".to_string(),
     }
+}
+
+/// What the context menu says for renaming: Rename for one, with Advanced Rename… beside it, and the dialog's own words for
+/// several ("Rename 12 Files…", task #369). `picked`: how many the selection's commands are about.
+pub fn rename_items(picked: usize, folders: bool) -> Vec<(RenameItem, String)> {
+    match picked > 1 {
+        true => vec![(
+            RenameItem::Many,
+            format!(
+                "{}\u{2026}",
+                blaze_app_core::rename_words::rename(picked, folders)
+            ),
+        )],
+        false => vec![
+            (RenameItem::One, "Rename".into()),
+            (RenameItem::Many, "Advanced Rename\u{2026}".into()),
+        ],
+    }
+}
+
+/// Which of the menu's ways of renaming.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameItem {
+    /// The field in the list.
+    One,
+    /// The dialog.
+    Many,
 }
 
 /// The line at the foot, as Explorer's status bar has it: how many are listed, of how many, and how many are selected.
@@ -306,6 +335,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::NamePicked => core.browse_name_picked(),
         Event::Escape => core.browse_escape(),
         Event::ToggleBrowse => core.toggle_browse(),
+        Event::RenameMany => core.browse_rename_picked(),
         Event::KeepWidths { pane, sidebar } => core.browse_keep_widths(pane, sidebar),
         Event::KeepColumns(columns) => core.browse_keep_columns(columns),
         Event::AllOpen => {
@@ -421,6 +451,20 @@ pub fn explorer_kb(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// One file has its field and the dialog beside it; several have only the dialog, in the dialog's own words (task #369).
+    #[test]
+    fn the_menu_renames_one_or_several() {
+        use super::{rename_items, RenameItem};
+        let one: Vec<String> = rename_items(1, false).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(one, ["Rename", "Advanced Rename\u{2026}"]);
+        let files = rename_items(12, false);
+        assert_eq!(
+            files,
+            [(RenameItem::Many, "Rename 12 Files\u{2026}".to_string())]
+        );
+        assert_eq!(rename_items(3, true)[0].1, "Rename 3 Items\u{2026}");
+    }
+
     #[test]
     fn the_heading_is_the_path_or_else_the_name() {
         use blaze_app_core::browse::View;

@@ -82,6 +82,15 @@ pub enum DialogKind {
     /// surfaces as [`take_confirm_result`](DialogWindow::take_confirm_result) `Some(true)`
     /// with the size via [`take_export_size`](DialogWindow::take_export_size).
     ExportSize,
+    /// Renaming many files at once (task #369): [`crate::rename_dialog`], lent to [`render`](DialogWindow::render) by the
+    /// shell, which feeds it from the core and carries out what it asks.
+    RenameMany,
+    /// One of them can't be renamed: Skip This File, Try Again or Stop Renaming, via
+    /// [`take_choice`](DialogWindow::take_choice), with "Skip others with the same problem" in
+    /// [`remember`](DialogWindow::remember).
+    RenameQuestion,
+    /// Blaze had stopped in the middle of renaming: Put Old Names Back, Finish Renaming or Leave as It Is.
+    RenameInterrupted,
 }
 
 /// Which section of the Settings dialog is showing. Edits auto-save live across every
@@ -596,6 +605,10 @@ pub struct DialogWindow {
     store_url: Option<String>,
     /// "Remember my choice" on a [`DialogKind::QuitPrompt`].
     pub remember: bool,
+    /// The button chosen in a question with more than two, counted from the default one.
+    choice: Option<usize>,
+    /// The title the window has, for a dialog whose title changes (the rename dialog's file count).
+    title: String,
 }
 
 /// The title bar's buttons. A dialog that can't be resized has only Close, as Windows' own
@@ -632,7 +645,10 @@ fn geometry(kind: DialogKind) -> (f64, f64, bool, String) {
         DialogKind::ExportSize => (400.0, 230.0, false, "Custom Size".to_string()),
         DialogKind::GoToPage => (340.0, 154.0, false, "Go to Page".to_string()),
         DialogKind::Loading => (500.0, 210.0, false, "Opening File".to_string()),
-        // A touch taller than Loading for the extra current-folder line under the count.
+        DialogKind::RenameMany => (780.0, 620.0, true, "Rename".to_string()),
+        DialogKind::RenameQuestion | DialogKind::RenameInterrupted => {
+            (500.0, 240.0, false, blaze_app_core::APP_NAME.to_string())
+        } // A touch taller than Loading for the extra current-folder line under the count.
     }
 }
 
@@ -643,6 +659,8 @@ pub(crate) fn dialog_shot(tab: &str) -> Option<(f64, f64, DialogKind)> {
         "lose-selection" => DialogKind::LoseSelection,
         "quit" => DialogKind::QuitPrompt,
         "confirm" => DialogKind::Confirm,
+        "rename-question" => DialogKind::RenameQuestion,
+        "rename-interrupted" => DialogKind::RenameInterrupted,
         _ => return None,
     };
     let (w, h, ..) = geometry(kind);
@@ -663,6 +681,29 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
                 ctx,
                 &sample("To leave full screen instead, press F."),
                 &mut false,
+            );
+        }
+        DialogKind::RenameQuestion => {
+            let (title, text) = blaze_app_core::rename_words::question(
+                "Canoe at dawn.jpg",
+                "Another program is using it.",
+                3,
+                9,
+            );
+            rename_question(
+                ctx,
+                &sample(&format!("{title}\n{text}")),
+                ["Skip This File", "Try Again", "Stop Renaming"],
+                Some(("Skip others with the same problem", &mut false)),
+            );
+        }
+        DialogKind::RenameInterrupted => {
+            let (title, text) = blaze_app_core::rename_words::interrupted(4, 12);
+            rename_question(
+                ctx,
+                &sample(&format!("{title}\n{text}")),
+                ["Put Old Names Back", "Finish Renaming", "Leave as It Is"],
+                None,
             );
         }
         _ => {
@@ -893,6 +934,8 @@ impl DialogWindow {
             progress: None,
             archive_optout: None,
             remember: false,
+            choice: None,
+            title: String::new(),
             archive_optout_polled: false,
             store_url: None,
         };
@@ -901,8 +944,8 @@ impl DialogWindow {
         // correct when revealed (no default-theme flash). No rasterizer: these frames are
         // never seen, and the app's lives behind a `&mut self` we don't have here — the
         // first real frame lends it.
-        dlg.render(None);
-        dlg.render(None);
+        dlg.render(None, None);
+        dlg.render(None, None);
         dlg.window.set_visible(true);
         // Grab keyboard focus so Esc / Enter act on the dialog (not the viewer, which
         // would otherwise treat Esc as quit).
@@ -1157,7 +1200,18 @@ impl DialogWindow {
     /// `raster` is the **app's** subtitle rasterizer, lent for the Settings preview — never
     /// one of this window's own. See [`PreviewCtx`]. `None` while the font worker is still
     /// building it (or for any dialog that isn't Settings).
-    pub fn render(&mut self, raster: Option<&mut blaze_hud::subtitle::SubtitleRasterizer>) {
+    /// The button chosen in a question with three, once: 0 is the default one.
+    pub fn take_choice(&mut self) -> Option<usize> {
+        self.choice.take()
+    }
+
+    /// `rename`: the rename dialog, which the shell keeps between openings and lends to each frame of one.
+    pub fn render(
+        &mut self,
+        raster: Option<&mut blaze_hud::subtitle::SubtitleRasterizer>,
+        rename: Option<&mut crate::rename_dialog::RenameDialog>,
+    ) {
+        let mut rename = rename;
         // Reassert the design-system style each frame (cheap; off the photo hot path)
         // so it survives egui's own theme bookkeeping.
         pbui::apply_style(&self.egui_ctx, self.dark_ui);
@@ -1199,6 +1253,7 @@ impl DialogWindow {
         let store_url = self.store_url.as_deref();
         let remember = &mut self.remember;
         let mut confirm_click: Option<bool> = None;
+        let mut choice: Option<usize> = None;
         let mut full_output = ctx.run(raw_input, |ctx| match kind {
             DialogKind::About => {
                 refresh_about_logo(ctx, dark_ui, about_logo);
@@ -1270,7 +1325,42 @@ impl DialogWindow {
             DialogKind::Loading => {
                 confirm_click = loading_dialog(ctx, &msg, progress.as_ref());
             }
+            DialogKind::RenameMany => {
+                let p = pbui::Palette::new(dark_ui);
+                match rename.as_deref_mut() {
+                    Some(rename) => rename.ui(ctx, &p),
+                    None => {
+                        egui::CentralPanel::default().show(ctx, |_| {});
+                    }
+                }
+            }
+            DialogKind::RenameQuestion => {
+                choice = rename_question(
+                    ctx,
+                    &msg,
+                    ["Skip This File", "Try Again", "Stop Renaming"],
+                    Some(("Skip others with the same problem", &mut *remember)),
+                );
+            }
+            DialogKind::RenameInterrupted => {
+                choice = rename_question(
+                    ctx,
+                    &msg,
+                    ["Put Old Names Back", "Finish Renaming", "Leave as It Is"],
+                    None,
+                );
+            }
         });
+        if choice.is_some() {
+            self.choice = choice;
+        }
+        // The rename dialog's title says how many files it renames.
+        if let Some(title) = rename.as_deref().and_then(|r| r.title()) {
+            if title != self.title {
+                self.window.set_title(&title);
+                self.title = title;
+            }
+        }
         // How soon egui wants the next frame: 0 = "again now" (a popup opening, the
         // Checking… spinner, an in-progress animation), a finite delay = a timed
         // refresh (a blinking text cursor), MAX = idle. Honored below so the dialog
@@ -1778,6 +1868,51 @@ fn quit_dialog(ctx: &egui::Context, message: &str, remember: &mut bool) -> Optio
                 ui.add(egui::Label::new(message).wrap());
                 ui.add_space(pbui::GAP);
                 ui.checkbox(remember, "Remember my choice");
+            });
+        });
+    result
+}
+
+/// A question about renaming many files (task #369): its first line is the question, the rest what there is to say about it,
+/// with three buttons, the first one the default, and perhaps a box. Returns the button clicked, counted from the first.
+fn rename_question(
+    ctx: &egui::Context,
+    message: &str,
+    buttons: [&str; 3],
+    check: Option<(&str, &mut bool)>,
+) -> Option<usize> {
+    let mut result = None;
+    let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
+    let (title, text) = message.split_once('\n').unwrap_or((message, ""));
+    // Right-to-left, like the other questions: the default one at the right.
+    button_bar(ctx, "rename_question_bar", |ui| {
+        let first = pbui::primary_button(ui, &p, buttons[0]);
+        if first.clicked() {
+            result = Some(0);
+        }
+        for (n, label) in buttons.iter().enumerate().skip(1) {
+            if pbui::secondary_button(ui, label).clicked() {
+                result = Some(n);
+            }
+        }
+        if ui.memory(|m| m.focused().is_none()) {
+            first.request_focus();
+        }
+    });
+    egui::CentralPanel::default()
+        .frame(dialog_frame(ctx))
+        .show(ctx, |ui| {
+            let (icon, tone) = (pbui::icon::Icon::Warning, pbui::icon::Tone::Warning);
+            pbui::icon::lead_row(ui, &p, icon, tone, |ui| {
+                ui.label(egui::RichText::new(title).size(16.0));
+                if !text.is_empty() {
+                    ui.add_space(6.0);
+                    ui.add(egui::Label::new(text).wrap());
+                }
+                if let Some((label, on)) = check {
+                    ui.add_space(pbui::GAP);
+                    ui.checkbox(on, label);
+                }
             });
         });
     result

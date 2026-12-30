@@ -829,6 +829,7 @@ dependencies = [
  "blaze-core",
  "blaze-decode",
  "blaze-hud",
+ "blaze-pattern",
  "blaze-render",
  "blaze-source",
  "blaze-speech",
