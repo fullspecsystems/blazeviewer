@@ -5,6 +5,7 @@ use std::sync::mpsc::Receiver;
 
 use super::*;
 use crate::batch::What;
+use crate::file_stamp::Asked;
 use crate::folder_work::{outermost, Moved};
 use crate::rename_batch::{Answer, Outcome, Question, Unit};
 use crate::rename_desk::{Desk, Plan};
@@ -21,7 +22,7 @@ pub struct RenameMany {
     /// 2026-12-29). It goes when there's no [`AppCore::rename_view`] any more, without a `CloseDialog`.
     pub has_window: bool,
     /// The file on screen that somebody types another name for in the small dialog.
-    naming: Option<PathBuf>,
+    naming: Option<(PathBuf, Asked)>,
     desk: Option<Desk>,
     /// The files and folders it's about, and what was asked last, for when something has happened to them.
     of: (Vec<PathBuf>, Vec<PathBuf>),
@@ -52,6 +53,7 @@ struct Work {
     told: Option<Instant>,
     /// To try the Undo once more, if nothing came of it.
     units: Vec<Unit>,
+    asked: Option<Asked>,
     made: Vec<PathBuf>,
 }
 
@@ -221,7 +223,8 @@ impl AppCore {
             return;
         }
         if let Some(path) = self.shown_to_rename() {
-            self.rename_many.naming = Some(path);
+            let asked = Asked::about(vec![path.clone()], false);
+            self.rename_many.naming = Some((path, asked));
             self.dialog_open = true;
             let kind = contract::DialogKind::NameFile;
             self.effects.push(contract::CoreEffect::ShowDialog(kind));
@@ -240,16 +243,16 @@ impl AppCore {
 
     /// The name in that small dialog, as it is now.
     pub fn file_to_name(&self) -> Option<String> {
-        let path = self.rename_many.naming.as_ref()?;
+        let (path, _) = self.rename_many.naming.as_ref()?;
         Some(path.file_name()?.to_string_lossy().into_owned())
     }
 
     /// And the one that somebody has typed there. `Err`: why it can't be that one, and the dialog stays.
     pub fn name_file(&mut self, name: &str) -> Result<(), String> {
-        let Some(path) = self.rename_many.naming.clone() else {
+        let Some((path, asked)) = self.rename_many.naming.clone() else {
             return Ok(());
         };
-        self.rename_file(&path, name)?;
+        self.rename_the_file(&path, name, Some(asked))?;
         self.rename_many.naming = None;
         self.close_rename_dialog();
         Ok(())
@@ -504,13 +507,14 @@ impl AppCore {
         };
         self.close_rename_list();
         let units = plan.units.to_vec();
-        self.start_renaming(units, Vec::new(), None, Why::Rename);
+        self.start_renaming(units, Some(plan.asked), Vec::new(), None, Why::Rename);
         self.emit_panels_changed();
     }
 
     fn start_renaming(
         &mut self,
         units: Vec<Unit>,
+        asked: Option<Asked>,
         made: Vec<PathBuf>,
         left: Option<Left>,
         why: Why,
@@ -537,6 +541,7 @@ impl AppCore {
         }
         let job = Job {
             units: units.clone(),
+            asked: asked.clone(),
             undoes: undoes.then(|| made.clone()),
             // Tests keep their settings to themselves, and this as well.
             lists: self.persist_prefs.then(crate::config::config_dir).flatten(),
@@ -552,6 +557,7 @@ impl AppCore {
                     since: self.now,
                     told: None,
                     units,
+                    asked,
                     made,
                 });
             }
@@ -559,6 +565,7 @@ impl AppCore {
                 batch,
                 why,
                 units,
+                asked,
                 made,
                 Err(format!("Renaming can't begin: {e}")),
             ),
@@ -635,7 +642,7 @@ impl AppCore {
             News::Question(question) => self.ask_about(question),
             News::End(end) => {
                 if let Some(w) = self.rename_many.work.take() {
-                    self.renaming_ended(w.batch, w.why, w.units, w.made, end);
+                    self.renaming_ended(w.batch, w.why, w.units, w.asked, w.made, end);
                 }
             }
         }
@@ -697,6 +704,7 @@ impl AppCore {
         batch: u64,
         why: Why,
         units: Vec<Unit>,
+        asked: Option<Asked>,
         made: Vec<PathBuf>,
         end: Result<Outcome, String>,
     ) {
@@ -724,6 +732,7 @@ impl AppCore {
             Why::Rename => Some(UndoAction::Renames {
                 units: out.renamed.iter().rev().map(Unit::back).collect(),
                 made: out.made.clone(),
+                are: out.are.clone(),
                 all: done,
                 again: false,
             }),
@@ -731,6 +740,7 @@ impl AppCore {
             Why::Undo { again: false } if out.renamed.is_empty() => Some(UndoAction::Renames {
                 units,
                 made,
+                are: asked.unwrap_or_default(),
                 all,
                 again: true,
             }),
@@ -763,8 +773,14 @@ impl AppCore {
         self.batch_ended(batch);
     }
 
-    pub(super) fn undo_renames(&mut self, units: Vec<Unit>, made: Vec<PathBuf>, again: bool) {
-        self.start_renaming(units, made, None, Why::Undo { again });
+    pub(super) fn undo_renames(
+        &mut self,
+        units: Vec<Unit>,
+        made: Vec<PathBuf>,
+        again: bool,
+        are: Asked,
+    ) {
+        self.start_renaming(units, Some(are), made, None, Why::Undo { again });
     }
 
     /// Quitting: the one it's at is finished.
@@ -852,11 +868,11 @@ impl AppCore {
             AfterCrash::PutBack => {
                 let units = left.renamed.iter().rev().map(Unit::back).collect();
                 let made = left.made.clone();
-                self.start_renaming(units, made, Some(left), Why::Undo { again: true });
+                self.start_renaming(units, None, made, Some(left), Why::Undo { again: true });
             }
             AfterCrash::Finish => {
                 let units = left.waiting.clone();
-                self.start_renaming(units, Vec::new(), Some(left), Why::Rename);
+                self.start_renaming(units, None, Vec::new(), Some(left), Why::Rename);
             }
         }
     }

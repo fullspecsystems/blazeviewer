@@ -71,7 +71,9 @@ impl FileStamp {
     }
 
     fn is_as_it_was(self, now: Self) -> bool {
-        self.is_the_one(now) && self.len == now.len && (self.folder || self.modified == now.modified)
+        self.is_the_one(now)
+            && self.len == now.len
+            && (self.folder || self.modified == now.modified)
     }
 
     /// Whether `path` now holds a different file from the one stamped `before`, an edited one, or
@@ -147,16 +149,37 @@ pub(crate) struct Was {
 /// What files and folders were when somebody was asked about them, or began to type a name for them.
 /// Their drive may be slow, so a thread of its own looks, and whoever does the work waits for it.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Asked(Arc<OnceLock<HashMap<PathBuf, Was>>>);
+pub struct Asked(Arc<OnceLock<HashMap<PathBuf, Was>>>);
+
+/// Two outcomes or plans that are the same otherwise are the same, whenever somebody has looked at their files.
+impl PartialEq for Asked {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Asked {}
 
 impl Asked {
     /// Look at them now. `movies`: also which Live Photo's movie each of them has.
-    pub fn about(paths: Vec<PathBuf>, movies: bool) -> Self {
+    pub(crate) fn about(paths: Vec<PathBuf>, movies: bool) -> Self {
+        Self::look(paths, movies, None)
+    }
+
+    /// Somebody has said yes, and now there's another question about the same ones, whether they may go for good. It's still about what they were at the first.
+    pub(crate) fn once_more(paths: Vec<PathBuf>, first: Option<Asked>) -> Self {
+        Self::look(paths, true, first)
+    }
+
+    fn look(paths: Vec<PathBuf>, movies: bool, first: Option<Asked>) -> Self {
         let asked = Self::default();
         let cell = asked.0.clone();
         let look = move || {
             let was = |path: &PathBuf| Was {
-                seen: FileStamp::of(path),
+                seen: match &first {
+                    Some(first) => first.was(path).seen,
+                    None => FileStamp::of(path),
+                },
                 movie: movies
                     .then(|| crate::live_pair::live_photo_movie(path))
                     .flatten(),
@@ -176,18 +199,28 @@ impl Asked {
         asked
     }
 
+    /// The files at these paths as they are now. On a worker.
+    pub(crate) fn now(paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self::known(paths.into_iter().map(|path| {
+            let seen = FileStamp::of(&path);
+            (path, Was { seen, movie: None })
+        }))
+    }
+
     /// These are known already.
-    pub fn known(all: impl IntoIterator<Item = (PathBuf, Was)>) -> Self {
-        Self(Arc::new(OnceLock::from(all.into_iter().collect::<HashMap<_, _>>())))
+    pub(crate) fn known(all: impl IntoIterator<Item = (PathBuf, Was)>) -> Self {
+        Self(Arc::new(OnceLock::from(
+            all.into_iter().collect::<HashMap<_, _>>(),
+        )))
     }
 
     /// What it was. **Waits** until somebody has looked, so never on the thread of the window. Nothing: nobody was asked about that one.
-    pub fn was(&self, path: &Path) -> Was {
+    pub(crate) fn was(&self, path: &Path) -> Was {
         self.0.wait().get(path).cloned().unwrap_or_default()
     }
 
     /// The folder of some of them has another name.
-    pub fn follow(&mut self, m: &crate::folder_work::Moved) {
+    pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
         let Some(all) = self.0.get() else {
             return;
         };
@@ -198,7 +231,7 @@ impl Asked {
     }
 
     /// Blaze itself has put another file in place of this one, or has brought the old one back.
-    pub fn restamp(&mut self, path: &Path, was: Option<FileStamp>, now: Option<FileStamp>) {
+    pub(crate) fn restamp(&mut self, path: &Path, was: Option<FileStamp>, now: Option<FileStamp>) {
         let Some(all) = self.0.get() else {
             return;
         };

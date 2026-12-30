@@ -88,9 +88,9 @@ impl AppCore {
             name: None,
             slot_label: label.clone(),
             seen: None,
+            asked: None,
         };
         let undo_place = job.undo_place;
-        self.ours_go([&job.src]);
         if !self.quick_sort_queue().submit(SortWork::File(job)) {
             self.undo_stack.settle(undo_place, None);
             self.show_toast("Sort failed");
@@ -138,7 +138,9 @@ impl AppCore {
                 } => {
                     self.browse_hears_of(&[from.clone(), to.clone()]);
                     // The folder that's open now may be the one it had been sorted into, or have that below it.
+                    self.browse.ours = None;
                     if result == Ok(mode) {
+                        self.ours_went([&to]);
                         self.take_out_paths(std::slice::from_ref(&to));
                     }
                     if let Some(mut again) = again {
@@ -260,6 +262,9 @@ impl AppCore {
         }
         match result {
             Ok(outcome) => {
+                if outcome.mode == SortMode::Move {
+                    self.ours_went([&job.src]);
+                }
                 self.browse_hears_of(&[job.src.clone(), outcome.dest.clone()]);
                 if outcome.sidecar_failures > 0 {
                     // The image is filed — that is the operation — but a label file left
@@ -482,6 +487,7 @@ mod tests {
                 mode,
                 slot_label: "Keepers".into(),
                 seen: None,
+                asked: None,
             };
             core.finish_quick_sort(false, job, result);
             toast_of(&core).unwrap()
@@ -529,6 +535,7 @@ mod tests {
             mode: SortMode::Move,
             slot_label: "Keepers".into(),
             seen: None,
+            asked: None,
         };
         let outcome = crate::quick_sort::perform(&a, &job.dest_dir, SortMode::Copy);
         core.finish_quick_sort(true, job, outcome);

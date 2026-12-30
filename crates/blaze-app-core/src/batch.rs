@@ -4,7 +4,7 @@
 //! until the last one is done. The `AppCore` half is `app_core_impl/batch.rs`.
 
 use crate::file_stamp::FileStamp;
-use crate::folder_work::{Done, FolderWork, Moved};
+use crate::folder_work::{Done, FolderBack, FolderJob, FolderWork, Moved};
 use crate::quick_sort::SortMode;
 use crate::undo::UndoAction;
 use crate::words::number;
@@ -107,6 +107,8 @@ pub(crate) struct Batch {
     pub refused: Vec<Refused>,
     /// How many Live Photos went, or came back, without their movie.
     pub movies_left: usize,
+    /// How many of them are gone for good, because their drive had no Trash after all.
+    pub for_good: usize,
     /// Photos that are back from a sort and couldn't be removed where they had been.
     pub copies_left: usize,
     /// Files that belong with a photo, such as its edits, and couldn't go along.
@@ -155,6 +157,10 @@ pub(crate) fn is_stop(why: &str) -> bool {
 
 /// By its name: whether the words can say "photo".
 pub(crate) fn is_picture(path: &Path) -> bool {
+    // A document that somebody has pasted here isn't one, nor is anything else that Blaze doesn't show.
+    if crate::video::classify_library_file(path).is_none() {
+        return false;
+    }
     // Not the whole path: an Amiga module says what it is at the start of its name.
     let name = crate::fs_tree::display_name(path);
     let ending = path.extension().and_then(|e| e.to_str());
@@ -183,7 +189,7 @@ impl Batch {
     /// One of its folders is done: what the viewer has to know, what there is to say, and how it's undone.
     pub(crate) fn folder_done(&mut self, work: FolderWork, done: Done) {
         let name = |p: &Path| crate::fs_tree::display_name(p);
-        let (at, now) = (done.at.clone(), name(&done.at));
+        let (at, now, expects) = (done.at.clone(), name(&done.at), done.is);
         let place = |p: &Path| p.parent().map(name).unwrap_or_default();
         let (says, back) = match work {
             FolderWork::New { .. } => {
@@ -226,17 +232,21 @@ impl Batch {
                         at: from,
                         handle,
                     },
+                    // The first one can't be had back from its Trash, so this one goes there again.
+                    None if done.copied => FolderWork::Move { from: at, to: from },
                     None => FolderWork::Rename { from: at, to: from },
                 };
                 (says, Some(back))
             }
             FolderWork::TakeBack { copy, .. } => {
+                let says = format!("{now} is back where it was");
                 if done.stayed {
                     self.folders_there.push(at);
+                    (says + ", and the copy is still there", None)
                 } else {
                     self.folders.push(Moved { from: copy, to: at });
+                    (says, None)
                 }
-                (format!("{now} is back where it was"), None)
             }
             FolderWork::Copy { .. } => {
                 self.folders_there.push(at.clone());
@@ -247,7 +257,12 @@ impl Batch {
                 self.folders_gone.push(at.clone());
                 let handle = done.handle;
                 let back = handle.map(|handle| FolderWork::Restore { at, handle });
-                (format!("{now} moved to the {TRASH}"), back)
+                self.for_good += usize::from(done.for_good);
+                let says = match done.for_good {
+                    true => format!("{now} is deleted. {}", self.no_trash()),
+                    false => format!("{now} moved to the {TRASH}"),
+                };
+                (says, back)
             }
             FolderWork::Restore { .. } => {
                 self.folders_there.push(at);
@@ -258,15 +273,22 @@ impl Batch {
             self.says = Some(says);
         }
         if let Some(back) = back.filter(|_| self.what != What::Undo) {
-            self.undo.push(UndoAction::Folder(back));
+            self.undo.push(UndoAction::Folder(FolderBack {
+                work: back,
+                expects,
+            }));
         }
     }
 
-    pub(crate) fn folder_failed(&mut self, work: FolderWork, why: String) {
+    pub(crate) fn folder_failed(&mut self, job: FolderJob, why: String) {
+        let (work, expects) = (job.work, job.expects.unwrap_or_default());
         let at = work.path();
         let name = crate::fs_tree::display_name(&at);
         if self.what == What::Undo && !self.again && why.starts_with(crate::folder_work::AWAY) {
-            self.later.push(UndoAction::Folder(work.clone()));
+            self.later.push(UndoAction::Folder(FolderBack {
+                work: work.clone(),
+                expects,
+            }));
         }
         let what = match work {
             FolderWork::New { .. } => "Couldn't make a folder here".to_string(),
@@ -284,6 +306,11 @@ impl Batch {
             self.says = Some(what + &reason.map_or(String::new(), |why| format!(". {why}")));
         }
         self.failed.push(((None, at), why));
+    }
+
+    /// What's to be said about those that are gone for good.
+    fn no_trash(&self) -> String {
+        format!("That drive has no {TRASH}, so it can't be undone.")
     }
 
     pub fn done(&self) -> usize {
@@ -366,6 +393,13 @@ impl Batch {
     pub fn finished(&self) -> String {
         let n = count(self.done(), self.photos);
         match &self.what {
+            What::Trash if self.for_good >= self.done() => {
+                format!("{n} deleted. {}", self.no_trash())
+            }
+            What::Trash if self.for_good > 0 => {
+                let gone = number(self.for_good);
+                format!("{n} deleted, {gone} of them for good: their drive has no {TRASH}")
+            }
             What::Trash => format!("{n} moved to the {TRASH}"),
             What::Delete => format!("{n} deleted"),
             What::File { to, mode, .. } => match mode {
@@ -564,6 +598,7 @@ mod tests {
             checked: HashSet::new(),
             refused: Vec::new(),
             movies_left: 0,
+            for_good: 0,
             copies_left: 0,
             companions_left: 0,
             kept: Vec::new(),

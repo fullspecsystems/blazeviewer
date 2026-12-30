@@ -222,6 +222,7 @@ impl AppCore {
             return;
         }
         self.browse.picks.none = many.is_none() && focus.is_none();
+        (self.browse.ours, self.browse.left) = (None, None);
         self.browse.picks.many = many;
         self.browse.picks.changes += 1;
         self.browse.focus = focus;
@@ -304,7 +305,9 @@ impl AppCore {
                     folders.is_empty() && files.iter().all(|f| crate::batch::is_picture(f));
                 let name = crate::batch::count(n, photos);
                 self.forget_delete_question();
-                self.browse.to_trash = Some((files, folders));
+                let all = files.iter().chain(&folders).cloned().collect();
+                let asked = crate::file_stamp::Asked::about(all, false);
+                self.browse.to_trash = Some((files, folders, asked));
                 self.dialog_open = true;
                 self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
                     name,
@@ -331,11 +334,11 @@ impl AppCore {
 
     /// The answer to that. Returns false when the question was another one.
     pub(super) fn answer_browse_trash(&mut self, yes: bool) -> bool {
-        let Some((files, folders)) = self.browse.to_trash.take() else {
+        let Some((files, folders, asked)) = self.browse.to_trash.take() else {
             return false;
         };
         if yes {
-            self.trash_all(files, folders);
+            self.trash_asked(files, folders, Some(asked));
         }
         true
     }
@@ -385,13 +388,16 @@ impl AppCore {
     }
 
     /// What's in this row, for a field that opens there for its name. The field keeps this and not the row: other programs add and delete files while somebody
-    /// types, and then another file is in that row. With a row number a name went to the wrong file (Armin, 2026-12-30).
+    /// types, and then another file is in that row. With a row number a name went to the wrong file (Armin, 2026-12-30). **Once, when the field opens:** it also
+    /// has a thread look which file that is, since another one can take its place.
     pub fn browse_named(&self, at: At) -> Option<Named> {
         let spot = self.browse_spot(at)?;
         let listing = self.browse_rows()?.listing()?;
+        let path = listing.path(spot.entry)?.to_path_buf();
         Some(Named {
-            path: listing.path(spot.entry)?.to_path_buf(),
             folder: listing.folder(spot.entry).is_some(),
+            asked: crate::file_stamp::Asked::about(vec![path.clone()], false),
+            path,
         })
     }
 
@@ -410,8 +416,8 @@ impl AppCore {
             self.browse_focus(at);
         }
         match it.folder {
-            true => self.rename_folder(&it.path, name),
-            false => self.rename_file(&it.path, name),
+            true => self.rename_the_folder(&it.path, name, Some(it.asked.clone())),
+            false => self.rename_the_file(&it.path, name, Some(it.asked.clone())),
         }
     }
 

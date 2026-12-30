@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use blaze_pattern::{order, Step};
 
+use crate::file_stamp::{Asked, FileStamp};
 use crate::rename_list::{List, Which};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -86,6 +87,8 @@ pub struct Outcome {
     pub made: Vec<PathBuf>,
     /// These keep their old names, and why.
     pub skipped: Vec<(String, String)>,
+    /// What those with their new names are now, by these names, for the Undo.
+    pub(crate) are: Asked,
     /// Somebody has stopped it, so there may be some that nobody has come to.
     pub stopped: bool,
 }
@@ -98,6 +101,8 @@ impl Outcome {
 
 /// How it speaks to whoever has started it.
 pub struct Talk<'a> {
+    /// What the files were when their new names were on screen, or for an Undo when they got them.
+    pub(crate) asked: Option<&'a Asked>,
     pub stop: &'a AtomicBool,
     /// How many files have their new names.
     pub progress: &'a mut dyn FnMut(usize),
@@ -107,6 +112,7 @@ pub struct Talk<'a> {
 const STILL_THERE: &str = "Another file still has that name.";
 /// As when a drive is pulled out. Then it's the same with all the others.
 const FOLDER_GONE: &str = "Its folder isn't there anymore.";
+const ANOTHER: &str = "Something else has its old name now.";
 
 /// Why something couldn't be done, in words for the person.
 fn words(e: &io::Error) -> String {
@@ -243,7 +249,15 @@ pub(crate) fn run_on(
                     list.within(n, renames);
                 }
             };
-            let went = one_go(disk, units, block, &tag, &mut out.made, &mut note);
+            let went = one_go(
+                disk,
+                units,
+                block,
+                &tag,
+                &mut out.made,
+                talk.asked,
+                &mut note,
+            );
             let Err((who, e, stuck)) = went else {
                 for &i in &inside {
                     done += units[i].counts;
@@ -332,6 +346,7 @@ fn one_go(
     block: &[Step],
     tag: &str,
     made: &mut Vec<PathBuf>,
+    asked: Option<&Asked>,
     note: &mut dyn FnMut(usize),
 ) -> Result<(), Failed> {
     let mut done: Vec<Move> = Vec::new();
@@ -345,7 +360,16 @@ fn one_go(
                 continue;
             }
             // Before a folder is made: where a drive was, there mustn't be one of ours.
-            let result = match look_for(&one.from).and_then(|()| make_folder(folder, made)) {
+            // One that has a name in between is ours already.
+            let first = !matches!(step, Step::Back(_));
+            let still = || match asked.filter(|_| first) {
+                Some(asked) => is_the_one(asked, &one.from),
+                None => Ok(()),
+            };
+            let result = match look_for(&one.from)
+                .and_then(|()| still())
+                .and_then(|()| make_folder(folder, made))
+            {
                 Ok(()) => rename_and_look(disk, &one),
                 Err(e) => Err((e, false)),
             };
@@ -366,6 +390,16 @@ fn one_go(
         }
     }
     Ok(())
+}
+
+/// Whether the file is the one that somebody has seen with its new name. Edited or not, but not another one in its place: that keeps its name.
+fn is_the_one(asked: &Asked, file: &Path) -> io::Result<()> {
+    let was = asked.was(file).seen;
+    let another = |was: FileStamp| FileStamp::of(file).is_some_and(|now| !was.is_the_one(now));
+    match was.is_some_and(another) {
+        true => Err(io::Error::other(ANOTHER)),
+        false => Ok(()),
+    }
 }
 
 /// A disk that goes away can say that it couldn't, and it did (a memory card that was pulled out, Fabio, 2026-12-29). So look. `true`: nobody can

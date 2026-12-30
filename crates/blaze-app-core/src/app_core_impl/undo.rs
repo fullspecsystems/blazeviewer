@@ -64,14 +64,7 @@ impl AppCore {
                     Ok(now) => {
                         // An earlier save of the same photo finds the file it left, back again.
                         for earlier in self.undo_stack.iter_mut() {
-                            match earlier {
-                                UndoAction::SaveRotation { path: p, saved, .. }
-                                    if *p == path && *saved == was =>
-                                {
-                                    *saved = now;
-                                }
-                                _ => {}
-                            }
+                            earlier.restamp(&path, was, now);
                         }
                         // Re-resolve the photo's *current* index by path — an intervening delete
                         // may have reshaped the deck since the save — to drop its stale cached
@@ -213,8 +206,12 @@ impl AppCore {
                 ..
             } => self.undo_batch(photos, checked, show, entries, false),
             UndoAction::Renames {
-                units, made, again, ..
-            } => self.undo_renames(units, made, again),
+                units,
+                made,
+                again,
+                are,
+                ..
+            } => self.undo_renames(units, made, again, are),
             UndoAction::Again(_) => unreachable!("it's been taken out"),
             one @ UndoAction::Folder(_) => {
                 self.undo_batch(

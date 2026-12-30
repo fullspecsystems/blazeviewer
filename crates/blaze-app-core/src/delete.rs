@@ -122,6 +122,8 @@ pub(crate) fn recycle_decision(policy_nuke: Option<bool>, volume_nuke: Option<bo
 pub enum RecycleOutcome {
     /// The file is in the bin and can be restored (Edit ▸ Undo) via [`restore`].
     Recycled(RestoreHandle),
+    /// It's in the Trash, and the system doesn't say where, so Blaze can't bring it back. (Linux)
+    Unfound,
     /// The file is *not* in the bin — a bypass-the-bin volume permanently deleted it. No undo;
     /// the caller shows the permanent-delete icon rather than the misleading recycle one.
     /// (Windows/Linux only — macOS never silently nukes, so its [`recycle`] never returns this.)
@@ -184,7 +186,8 @@ pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
         // past `will_recycle` will have permanently deleted it, and there's nothing to restore.
         Ok(match find_trashed(&places) {
             Some(item) => RecycleOutcome::Recycled(RestoreHandle(item)),
-            None => RecycleOutcome::Permanent,
+            // `trash` never deletes anything for good.
+            None => RecycleOutcome::Unfound,
         })
     }
 }
@@ -216,6 +219,8 @@ mod windows_bin {
         result: Option<HRESULT>,
         /// The item's parsing name in the bin, when it went there.
         binned: Option<OsString>,
+        /// It was about to be deleted for good.
+        no_bin: bool,
     }
 
     #[implement(IFileOperationProgressSink)]
@@ -287,7 +292,14 @@ mod windows_bin {
         ) -> windows::core::Result<()> {
             Ok(())
         }
-        fn PreDeleteItem(&self, _: u32, _: Ref<IShellItem>) -> windows::core::Result<()> {
+        fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> windows::core::Result<()> {
+            // TSF_DELETE_RECYCLE_IF_POSSIBLE. Without it the shell is about to delete the item for good, as with a path that's too long for the bin. Nobody has
+            // said yes to that, so it's stopped here, and whoever called this asks.
+            const RECYCLES: u32 = 0x80;
+            if flags & RECYCLES == 0 {
+                self.0.borrow_mut().no_bin = true;
+                return Err(windows::Win32::Foundation::E_ABORT.into());
+            }
             Ok(())
         }
         fn PostDeleteItem(
@@ -374,7 +386,12 @@ mod windows_bin {
     /// The shell shows nothing here. Where it would ask whether to delete for good, because the drive has no bin, it stops instead. That's the same answer as for
     /// any other delete that was stopped, so it only counts as "no bin" on a drive of a kind that has none.
     pub fn recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
-        match recycle_or_stop(path) {
+        let mut told = Told::default();
+        match recycle_or_stop(path, &mut told) {
+            // Whatever the shell says about it then.
+            _ if told.no_bin => Err(NotTrashed::NoBin(
+                "Windows would have deleted it for good".into(),
+            )),
             Ok(Some(outcome)) => Ok(outcome),
             Ok(None) if super::win::kind_without_a_bin(path) => {
                 Err(NotTrashed::NoBin("the delete was stopped".into()))
@@ -385,12 +402,12 @@ mod windows_bin {
     }
 
     /// `None`: it was stopped.
-    fn recycle_or_stop(path: &Path) -> Result<Option<RecycleOutcome>, String> {
+    fn recycle_or_stop(path: &Path, told: &mut Told) -> Result<Option<RecycleOutcome>, String> {
         COM.with(|_| {});
         let wide = shell_path(path);
         let sink: IFileOperationProgressSink = Sink(RefCell::new(Told::default())).into();
         // SAFETY: COM calls on this thread with a path and a sink that outlive them.
-        let told = unsafe {
+        unsafe {
             let op: IFileOperation =
                 CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
             op.SetOperationFlags(FOF_NO_UI | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING)
@@ -398,7 +415,11 @@ mod windows_bin {
             let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None)
                 .map_err(|e| e.to_string())?;
             op.DeleteItem(&item, &sink).map_err(|e| e.to_string())?;
-            op.PerformOperations().map_err(|e| e.to_string())?;
+            let performed = op.PerformOperations();
+            if let Ok(sink) = sink.cast_object_ref::<Sink>() {
+                *told = std::mem::take(&mut *sink.0.borrow_mut());
+            }
+            performed.map_err(|e| e.to_string())?;
             if op
                 .GetAnyOperationsAborted()
                 .map_err(|e| e.to_string())?
@@ -406,13 +427,11 @@ mod windows_bin {
             {
                 return Ok(None);
             }
-            let sink = sink.cast_object_ref::<Sink>().map_err(|e| e.to_string())?;
-            std::mem::take(&mut *sink.0.borrow_mut())
-        };
+        }
         if let Some(result) = told.result.filter(|r| r.is_err()) {
             return Err(windows::core::Error::from(result).to_string());
         }
-        let Some(id) = told.binned else {
+        let Some(id) = told.binned.take() else {
             // Deleted, and not into the bin: a drive without one. The reason only, never the name.
             eprintln!(
                 "delete: the shell put no item in the Recycle Bin ({:?}); it's gone for good",
@@ -493,6 +512,16 @@ fn pick_trashed(entries: &[(PathBuf, i64)], places: &[PathBuf]) -> Option<usize>
 pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
     if path.to_string_lossy().contains("stuck") || test_nobin(path) {
         return Err("no Trash here".into());
+    }
+    // A drive that only turns out to have none once the file is gone.
+    if path.to_string_lossy().contains("forgood") {
+        let folder = path.is_dir();
+        let gone = if folder {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        };
+        return gone.map(|()| None).map_err(|e| e.to_string());
     }
     let to = path.with_file_name(".test-trash");
     std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
@@ -808,7 +837,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1100));
             match outcome {
                 RecycleOutcome::Recycled(h) => Some(h),
-                RecycleOutcome::Permanent => None,
+                RecycleOutcome::Unfound | RecycleOutcome::Permanent => None,
             }
         });
         for (i, text) in [(1, "new"), (0, "old")] {
@@ -836,7 +865,7 @@ mod tests {
             fs::write(&file, name).expect("seed");
             match recycle(&file).expect("recycle") {
                 RecycleOutcome::Recycled(h) => handles.push(h),
-                RecycleOutcome::Permanent => {
+                RecycleOutcome::Unfound | RecycleOutcome::Permanent => {
                     panic!("a temp-drive delete should recycle, not nuke: {name}")
                 }
             }

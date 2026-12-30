@@ -116,6 +116,7 @@ fn go(disk: &mut dyn Disk, units: &[Unit], answer: impl FnMut(Question) -> Answe
     let mut last = 0;
     let stop = AtomicBool::new(false);
     let mut talk = Talk {
+        asked: None,
         stop: &stop,
         progress: &mut |n| {
             assert!(n >= last, "it only ever grows");
@@ -303,6 +304,7 @@ fn somebody_can_stop_it() {
     f.make(&units);
     let stop = AtomicBool::new(false);
     let mut talk = Talk {
+        asked: None,
         stop: &stop,
         progress: &mut |n| stop.store(n == 2, Ordering::Relaxed),
         ask: &mut never,
@@ -431,6 +433,7 @@ fn a_crash_in_the_middle_of_a_pair() {
         };
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut talk = Talk {
+                asked: None,
                 stop: &stop,
                 progress: &mut |_| {},
                 ask: &mut never,
@@ -494,7 +497,7 @@ proptest! {
         let stop = AtomicBool::new(false);
         let mut disk = Bad { dies: Some(dies), ..Bad::default() };
         let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut talk = Talk { stop: &stop, progress: &mut |_| {}, ask: &mut never };
+            let mut talk = Talk { asked: None, stop: &stop, progress: &mut |_| {}, ask: &mut never };
             run_on(&mut disk, &units, &mut talk, Some(&mut list))
         }));
         if ended.is_ok() {
@@ -568,6 +571,7 @@ fn die_after(
     };
     let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut talk = Talk {
+            asked: None,
             stop: &stop,
             progress: &mut |_| {},
             ask: &mut never,
@@ -734,6 +738,7 @@ fn a_killed_blaze_can_be_undone_or_finished() {
         std::fs::write(root.join("begun"), "").unwrap();
         let stop = AtomicBool::new(false);
         let mut talk = Talk {
+            asked: None,
             stop: &stop,
             progress: &mut |_| {},
             ask: &mut never,
@@ -921,6 +926,7 @@ fn a_disk_that_something_happens_to() {
             let stop = AtomicBool::new(false);
             let mut whys: BTreeMap<String, usize> = BTreeMap::new();
             let mut talk = Talk {
+                asked: None,
                 stop: &stop,
                 progress: &mut |_| {
                     if let Some(ms) = slow {
@@ -1105,6 +1111,7 @@ fn a_disk_that_goes_away_in_the_middle_of_a_rename() {
         };
         let stop = AtomicBool::new(false);
         let mut talk = Talk {
+            asked: None,
             stop: &stop,
             progress: &mut |_| {},
             ask: &mut never,
@@ -1349,12 +1356,14 @@ fn answer_what_is_left(lists: &Path, put_back: bool, begun: Option<&Path>) -> bo
     };
     let job = match put_back {
         true => Job {
+            asked: None,
             units: left.renamed.iter().rev().map(Unit::back).collect(),
             undoes: Some(left.made.clone()),
             lists: Some(lists.to_path_buf()),
             left: Some(left),
         },
         false => Job {
+            asked: None,
             units: left.waiting.clone(),
             undoes: None,
             lists: Some(lists.to_path_buf()),
@@ -1390,6 +1399,7 @@ fn a_blaze_killed_twice_can_be_undone_or_finished() {
                     serde_json::from_slice(&std::fs::read(root.join("units.json")).unwrap())
                         .unwrap();
                 let job = Job {
+                    asked: None,
                     units,
                     undoes: None,
                     lists: Some(lists),
@@ -1551,6 +1561,7 @@ fn what_quitting_leaves_half_done_is_asked_about() {
         std::fs::remove_file(&units[1].files[0].from).unwrap();
         let lists = f.0.join("lists");
         let job = Job {
+            asked: None,
             units: units.clone(),
             undoes: None,
             lists: Some(lists.clone()),

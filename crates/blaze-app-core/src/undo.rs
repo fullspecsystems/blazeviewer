@@ -183,11 +183,13 @@ pub enum UndoAction {
         made: Vec<PathBuf>,
         /// How many files somebody has renamed.
         all: usize,
+        /// What they were when they got their new names.
+        are: crate::file_stamp::Asked,
         /// It has failed once already.
         again: bool,
     },
     /// Undo what was done with a folder, by doing this. Only ever in a [`Batch`](Self::Batch).
-    Folder(crate::folder_work::FolderWork),
+    Folder(crate::folder_work::FolderBack),
     /// Undo a change to a photo library (task #258), by asking it for the opposite.
     Library {
         library: std::sync::Arc<dyn crate::library_view::PhotoLibrary>,
@@ -262,8 +264,11 @@ impl UndoAction {
                 }
                 entries.iter_mut().for_each(|e| e.follow(m));
             }
-            Self::Folder(work) => work.follow(m),
-            Self::Renames { units, made, .. } => {
+            Self::Folder(back) => back.work.follow(m),
+            Self::Renames {
+                units, made, are, ..
+            } => {
+                are.follow(m);
                 let files = units.iter_mut().flat_map(|u| &mut u.files);
                 files
                     .flat_map(|f| [&mut f.from, &mut f.to])
@@ -279,6 +284,26 @@ impl UndoAction {
                     .collect();
             }
             Self::Library { .. } | Self::LibraryDelete(_) => {}
+        }
+    }
+
+    /// Blaze has taken back an edit of its own in this file, which put a new one in its place. What was to be undone before that edit finds the file it left, only
+    /// that it's `now` and not `was`.
+    pub(crate) fn restamp(
+        &mut self,
+        path: &std::path::Path,
+        was: Option<crate::file_stamp::FileStamp>,
+        now: Option<crate::file_stamp::FileStamp>,
+    ) {
+        match self {
+            Self::SaveRotation { path: p, saved, .. } if p == path && *saved == was => *saved = now,
+            Self::Sorted { files, .. } => files.iter_mut().for_each(|f| f.restamp(path, was, now)),
+            Self::Batch { entries, .. } => {
+                (entries.iter_mut()).for_each(|e| e.restamp(path, was, now));
+            }
+            Self::Renames { are, .. } => are.restamp(path, was, now),
+            Self::Again(action) => action.restamp(path, was, now),
+            _ => {}
         }
     }
 
@@ -307,7 +332,7 @@ impl UndoAction {
         use crate::folder_work::FolderWork;
         match self {
             UndoAction::Deletion { .. } => true,
-            UndoAction::Folder(work) => matches!(work, FolderWork::Restore { .. }),
+            UndoAction::Folder(back) => matches!(back.work, FolderWork::Restore { .. }),
             UndoAction::Batch { entries, .. } => entries.iter().all(Self::is_in_the_trash),
             _ => false,
         }
@@ -325,7 +350,7 @@ impl UndoAction {
                 format!("Undo {title}")
             }
             UndoAction::Again(action) => action.menu_label(),
-            UndoAction::Folder(work) => work.undo_label(),
+            UndoAction::Folder(back) => back.work.undo_label(),
             UndoAction::Renames { all, .. } => {
                 format!("Undo {}", crate::rename_words::rename(*all, false))
             }

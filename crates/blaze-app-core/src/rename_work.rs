@@ -6,12 +6,15 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::file_stamp::Asked;
 use crate::rename_batch::{remove_empty, run, Answer, Outcome, Question, Talk, Unit};
 use crate::rename_list::{Left, List};
 
 /// What's to be done.
 pub struct Job {
     pub units: Vec<Unit>,
+    /// What their files were when somebody saw the new names, or for an Undo when they got them.
+    pub(crate) asked: Option<Asked>,
     /// It's an Undo. These folders were made for what is undone, and go afterwards if they're empty.
     pub undoes: Option<Vec<PathBuf>>,
     /// Where the list is kept while it's at work. `None` in tests, which leave no files with whoever runs them.
@@ -131,6 +134,7 @@ fn begin(
         ),
     };
     let mut talk = Talk {
+        asked: job.asked.as_ref(),
         stop,
         progress: &mut |n| _ = tell.send(Say::Done(n)),
         ask: &mut |question| {
@@ -138,7 +142,9 @@ fn begin(
             answer.recv().unwrap_or(Answer::Stop)
         },
     };
-    let out = run(&job.units, &mut talk, list.as_mut());
+    let mut out = run(&job.units, &mut talk, list.as_mut());
+    let files = out.renamed.iter().flat_map(|u| &u.files);
+    out.are = Asked::now(files.map(|m| m.to.clone()).collect::<Vec<_>>());
     remove_empty(job.undoes.as_deref().unwrap_or_default());
     // It stays when one is neither here nor there, as a drive that was pulled out comes back, and when Blaze goes before it's done.
     let odd = out.renamed.iter().any(|u| u.counts == 0);

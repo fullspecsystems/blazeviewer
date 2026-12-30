@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::delete::NotTrashed;
-use crate::file_stamp::FileStamp;
+use crate::file_stamp::{Asked, FileStamp};
 use crate::folder_work::{FolderJob, FolderWork};
 use crate::rename::respelled;
 
@@ -687,6 +687,18 @@ impl SortedFile {
         !FileStamp::is_still(&self.to, self.to_stamp)
     }
 
+    /// See [`UndoAction::restamp`].
+    pub(crate) fn restamp(&mut self, path: &Path, was: Option<FileStamp>, now: Option<FileStamp>) {
+        for (at, stamp) in [
+            (&self.from, &mut self.from_stamp),
+            (&self.to, &mut self.to_stamp),
+        ] {
+            if at == path && *stamp == was {
+                *stamp = now;
+            }
+        }
+    }
+
     /// The original is back in its place. A memory card keeps times to two seconds, so one that
     /// comes back from there looks like another file until it has its own time again.
     fn restore_time(&self) {
@@ -703,11 +715,13 @@ impl SortedFile {
 }
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 15] = [
+const REASONS: [&str; 17] = [
     DRIVE_GONE,
     SOURCE_GONE,
     TAKEN,
     crate::folder_work::NOT_EMPTY,
+    crate::folder_work::ANOTHER,
+    crate::folder_work::EDITED,
     crate::folder_work::LIBRARY,
     crate::folder_work::AWAY,
     crate::folder_work::STAYS,
@@ -1031,6 +1045,8 @@ pub struct SortJob {
     /// The photo as it was at the press, which the queue notes: its turn can be minutes away,
     /// behind a film.
     pub(crate) seen: Option<FileStamp>,
+    /// Somebody was asked about it, or typed a new name for it. Then it's the one from that time.
+    pub(crate) asked: Option<Asked>,
     pub(crate) batch: BatchId,
     /// Where the undo of a single one goes ([`crate::undo::UndoStack::reserve`]).
     pub(crate) undo_place: u64,
@@ -1084,11 +1100,34 @@ pub(crate) struct TrashJob {
     /// Its Live Photo's movie. For good, it's the one from when the question was asked. Otherwise
     /// it's found on the way.
     pub movie: Option<(PathBuf, Option<FileStamp>)>,
+    /// What it was when somebody was asked about it.
+    pub asked: Option<Asked>,
     pub batch: u64,
+}
+
+/// Where a file or folder went that was to go to the Trash.
+pub(crate) enum Binned {
+    /// It can be brought back.
+    Here(RestoreHandle),
+    /// It's there, but there's no telling which one it is.
+    Somewhere,
+    /// Its drive had no Trash after all.
+    ForGood,
+}
+
+impl Binned {
+    pub fn handle(self) -> Option<RestoreHandle> {
+        match self {
+            Self::Here(handle) => Some(handle),
+            Self::Somewhere | Self::ForGood => None,
+        }
+    }
 }
 
 /// What it takes to bring a trashed photo back. Nothing when it's gone for good.
 pub(crate) struct Trashed {
+    /// It was to go to the Trash, and its drive had none after all.
+    pub for_good: bool,
     pub handle: Option<RestoreHandle>,
     pub movie: Option<RestoreHandle>,
     /// It has a movie that couldn't be deleted with it.
@@ -1248,7 +1287,9 @@ impl SortWork {
                     SortMode::Copy => undo_copy(&files, to_trash).map(|()| mode),
                 };
                 let away = || !(folder_is_there(&from) && folder_is_there(&to));
-                let again = (matches!(result, Err(UndoError::Failed(_))) && away()).then(|| {
+                // A copy that another program has open is still there, and can go once it's closed.
+                let later = || mode == SortMode::Copy && to.exists() || away();
+                let again = (matches!(result, Err(UndoError::Failed(_))) && later()).then(|| {
                     Box::new(UndoAction::Sorted {
                         index,
                         from: from.clone(),
@@ -1271,7 +1312,7 @@ impl SortWork {
                 }
             }
             Self::Folder(job) => {
-                let result = job.work.run(stop);
+                let result = job.work.run(stop, &job.expects.clone().unwrap_or_default());
                 SortDone::Folder(job, result)
             }
             Self::Trash(mut job) => {
@@ -1327,7 +1368,7 @@ pub(crate) const NO_TRASH: &str = if cfg!(target_os = "windows") {
 /// the file that was selected.
 fn trash_photo(
     job: &mut TrashJob,
-    trash: impl Fn(&Path) -> Result<Option<RestoreHandle>, String>,
+    trash: impl Fn(&Path) -> Result<Binned, NotTrashed>,
 ) -> Result<Trashed, String> {
     not_in_a_photo_library(&job.path)?;
     let movie = crate::live_pair::live_photo_movie(&job.path);
@@ -1342,17 +1383,21 @@ fn trash_photo(
         job.movie = movie;
     }
     let remove = |path: &Path| match job.permanent {
-        true => crate::delete::delete_permanently(path).map(|()| None),
-        false => trash(path),
+        true => crate::delete::delete_permanently(path).map(|()| Binned::ForGood),
+        false => trash(path).map_err(NotTrashed::why),
+    };
+    let another = |path: &Path, seen| match job.permanent {
+        true => path.exists() && !FileStamp::is_surely(path, seen),
+        false => FileStamp::changed(path, seen),
     };
     let mut tries = if job.held { 8 } else { 0 };
-    let handle = loop {
+    let binned = loop {
         // Another program can have put something else there, a folder even. Look every time.
-        if FileStamp::changed(&job.path, job.seen) || job.path.is_dir() {
+        if another(&job.path, job.seen) || job.path.is_dir() {
             return Err(CHANGED.into());
         }
         match remove(&job.path) {
-            Ok(handle) => break handle,
+            Ok(binned) => break binned,
             Err(_) if tries > 0 => {
                 tries -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(250));
@@ -1363,29 +1408,35 @@ fn trash_photo(
         }
     };
     let movie = match &job.movie {
-        Some((movie, stamp)) if !FileStamp::changed(movie, *stamp) => remove(movie),
+        Some((movie, stamp)) if !another(movie, *stamp) => remove(movie).map(Some),
         _ => Ok(None),
     };
     Ok(Trashed {
-        handle,
+        for_good: !job.permanent && matches!(binned, Binned::ForGood),
+        handle: binned.handle(),
         movie_stayed: movie.is_err(),
-        movie: movie.unwrap_or_default(),
+        movie: movie.ok().flatten().and_then(Binned::handle),
     })
 }
 
-/// `None`: it worked, but there's no telling where the file went, so it can't be brought back.
-pub(crate) fn trash_one(path: &Path) -> Result<Option<RestoreHandle>, String> {
+pub(crate) fn trash_one(path: &Path) -> Result<Binned, NotTrashed> {
     #[cfg(test)]
-    return crate::delete::test_trash(path);
+    return match crate::delete::test_trash(path) {
+        Ok(Some(handle)) => Ok(Binned::Here(handle)),
+        Ok(None) if path.to_string_lossy().contains("forgood") => Ok(Binned::ForGood),
+        Ok(None) => Ok(Binned::Somewhere),
+        Err(e) => Err(NotTrashed::NoBin(e)),
+    };
     #[cfg(not(test))]
     {
         // Windows can be told to delete for good instead, and `recycle` then reports success.
         if !crate::delete::will_recycle(path) {
-            return Err("it's turned off".into());
+            return Err(NotTrashed::NoBin("it's turned off".into()));
         }
-        Ok(match crate::delete::recycle(path)? {
-            crate::delete::RecycleOutcome::Recycled(handle) => Some(handle),
-            crate::delete::RecycleOutcome::Permanent => None,
+        Ok(match crate::delete::try_recycle(path)? {
+            crate::delete::RecycleOutcome::Recycled(handle) => Binned::Here(handle),
+            crate::delete::RecycleOutcome::Unfound => Binned::Somewhere,
+            crate::delete::RecycleOutcome::Permanent => Binned::ForGood,
         })
     }
 }
@@ -1429,14 +1480,27 @@ impl SortQueue {
             .spawn(move || {
                 for (deck, mut work) in pressed {
                     match &mut work {
-                        SortWork::File(job) => job.seen = FileStamp::of(&job.src),
-                        SortWork::Trash(job) if !job.permanent => {
-                            job.seen = FileStamp::of(&job.path);
+                        SortWork::File(job) => {
+                            let now = FileStamp::of(&job.src);
+                            job.seen = match &job.asked {
+                                None => now,
+                                // Somebody has typed a name for it, or was asked. It's still that one if it was edited meanwhile, as a film that's still
+                                // coming down. Another one in its place isn't.
+                                Some(asked) => {
+                                    let was = asked.was(&job.src).seen;
+                                    now.filter(|now| was.is_some_and(|w| w.is_the_one(*now)))
+                                }
+                            };
                         }
-                        SortWork::Trash(_)
-                        | SortWork::Undo { .. }
-                        | SortWork::Restore { .. }
-                        | SortWork::Folder(_) => {}
+                        SortWork::Trash(job) => match &job.asked {
+                            Some(asked) => {
+                                let was = asked.was(&job.path);
+                                (job.seen, job.movie) = (was.seen, was.movie);
+                            }
+                            None => job.seen = FileStamp::of(&job.path),
+                        },
+                        SortWork::Folder(job) => job.note(),
+                        SortWork::Undo { .. } | SortWork::Restore { .. } => {}
                     }
                     if noted.send((deck, work)).is_err() {
                         break;
@@ -2841,6 +2905,7 @@ mod tests {
                 t.write("src/a.jpg", "another photo");
             }
             let work = SortWork::File(SortJob {
+                asked: None,
                 makes_folder: true,
                 name: None,
                 batch: None,
@@ -2897,6 +2962,7 @@ mod tests {
         let stamp = FileStamp::of(&src);
         let mut queue = SortQueue::new();
         assert!(queue.submit(SortWork::File(SortJob {
+            asked: None,
             batch: None,
             undo_place: 0,
             index: Some(0),

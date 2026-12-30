@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use blaze_pattern::{composed, Rules};
 
+use crate::file_stamp::Asked;
 use crate::quick_sort::{companions_in, SidecarCandidate};
 use crate::rename_batch::{Move, Unit};
 use crate::rename_fields::{read, Reading, Wanted};
@@ -22,6 +23,8 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// How it looks right now. Cheap to clone.
 #[derive(Clone, Default)]
 pub struct Plan {
+    /// What the files were when these names were made for them.
+    pub(crate) asked: Asked,
     /// Which question it answers, counted by [`Desk::ask`].
     pub answers: u64,
     /// The names as they are, and where the files are.
@@ -296,6 +299,12 @@ impl Planner {
             }
             self.listed.insert(text, names);
         }
+        let along = self.along.iter().enumerate().flat_map(|(n, along)| {
+            let folder = self.paths[n].parent().unwrap_or(Path::new(""));
+            along.iter().map(|c| folder.join(&c.name))
+        });
+        let all = self.paths.iter().cloned().chain(along).collect();
+        self.plan.asked = Asked::about(all, false);
     }
 
     fn read_the_first(&mut self) {

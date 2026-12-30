@@ -7,9 +7,10 @@
 //! [`Moved`] is what follows from another name: every path that begins with the old one begins with the new one now.
 
 use crate::app_core_impl::compare::path_id;
-use crate::delete::not_in_a_photo_library;
-use crate::delete::RestoreHandle;
-use crate::quick_sort::{io_text, same_folder, trash_one, GONE, TAKEN, THERE_ALREADY};
+use crate::delete::{not_in_a_photo_library, NotTrashed, RestoreHandle};
+use crate::file_stamp::FileStamp;
+use crate::folder_contents::Contents;
+use crate::quick_sort::{io_text, same_folder, trash_one, Binned, GONE, TAKEN, THERE_ALREADY};
 use crate::rename::{rename_no_replace, respelled, twin_name};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -62,6 +63,48 @@ pub(crate) struct Done {
     pub handle: Option<RestoreHandle>,
     /// It was to be moved to another drive, and the first one couldn't go to the Trash. Now there are two.
     pub stayed: bool,
+    /// Its drive had no Trash after all, and it's gone.
+    pub for_good: bool,
+    /// It was moved to another drive, so what's at `at` is a copy.
+    pub copied: bool,
+    /// What an Undo has to find there.
+    pub is: Expects,
+}
+
+/// What has to be at the place where something is done with a folder. Otherwise another program has been there, and nothing happens.
+#[derive(Clone, Default, Debug)]
+pub struct Expects {
+    pub(crate) seen: Option<FileStamp>,
+    /// It's a copy that's taken back: with everything in it as it was made, and nothing more. It may be somebody's work by now.
+    pub(crate) holds: Option<Contents>,
+}
+
+impl Expects {
+    pub(crate) fn seen(path: &Path) -> Self {
+        Self {
+            seen: FileStamp::of(path),
+            holds: None,
+        }
+    }
+
+    fn a_copy(path: &Path, stop: &AtomicBool) -> Self {
+        Self {
+            seen: FileStamp::of(path),
+            holds: Some(Contents::of(path, stop)),
+        }
+    }
+
+    /// Right before something is done with it.
+    fn met_by(&self, path: &Path, stop: &AtomicBool) -> Result<(), String> {
+        if FileStamp::changed(path, self.seen) {
+            return Err(ANOTHER.into());
+        }
+        let as_made = |holds: &Contents| holds.is_like(&Contents::of(path, stop));
+        match self.holds.as_ref().is_none_or(as_made) {
+            true => Ok(()),
+            false => Err(EDITED.into()),
+        }
+    }
 }
 
 impl Done {
@@ -70,6 +113,18 @@ impl Done {
             at,
             handle: None,
             stayed: false,
+            for_good: false,
+            copied: false,
+            is: Expects::default(),
+        }
+    }
+
+    fn gone(at: PathBuf, binned: Binned) -> Self {
+        let for_good = matches!(binned, Binned::ForGood);
+        Self {
+            handle: binned.handle(),
+            for_good,
+            ..Self::at(at)
         }
     }
 }
@@ -78,6 +133,43 @@ impl Done {
 pub(crate) struct FolderJob {
     pub work: FolderWork,
     pub batch: u64,
+    /// Somebody was asked about it, or typed a name for it.
+    pub asked: Option<crate::file_stamp::Asked>,
+    /// For an Undo it's known. Otherwise the queue looks when the command is given.
+    pub expects: Option<Expects>,
+}
+
+impl FolderJob {
+    pub fn new(work: FolderWork, batch: u64) -> Self {
+        Self {
+            work,
+            batch,
+            asked: None,
+            expects: None,
+        }
+    }
+
+    /// **On the queue's thread.** What the folder is now, or was when somebody was asked.
+    pub fn note(&mut self) {
+        if self.expects.is_some() {
+            return;
+        }
+        let at = self.work.path();
+        self.expects = Some(match &self.asked {
+            Some(asked) => Expects {
+                seen: asked.was(&at).seen,
+                holds: None,
+            },
+            None => Expects::seen(&at),
+        });
+    }
+}
+
+/// How an Undo takes back what was done with a folder.
+#[derive(Clone)]
+pub struct FolderBack {
+    pub(crate) work: FolderWork,
+    pub(crate) expects: Expects,
 }
 
 /// The place that a folder should go back to. Undo tries once more when it's there again.
@@ -88,6 +180,8 @@ pub(crate) const STAYS: &str = if cfg!(target_os = "windows") {
 } else {
     "This drive has no Trash, so it stays."
 };
+pub(crate) const ANOTHER: &str = "Another folder is in its place now.";
+pub(crate) const EDITED: &str = "Something in it has changed since, so it stays.";
 pub(crate) const LIBRARY: &str = "There's a photo library in it.";
 pub(crate) const INTO_ITSELF: &str = "A folder can't be put into itself.";
 pub(crate) const NOT_EMPTY: &str = "There's something in that folder now, so it stays.";
@@ -112,8 +206,8 @@ fn numbered(name: &str, n: usize) -> String {
 
 impl FolderWork {
     /// **Runs on the worker.** `stop`: Blaze is quitting, so a long copy ends and leaves nothing behind.
-    pub(crate) fn run(&self, stop: &AtomicBool) -> Result<Done, String> {
-        let done = self.run_with(stop, trash_one, rename_no_replace);
+    pub(crate) fn run(&self, stop: &AtomicBool, expects: &Expects) -> Result<Done, String> {
+        let done = self.run_with(stop, expects, trash_one, rename_no_replace);
         done.map_err(|e| match self {
             Self::Restore { at, .. } | Self::TakeBack { at, .. }
                 if !crate::undo::folder_is_there(at) =>
@@ -124,22 +218,34 @@ impl FolderWork {
         })
     }
 
+    /// For what's there now.
+    #[cfg(test)]
+    fn run_now(&self, stop: &AtomicBool) -> Result<Done, String> {
+        let expects = match self {
+            Self::TakeBack { copy, .. } => Expects::a_copy(copy, stop),
+            _ => Expects::seen(&self.path()),
+        };
+        self.run(stop, &expects)
+    }
+
     /// With the Trash and the renaming given, so that a test can have another drive.
     fn run_with(
         &self,
         stop: &AtomicBool,
-        trash: impl Fn(&Path) -> Result<Option<RestoreHandle>, String>,
+        expects: &Expects,
+        trash: impl Fn(&Path) -> Result<Binned, NotTrashed>,
         rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<Done, String> {
         match self {
             Self::Trash { at } => {
                 a_folder(at)?;
                 no_library(at)?;
-                let handle = trash(at).map_err(|e| format!("{STAYS} {e}"))?;
-                Ok(Done {
-                    handle,
-                    ..Done::at(at.clone())
-                })
+                expects.met_by(at, stop)?;
+                let binned = trash(at).map_err(|e| match e {
+                    NotTrashed::NoBin(e) => format!("{STAYS} {e}"),
+                    NotTrashed::Failed(e) => e,
+                })?;
+                Ok(Done::gone(at.clone(), binned))
             }
             Self::Restore { at, handle } => {
                 crate::delete::restore(handle.clone())?;
@@ -152,8 +258,12 @@ impl FolderWork {
                     true => twin_name(name, n as u32),
                     false => numbered(name, n),
                 };
-                let (at, ()) = first_free_of(to, called, |at| copy_tree(from, at, stop))?;
-                Ok(Done::at(at))
+                expects.met_by(from, stop)?;
+                let (at, _) = first_free_of(to, called, |at| copy_tree(from, at, stop))?;
+                Ok(Done {
+                    is: Expects::a_copy(&at, stop),
+                    ..Done::at(at)
+                })
             }
             Self::Move { from, to } => {
                 into_another(from, to)?;
@@ -161,6 +271,7 @@ impl FolderWork {
                 if places.is_some_and(|(a, b)| same_folder(a, b)) {
                     return Err(THERE_ALREADY.into());
                 }
+                expects.met_by(from, stop)?;
                 let moved = first_free(to, |at| match rename(from, at) {
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(TAKEN.into()),
                     Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => Err(TAKEN.into()),
@@ -169,21 +280,30 @@ impl FolderWork {
                 });
                 let (at, moved) = moved?;
                 if moved {
-                    return Ok(Done::at(at));
+                    return Ok(Done {
+                        is: Expects::seen(&at),
+                        ..Done::at(at)
+                    });
                 }
-                let at = first_free(to, |at| copy_tree(from, at, stop))?.0;
-                // All of it is over there. The first one isn't removed, but goes to the Trash of its own drive.
-                let trashed = trash(from);
+                let (at, copied) = first_free(to, |at| copy_tree(from, at, stop))?;
+                // All of it is over there. The first one isn't removed, but goes to the Trash of its own drive. If something was put into it or edited
+                // meanwhile, that isn't over there, and it stays.
+                let as_copied = !FileStamp::changed(from, expects.seen)
+                    && copied.is_like(&Contents::of(from, stop));
+                let trashed = as_copied.then(|| trash(from).ok()).flatten();
                 Ok(Done {
-                    stayed: trashed.is_err(),
-                    handle: trashed.unwrap_or_default(),
-                    at,
+                    stayed: trashed.is_none(),
+                    for_good: matches!(trashed, Some(Binned::ForGood)),
+                    handle: trashed.and_then(Binned::handle),
+                    copied: true,
+                    is: Expects::a_copy(&at, stop),
+                    ..Done::at(at)
                 })
             }
             Self::TakeBack { copy, at, handle } => {
                 crate::delete::restore(handle.clone())?;
-                // Both are there if that fails, and nothing is lost.
-                let stayed = trash(copy).is_err();
+                // Both are there if that fails, or if somebody has worked in the copy, and nothing is lost.
+                let stayed = expects.met_by(copy, stop).is_err() || trash(copy).is_err();
                 Ok(Done {
                     stayed,
                     ..Done::at(at.clone())
@@ -206,15 +326,20 @@ impl FolderWork {
                 not_in_a_photo_library(to)?;
                 a_folder(from)?;
                 no_library(from)?;
+                expects.met_by(from, stop)?;
                 let done = match respelled(from, to) {
                     true => std::fs::rename(from, to),
                     false => rename_no_replace(from, to),
                 };
-                done.map(|()| Done::at(to.clone()))
-                    .map_err(|e| match e.kind() {
-                        ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
-                        _ => e.to_string(),
-                    })
+                let is = || Expects::seen(to);
+                done.map(|()| Done {
+                    is: is(),
+                    ..Done::at(to.clone())
+                })
+                .map_err(|e| match e.kind() {
+                    ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
+                    _ => e.to_string(),
+                })
             }
             Self::Remove { at } => {
                 let gone = std::fs::remove_dir(at).map(|()| Done::at(at.clone()));
@@ -354,14 +479,18 @@ fn first_free_of<T>(
     Err(TAKEN.into())
 }
 
-/// Copy a folder with everything in it to `to`, which only appears when all of it is there. If that can't be, nothing of it stays.
-fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
+/// Copy a folder with everything in it to `to`, which only appears when all of it is there. If that can't be, nothing of it stays. The answer is what has been
+/// copied, as it was right before that.
+fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<Contents, String> {
     let temp = crate::export_worker::temp_path(to, "copy");
     // It mustn't be there yet, so what's removed below is only ever this.
     std::fs::create_dir(&temp).map_err(|e| e.to_string())?;
     crate::copying::a_folder();
-    let done = copy_into(from, &temp, stop).and_then(|()| {
-        rename_no_replace(&temp, to).map_err(|e| match e.kind() {
+    let mut copied = Contents::default();
+    let within = Path::new("");
+    let done = copy_into(from, &temp, within, &mut copied, stop).and_then(|()| {
+        let named = rename_no_replace(&temp, to).map(|()| std::mem::take(&mut copied).sorted());
+        named.map_err(|e| match e.kind() {
             ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
             _ => e.to_string(),
         })
@@ -369,7 +498,13 @@ fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
     done.inspect_err(|_| crate::copying::take_away(&temp))
 }
 
-fn copy_into(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
+fn copy_into(
+    from: &Path,
+    to: &Path,
+    within: &Path,
+    copied: &mut Contents,
+    stop: &AtomicBool,
+) -> Result<(), String> {
     for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
         if stop.load(Ordering::Relaxed) {
             return Err("Blaze was quitting.".into());
@@ -380,9 +515,11 @@ fn copy_into(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
         let entry = entry.map_err(|e| e.to_string())?;
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         let (one, copy) = (entry.path(), to.join(entry.file_name()));
+        let within = within.join(entry.file_name());
+        copied.add(&within, &entry);
         if kind.is_dir() {
             std::fs::create_dir(&copy).map_err(|e| e.to_string())?;
-            copy_into(&one, &copy, stop)?;
+            copy_into(&one, &copy, &within, copied, stop)?;
         } else if kind.is_symlink() {
             copy_link(&one, &copy).map_err(|e| e.to_string())?;
         } else if kind.is_file() {
@@ -647,7 +784,7 @@ mod tests {
                 from: trip.clone(),
                 to: to.clone(),
             }
-            .run(&GO)
+            .run_now(&GO)
             .map(|d| d.at)
         };
         assert_eq!(copy().unwrap(), to);
@@ -675,7 +812,7 @@ mod tests {
         std::fs::create_dir(&there).unwrap();
         let copy = |stop: &AtomicBool| {
             let (from, to) = (trip.clone(), there.join("Trip"));
-            FolderWork::Copy { from, to }.run(stop).map(|d| d.at)
+            FolderWork::Copy { from, to }.run_now(stop).map(|d| d.at)
         };
         assert!(copy(&AtomicBool::new(true)).is_err());
         assert_eq!(names(&there), [""; 0]);
@@ -708,16 +845,55 @@ mod tests {
                 from: from.clone(),
                 to: to.clone(),
             }
-            .run(&GO);
+            .run_now(&GO);
             assert_eq!(copy.err().unwrap(), INTO_ITSELF, "{to:?}");
             let moved = FolderWork::Move {
                 from,
                 to: to.clone(),
             }
-            .run(&GO);
+            .run_now(&GO);
             assert_eq!(moved.err().unwrap(), INTO_ITSELF, "{to:?}");
         }
         assert_eq!(looks(&trip), before);
+    }
+
+    /// On the way to another drive somebody puts a file into the folder, or edits one. That isn't over there, so the first folder has to stay.
+    #[test]
+    fn what_comes_in_during_a_copy_is_noticed() {
+        for change in ["new.txt", "a.jpg"] {
+            let dir = tempfile::tempdir().unwrap();
+            let trip = a_trip(dir.path());
+            std::fs::write(trip.join("a.jpg"), "one").unwrap();
+            let copied = copy_tree(&trip, &dir.path().join("there"), &GO).unwrap();
+            assert!(copied.is_like(&Contents::of(&trip, &GO)));
+            std::fs::write(trip.join(change), "somebody's work").unwrap();
+            assert!(!copied.is_like(&Contents::of(&trip, &GO)), "{change}");
+        }
+    }
+
+    /// An Undo of a copy is about the copy as it was made.
+    #[test]
+    fn a_copy_that_somebody_works_in_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let trip = a_trip(dir.path());
+        let there = dir.path().join("there");
+        std::fs::create_dir(&there).unwrap();
+        let copy = FolderWork::Copy {
+            from: trip.clone(),
+            to: there.join("Trip"),
+        };
+        let done = copy.run_now(&GO).unwrap();
+        let back = FolderWork::Trash {
+            at: done.at.clone(),
+        };
+        let new = done.at.join("new-work.txt");
+        std::fs::write(&new, "only here").unwrap();
+        assert_eq!(back.run(&GO, &done.is).err().as_deref(), Some(EDITED));
+        assert!(new.is_file());
+        std::fs::remove_file(&new).unwrap();
+        std::fs::write(done.at.join(".DS_Store"), "Finder was here").unwrap();
+        back.run(&GO, &done.is).unwrap();
+        assert!(!done.at.exists());
     }
 
     /// To another drive: all of it is over there before the first one goes to the Trash. If it can't, there are two, and nothing is lost.
@@ -734,9 +910,14 @@ mod tests {
         };
         let far = |_: &Path, _: &Path| Err(ErrorKind::CrossesDevices.into());
         let done = work
-            .run_with(&GO, |_| Err("no Trash here".into()), far)
+            .run_with(
+                &GO,
+                &Expects::seen(&trip),
+                |_| Err(NotTrashed::NoBin("no Trash here".into())),
+                far,
+            )
             .unwrap();
-        assert!(done.stayed && done.handle.is_none());
+        assert!(done.stayed && done.copied && done.handle.is_none());
         assert_eq!(
             (looks(&trip), looks(&done.at)),
             (before.clone(), before.clone())
@@ -744,9 +925,11 @@ mod tests {
         std::fs::remove_dir_all(&done.at).unwrap();
         let checked = |p: &Path| {
             assert_eq!(looks(&there.join("Trip")), before, "it's all there by now");
-            crate::delete::test_trash(p)
+            trash_one(p)
         };
-        let done = work.run_with(&GO, checked, far).unwrap();
+        let done = work
+            .run_with(&GO, &Expects::seen(&trip), checked, far)
+            .unwrap();
         assert!(!done.stayed && !trip.exists());
         assert_eq!(looks(&done.at), before);
         #[cfg(target_os = "macos")]
@@ -757,7 +940,7 @@ mod tests {
                 at: trip.clone(),
                 handle,
             };
-            assert!(!back.run(&GO).unwrap().stayed);
+            assert!(!back.run_now(&GO).unwrap().stayed);
             assert_eq!(looks(&trip), before);
             assert!(!copy.exists());
         }
@@ -780,7 +963,7 @@ mod tests {
                 to,
             },
         ] {
-            assert_eq!(work.run(&GO).err().unwrap(), LIBRARY);
+            assert_eq!(work.run_now(&GO).err().unwrap(), LIBRARY);
         }
         assert!(trip.is_dir());
     }
@@ -836,7 +1019,7 @@ mod tests {
                 parent: parent.clone(),
                 name: "Trip".into(),
             }
-            .run(&AtomicBool::default())
+            .run_now(&AtomicBool::default())
             .unwrap()
             .at
         };
@@ -856,7 +1039,7 @@ mod tests {
             FolderWork::Remove {
                 at: parent.join(name),
             }
-            .run(&AtomicBool::default())
+            .run_now(&AtomicBool::default())
             .map(|done| done.at)
         };
         assert_eq!(remove("Trip").unwrap_err(), NOT_EMPTY);
@@ -868,7 +1051,7 @@ mod tests {
                 from: parent.join("Trip"),
                 to: parent.join(to),
             }
-            .run(&AtomicBool::default())
+            .run_now(&AtomicBool::default())
             .map(|done| done.at)
         };
         assert_eq!(rename(&names[2]).unwrap_err(), TAKEN);
@@ -905,7 +1088,7 @@ mod tests {
             },
             FolderWork::Trash { at: from.clone() },
         ] {
-            let done = work.run(&AtomicBool::new(false));
+            let done = work.run_now(&AtomicBool::new(false));
             assert_eq!(done.err().as_deref(), Some(LIBRARY));
             assert!(library.exists());
         }

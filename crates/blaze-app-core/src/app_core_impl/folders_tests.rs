@@ -261,6 +261,103 @@ fn a_file_that_another_program_took_leaves_nothing_selected() {
     assert_eq!(core.browse_view().selected, 1);
 }
 
+/// Another program was quicker, and Delete was pressed before the list knew. That Delete does nothing, and the next one mustn't be about the folder beside
+/// it. A whole folder went like that (Armin, 2026-12-30).
+#[test]
+fn a_delete_that_came_too_late_selects_nothing() {
+    let (_dir, root, mut core) = start("trip");
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    core.browse_focus(at(&core, "z.jpg", 0));
+    std::fs::rename(root.join("other/z.jpg"), root.join("kept.jpg")).unwrap();
+    for _ in 0..2 {
+        core.browse_trash_picked();
+        done(&mut core);
+        core.browse_refresh();
+        settle(&mut core);
+        assert_eq!(core.browse_view().selected, 0, "{}", said(&core));
+    }
+    assert!(root.join("other/in/q.jpg").exists());
+}
+
+/// Blaze has deleted it and brought it back. When another program deletes it after that, it isn't Blaze's doing any more.
+#[test]
+#[cfg(target_os = "macos")] // only its Trash can be stood in for
+fn what_happens_after_an_undo_isnt_ours() {
+    let (_dir, root, mut core) = start("trip");
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    core.browse_focus(at(&core, "z.jpg", 0));
+    core.browse_trash_picked();
+    done(&mut core);
+    core.undo();
+    done(&mut core);
+    core.browse_focus(at(&core, "z.jpg", 0));
+    std::fs::rename(root.join("other/z.jpg"), root.join("kept.jpg")).unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(core.browse_view().selected, 0);
+}
+
+/// Several are selected, and the last click took one of them out again. The arrows go on from that one, but it isn't selected, not even when the others are gone.
+#[test]
+fn a_row_that_was_clicked_off_stays_off() {
+    let (_dir, root, mut core) = start("trip");
+    let toggle = |core: &mut AppCore, name: &str| {
+        core.browse_pick(at(core, name, 0), crate::browse_picks::Pick::Toggle);
+    };
+    core.browse_focus(at(&core, "a.jpg", 0));
+    for name in ["b.jpg", "out", "out"] {
+        toggle(&mut core, name);
+    }
+    assert_eq!(core.browse_view().selected, 2);
+    for name in ["a.jpg", "b.jpg"] {
+        std::fs::rename(root.join("trip").join(name), root.join(name)).unwrap();
+    }
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(core.browse_view().selected, 0, "{:?}", rows(&core));
+    core.browse_trash_picked();
+    done(&mut core);
+    assert!(root.join("trip/out/w.jpg").exists());
+}
+
+/// Another program has the copy open, so it can't go. It can once that's closed.
+#[test]
+#[cfg(unix)]
+fn undoing_a_copy_can_be_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root, mut core) = start("trip");
+    let copy = root.join("other/a.jpg");
+    assert!(core.browse_put(
+        vec![root.join("trip/a.jpg")],
+        &root.join("other"),
+        Put::Copy
+    ));
+    done(&mut core);
+    assert!(copy.is_file());
+    let may = |mode| {
+        let rights = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(root.join("other"), rights).unwrap();
+    };
+    may(0o555);
+    core.undo();
+    done(&mut core);
+    may(0o755);
+    assert!(
+        copy.is_file() && !core.undo_stack.is_empty(),
+        "{}",
+        said(&core)
+    );
+    core.undo();
+    done(&mut core);
+    assert!(
+        !copy.exists() && core.undo_stack.is_empty(),
+        "{}",
+        said(&core)
+    );
+}
+
 /// Blaze's own Delete goes on with the next one, so that somebody can press it again.
 #[test]
 fn after_a_delete_of_its_own_the_next_one_is_selected() {
@@ -315,6 +412,147 @@ fn pasting_a_document_leaves_the_one_beside_it() {
     done(&mut core);
     assert!(root.join("trip/report.docx").exists());
     assert!(sibling.exists(), "{}", said(&core));
+}
+
+/// Somebody has put a file into the copy since. Taking the copy back would take that along.
+#[test]
+fn undoing_a_copied_folder_keeps_new_work_in_it() {
+    let (_dir, root, mut core) = start("trip");
+    assert!(core.browse_put(vec![root.join("trip/out")], &root.join("other"), Put::Copy));
+    done(&mut core);
+    let copy = root.join("other/out");
+    let new = copy.join("new-work.txt");
+    std::fs::write(&new, b"only copy").unwrap();
+    core.undo();
+    done(&mut core);
+    assert!(new.is_file());
+    assert!(
+        said(&core).contains("Something in it has changed since"),
+        "{}",
+        said(&core)
+    );
+}
+
+/// The folder was moved, and another one has its name there by now. That one was never moved, so it isn't moved back.
+#[test]
+fn undoing_a_moved_folder_leaves_another_one_alone() {
+    let (_dir, root, mut core) = start("trip");
+    let old = root.join("trip/out");
+    assert!(core.browse_put(vec![old.clone()], &root.join("other"), Put::Move));
+    done(&mut core);
+    let now = root.join("other/out");
+    std::fs::rename(&now, root.join("kept")).unwrap();
+    std::fs::create_dir(&now).unwrap();
+    std::fs::write(now.join("other.txt"), b"different folder").unwrap();
+    core.undo();
+    done(&mut core);
+    assert!(now.join("other.txt").is_file() && !old.exists());
+    assert!(
+        said(&core).contains("Another folder is in its place now"),
+        "{}",
+        said(&core)
+    );
+}
+
+/// While the question is on screen another file takes the place of one of them. Yes was about the first one.
+#[test]
+fn a_yes_is_about_what_was_there_when_it_was_asked() {
+    let (_dir, root, mut core) = start("trip");
+    core.browse_focus(at(&core, "a.jpg", 0));
+    core.browse_pick(at(&core, "out", 0), crate::browse_picks::Pick::Toggle);
+    core.browse_pick(at(&core, "b.jpg", 0), crate::browse_picks::Pick::Toggle);
+    core.browse_trash_picked();
+    assert!(core.dialog_open);
+    let (a, out) = (root.join("trip/a.jpg"), root.join("trip/out"));
+    std::fs::rename(&a, root.join("kept.jpg")).unwrap();
+    std::fs::write(&a, b"unrelated").unwrap();
+    std::fs::rename(&out, root.join("kept")).unwrap();
+    std::fs::create_dir(&out).unwrap();
+    yes(&mut core);
+    assert!(a.exists() && out.exists(), "{}", said(&core));
+    assert!(
+        !root.join("trip/b.jpg").exists(),
+        "that one was meant: {}",
+        said(&core)
+    );
+}
+
+fn yes(core: &mut AppCore) {
+    core.handle(contract::CoreEvent::DialogResolved(
+        contract::DialogResult::ConfirmAnswered(true),
+    ));
+    done(core);
+}
+
+/// The same for good, where nothing brings it back: a file just as large and just as old isn't the one from the question.
+#[test]
+fn for_good_goes_only_the_very_file_that_was_asked_about() {
+    let (_dir, root) = tree(&["nobin/a.jpg", "nobin/b.jpg"]);
+    let mut core = viewing(&root, "nobin", 0);
+    core.browse_focus(at(&core, "a.jpg", 0));
+    core.browse_trash_picked();
+    assert!(core.dialog_open && core.selection.refused.len() == 1);
+    let a = root.join("nobin/a.jpg");
+    let before = crate::file_stamp::FileStamp::of(&a).unwrap();
+    let len = std::fs::metadata(&a).unwrap().len() as usize;
+    std::fs::rename(&a, root.join("kept.jpg")).unwrap();
+    std::fs::write(&a, vec![b'y'; len]).unwrap();
+    before.give_time_to(&a);
+    yes(&mut core);
+    assert!(a.is_file(), "{}", said(&core));
+}
+
+/// Somebody types a name, and another file takes the place of that one. It keeps its own name.
+#[test]
+fn a_typed_name_isnt_for_a_file_that_came_later() {
+    let (_dir, root, mut core) = start("trip");
+    let a = root.join("trip/a.jpg");
+    let named = core.browse_named(at(&core, "a.jpg", 0)).unwrap();
+    // An edit of the same file is another matter.
+    std::fs::write(&a, b"still coming down").unwrap();
+    core.browse_rename_it(&named, "edited.jpg").unwrap();
+    done(&mut core);
+    let edited = root.join("trip/edited.jpg");
+    assert!(edited.is_file() && !a.exists(), "{}", said(&core));
+    settle(&mut core);
+    let named = core.browse_named(at(&core, "edited.jpg", 0)).unwrap();
+    std::fs::rename(&edited, root.join("kept.jpg")).unwrap();
+    std::fs::write(&edited, b"unrelated, different length").unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    let _ = core.browse_rename_it(&named, "again.jpg");
+    done(&mut core);
+    assert!(
+        edited.exists() && !root.join("trip/again.jpg").exists(),
+        "{}",
+        said(&core)
+    );
+    let named = core.browse_named(at(&core, "out", 0)).unwrap();
+    std::fs::rename(root.join("trip/out"), root.join("kept")).unwrap();
+    std::fs::create_dir(root.join("trip/out")).unwrap();
+    let _ = core.browse_rename_it(&named, "in too");
+    done(&mut core);
+    assert!(root.join("trip/out").exists(), "{}", said(&core));
+}
+
+/// A drive that turns out to have no Trash once the file is gone. Nobody hears that it's in there.
+#[test]
+fn whats_gone_for_good_is_said() {
+    let (_dir, root) = tree(&["forgood/a.jpg", "forgood/b.jpg", "forgood/in/c.jpg"]);
+    let mut core = viewing(&root, "forgood", 0);
+    core.native_toast = true;
+    core.trash_files(vec![root.join("forgood/a.jpg")]);
+    done(&mut core);
+    let of = "so it can't be undone";
+    assert!(
+        said(&core).contains("deleted") && said(&core).contains(of),
+        "{}",
+        said(&core)
+    );
+    assert!(core.undo_stack.is_empty());
+    core.trash_all(Vec::new(), vec![root.join("forgood/in")]);
+    done(&mut core);
+    assert!(said(&core).contains(of), "{}", said(&core));
 }
 
 /// A menu is open while files come, and while something else is selected. Its Delete is about the row it was opened on, and about nothing at all if that row was

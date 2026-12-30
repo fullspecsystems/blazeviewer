@@ -6,6 +6,7 @@ use super::compare::path_id;
 use super::*;
 use crate::batch::{is_picture, What};
 use crate::browse::{Place, Spot};
+use crate::file_stamp::Asked;
 use crate::folder_work::{FolderJob, FolderWork, Moved, UNTITLED};
 use crate::quick_sort::{SortJob, SortMode, SortWork};
 use crate::rename::name_trouble;
@@ -14,6 +15,16 @@ impl AppCore {
     /// Give a file another name, whether the viewer has it or not. `Err`: why it can't have that one, in words for the person.
     /// Whether the name is taken turns out on the way, and is said then: this asks no drive.
     pub fn rename_file(&mut self, path: &Path, name: &str) -> Result<(), String> {
+        self.rename_the_file(path, name, None)
+    }
+
+    /// `asked`: what it was when somebody began to type.
+    pub(super) fn rename_the_file(
+        &mut self,
+        path: &Path,
+        name: &str,
+        asked: Option<Asked>,
+    ) -> Result<(), String> {
         let old = path.file_name().map(|n| n.to_string_lossy().into_owned());
         let name = match name.trim().is_empty() {
             true => name.to_string(), // that's said below
@@ -58,6 +69,7 @@ impl AppCore {
             name: Some(name.to_string()),
             slot_label: String::new(),
             seen: None,
+            asked,
             batch: Some(id),
             undo_place: 0,
         };
@@ -117,6 +129,15 @@ impl AppCore {
 
     /// Give a folder another name. What's in it, and all that Blaze knows about that, goes along.
     pub fn rename_folder(&mut self, folder: &Path, name: &str) -> Result<(), String> {
+        self.rename_the_folder(folder, name, None)
+    }
+
+    pub(super) fn rename_the_folder(
+        &mut self,
+        folder: &Path,
+        name: &str,
+        asked: Option<Asked>,
+    ) -> Result<(), String> {
         if folder.file_name().is_some_and(|n| n == name) {
             return Ok(());
         }
@@ -133,22 +154,29 @@ impl AppCore {
         self.flush_pending_delete();
         self.let_go_of(folder);
         let from = folder.to_path_buf();
-        self.folder_command(What::Rename, FolderWork::Rename { from, to })
+        self.folder_command(What::Rename, FolderWork::Rename { from, to }, asked)
     }
 
     /// A new folder in this one, called as the system calls one without a name. Browse has it selected once it's there.
     pub fn new_folder(&mut self, parent: &Path) -> Result<(), String> {
         let (parent, name) = (parent.to_path_buf(), UNTITLED.to_string());
-        self.folder_command(What::NewFolder, FolderWork::New { parent, name })
+        self.folder_command(What::NewFolder, FolderWork::New { parent, name }, None)
     }
 
-    fn folder_command(&mut self, what: What, work: FolderWork) -> Result<(), String> {
+    fn folder_command(
+        &mut self,
+        what: What,
+        work: FolderWork,
+        asked: Option<Asked>,
+    ) -> Result<(), String> {
         if self.batch_running() || self.quick_sort_queue().busy() {
             return Err("Still working on the last command".into());
         }
         let batch = self.next_batch();
         self.open_batch(batch, what, 1, false);
-        self.submit_for(batch, SortWork::Folder(FolderJob { work, batch }));
+        let mut job = FolderJob::new(work, batch);
+        job.asked = asked;
+        self.submit_for(batch, SortWork::Folder(job));
         self.batch_ended(batch); // when it couldn't be handed over
         Ok(())
     }

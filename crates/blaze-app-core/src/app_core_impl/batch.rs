@@ -9,8 +9,8 @@ use super::compare::{item_id, path_id};
 use super::*;
 use crate::batch::{count, is_picture, Batch, Placed, Refused, Show, What};
 use crate::copying::Command;
-use crate::file_stamp::FileStamp;
-use crate::folder_work::{outermost, FolderJob, FolderWork};
+use crate::file_stamp::{Asked, Was};
+use crate::folder_work::{outermost, FolderBack, FolderJob, FolderWork};
 use crate::quick_sort::{SortDone, SortJob, SortMode, SortWork, TrashJob, NO_TRASH};
 use std::collections::{HashMap, HashSet};
 
@@ -46,7 +46,7 @@ impl AppCore {
         if !self.checked_elsewhere().is_empty() {
             return self.ask_about_other_folders(files);
         }
-        self.trash_these(files);
+        self.trash_these(files, None);
     }
 
     /// Some of the checked files are in folders that nobody has in view right now, so it says how many there are, and in how many folders (the owner said yes
@@ -69,7 +69,8 @@ impl AppCore {
         };
         self.forget_delete_question();
         let many = files.len() > 1;
-        self.selection.to_trash = Some(files);
+        let asked = Asked::about(files.clone(), false);
+        self.selection.to_trash = Some((files, asked));
         self.dialog_open = true;
         self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
             name,
@@ -80,13 +81,13 @@ impl AppCore {
 
     /// The answer to that. Returns false when the question was another one.
     pub(super) fn answer_trash_checked(&mut self, yes: bool) -> bool {
-        let Some(files) = self.selection.to_trash.take() else {
+        let Some((files, asked)) = self.selection.to_trash.take() else {
             return false;
         };
         if yes {
             self.selection.for_rows = false;
             // Where they are in the deck may have changed meanwhile.
-            self.trash_these(self.placed(files));
+            self.trash_these(self.placed(files), Some(asked));
         }
         true
     }
@@ -98,16 +99,26 @@ impl AppCore {
     }
 
     /// The same with whole folders. Those go there as they are, or not at all: nobody is offered to delete one for good.
-    pub fn trash_all(&mut self, mut files: Vec<PathBuf>, mut folders: Vec<PathBuf>) {
+    pub fn trash_all(&mut self, files: Vec<PathBuf>, folders: Vec<PathBuf>) {
+        self.trash_asked(files, folders, None);
+    }
+
+    /// `asked`: what they were when somebody said yes to it.
+    pub(super) fn trash_asked(
+        &mut self,
+        mut files: Vec<PathBuf>,
+        mut folders: Vec<PathBuf>,
+        asked: Option<Asked>,
+    ) {
         outermost(&mut files, &mut folders);
         self.selection.for_rows = true;
         self.flush_pending_delete();
         if folders.is_empty() {
-            return self.trash_these(self.placed(files));
+            return self.trash_these(self.placed(files), asked);
         }
         if self.folders_may_go(&folders) {
             let files = self.placed(files);
-            self.start_batch(What::Trash, None, files, folders, HashMap::new());
+            self.start_batch(What::Trash, None, files, folders, asked);
         }
     }
 
@@ -152,7 +163,7 @@ impl AppCore {
             Some(folder),
             files,
             folders,
-            HashMap::new(),
+            None,
         );
     }
 
@@ -173,35 +184,45 @@ impl AppCore {
         placed
     }
 
-    fn trash_these(&mut self, files: Vec<Placed>) {
+    fn trash_these(&mut self, files: Vec<Placed>, asked: Option<Asked>) {
         // A drive that deletes for good instead (Windows says so beforehand): ask first, as `Del`
         // does for one photo, and let nothing leave or move until the answer.
-        let (bin, nobin): (Vec<Placed>, Vec<Placed>) = files
-            .into_iter()
-            .partition(|(_, path)| crate::delete::will_recycle(path));
+        // All files of a folder are on one drive, and asking thousands of times about that takes a while.
+        let mut known: HashMap<PathBuf, bool> = HashMap::new();
+        let mut recycles = |path: &Path| match path.parent() {
+            Some(folder) if !cfg!(test) => match known.get(folder) {
+                Some(is) => *is,
+                None => {
+                    let is = crate::delete::will_recycle(path);
+                    known.insert(folder.to_path_buf(), is);
+                    is
+                }
+            },
+            _ => crate::delete::will_recycle(path),
+        };
+        let (bin, nobin): (Vec<Placed>, Vec<Placed>) =
+            files.into_iter().partition(|(_, path)| recycles(path));
         if nobin.is_empty() || self.dialog_open || self.quitting() {
             return self.start_batch(
                 What::Trash,
                 None,
                 bin.into_iter().chain(nobin).collect(),
                 Vec::new(),
-                HashMap::new(),
+                asked,
             );
         }
         let photos = nobin.iter().all(|(_, path)| is_picture(path));
-        let refused: Vec<Refused> = nobin
-            .into_iter()
-            .map(|(_, path)| Refused {
-                seen: FileStamp::of(&path),
-                movie: crate::live_pair::live_photo_movie(&path),
-                path,
-            })
-            .collect();
+        let refused: Vec<PathBuf> = nobin.into_iter().map(|(_, path)| path).collect();
         let (many, name) = match &refused[..] {
-            [one] => (false, refused_name(one)),
+            [one] => {
+                let movie = crate::live_pair::live_photo_movie(one);
+                (false, refused_name(one, movie.as_ref().map(|m| &*m.0)))
+            }
             all => (true, count(all.len(), photos)),
         };
         self.forget_delete_question();
+        let all = refused.iter().chain(bin.iter().map(|(_, path)| path));
+        self.selection.asked = Some(Asked::once_more(all.cloned().collect(), asked));
         self.selection.refused = refused;
         self.selection.recycle_after = bin.into_iter().map(|(_, path)| path).collect();
         self.dialog_open = true;
@@ -242,18 +263,18 @@ impl AppCore {
             Some(folder),
             files,
             Vec::new(),
-            HashMap::new(),
+            None,
         );
     }
 
-    /// `asked` = what the question was about. Only for good.
+    /// `asked` = what they were when somebody was asked about them. For good always.
     fn start_batch(
         &mut self,
         what: What,
         folder: Option<PathBuf>,
         mut files: Vec<Placed>,
         mut folders: Vec<PathBuf>,
-        asked: HashMap<PathBuf, Refused>,
+        asked: Option<Asked>,
     ) {
         if files.is_empty() && folders.is_empty() {
             if !self.selection.is_empty() || self.browse_view().focus.is_some() {
@@ -280,7 +301,6 @@ impl AppCore {
             self.show_toast("Still working on the last command");
             return;
         }
-        self.ours_go(files.iter().map(|(_, path)| path).chain(&folders));
         // A Live Photo's movie goes along with its photo. If both are selected, the photo is filed first and takes it along, so that they
         // keep one name. In the Trash each has its own place, so there the movie goes first.
         let last = matches!(what, What::File { .. });
@@ -334,6 +354,7 @@ impl AppCore {
                     name: None,
                     slot_label: to.clone(),
                     seen: None,
+                    asked: asked.clone(),
                     batch: Some(id),
                     undo_place: 0,
                 }),
@@ -341,8 +362,9 @@ impl AppCore {
                     index,
                     permanent: what == What::Delete,
                     held: held.is_some() && held == index,
-                    seen: asked.get(&path).and_then(|r| r.seen),
-                    movie: asked.get(&path).and_then(|r| r.movie.clone()),
+                    seen: None,
+                    movie: None,
+                    asked: asked.clone(),
                     path,
                     batch: id,
                 }),
@@ -360,7 +382,9 @@ impl AppCore {
                 }
                 _ => FolderWork::Trash { at: from },
             };
-            self.submit_for(id, SortWork::Folder(FolderJob { work, batch: id }));
+            let mut job = FolderJob::new(work, id);
+            job.asked = asked.clone();
+            self.submit_for(id, SortWork::Folder(job));
         }
         // Those the viewer doesn't have may be checked in their folders.
         for path in files.iter().filter(|f| f.0.is_none()).map(|f| &f.1) {
@@ -439,6 +463,7 @@ impl AppCore {
             failed: Vec::new(),
             refused: Vec::new(),
             movies_left: 0,
+            for_good: 0,
             copies_left: 0,
             companions_left: 0,
             kept: Vec::new(),
@@ -556,9 +581,10 @@ impl AppCore {
             }
             SortDone::Filed(job, Err(e)) => b.failed.push(((job.index, job.src), e)),
             SortDone::Folder(job, Ok(done)) => b.folder_done(job.work, done),
-            SortDone::Folder(job, Err(e)) => b.folder_failed(job.work, e),
+            SortDone::Folder(job, Err(e)) => b.folder_failed(job, e),
             SortDone::Trashed(job, Ok(trashed)) => {
                 b.movies_left += usize::from(trashed.movie_stayed);
+                b.for_good += usize::from(trashed.for_good);
                 b.gone.push(job.path.clone());
                 if let Some(handle) = trashed.handle {
                     b.undo.push(UndoAction::Deletion {
@@ -673,6 +699,13 @@ impl AppCore {
             self.undo_stack.iter_mut().for_each(|a| a.follow(moved));
         }
         self.undo_stack.settle(b.undo_place, undo);
+        if undoing {
+            self.browse.ours = None; // it may be there again
+        }
+        let moved = b.folders.iter().map(|m| &m.from);
+        let gone = (b.gone.iter().chain(&b.folders_gone)).chain(&b.withdrawn);
+        let gone: Vec<PathBuf> = gone.chain(moved).cloned().collect();
+        self.ours_went(&gone);
         self.browse_hears_of(&b.touched);
         // After an undo the ones that came back are in the deck again. Otherwise it's the ones
         // that never left their folder.
@@ -775,11 +808,20 @@ impl AppCore {
             // As for one photo: offer the only thing that's left. It can come a while after the
             // command, so never on top of something else.
             let (many, name) = match &b.refused[..] {
-                [one] => (false, refused_name(one)),
+                [one] => {
+                    let movie = one.movie.as_ref().map(|m| &*m.0);
+                    (false, refused_name(&one.path, movie))
+                }
                 all => (true, count(all.len(), b.photos)),
             };
             self.forget_delete_question();
-            self.selection.refused = std::mem::take(&mut b.refused);
+            let refused = std::mem::take(&mut b.refused);
+            self.selection.refused = refused.iter().map(|r| r.path.clone()).collect();
+            let was = refused.into_iter().map(|r| {
+                let (seen, movie) = (r.seen, r.movie);
+                (r.path, Was { seen, movie })
+            });
+            self.selection.asked = Some(Asked::known(was));
             self.dialog_open = true;
             self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
                 name,
@@ -824,6 +866,7 @@ impl AppCore {
     pub(super) fn answer_batch_confirm(&mut self, confirmed: bool) -> bool {
         let refused = std::mem::take(&mut self.selection.refused);
         let recycle = std::mem::take(&mut self.selection.recycle_after);
+        let asked = self.selection.asked.take();
         if refused.is_empty() {
             return false;
         }
@@ -832,18 +875,11 @@ impl AppCore {
         }
         if !recycle.is_empty() {
             // Asked before anything left: the others go to the Trash now, with the question's.
-            self.recycle_after_answer(recycle);
+            self.recycle_after_answer(recycle, asked.clone());
         }
-        // Those, wherever they are in the deck by now. An edited one isn't what the question was about.
-        // The worker looks at each of them once more right before.
-        let same = |r: &Refused| !FileStamp::changed(&r.path, r.seen);
-        let same = refused.into_iter().filter(same);
-        let asked: HashMap<PathBuf, Refused> = same.map(|r| (r.path.clone(), r)).collect();
-        if asked.is_empty() {
-            self.show_toast("Those files have changed. Nothing was deleted.");
-            return true;
-        }
-        let mut files: Vec<PathBuf> = asked.keys().cloned().collect();
+        // Those, wherever they are in the deck by now. An edited one isn't what the question was about, and nor is another one in its place: the worker
+        // looks at each of them right before.
+        let mut files = refused;
         files.sort();
         let files = self.placed(files);
         self.start_batch(What::Delete, None, files, Vec::new(), asked);
@@ -852,10 +888,10 @@ impl AppCore {
 
     /// The files the Trash can take, from a question asked before anything left, wherever they are
     /// in the deck by now.
-    fn recycle_after_answer(&mut self, paths: Vec<PathBuf>) {
+    fn recycle_after_answer(&mut self, paths: Vec<PathBuf>, asked: Option<Asked>) {
         let files = self.placed(paths);
         if !files.is_empty() {
-            self.start_batch(What::Trash, None, files, Vec::new(), HashMap::new());
+            self.start_batch(What::Trash, None, files, Vec::new(), asked);
         }
     }
 
@@ -904,7 +940,11 @@ impl AppCore {
                 movie,
                 batch: id,
             }),
-            UndoAction::Folder(work) => Some(SortWork::Folder(FolderJob { work, batch: id })),
+            UndoAction::Folder(FolderBack { work, expects }) => {
+                let mut job = FolderJob::new(work, id);
+                job.expects = Some(expects);
+                Some(SortWork::Folder(job))
+            }
             // Never in one.
             UndoAction::SaveRotation { .. }
             | UndoAction::Renames { .. }
@@ -924,7 +964,11 @@ impl AppCore {
             use crate::folder_work::FolderWork as F;
             matches!(
                 e,
-                UndoAction::Deletion { .. } | UndoAction::Folder(F::Restore { .. })
+                UndoAction::Deletion { .. }
+                    | UndoAction::Folder(FolderBack {
+                        work: F::Restore { .. },
+                        ..
+                    })
             )
         };
         let from_trash = entries.iter().any(deleted);
@@ -1013,9 +1057,8 @@ impl AppCore {
 mod tests;
 
 /// How the question names one file: "IMG_1.jpg", or "IMG_1.jpg + IMG_1.mov" for a Live Photo.
-fn refused_name(one: &Refused) -> String {
+fn refused_name(one: &Path, movie: Option<&Path>) -> String {
     let name = |p: &Path| crate::engine::file_name_of(&p.to_string_lossy());
-    let movie = one.movie.as_ref();
-    let movie = movie.map_or(String::new(), |(m, _)| format!(" + {}", name(m)));
-    name(&one.path) + &movie
+    let movie = movie.map_or(String::new(), |m| format!(" + {}", name(m)));
+    name(one) + &movie
 }

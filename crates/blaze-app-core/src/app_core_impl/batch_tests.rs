@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app_core_impl::test_support::test_core;
+use crate::file_stamp::FileStamp;
 use crate::quick_sort::QuickSortSlot;
 use std::collections::BTreeMap;
 
@@ -528,7 +529,8 @@ fn without_a_trash_it_asks_before_deleting_for_good() {
     std::fs::write(r.dir.0.join("photos/stuck2.jpg"), "edited since").unwrap();
     r.answer(true);
     r.settle();
-    assert_eq!(r.said(), "1 photo deleted");
+    let said = "1 of 2 photos couldn't be deleted. Another program has changed it.";
+    assert_eq!(r.said(), said);
     assert_eq!(r.files("photos"), ["d.jpg", "stuck2.jpg"]);
     assert_eq!(
         r.selected(),
@@ -969,15 +971,19 @@ fn what_took_a_files_place_stays() {
     let r = rig("swapped", &["a.jpg", "b.jpg"]);
     let path = r.dir.0.join("photos/a.jpg");
     let stamp = FileStamp::of(&path);
-    let run = |permanent, seen| {
+    let run = |permanent, seen: Option<Option<FileStamp>>| {
         let mut queue = crate::quick_sort::SortQueue::new();
         assert!(queue.submit(SortWork::Trash(TrashJob {
             index: Some(0),
             path: path.clone(),
             permanent,
             held: false,
-            seen,
+            seen: None,
             movie: None,
+            asked: seen.map(|seen| {
+                let was = crate::file_stamp::Was { seen, movie: None };
+                crate::file_stamp::Asked::known([(path.clone(), was)])
+            }),
             batch: 1,
         })));
         loop {
@@ -991,14 +997,14 @@ fn what_took_a_files_place_stays() {
     let changed = |r: Result<(), String>| r.unwrap_err().starts_with("Another program");
     std::fs::write(&path, "another photo").unwrap();
     assert!(
-        changed(run(true, stamp)),
+        changed(run(true, Some(stamp))),
         "the question was about the first one"
     );
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     std::fs::write(path.join("inside.jpg"), "x").unwrap();
     assert!(changed(run(false, None)), "a folder isn't a photo");
-    assert!(changed(run(true, FileStamp::of(&path))));
+    assert!(changed(run(true, Some(FileStamp::of(&path)))));
     assert!(path.join("inside.jpg").exists());
     assert!(run(false, None).is_err());
     let gone = r.dir.0.join("photos/b.jpg");
@@ -1368,8 +1374,9 @@ fn only_pictures_are_called_photos() {
         ("a.JPG", true),
         ("a.cr2", true),
         ("film.mkv", false),
-        ("song.flac", !crate::audio::enabled()),
-        ("mod.axel f", !crate::audio::enabled()),
+        ("song.flac", false),
+        ("mod.axel f", false),
+        ("report.docx", false),
         ("book.cbz", false),
         ("Old.photoslibrary", false),
     ] {

@@ -803,3 +803,46 @@ fn a_photo_keeps_its_ending() {
         core.source.path(0) == Some(&*trip.0.join("ferry.jpg"))
     });
 }
+
+/// Another file has one of the new names by now. The Undo leaves that one alone and brings the other back.
+#[test]
+fn undo_leaves_a_file_alone_that_was_never_renamed() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+    core.persist_prefs = false;
+    let files = trip.at(&["a.jpg", "b.jpg"]);
+    rename(&mut core, files, vec![], regex("^([ab])$", "new-$1"));
+    finish(&mut core);
+    let a = trip.0.join("new-a.jpg");
+    assert!(a.is_file(), "{:?}", trip.now());
+    std::fs::rename(&a, trip.0.join("kept.jpg")).unwrap();
+    std::fs::write(&a, b"replacement with different length").unwrap();
+    core.undo();
+    until(&mut core, "a question", |c| c.rename_many.asks);
+    core.rename_answer(Answer::Skip);
+    finish(&mut core);
+    assert!(
+        a.is_file() && trip.0.join("b.jpg").is_file(),
+        "{:?}",
+        trip.now()
+    );
+}
+
+/// While somebody looks at the new names, a folder takes the place of one of the files. It keeps its name, and everything in it.
+#[test]
+fn a_folder_that_took_a_files_place_isnt_renamed() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+    core.persist_prefs = false;
+    core.rename_many(trip.at(&["a.jpg", "b.jpg"]), vec![]);
+    core.rename_ask(regex("^([ab])$", "new-$1"), Duplicates::Number);
+    until(&mut core, "the preview", |c| c.rename_can_go());
+    let a = trip.0.join("a.jpg");
+    std::fs::rename(&a, trip.0.join("kept.jpg")).unwrap();
+    std::fs::create_dir(&a).unwrap();
+    std::fs::write(a.join("other.txt"), b"unrelated").unwrap();
+    core.rename_go();
+    until(&mut core, "a question", |c| c.rename_many.asks);
+    core.rename_answer(Answer::Skip);
+    finish(&mut core);
+    assert!(a.join("other.txt").is_file(), "{:?}", trip.now());
+    assert!(trip.0.join("new-b.jpg").is_file(), "{:?}", trip.now());
+}

@@ -80,12 +80,14 @@ pub struct Selection {
     /// The pointer is on the small count in the corner.
     pub(crate) pointed: bool,
     /// What couldn't go to the Trash. The question on screen is whether to delete it for good.
-    pub(crate) refused: Vec<crate::batch::Refused>,
+    pub(crate) refused: Vec<PathBuf>,
+    /// What those and the ones below were when the question was asked.
+    pub(crate) asked: Option<crate::file_stamp::Asked>,
     /// With that question asked before anything left (a drive that deletes for good, known
     /// beforehand): the others, which go to the Trash only if the answer is yes.
     pub(crate) recycle_after: Vec<std::path::PathBuf>,
     /// The question on screen is whether these checked files go to the Trash, some of which are in other folders.
-    pub(crate) to_trash: Option<Vec<PathBuf>>,
+    pub(crate) to_trash: Option<(Vec<PathBuf>, crate::file_stamp::Asked)>,
     /// The command being given, or asked about, is for rows of Browse and not for the selection.
     pub(crate) for_rows: bool,
     /// It's a Paste, so a file that's copied into its own folder gets a second one beside it.

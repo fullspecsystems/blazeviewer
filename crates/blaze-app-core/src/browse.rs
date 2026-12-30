@@ -17,7 +17,7 @@
 //! an earlier question than the last one is thrown away. Until the answer is there, the old rows stay, together with the
 //! listing they were made from: a row's number then may mean another file in the one there is now.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -150,10 +150,26 @@ pub struct At {
 }
 
 /// A file or folder whose name somebody is typing ([`browse_named`](crate::app_core::AppCore::browse_named)).
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Debug)]
 pub struct Named {
     pub(crate) path: PathBuf,
     pub(crate) folder: bool,
+    /// What it was when the field opened. Another file can take its place while somebody types, and that one keeps its name.
+    pub(crate) asked: crate::file_stamp::Asked,
+}
+
+impl PartialEq for Named {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.path, self.folder) == (&other.path, other.folder)
+    }
+}
+
+impl Eq for Named {}
+
+impl std::hash::Hash for Named {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (&self.path, self.folder).hash(state);
+    }
 }
 
 impl Named {
@@ -438,13 +454,14 @@ pub struct Browse {
     /// The selected row has gone, and nobody has chosen another: a filter hides it, or another program has taken the file away. Then nothing is selected, because a
     /// command like Delete would be about something that nobody has chosen, a whole folder perhaps. It's selected again as soon as it's back.
     pub(crate) left: Option<Left>,
-    /// What Blaze's own commands have taken away, by id. After those the next row is selected, so that somebody can go on.
-    pub(crate) ours: Arc<HashSet<String>>,
+    /// What was selected went by a command of Blaze's own, which is done. Then the next row is selected, so that somebody can go on. Only until the rows are
+    /// without it, or it's back, or something else is selected: what happens to a file of that name later isn't ours.
+    pub(crate) ours: Option<Ours>,
     pub(crate) picks: crate::browse_picks::Picks,
     /// The viewer still shows what's in this archive, and it has been deleted from here. It has no row in the tree any more.
     pub(crate) lost_archive: Option<PathBuf>,
     /// The question on screen is whether these files go to the Trash.
-    pub(crate) to_trash: Option<(Vec<PathBuf>, Vec<PathBuf>)>,
+    pub(crate) to_trash: Option<(Vec<PathBuf>, Vec<PathBuf>, crate::file_stamp::Asked)>,
     /// An arrow was pressed while the rows were still those from before the last letter. The file it leads to is shown when
     /// the new ones are there.
     pub(crate) looks_soon: bool,
@@ -790,6 +807,11 @@ impl Browse {
                 focus: (self.focus.clone()).or_else(|| start().filter(|_| !self.picks.none)),
                 left: self.left.clone().filter(|_| self.focus.is_none()),
                 ours: self.ours.clone(),
+                chosen: self.picks.many.is_none()
+                    || self.focus.as_ref().is_some_and(|f| {
+                        let many = self.picks.many.as_ref();
+                        many.is_some_and(|m| m.set.contains(&f.entry))
+                    }),
                 top: self.top.clone(),
                 check_from: self.check_from.clone(),
             },
@@ -880,6 +902,21 @@ impl Browse {
                 self.focus = first.or(self.focus.take());
             }
         }
+        // None of several is left, and the row that the arrows go on from wasn't one of them. Nobody has chosen that one.
+        let same = self.picks.changes == answer.asked.picks;
+        let several = answer.asked.many.is_some() && many.as_ref().is_none_or(|m| m.set.is_empty());
+        let ours = answer.asked.ours.as_ref().is_some_and(|o| o.all);
+        if same && several && !answer.asked.chosen && !ours {
+            let near = self.focus.take();
+            let was = Spot {
+                entry: 0,
+                id: "\0".into(), // it isn't waited for
+            };
+            self.left = near.map(|near| Left { was, near });
+            self.picks.none = true;
+        }
+        let selected = self.focus.as_ref().map(|f| &f.id);
+        self.ours.take_if(|o| Some(&o.id) != selected);
         // Down to one, that's the focus.
         self.picks.many = many.filter(|m| m.set.len() > 1);
         self.picks.changes += 1;
@@ -999,9 +1036,18 @@ pub(crate) struct Spots {
     picks: u64,
     focus: Option<Spot>,
     left: Option<Left>,
-    ours: Arc<HashSet<String>>,
+    ours: Option<Ours>,
+    /// The row that the arrows go on from is one of the selected ones. After a click that took it out, it isn't.
+    chosen: bool,
     top: Option<Spot>,
     check_from: Option<Spot>,
+}
+
+/// What a command of Blaze's own has taken away: the row that the arrows go on from, or all the selected ones.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Ours {
+    pub id: String,
+    pub all: bool,
 }
 
 /// A selected row that has gone.
@@ -1206,7 +1252,8 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
         top: near(&spots.top).filter(|_| !begins),
         focus,
         left,
-        ours: spots.ours.clone(),
+        ours: None,
+        chosen: true,
         many: (spots.many.as_ref())
             .map(|m| Arc::new(Many::of(carry(&m.set, before, &rows, fits), &rows))),
         picks: spots.picks,
@@ -1301,7 +1348,8 @@ fn selected_after(
     // What isn't a file on disk can't be told apart like this: a photo that has left the library has done so in the library.
     let on_disk = Path::new(&was.id).is_absolute();
     let gone = find(listing, was).is_none();
-    if spots.focus.is_some() && gone && (!on_disk || spots.ours.contains(&was.id)) {
+    let ours = spots.ours.as_ref().is_some_and(|o| o.id == was.id);
+    if spots.focus.is_some() && gone && (!on_disk || ours) {
         return (Some(near), None);
     }
     let was = was.clone();

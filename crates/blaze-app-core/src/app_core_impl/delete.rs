@@ -125,6 +125,7 @@ impl AppCore {
         self.browse.to_trash = None;
         self.selection.to_trash = None;
         self.selection.refused.clear();
+        self.selection.asked = None;
         self.selection.recycle_after.clear();
     }
 
@@ -142,14 +143,14 @@ impl AppCore {
             return;
         };
         let path = named.path;
-        if FileStamp::changed(&path, named.stamp) {
+        if path.exists() && !FileStamp::is_surely(&path, named.stamp) {
             self.show_toast("That file has changed. Nothing was deleted.");
             return;
         }
         match self.index_of_path(&path) {
             Some(item) => {
                 let same = |(movie, stamp): &(PathBuf, _)| {
-                    !FileStamp::changed(movie, *stamp)
+                    FileStamp::is_surely(movie, *stamp)
                         && live_photo_movie(&path).is_some_and(|(now, _)| now == *movie)
                 };
                 let movie = named.movie.filter(same);
@@ -206,7 +207,6 @@ impl AppCore {
         movie: Option<(PathBuf, Option<FileStamp>)>,
         permanent: bool,
     ) {
-        self.ours_go([&path.to_path_buf()]);
         // Release media handles FIRST (task #79 action matrix): a playing video's
         // reader holds the file open; stopping starts its (async) retirement so
         // the delete — or its brief retry below — can succeed.
@@ -289,6 +289,7 @@ impl AppCore {
         permanent: bool,
         outcome: Option<crate::delete::RecycleOutcome>,
     ) {
+        self.ours_went([&path.to_path_buf()]);
         // Deleting a playing animation stops playback so the doomed photo freezes on its current
         // frame under the trash icon (rather than animating until removal).
         self.stop_playback();
@@ -317,6 +318,7 @@ impl AppCore {
             }
             // A bypass-the-bin volume slipped past `will_recycle` and nuked it (Windows/Linux):
             // show the permanent icon rather than a misleading recycle one, and record no undo.
+            Some(crate::delete::RecycleOutcome::Unfound) => ToastIcon::Recycle,
             Some(crate::delete::RecycleOutcome::Permanent) => ToastIcon::Delete,
         };
         self.show_toast_icon("", icon);

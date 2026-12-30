@@ -324,18 +324,40 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
-    /// A command of Blaze's own takes these away. Then the next one is selected in the list.
-    pub(super) fn ours_go<'a>(&mut self, paths: impl IntoIterator<Item = &'a PathBuf>) {
-        let ours = Arc::make_mut(&mut self.browse.ours);
-        if ours.len() > 100_000 {
-            ours.clear(); // only the last ones matter
+    /// A command of Blaze's own is **done**, and these files and folders aren't there any more. If what's selected in the list is among them, the next one is
+    /// selected. If it failed nothing went, and whatever happens to the file then isn't Blaze's doing (Armin, 2026-12-30: a Delete that came too late, and
+    /// another one, and a whole folder was gone).
+    pub(super) fn ours_went<'a>(&mut self, gone: impl IntoIterator<Item = &'a PathBuf>) {
+        let gone: HashSet<String> = gone.into_iter().map(|p| path_id(p)).collect();
+        let went = |id: &str| {
+            let mut above = Path::new(id).ancestors().filter_map(Path::to_str);
+            gone.contains(id) || above.any(|a| gone.contains(a))
+        };
+        let b = &mut self.browse;
+        if let Some(left) = b.left.as_ref().filter(|_| b.focus.is_none()) {
+            // The rows are without it already.
+            if went(&left.was.id) {
+                b.focus = b.rows.as_ref().and_then(|r| r.find(&left.near));
+                b.left = None;
+                b.picks.none = b.focus.is_none();
+                b.picks.changes += 1;
+                self.emit_panels_changed();
+            }
+            return;
         }
-        ours.extend(paths.into_iter().map(|p| path_id(p)));
+        let Some(id) = b.focus.as_ref().map(|f| f.id.clone()) else {
+            return;
+        };
+        let listing = b.rows.as_ref().and_then(|r| r.listing());
+        let all = (b.picks.many.as_ref().zip(listing))
+            .is_some_and(|(many, l)| many.set.iter().all(|&e| went(&l.id(e))));
+        if went(&id) || all {
+            b.ours = Some(crate::browse::Ours { id, all });
+        }
     }
 
     /// Something has happened to these files. The folder that's listed may hold them, even if the viewer is elsewhere.
     pub(super) fn browse_hears_of(&mut self, paths: &[PathBuf]) {
-        self.ours_go(paths);
         if let Some(folder) = self.browse.reads() {
             let open = &self.browse.open;
             let listed = |f: &Path| f == folder || open.contains(f);
@@ -1087,6 +1109,7 @@ impl AppCore {
     /// Only this row is selected, or none.
     pub(super) fn browse_focus_spot(&mut self, spot: Option<Spot>) {
         let same = spot == self.browse.focus && self.browse.picks.many.is_none();
+        (self.browse.ours, self.browse.left) = (None, None);
         self.browse.picks.one(spot.clone());
         if !same {
             self.browse.focus = spot;
