@@ -74,26 +74,23 @@ impl Drop for Drive {
 impl Drive {
     const LETTER: &'static str = "Q:";
 
+    /// It connects first. Windows refuses a letter that's somebody's, and then there's no `Drive` whose end would disconnect theirs.
     fn new(_: &str) -> Self {
-        // Somebody's own Q: can be offline and still be theirs. It has to be free, because the end of the test disconnects it.
-        let theirs = Command::new("net")
-            .args(["use", Self::LETTER])
-            .output()
-            .unwrap();
-        let free = !theirs.status.success() && !Path::new("Q:\\").exists();
-        assert!(free, "Q: is in use here");
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("share")).unwrap();
-        let drive = Drive {
+        Self::connect(dir.path());
+        Drive {
             dir,
             at: PathBuf::from("Q:\\"),
-        };
-        drive.back();
-        drive
+        }
     }
 
     fn back(&self) {
-        let here = std::path::absolute(self.dir.path().join("share")).unwrap();
+        Self::connect(self.dir.path());
+    }
+
+    fn connect(dir: &Path) {
+        let here = std::path::absolute(dir.join("share")).unwrap();
         let here = here.to_string_lossy().replacen(':', "$", 1);
         let share = format!(r"\\localhost\{here}");
         let made = Command::new("net")
