@@ -88,12 +88,12 @@ final class RenameDialogTests: XCTestCase {
         settled()
     }
 
-    /// Every file is read: the status no longer says that it's reading, and says something.
+    /// Every file is read, and the rows are about what was asked for last.
     private func settled() {
         until("the plan") {
+            let done = core.rename_view().settled // first: what's looked at then is at least this new
             rename.refresh()
-            let status = rename.state.status
-            return !status.hasPrefix("Reading") && (rename.state.canGo || !rename.state.trouble.isEmpty || !status.isEmpty)
+            return done
         }
     }
 
@@ -125,12 +125,9 @@ final class RenameDialogTests: XCTestCase {
         }
     }
 
-    /// Another pattern, and its names are there.
+    /// Another pattern, and its names are there. The plan for the one before may only come now, and it has names and a status, too.
     private func ask(_ pattern: String) {
-        let before = rename.state.version
-        let other = pattern != rename.pattern
         rename.typed(pattern: pattern)
-        if other { until("another plan") { rename.refresh(); return rename.state.version != before } }
         settled()
     }
 

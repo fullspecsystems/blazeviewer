@@ -146,6 +146,7 @@ impl AppCoreHandle {
             status: v.status,
             button: v.button,
             can_go: v.can_go,
+            settled: v.settled,
         }
     }
 

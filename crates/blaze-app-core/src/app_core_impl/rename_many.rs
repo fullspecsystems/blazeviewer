@@ -81,6 +81,8 @@ pub struct RenameView {
     pub status: String,
     pub button: String,
     pub can_go: bool,
+    /// The rows are about what was typed last, and nothing more is being read for them.
+    pub settled: bool,
 }
 
 /// One row of it. A name with an added number is in three parts, so that the number can stand out.
@@ -337,6 +339,8 @@ impl AppCore {
     pub fn rename_view(&self) -> Option<RenameView> {
         let (version, plan) = self.rename_plan()?;
         let can_go = self.rename_can_go();
+        let desk = self.rename_many.desk.as_ref();
+        let settled = desk.is_some_and(|d| d.has_answered(&plan));
         let goes = if can_go { plan.counts.renamed } else { 0 };
         Some(RenameView {
             version,
@@ -354,6 +358,7 @@ impl AppCore {
             button: words::rename(goes, plan.folders),
             trouble: plan.trouble.unwrap_or_default(),
             can_go,
+            settled,
         })
     }
 

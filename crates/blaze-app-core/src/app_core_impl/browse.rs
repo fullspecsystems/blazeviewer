@@ -1195,7 +1195,7 @@ impl AppCore {
     /// What the button says that leads Browse to the viewer ([`browse_show_current`](Self::browse_show_current)): the folder, archive or album
     /// that's in the viewer. `None`: what's on screen is among the rows, so there's no button (the owner, 2026-12-29: beside View Folder, and
     /// never an icon alone).
-    pub fn browse_viewer_name(&self) -> Option<String> {
+    pub(crate) fn browse_viewer_name(&self) -> Option<String> {
         if !self.viewer_is_elsewhere() {
             return None;
         }

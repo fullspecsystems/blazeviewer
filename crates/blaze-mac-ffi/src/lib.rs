@@ -7093,6 +7093,7 @@ mod ffi {
         status: String,
         button: String,
         can_go: bool,
+        settled: bool,
     }
 
     // One row of it. `folders` has a slash after each. A name with an added number is in three parts.

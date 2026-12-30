@@ -125,7 +125,12 @@ impl Desk {
 
     /// Whether this plan is about what was typed last, and there's nothing more to come.
     pub fn is_settled(&self, plan: &Plan) -> bool {
-        plan.answers == self.asked && plan.reading == 0 && plan.trouble.is_none()
+        self.has_answered(plan) && plan.trouble.is_none()
+    }
+
+    /// The same, also when the answer is that it can't be done.
+    pub fn has_answered(&self, plan: &Plan) -> bool {
+        plan.answers == self.asked && (plan.reading == 0 || plan.trouble.is_some())
     }
 }
 
