@@ -2840,6 +2840,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 400,
+        "title": "Browse's filter: select nothing instead of the first match",
+        "description": "When a filter hides the selected row, the first match is selected in its place (`arrange` in browse.rs), and File > Move to Trash is about that one then, a whole folder perhaps. With nothing selected before, nothing is selected. Return doesn't need it: `browse_open_found` takes the first match by itself when none is selected, and Down begins there, too. So both cases could be the second one, as in Finder's and Explorer's searches. To decide: whether the row from before is selected again when the filter is cleared. Found by Fabio on 2026-12-30.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
