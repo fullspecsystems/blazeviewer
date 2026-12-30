@@ -129,7 +129,9 @@ pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<u64> {
     let on = |done: u64| {
         meter.bytes.store(before + done, Relaxed);
         #[cfg(test)]
-        tests::wait_on_a_slow_drive(from, &meter);
+        if done > 0 {
+            tests::wait_on_a_slow_drive(from, &meter); // Windows also calls before the first byte
+        }
         !meter.stop.load(Relaxed)
     };
     #[cfg(all(test, target_os = "macos"))]
