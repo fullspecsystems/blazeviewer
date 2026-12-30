@@ -87,10 +87,37 @@ pub const LEAST: f32 = 280.0;
 pub const PICTURE: f32 = 240.0;
 
 /// What somebody did in the pane.
+/// The buttons of the bar for checked files, at the foot of the list (task #396).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckedButton {
+    /// Move Here, or Copy Here: into the folder that's listed.
+    Put { moving: bool },
+    /// The trash: the checked files go, with the question for more than one.
+    Trash,
+    /// The x: nothing is checked any more.
+    Uncheck,
+}
+
+/// Where the bar's buttons say "Here" (list width in points, as the Mac's), and where everything is on one line.
+pub const CHECKED_IN_LINE: f32 = 440.0;
+pub const CHECKED_ROOMY: f32 = 260.0;
+
+/// What Move and Copy say at this width of the list, in points: " Here" only while there's room (JD, 2026-12-30: the icon
+/// stays, who has used them knows them by it).
+pub fn checked_words(list_points: f32) -> [&'static str; 2] {
+    if list_points >= CHECKED_ROOMY {
+        ["Move Here", "Copy Here"]
+    } else {
+        ["Move", "Copy"]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 // The egui pane, the only one on Linux, doesn't do all of it yet.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum Event {
+    /// A button of the bar for checked files (task #396). The keys stay where they are.
+    Checked(CheckedButton),
     /// A row menu's Delete: exactly what the menu was about when it opened, whatever is listed or selected by now
     /// (`AppCore::browse_to_trash`). With more than one the core asks first.
     TrashThese(blaze_app_core::browse_picks::ToTrash),
@@ -480,6 +507,11 @@ pub fn apply(core: &mut AppCore, event: Event) {
             core.browse_take_keys(true);
             core.browse_trash_these(these);
         }
+        Event::Checked(button) => match button {
+            CheckedButton::Put { moving } => _ = core.browse_put_checked_here(moving),
+            CheckedButton::Trash => core.browse_trash_checked(),
+            CheckedButton::Uncheck => core.uncheck_all_files(),
+        },
         Event::PutChecked { into, moving } => _ = core.browse_put_checked(into.as_deref(), moving),
         Event::NewFolder => {
             if let Err(why) = core.browse_new_folder() {

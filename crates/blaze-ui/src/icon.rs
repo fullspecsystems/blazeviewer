@@ -71,6 +71,9 @@ pub enum Icon {
     /// continuity beats matching a different platform's symbol set, which each
     /// shell draws from natively anyway.
     FolderArrowDown,
+    /// Copy: two sheets, one behind the other (Browse's bar for checked files, as the Mac's `doc.on.doc`). Drawn for
+    /// Blaze; Font Awesome Free's isn't in the set.
+    Copy,
     /// Clear / unset a value — the `xmark` glyph on an [`crate::icon_button`]. Names the
     /// meaning: *remove this setting*, distinct from [`Icon::Trash`], which is reserved for
     /// destroying a **file**. A settings row that borrowed the trash can would read as
@@ -200,6 +203,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Keyboard => glyph!("keyboard"),
         Icon::Captions => glyph!("message-captions"),
         Icon::FolderArrowDown => glyph!("folder-arrow-down"),
+        Icon::Copy => glyph!("copy-sheets"),
         Icon::Xmark => glyph!("xmark"),
         Icon::Check => glyph!("check"),
         Icon::File => glyph!("file"),
@@ -492,6 +496,7 @@ mod tests {
             Icon::Success,
             Icon::Help,
             Icon::Trash,
+            Icon::Copy,
             Icon::Folder,
             Icon::FolderOpen,
             Icon::Text,

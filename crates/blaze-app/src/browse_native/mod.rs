@@ -92,6 +92,22 @@ const ID_SHOW_CURRENT: usize = 11;
 const ID_ADDRESS: usize = 12;
 /// The tooltip of the Viewing row's x: a part of the pane, not a window.
 const TIP_CLOSE_VIEWING: usize = 1;
+/// The bar for checked files' buttons, as tooltip tools: Move, Copy, the trash, the x.
+const TIP_CHECKED: [usize; 4] = [2, 3, 4, 5];
+
+/// The bar for checked files, where the pane draws it (task #396).
+#[derive(Default, Clone, Copy, PartialEq)]
+struct CheckedGeometry {
+    strip: RECT,
+    /// The check sign and the count.
+    says: RECT,
+    /// Move Here and Copy Here, while a folder is listed.
+    put: Option<[RECT; 2]>,
+    trash: RECT,
+    x: RECT,
+    /// " Here" on the buttons.
+    roomy: bool,
+}
 
 /// Explorer's colours, light and dark.
 pub(super) struct Colors {
@@ -413,6 +429,8 @@ struct Geometry {
     count_right: i32,
     /// The Viewing row above the sidebar, and its x.
     viewing: Option<(RECT, RECT)>,
+    /// The bar for checked files, at the foot of the list.
+    checked: Option<CheckedGeometry>,
 }
 
 /// What the window procedures read and write, on the app's one thread.
@@ -480,6 +498,8 @@ struct Shared {
     opens_tip: String,
     /// Its window, which the tooltip knows it by.
     viewed_button: isize,
+    /// What the bar for checked files says and can do (`AppCore::browse_checked_bar`); `None`: nothing is checked.
+    checked_bar: Option<blaze_app_core::app_core_impl::browse_checked::CheckedBar>,
     /// Back, Forward and Up, by their windows, with their tooltips (the same words as the egui pane's).
     nav_tips: Vec<(isize, &'static str)>,
     /// Browse's own keys from the keymap, for the filter, which has the keyboard then.
@@ -1185,7 +1205,7 @@ fn copy_path(owner: HWND, path: &Path) {
 }
 
 /// What the pane was last laid out for: its rectangle, the tree's width, the types, Go to Viewed and the sidebar.
-type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, (bool, bool));
+type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, (bool, bool, u8));
 
 /// The pane and its controls.
 pub struct NativePane {
@@ -1501,6 +1521,9 @@ impl NativePane {
                 add(TTF_IDISHWND | TTF_SUBCLASS, *button as usize);
             }
             add(TTF_SUBCLASS, TIP_CLOSE_VIEWING);
+            for id in TIP_CHECKED {
+                add(TTF_SUBCLASS, id);
+            }
             SHARED.with(|s| {
                 let mut s = s.borrow_mut();
                 s.tip = tip.0 as isize;
@@ -1676,6 +1699,12 @@ impl NativePane {
     /// `current`: whether there's Go to Viewed, which leads to what's in the viewer.
     fn layout(&mut self, rect: (i32, i32, i32, i32), types_on: bool, current: bool, sidebar: bool) {
         let viewing = SHARED.with(|s| s.borrow().viewing_row.is_some());
+        // The bar for checked files: 0 none, 1 with Move and Copy, 2 without (no folder is listed).
+        let bar = SHARED.with(|s| match &s.borrow().checked_bar {
+            None => 0u8,
+            Some(b) if b.here => 1,
+            Some(_) => 2,
+        });
         let key = (
             rect.0,
             rect.1,
@@ -1684,7 +1713,7 @@ impl NativePane {
             self.tree_width,
             types_on,
             i32::from(current),
-            (sidebar, viewing),
+            (sidebar, viewing, bar),
         );
         if self.layout_key == Some(key) {
             return;
@@ -1867,7 +1896,12 @@ impl NativePane {
             (strip, x)
         });
         let list_w = w - edge - list_x;
-        Self::place(self.list, list_x, top + 1, list_w, body);
+        // The bar for checked files, under the list and above the count (task #396). The list gives up its bottom: the rows
+        // at the top stay where they are when it comes or goes.
+        let checked =
+            (bar != 0).then(|| self.checked_layout(list_x, w - edge, foot.top - 1, bar == 1));
+        let bar_h = checked.map_or(0, |c| c.strip.bottom - c.strip.top);
+        Self::place(self.list, list_x, top + 1, list_w, body - bar_h);
         self.columns(list_w);
         self.widths(list_w);
         self.columns_in_grid = 0;
@@ -1883,6 +1917,7 @@ impl NativePane {
                 slider,
                 count_right,
                 viewing: viewing_rects,
+                checked,
             };
             s.pane_width = w;
             if s.tip != 0 {
@@ -1897,6 +1932,22 @@ impl NativePane {
                 let tip = hwnd(s.tip);
                 drop(s);
                 send(tip, TTM_NEWTOOLRECTW, 0, &info as *const _ as isize);
+                // The bar's buttons, where they are now, or nowhere.
+                let rects = checked.map_or([RECT::default(); 4], |c| {
+                    let [m, cp] = c.put.unwrap_or_default();
+                    [m, cp, c.trash, c.x]
+                });
+                for (id, rect) in TIP_CHECKED.into_iter().zip(rects) {
+                    let info = windows::Win32::UI::Controls::TTTOOLINFOW {
+                        cbSize: std::mem::size_of::<windows::Win32::UI::Controls::TTTOOLINFOW>()
+                            as u32,
+                        hwnd: self.pane,
+                        uId: id,
+                        rect,
+                        ..Default::default()
+                    };
+                    send(tip, TTM_NEWTOOLRECTW, 0, &info as *const _ as isize);
+                }
             }
         });
         // SAFETY: repaint our own window.
@@ -2146,6 +2197,23 @@ impl NativePane {
                 let g = s.geometry.viewing;
                 drop(s);
                 if let Some((strip, _)) = g {
+                    // SAFETY: repaint part of our own window.
+                    unsafe {
+                        let _ = InvalidateRect(Some(self.pane), Some(&strip), false);
+                    }
+                }
+            }
+        });
+        // The bar for checked files (task #396): drawn again when what it says changes; laid out again when it comes, goes,
+        // or gets or loses Move and Copy (the layout's key says so).
+        let bar = core.browse_checked_bar();
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.checked_bar != bar {
+                s.checked_bar = bar;
+                let strip = s.geometry.checked.map(|c| c.strip);
+                drop(s);
+                if let Some(strip) = strip {
                     // SAFETY: repaint part of our own window.
                     unsafe {
                         let _ = InvalidateRect(Some(self.pane), Some(&strip), false);
@@ -2898,6 +2966,99 @@ impl NativePane {
     }
 
     /// How wide some words are in the pane's font, in pixels.
+    /// Where the bar for checked files and its parts go, from `left` to `right` above `bottom` (the line over the count).
+    /// One line from 440 points of the list's width, as on the Mac; below that the buttons have a line of their own, and
+    /// below 260 they say "Move" and "Copy" without " Here".
+    fn checked_layout(&self, left: i32, right: i32, bottom: i32, here: bool) -> CheckedGeometry {
+        let points = (right - left) as f32 / self.scale.max(0.1) as f32;
+        let one_line = !here || points >= browse_pane::CHECKED_IN_LINE;
+        let pad = self.px(10.0);
+        let row = self.px(24.0);
+        let gap = self.px(6.0);
+        let height = if one_line {
+            2 * gap + row
+        } else {
+            3 * gap + 2 * row
+        };
+        let strip = RECT {
+            left,
+            top: bottom - height,
+            right,
+            bottom,
+        };
+        let first = strip.top + gap;
+        let x = RECT {
+            left: right - pad - row,
+            top: first,
+            right: right - pad,
+            bottom: first + row,
+        };
+        let says = RECT {
+            left: left + pad,
+            top: first,
+            right: x.left - gap,
+            bottom: first + row,
+        };
+        let roomy = points >= browse_pane::CHECKED_ROOMY;
+        let words = browse_pane::checked_words(points);
+        let trash_w = self.px(30.0);
+        // A button is its icon and its words, with room at its ends.
+        let button_w = |w: &str| self.px(9.0 + 14.0 + 5.0 + 9.0) + self.text_width(w);
+        let (put, trash) = if one_line {
+            let trash = RECT {
+                left: x.left - gap - trash_w,
+                right: x.left - gap,
+                ..x
+            };
+            let put = here.then(|| {
+                let copy_w = button_w(words[1]);
+                let copy = RECT {
+                    left: trash.left - gap - copy_w,
+                    right: trash.left - gap,
+                    ..x
+                };
+                let move_w = button_w(words[0]);
+                let moving = RECT {
+                    left: copy.left - gap - move_w,
+                    right: copy.left - gap,
+                    ..x
+                };
+                [moving, copy]
+            });
+            (put, trash)
+        } else {
+            // The second line: Move and Copy share it, and the trash is at its end.
+            let second = first + row + gap;
+            let trash = RECT {
+                left: right - pad - trash_w,
+                top: second,
+                right: right - pad,
+                bottom: second + row,
+            };
+            let each = (trash.left - gap - (left + pad) - gap) / 2;
+            let moving = RECT {
+                left: left + pad,
+                top: second,
+                right: left + pad + each,
+                bottom: second + row,
+            };
+            let copy = RECT {
+                left: moving.right + gap,
+                right: moving.right + gap + each,
+                ..moving
+            };
+            (Some([moving, copy]), trash)
+        };
+        CheckedGeometry {
+            strip,
+            says,
+            put,
+            trash,
+            x,
+            roomy,
+        }
+    }
+
     fn text_width(&self, words: &str) -> i32 {
         let w: Vec<u16> = words.encode_utf16().collect();
         // SAFETY: the pane's own DC, given back at once.
@@ -3771,6 +3932,33 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if !on_slider(x, y) && resize_at(x, y).is_none() {
                 give_the_name();
             }
+            // The bar for checked files: its buttons. The keys stay where they are, as with the toolbar's.
+            if let Some(g) = SHARED.with(|s| s.borrow().geometry.checked) {
+                let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+                if inside(g.strip) {
+                    let can_put = SHARED.with(|s| {
+                        s.borrow()
+                            .checked_bar
+                            .as_ref()
+                            .is_some_and(|b| b.put.is_some())
+                    });
+                    let button = match g.put {
+                        Some([m, _]) if can_put && inside(m) => {
+                            Some(browse_pane::CheckedButton::Put { moving: true })
+                        }
+                        Some([_, c]) if can_put && inside(c) => {
+                            Some(browse_pane::CheckedButton::Put { moving: false })
+                        }
+                        _ if inside(g.trash) => Some(browse_pane::CheckedButton::Trash),
+                        _ if inside(g.x) => Some(browse_pane::CheckedButton::Uncheck),
+                        _ => None,
+                    };
+                    if let Some(button) = button {
+                        push(Event::Checked(button));
+                    }
+                    return LRESULT(0);
+                }
+            }
             // The Viewing row: its x goes back to the folder from before; anywhere else on it lists what's viewed.
             if let Some((strip, close)) = SHARED.with(|s| s.borrow().geometry.viewing) {
                 let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
@@ -3925,6 +4113,20 @@ fn tip_text(id: usize) -> String {
         }
         if id as isize == s.viewed_button && s.viewed_button != 0 {
             return s.viewed_tip.clone().unwrap_or_default();
+        }
+        if let Some(n) = TIP_CHECKED.iter().position(|&t| t == id) {
+            let Some(bar) = &s.checked_bar else {
+                return String::new();
+            };
+            let all_here = blaze_app_core::app_core_impl::browse_checked::ALL_IN_HERE;
+            return match n {
+                0 | 1 => bar
+                    .put
+                    .as_ref()
+                    .map_or_else(|| all_here.to_string(), |p| p[n].clone()),
+                2 => bar.trash.clone(),
+                _ => "Uncheck All".to_string(),
+            };
         }
         if id == TIP_CLOSE_VIEWING {
             return match &s.viewing_from {
@@ -6245,6 +6447,126 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
     }
 }
 
+/// `over` laid over `under`, `amount` of it (0 to 1), colour by colour.
+fn mix(under: u32, over: u32, amount: f32) -> u32 {
+    let part = |shift: u32| {
+        let (u, o) = ((under >> shift) & 0xFF, (over >> shift) & 0xFF);
+        ((u as f32 + (o as f32 - u as f32) * amount).round() as u32) << shift
+    };
+    part(16) | part(8) | part(0)
+}
+
+/// The bar for checked files (task #396): a light tint of the accent with a line above, the check sign and the count, and
+/// Move Here, Copy Here, the trash and the x, as on the Mac.
+unsafe fn paint_checked(hdc: HDC, g: CheckedGeometry, dark: bool, line: HBRUSH) {
+    let (bar, font, scale) = SHARED.with(|s| {
+        let s = s.borrow();
+        (s.checked_bar.clone(), s.font, s.scale)
+    });
+    let Some(bar) = bar else {
+        return;
+    };
+    let c = colors(dark);
+    let px = |points: f64| (points * scale).round() as i32;
+    let tint = mix(c.back, accent(), if dark { 0.16 } else { 0.10 });
+    let brush = CreateSolidBrush(rgb(tint));
+    FillRect(hdc, &g.strip, brush);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+    let top = RECT {
+        bottom: g.strip.top + 1,
+        ..g.strip
+    };
+    FillRect(hdc, &top, line);
+    // The check sign and "3 checked".
+    let side = px(16.0);
+    let mark = RECT {
+        left: g.says.left,
+        right: g.says.left + side,
+        ..g.says
+    };
+    draw_disc(hdc, mark, side, accent());
+    draw_icon(hdc, mark, px(9.0), 0xFFFFFF, blaze_ui::icon::Icon::Check);
+    let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, rgb(c.text));
+    let mut says = RECT {
+        left: mark.right + px(6.0),
+        ..g.says
+    };
+    let mut words = wide(&bar.says);
+    let n = words.len() - 1;
+    DrawTextW(
+        hdc,
+        &mut words[..n],
+        &mut says,
+        DT_LEFT
+            | DT_VCENTER
+            | DT_SINGLELINE
+            | DT_NOPREFIX
+            | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS,
+    );
+    // The buttons: a rounded ground, an icon, and words.
+    let ground = mix(tint, c.text, if dark { 0.12 } else { 0.07 });
+    let button = |r: RECT, icon: blaze_ui::icon::Icon, words: Option<&str>, on: bool| {
+        let fill = CreateSolidBrush(rgb(ground));
+        let pen = CreatePen(PS_SOLID, 1, rgb(ground));
+        let (ob, op) = (
+            SelectObject(hdc, HGDIOBJ(fill.0)),
+            SelectObject(hdc, HGDIOBJ(pen.0)),
+        );
+        let round = r.bottom - r.top;
+        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, round, round);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        let _ = DeleteObject(HGDIOBJ(fill.0));
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+        let ink = if on { c.text } else { mix(ground, c.text, 0.4) };
+        let icon_side = px(14.0);
+        let icon_at = match words {
+            Some(_) => RECT {
+                left: r.left + px(9.0),
+                right: r.left + px(9.0) + icon_side,
+                ..r
+            },
+            None => r,
+        };
+        draw_icon(hdc, icon_at, icon_side, ink, icon);
+        if let Some(w) = words {
+            SetTextColor(hdc, rgb(ink));
+            let mut at = RECT {
+                left: icon_at.right + px(5.0),
+                right: r.right - px(4.0),
+                ..r
+            };
+            let mut t = wide(w);
+            let n = t.len() - 1;
+            DrawTextW(
+                hdc,
+                &mut t[..n],
+                &mut at,
+                DT_LEFT
+                    | DT_VCENTER
+                    | DT_SINGLELINE
+                    | DT_NOPREFIX
+                    | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS,
+            );
+        }
+    };
+    if let Some([moving, copy]) = g.put {
+        let words = browse_pane::checked_words(if g.roomy {
+            browse_pane::CHECKED_ROOMY
+        } else {
+            0.0
+        });
+        let on = bar.put.is_some();
+        button(moving, blaze_ui::icon::Icon::Folder, Some(words[0]), on);
+        button(copy, blaze_ui::icon::Icon::Copy, Some(words[1]), on);
+    }
+    button(g.trash, blaze_ui::icon::Icon::Trash, None, true);
+    draw_icon(hdc, g.x, px(10.0), c.dim, blaze_ui::icon::Icon::Xmark);
+    SelectObject(hdc, old);
+}
+
 /// The pane's own drawing: its background, the folder, the rounded field round the filter, the lines between its parts
 /// and the count at the bottom.
 unsafe fn paint_pane(h: HWND) {
@@ -6304,6 +6626,9 @@ unsafe fn paint_pane(h: HWND) {
     }
     if let Some((strip, x)) = g.viewing {
         paint_viewing(hdc, strip, x, dark, line);
+    }
+    if let Some(bar) = g.checked {
+        paint_checked(hdc, bar, dark, line);
     }
     let _ = DeleteObject(HGDIOBJ(line.0));
     SelectObject(hdc, old_pen);
