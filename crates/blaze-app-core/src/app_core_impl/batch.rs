@@ -642,7 +642,10 @@ impl AppCore {
             .filter(|(_, why)| !crate::batch::is_stop(why))
         {
             let (file, why) = (crate::console::file(path), crate::console::reason(why));
-            eprintln!("{}: {file}: {why}", b.working());
+            // "Renaming failed: a .png file: …", without the dots of what goes on, which a Windows console can't write, either.
+            let doing = b.working();
+            let doing = doing.trim_end_matches(['…', '.']);
+            eprintln!("{doing} failed: {file}: {why}");
         }
         for folder in &b.folders_gone {
             let checked = self.checked_below(folder);
