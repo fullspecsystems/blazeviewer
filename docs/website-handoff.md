@@ -8,7 +8,7 @@ the published manual. Use the Git history of this file for earlier releases.
 
 **Unreleased · Rowan · Karaoke, disc images and the archive card (all platforms)**
 
-- **Karaoke (CD+G):** a song with a .cdg file of the same name beside it, in a folder or in an archive. The title is shown before it plays. While it plays, the graphics fill the
+- **Karaoke (CD+G):** a song with a .cdg or .mcg file (CAVS's packed CD+G) of the same name beside it, in a folder or in an archive. The title is shown before it plays. While it plays, the graphics fill the
   photo's part of the window, with no waveform, and the controls come and go as with a film. Works with any audio format that Blaze plays.
 - **A ZIP with exactly one song and its .cdg** is a song in its folder, with its title as its small picture. Rename, Delete and the rest are about the ZIP. A ZIP with more songs
   opens as an archive. Other archive formats open as archives, and karaoke plays inside all of them.

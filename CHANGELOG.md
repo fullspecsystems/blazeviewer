@@ -66,7 +66,7 @@ with any pre-release suffix carried only by the tag.
   puts it back and the letters it stands for. The ? beside Regular expression lists the most common signs.
 - Capitals writes the new names in lowercase, UPPERCASE, Every Word or First word. Extension makes the endings lowercase, or gives them the common form:
   .jpeg becomes .jpg. Each works by itself, too.
-- **Karaoke songs with CD+G graphics** (.cdg). The title shows before the song plays, and then the words move with the music and fill the window. That works with the
+- **Karaoke songs with CD+G graphics** (.cdg, and .mcg from CAVS players). The title shows before the song plays, and then the words move with the music and fill the window. That works with the
   .cdg file beside a song of any format, with both in a ZIP, which counts as one song in its folder, and with a raw rip in one .bin file. Damaged graphics are repaired while
   the song plays, and Details say how much was repaired.
 - **The Transcript tab shows the words of a karaoke song**, read from its graphics. On Windows and Linux that works with the lettering of most karaoke discs, and on the Mac with any. The line being sung is highlighted, a click on a word goes there, and Copy gives you the lyrics.
