@@ -3218,7 +3218,13 @@
           {
             "id": 3,
             "title": "See it on Windows and Linux",
-            "description": "The tab with a real disc's lettering, the highlighted line while it plays, a click on a word, Copy. Armin or Ember on Windows. No real song in the repository.",
+            "description": "The tab with a real disc's lettering, the highlighted line while it plays, a click on a word, Copy. Armin or Ember on Windows. No real song in the repository. Seen on Linux by Rowan and on Windows by Armin, 2026-12-31, with a made-up song: seven lines, the sung one lit, a click on a word, Copy. Whether a screen reader gets the lines is still being checked.",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "Title cards: blaze-cdg 0.4.1",
+            "description": "In 42 of 1,209 songs the picture before playing was a screen of words that are being sung, and not the title. Fixed by Rach in 0.4.1. Waits for JD's OK to release it, and then for the tag. Time a folder of a few hundred songs before and after, since title_seconds() does more work now.",
             "status": "pending"
           }
         ]
