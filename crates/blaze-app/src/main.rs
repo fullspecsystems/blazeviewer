@@ -6058,6 +6058,19 @@ impl ApplicationHandler for App {
             self.drain_effects(event_loop);
             return;
         }
+        // A click anywhere in the window takes the keyboard from a field of the native pane: the address field closes.
+        #[cfg(windows)]
+        if self.browse_native.is_some()
+            && matches!(
+                event,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                }
+            )
+        {
+            browse_native::click_beside();
+        }
         // A click on the picture gives the viewer the keys again (task #260), and only a click on the picture: not on the
         // toolbar or a panel, whose buttons decide for themselves (`browse_gives_way_to`). The trash button deleted the
         // photo on screen while rows were selected in Browse, as the keys had gone before its command came (Armin).

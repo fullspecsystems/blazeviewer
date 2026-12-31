@@ -638,13 +638,28 @@ pub(super) fn push(event: Event) {
 /// A click in the rows or the tree: if the filter had the keyboard, the main window has it again, as the keys are
 /// Browse's from here on and go through the core.
 pub(super) fn give_back_keyboard() {
-    let (root, filter) = SHARED.with(|s| (s.borrow().root, s.borrow().filter));
+    let (root, filter, pane) =
+        SHARED.with(|s| (s.borrow().root, s.borrow().filter, s.borrow().pane));
     // SAFETY: the focus within our own window.
     unsafe {
-        if GetFocus() == hwnd(filter) {
+        let address = windows::Win32::UI::WindowsAndMessaging::GetDlgItem(
+            Some(hwnd(pane)),
+            ID_ADDRESS as i32,
+        )
+        .unwrap_or_default();
+        let focus = GetFocus();
+        // The address field too: taking the keyboard from it closes it, and the folders show again (JD: a click on a row
+        // left it open, as the rows don't take the keyboard themselves).
+        if focus == hwnd(filter) || (!address.is_invalid() && focus == address) {
             set_focus(hwnd(root));
         }
     }
+}
+
+/// A click in the main window, beside the pane: a field of the pane that has the keyboard gives it back (the address
+/// field closes then), as a click in the pane does.
+pub fn click_beside() {
+    give_back_keyboard();
 }
 
 /// The layout in view takes this size, in points, at once: the slider is drawn there before the app's next turn, and the
