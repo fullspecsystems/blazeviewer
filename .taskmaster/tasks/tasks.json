@@ -3059,6 +3059,17 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 417,
+        "title": "Windows: after Undo of a delete, its $I file stays in the Recycle Bin's folder",
+        "description": "Armin, 2026-12-31, ARM64 VM: whichever way a file or folder comes back, by Blaze's Undo or by Restore in Explorer, Windows leaves the small $I file with the old path, the size and the time of the delete in $Recycle.Bin. The bin's window doesn't show it and its count leaves it out, and it's still there after ten days. So Blaze is no worse than Explorer. Better would be that nothing is left of a delete that was undone: remove the one $I that belongs to what restore() has just brought back, by handle and checked as for #412 (bin_entry.rs), never any other. Not before #412 is proven. A lone $I can't mislead #412: still_there opens the $R first.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          412
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {

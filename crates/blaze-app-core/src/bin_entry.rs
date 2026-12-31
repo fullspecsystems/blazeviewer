@@ -70,7 +70,8 @@ pub struct Entry {
     pub short: (u64, u64),
     /// For a file, its size and when it was last written: an edit in the bin makes it another. Not its change time, which the
     /// indexer or a virus scanner can move by itself (Rowan, on the Mac's real Trash). Somebody who put it back and deleted it
-    /// again is told by the `$I`, which a restore deletes and a delete makes anew.
+    /// again is told by the `$I`, which every delete makes anew, under another random name. (A restore leaves the old one there, Blaze's and Explorer's
+    /// alike: Armin, 2026-12-31.)
     pub written: Option<(u64, i64)>,
     pub folder: bool,
     /// For a folder, everything in it, at any depth.
@@ -332,7 +333,7 @@ fn left_by_a_browser(inside: &Inside) -> bool {
     !inside.folder && LEFT.iter().any(|l| l.eq_ignore_ascii_case(name))
 }
 
-/// Whether the `$I` file is the one noted, with the same bytes. A restore deletes it, and a delete makes a new one.
+/// Whether the `$I` file is the one noted, with the same bytes. Every delete makes a new one.
 fn info_is_it(file: &mut File, info: &Info) -> bool {
     let mut bytes = Vec::new();
     identity(file).ok() == Some(info.identity)
@@ -714,7 +715,7 @@ mod tests {
         assert!(target.join("a.jpg").exists() && target.join("inner").join("b.jpg").exists());
     }
 
-    /// Put back and deleted again, to the very same place: the restore took its `$I`, and the new one is another file.
+    /// Put back and deleted again, to the very same place, once somebody has cleaned up the old `$I`: the new one is another file.
     #[test]
     fn an_entry_put_back_and_binned_again_in_its_place_is_another() {
         let bin = bin();

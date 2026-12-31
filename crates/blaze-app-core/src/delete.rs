@@ -520,7 +520,7 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
     {
         let home = handle.item.original_parent.join(&handle.item.name);
         crate::rename::rename_no_replace(&at, &home).map_err(|e| e.to_string())?;
-        // A restore takes the `$I` with it.
+        // The real bin leaves the `$I` there and gives the next delete another random name (Armin, 2026-12-31). Here that would get this name again, so it goes.
         if let Some(info) = crate::bin_entry::info_path(&at) {
             let _ = std::fs::remove_file(info);
         }
