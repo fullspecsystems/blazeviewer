@@ -473,6 +473,12 @@ impl AppCore {
 
     // ── What's listed ──
 
+    /// The list that somebody sees, for a command to be about what's in it ([`Asked`](crate::file_stamp::Asked)). `None`: there's none on screen.
+    pub(super) fn listed(&self) -> Option<Listing> {
+        let rows = self.browse_visible().then(|| self.browse_rows()).flatten();
+        rows.and_then(|r| r.listing().cloned())
+    }
+
     /// What there is in the place that Browse is in. `None`: that's still being read.
     fn browse_listing(&self) -> Option<Listing> {
         let mut listing = match self.browse.place {
@@ -537,6 +543,7 @@ impl AppCore {
                 Some(path) => Facts::of(path),
                 // An archive says how large what's in it is.
                 None => Facts {
+                    number: None,
                     size: (listing.item(entry)).and_then(|i| listing.files.size_hint(i)),
                     modified: None,
                 },

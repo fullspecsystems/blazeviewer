@@ -668,12 +668,13 @@ pub struct SortedFile {
 impl SortedFile {
     /// `before` is the original's stamp from before the transfer. A big file takes a while, and
     /// one saved over it meanwhile is not what was copied.
-    fn new(from: &Path, before: Option<FileStamp>, to: &Path) -> Self {
+    /// `there`: what's at `to`, if that's surely what was put there. Otherwise Undo leaves it alone.
+    fn new(from: &Path, before: Option<FileStamp>, to: &Path, there: Option<FileStamp>) -> Self {
         Self {
             from: from.to_path_buf(),
             to: to.to_path_buf(),
             from_stamp: before,
-            to_stamp: FileStamp::of(to).filter(|t| before.is_none_or(|b| b.size() == t.size())),
+            to_stamp: there,
         }
     }
 
@@ -715,10 +716,11 @@ pub(crate) const NOT_IN_TRASH: &str = "It isn't in the Trash anymore.";
 const COPY_GONE: &str = "Another program took the copy away or changed it, so the original stays.";
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 20] = [
+const REASONS: [&str; 21] = [
     COPY_GONE,
     NOT_IN_TRASH,
     crate::folder_work::TOO_MUCH,
+    crate::folder_work::UNREADABLE,
     DRIVE_GONE,
     SOURCE_GONE,
     TAKEN,
@@ -879,7 +881,7 @@ pub(crate) fn file_photo(
         return Err(format!("{CHANGED} {}", src.display()));
     }
     // An original that couldn't be removed is still in its folder, so its companions stay too.
-    let mode = transfer(src, &dest, mode)?;
+    let (mode, there) = transfer(src, &dest, mode)?;
 
     // Sidecars are best-effort from here: the image has already moved, and a stalled `.xmp`
     // must not turn a completed sort into a failure. Their destinations are already known
@@ -888,18 +890,22 @@ pub(crate) fn file_photo(
         mode,
         ..Default::default()
     };
-    outcome.files.push(SortedFile::new(src, before, &dest));
+    outcome
+        .files
+        .push(SortedFile::new(src, before, &dest, there));
     outcome.dest = dest;
     for candidate in present {
         let from = src_dir.join(&candidate.name);
         let to = dest_dir.join(candidate.renamed_for(&dest_name));
         let before = FileStamp::of(&from);
         match transfer(&from, &to, mode) {
-            Ok(done) => {
+            Ok((done, there)) => {
                 if done != mode {
                     outcome.sidecar_failures += 1; // copied, but still in the old folder too
                 }
-                outcome.files.push(SortedFile::new(&from, before, &to));
+                outcome
+                    .files
+                    .push(SortedFile::new(&from, before, &to, there));
                 outcome.sidecars.push((from, to));
             }
             Err(e) => {
@@ -926,20 +932,27 @@ pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
 }
 
 /// Move or copy one file, per `mode`. Returns what really happened: a Move whose original
-/// couldn't be removed is a `Copy`.
-fn transfer(from: &Path, to: &Path, mode: SortMode) -> Result<SortMode, String> {
+/// couldn't be removed is a `Copy`. And what's at `to` now, if that's surely what was put there.
+fn transfer(
+    from: &Path,
+    to: &Path,
+    mode: SortMode,
+) -> Result<(SortMode, Option<FileStamp>), String> {
     match mode {
-        SortMode::Move => move_file(from, to),
-        SortMode::Copy => copy_whole(from, to).map(|()| SortMode::Copy),
+        SortMode::Move => move_file_there(from, to),
+        SortMode::Copy => copy_whole(from, to).map(|there| (SortMode::Copy, there)),
     }
 }
 
 /// Copy `from` to `to`, which must be free, so that `to` only ever appears complete. The copy is
 /// written under a temporary name, flushed and measured before it gets its real one, so a full
 /// disk, a dropped share or a quit can't leave part of a photo behind.
-fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
+///
+/// Returns what's at `to` afterwards, if that's the very file that was written here, or one with the same bytes. Another program can put something else there at any
+/// moment, just as large and as old, and nobody may take that for the copy (Flint, 2026-12-30). `None`: it isn't, or nobody can say.
+fn copy_whole(from: &Path, to: &Path) -> Result<Option<FileStamp>, String> {
     let temp = temp_path(to, "sort");
-    let copy = || -> Result<(), String> {
+    let copy = || -> Result<Option<FileStamp>, String> {
         let original = std::fs::metadata(from).map_err(|e| e.to_string())?;
         crate::copying::copy(from, &temp).map_err(io_text)?;
         // A read-only original makes a read-only copy, which can only be opened for reading.
@@ -964,9 +977,62 @@ fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
                 original.len()
             ));
         }
-        commit_no_clobber(&temp, to).map_err(|e| format!("{e:?}"))
+        // It stays open until it has its name and somebody has looked, so that no other one can have its number.
+        let ours = std::fs::File::open(&temp).ok();
+        let ours = ours.and_then(|file| Some((FileStamp::of_open(&file)?, file)));
+        commit_no_clobber(&temp, to).map_err(|e| format!("{e:?}"))?;
+        #[cfg(test)]
+        if let Some(somebody_does) = NAMED.take() {
+            somebody_does();
+        }
+        Ok(what_arrived(ours, from, to))
     };
     copy().inspect_err(|_| crate::copying::take_away(&temp))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What another program does in the moment that a copy has got its name.
+    pub(crate) static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static NAMED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn what_arrived(
+    ours: Option<(FileStamp, std::fs::File)>,
+    from: &Path,
+    to: &Path,
+) -> Option<FileStamp> {
+    let there = FileStamp::of(to).filter(|t| !t.is_folder())?;
+    if ours.is_some_and(|(before, file)| before.is_that(&file, there)) {
+        return Some(there);
+    }
+    // Some shares give a file another number with each name, or have none. Then the bytes have to say it.
+    let same = same_bytes(from, to).unwrap_or(false);
+    (same && FileStamp::is_still(to, Some(there))).then_some(there)
+}
+
+/// Whether both files hold the same, to the last byte. Esc ends it, and then nobody knows.
+pub(crate) fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    #[cfg(test)]
+    COMPARED.set(COMPARED.get() + 1);
+    let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut one, mut two) = (vec![0; 1 << 20], vec![0; 1 << 20]);
+    loop {
+        if crate::copying::is_stopped() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        let n = a.read(&mut one)?;
+        if n == 0 {
+            return Ok(b.read(&mut two)? == 0);
+        }
+        if b.read_exact(&mut two[..n]).is_err() || one[..n] != two[..n] {
+            return Ok(false);
+        }
+    }
 }
 
 /// Some network drives refuse a flush, and so does a read-only file on Windows. The size check
@@ -981,10 +1047,16 @@ pub(crate) fn flush_unsupported(e: &std::io::Error) -> bool {
 /// `SortMode::Copy` if the file was copied but the original couldn't be removed, or was edited
 /// while it was being copied. Never replaces a file at `to`.
 pub fn move_file(from: &Path, to: &Path) -> Result<SortMode, String> {
+    move_file_there(from, to).map(|(mode, _)| mode)
+}
+
+/// And what's at `to` afterwards, if that's surely what was moved.
+fn move_file_there(from: &Path, to: &Path) -> Result<(SortMode, Option<FileStamp>), String> {
     // Only other letters, such as IMG for img. There's no file in the way but itself.
     if respelled(from, to) {
-        let done = std::fs::rename(from, to).map(|()| SortMode::Move);
-        return done.map_err(|e| e.to_string());
+        let before = FileStamp::of(from);
+        std::fs::rename(from, to).map_err(|e| e.to_string())?;
+        return Ok((SortMode::Move, renamed_to(before, to)));
     }
     // Wrapped in a closure rather than passed as `std::fs::rename`: the generic fn item binds
     // its lifetimes early, so it doesn't satisfy the `for<'a>` bound `move_file_with` needs.
@@ -997,39 +1069,44 @@ pub fn move_file(from: &Path, to: &Path) -> Result<SortMode, String> {
     )
 }
 
+/// What's at `to` after a file got that name, if it's that file. It keeps its number, but on a memory card in Windows, or on some shares, it may not. Then size and time
+/// have to do: nothing was deleted here, and an Undo only gives it its old name back.
+fn renamed_to(before: Option<FileStamp>, to: &Path) -> Option<FileStamp> {
+    let (before, there) = (before?, FileStamp::of(to)?);
+    (before.is_the_one(there) || before.looks_like(there)).then_some(there)
+}
+
 /// [`move_file`] with its steps injected, so a test can force the cross-volume path without
-/// needing two real filesystems.
+/// needing two real filesystems. `copy` says what has arrived, as [`copy_whole`] does.
 fn move_file_with(
     from: &Path,
     to: &Path,
     rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
-    copy: impl Fn(&Path, &Path) -> Result<(), String>,
+    copy: impl Fn(&Path, &Path) -> Result<Option<FileStamp>, String>,
     remove: impl Fn(&Path) -> std::io::Result<()>,
-) -> Result<SortMode, String> {
+) -> Result<(SortMode, Option<FileStamp>), String> {
     if std::fs::symlink_metadata(to).is_ok() {
         return Err(format!("{} already exists", to.display()));
     }
+    let before = FileStamp::of(from);
     match rename(from, to) {
-        Ok(()) => return Ok(SortMode::Move),
+        Ok(()) => return Ok((SortMode::Move, renamed_to(before, to))),
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
         Err(e) => return Err(e.to_string()),
     }
-    let before = FileStamp::of(from);
-    copy(from, to)?;
-    // The only other one has to be there, and all of it, before this one goes for good. A program that keeps two folders alike can have taken it away already.
-    let arrived = FileStamp::of(to);
-    let all_there = |a: FileStamp| !a.is_folder() && before.is_none_or(|b| b.size() == a.size());
-    if !arrived.is_some_and(all_there) {
+    // The only other one has to be there, and all of it, before this one goes for good. A program that keeps two folders alike can have taken it away already, or have put
+    // another one there.
+    let Some(arrived) = copy(from, to)? else {
         return Err(COPY_GONE.into());
-    }
+    };
     if !FileStamp::is_surely(from, before) {
         eprintln!(
             "copied, but the original changed meanwhile: {}",
             crate::console::file(&from)
         );
-        return Ok(SortMode::Copy);
+        return Ok((SortMode::Copy, Some(arrived)));
     }
-    if !FileStamp::is_still(to, arrived) {
+    if !FileStamp::is_still(to, Some(arrived)) {
         return Err(COPY_GONE.into());
     }
     if let Err(e) = remove(from) {
@@ -1037,9 +1114,9 @@ fn move_file_with(
             "copied, but the original couldn't be removed: {}: {e}",
             crate::console::file(&from)
         );
-        return Ok(SortMode::Copy);
+        return Ok((SortMode::Copy, Some(arrived)));
     }
-    Ok(SortMode::Move)
+    Ok((SortMode::Move, Some(arrived)))
 }
 
 // ── The worker ────────────────────────────────────────────────────────────────────────────
@@ -1555,7 +1632,12 @@ fn trash_photo(
             .take()
             .filter(|(path, _)| Some(path) == now.as_ref());
     } else {
-        job.movie = movie;
+        // Somebody can have selected it as well. Then it's the one from the question, or it stays.
+        let asked = |path: &PathBuf| job.asked.as_ref().and_then(|a| a.if_asked(path));
+        job.movie = movie.map(|(path, now)| match asked(&path) {
+            Some(was) => (path, was.seen),
+            None => (path, now),
+        });
     }
     let remove = |path: &Path| match job.permanent {
         true => crate::delete::delete_permanently(path).map(|()| Binned::ForGood),
@@ -2838,14 +2920,43 @@ mod tests {
             &dst,
             |_, _| Err(std::io::ErrorKind::CrossesDevices.into()),
             |from, to| {
-                copy_whole(from, to)?;
-                std::fs::write(from, "newer").map_err(|e| e.to_string())
+                let there = copy_whole(from, to)?;
+                std::fs::write(from, "newer").map_err(|e| e.to_string())?;
+                Ok(there)
             },
             |a| std::fs::remove_file(a),
         );
-        assert_eq!(out, Ok(SortMode::Copy));
+        assert_eq!(out.map(|o| o.0), Ok(SortMode::Copy));
         assert_eq!(std::fs::read_to_string(&src).unwrap(), "newer");
         assert_eq!(std::fs::read_to_string(&dst).unwrap(), "old");
+    }
+
+    #[test]
+    fn flint3_move_destination_swapped_before_first_stamp() {
+        let t = TempTree::new("arrival_swapped");
+        let src = t.write("src/a.jpg", "one");
+        let dst = t.path("out/a.jpg");
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        let result = move_file_with(
+            &src,
+            &dst,
+            |_, _| Err(std::io::ErrorKind::CrossesDevices.into()),
+            |from, to| {
+                let there = copy_whole(from, to)?;
+                let copy = FileStamp::of(to).unwrap();
+                // A synchroniser publishes different three-byte contents at the fresh path.
+                let external = t.write("out/incoming.tmp", "two");
+                std::fs::rename(external, to).unwrap();
+                assert!(!FileStamp::is_still(to, Some(copy)));
+                Ok(there)
+            },
+            |p| std::fs::remove_file(p),
+        );
+        assert_eq!(std::fs::read(&dst).unwrap(), b"two");
+        assert!(
+            src.is_file(),
+            "neither path holds the original bytes: {result:?}"
+        );
     }
 
     /// Only files travel with a photo, never a folder that happens to be called `a.txt`.
@@ -2891,7 +3002,7 @@ mod tests {
             copy_whole,
             |_| Err(std::io::ErrorKind::PermissionDenied.into()),
         );
-        assert_eq!(out, Ok(SortMode::Copy));
+        assert_eq!(out.map(|o| o.0), Ok(SortMode::Copy));
         assert!(src.exists() && dst.exists());
     }
 
@@ -3002,7 +3113,7 @@ mod tests {
             let t = TempTree::new("undo_other_drive");
             let (src, out) = (t.write("src/a.jpg", "untouched"), t.path("out/a.jpg"));
             t.write("out/a.jpg", "untouched");
-            let mut filed = SortedFile::new(&src, FileStamp::of(&src), &out);
+            let mut filed = SortedFile::new(&src, FileStamp::of(&src), &out, FileStamp::of(&out));
             filed.to_stamp = filed.to_stamp.map(as_known);
             std::fs::rename(&out, t.path("out/kept.jpg")).unwrap();
             t.write("out/a.jpg", "unrelated");
@@ -3022,13 +3133,112 @@ mod tests {
         assert!(outcome.files.iter().all(|f| f.to.exists()));
     }
 
+    /// Something else is there now, just as large and as old.
+    fn another_one(at: &Path, bytes: &str) {
+        let was = FileStamp::of(at).unwrap();
+        std::fs::rename(at, at.with_file_name("away")).unwrap();
+        std::fs::write(at, bytes).unwrap();
+        was.give_time_to(at);
+        assert!(was.looks_like(FileStamp::of(at).unwrap()));
+    }
+
+    /// Another program puts something else into the copy's place in the very moment that it gets its name (Flint, 2026-12-30). The original stays, and Undo leaves the
+    /// stranger alone. With the same bytes in it nothing is lost.
+    #[test]
+    fn a_stranger_is_never_taken_for_the_copy() {
+        for (bytes, same) in [("UNIQUE bytes", false), ("unique bytes", true)] {
+            let t = TempTree::new("stranger");
+            let (src, dst) = (t.write("src/a.jpg", "unique bytes"), t.path("out/a.jpg"));
+            std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+            let come_in = |dst: &Path| {
+                let dst = dst.to_path_buf();
+                NAMED.set(Some(Box::new(move || another_one(&dst, bytes))));
+            };
+            come_in(&dst);
+            let crosses = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+            let moved =
+                move_file_with(&src, &dst, crosses, copy_whole, |p| std::fs::remove_file(p));
+            assert_eq!((moved.is_ok(), src.exists()), (same, !same));
+            assert_eq!(std::fs::read_to_string(&dst).unwrap(), bytes);
+
+            let src = t.write("src/b.jpg", "unique bytes");
+            come_in(&t.path("out/b.jpg"));
+            let copied = perform(&src, &t.path("out"), SortMode::Copy).unwrap();
+            assert_eq!(copied.files[0].to_stamp.is_some(), same);
+        }
+    }
+
+    /// To a stick or a card and back, on a real one (a disk image): the original goes, Undo knows what it put there, and nobody has to read all of it again to be sure.
+    #[test]
+    #[ignore = "makes disk images, on the Mac"]
+    #[cfg(target_os = "macos")]
+    fn a_card_says_which_file_it_is() {
+        use crate::folder_work::tests::{moves, undoes};
+        let run = |args: &[&str]| {
+            let done = std::process::Command::new("hdiutil").args(args).status();
+            assert!(done.unwrap().success(), "{args:?}");
+        };
+        for fs in ["MS-DOS FAT32", "ExFAT", "HFS+", "APFS"] {
+            let t = TempTree::new("card");
+            let (image, card) = (t.path("card.dmg"), t.path("card"));
+            std::fs::create_dir_all(&card).unwrap();
+            let (image, at) = (image.to_str().unwrap(), card.to_str().unwrap());
+            run(&[
+                "create", "-quiet", "-size", "64m", "-fs", fs, "-volname", "CARD", image,
+            ]);
+            run(&["attach", "-quiet", "-nobrowse", "-mountpoint", at, image]);
+            let done = std::panic::catch_unwind(|| {
+                COMPARED.set(0);
+                let src = t.write("src/a.jpg", "unique bytes");
+                let there = perform(&src, &card, SortMode::Move).unwrap();
+                assert!(!src.exists() && there.files[0].to_stamp.is_some(), "{fs}");
+                let to = card.join("a.jpg");
+                let mode = undo_move(&src, &to, &[], &there.files);
+                assert_eq!(mode.unwrap(), SortMode::Move, "{fs}");
+                assert!(src.exists() && !to.exists(), "{fs}");
+                t.write("trip/in/b.jpg", "one");
+                t.write("trip/c.jpg", "two");
+                let trip = t.path("trip");
+                let done = moves(&trip, &card.join("trip"));
+                assert!(
+                    !trip.exists() && card.join("trip/in/b.jpg").is_file(),
+                    "{fs}"
+                );
+                undoes(&card.join("trip"), &done);
+                assert!(!card.join("trip").exists(), "{fs}");
+                assert_eq!(COMPARED.get(), 0, "{fs}");
+            });
+            run(&["detach", "-quiet", "-force", at]);
+            done.unwrap();
+        }
+    }
+
+    #[test]
+    fn bytes_are_compared_to_the_last_one() {
+        let t = TempTree::new("bytes");
+        let long = "x".repeat((1 << 20) + 5);
+        let a = t.write("a", &long);
+        let last = format!("{}y", &long[1..]);
+        for (other, same) in [
+            (long.as_str(), true),
+            (last.as_str(), false),
+            (&long[1..], false),
+        ] {
+            assert_eq!(same_bytes(&a, &t.write("b", other)).unwrap(), same);
+        }
+        assert!(same_bytes(&a, &t.path("none")).is_err());
+    }
+
     /// Between two drives. A program that keeps folders alike takes the copy away, or puts something else there, before the original goes.
     #[test]
     fn the_original_stays_when_its_copy_doesnt() {
         type Change = (&'static str, fn(&Path));
-        let done_to_it: [Change; 2] = [
+        // Flint's, 2026-12-30: just as large and as old, but it's another one.
+        let done_to_it: [Change; 4] = [
             ("gone", |to| std::fs::remove_file(to).unwrap()),
             ("cut short", |to| std::fs::write(to, "uni").unwrap()),
+            ("edited", |to| std::fs::write(to, "UNIQUE bytes").unwrap()),
+            ("another", |to| another_one(to, "UNIQUE bytes")),
         ];
         for (what, change) in done_to_it {
             let t = TempTree::new("move_copy_gone");
@@ -3039,9 +3249,9 @@ mod tests {
                 &dst,
                 |_, _| Err(std::io::ErrorKind::CrossesDevices.into()),
                 |from, to| {
-                    copy_whole(from, to)?;
+                    let there = copy_whole(from, to)?;
                     change(to);
-                    Ok(())
+                    Ok(there)
                 },
                 |p| std::fs::remove_file(p),
             );
@@ -3120,7 +3330,7 @@ mod tests {
         let before = FileStamp::of(&src);
         let copy = t.write("out/a.jpg", "old");
         t.write("src/a.jpg", "another photo");
-        let filed = [SortedFile::new(&src, before, &copy)];
+        let filed = [SortedFile::new(&src, before, &copy, FileStamp::of(&copy))];
         let no_trash = |_: &Path| Err(NotTrashed::NoBin("no Trash here".to_string()));
         assert_eq!(undo_copy(&filed, no_trash), Err(UndoError::OnlyOne));
         assert!(copy.exists());

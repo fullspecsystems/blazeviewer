@@ -70,7 +70,7 @@ impl AppCore {
         };
         self.forget_delete_question();
         let many = files.len() > 1;
-        let asked = Asked::about(files.clone(), false);
+        let asked = Asked::about(files.clone(), false, self.listed());
         self.selection.to_trash = Some((files, asked.clone()));
         let question = contract::CoreEffect::ShowDeleteConfirm {
             name,
@@ -269,7 +269,7 @@ impl AppCore {
             return self.start_batch(What::Trash, None, files, Vec::new(), asked);
         }
         let files: Vec<PathBuf> = files.into_iter().map(|(_, path)| path).collect();
-        let asked = Asked::about_bins(files.clone(), asked);
+        let asked = Asked::about_bins(files.clone(), asked, self.listed());
         let for_rows = self.selection.for_rows;
         self.ask_once_known(asked, Then::Trash { files, for_rows });
     }

@@ -45,6 +45,32 @@ pub(crate) struct Listing {
     pub whole: bool,
 }
 
+/// What a row was when the listing was read, which is what somebody saw.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Seen {
+    folder: bool,
+    facts: Option<Facts>,
+}
+
+impl Seen {
+    /// Whether that's another one now. An edited file is still the same, but most programs that save one put a new one in its place: then the list is read again, and the
+    /// next command is about that. **Asks the drive.**
+    ///
+    /// Some shares may not say the same number twice. So its size and time have to differ as well.
+    pub fn is_another(&self, path: &Path, now: crate::file_stamp::FileStamp) -> bool {
+        if self.folder != now.is_folder() {
+            return true;
+        }
+        let Some((facts, was)) = self.facts.and_then(|f| Some((f, f.number?))) else {
+            return false;
+        };
+        now.number().is_some_and(|n| n != was) && {
+            let now = Facts::of(path);
+            (now.size, now.modified) != (facts.size, facts.modified)
+        }
+    }
+}
+
 /// What's in each folder that has been read, by itself. The one that's listed, and those that are open in it.
 pub(crate) type Parts = HashMap<PathBuf, Listing>;
 
@@ -81,6 +107,20 @@ impl Listing {
             others: true,
             ..Listing::of_deck(&files)
         }
+    }
+
+    /// What these were when the listing was read. Only those that are in it. For a thread: it goes through all of the listing.
+    pub fn seen(&self, paths: &[PathBuf]) -> HashMap<PathBuf, Seen> {
+        let wanted: std::collections::HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let entries = (0..self.len()).filter_map(|e| {
+            let path = self.path_of(e).filter(|p| wanted.contains(p))?;
+            let seen = Seen {
+                folder: self.folder(e).is_some(),
+                facts: self.facts.as_ref().and_then(|f| f.get(e).copied()),
+            };
+            Some((path.to_path_buf(), seen))
+        });
+        entries.collect()
     }
 
     /// Whether it's a file that Blaze can't show. By its name, as for all others.

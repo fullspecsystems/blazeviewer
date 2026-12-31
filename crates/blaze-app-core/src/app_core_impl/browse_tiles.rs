@@ -301,6 +301,7 @@ impl AppCore {
                         tiles.learn(
                             number,
                             Facts {
+                                number: None,
                                 size,
                                 modified: None,
                             },

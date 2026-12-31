@@ -6,7 +6,7 @@ use std::fs::DirEntry;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Everything below the folder. A hundred thousand files take about three megabytes.
 #[derive(Clone, Default, Debug)]
@@ -58,6 +58,19 @@ fn same_time(before: i64, now: i64) -> bool {
     before == now || rounded && (now == down || by_a_card)
 }
 
+/// Since 1970, in ten-millionths of a second.
+fn units(time: SystemTime) -> i64 {
+    let units = |d: Duration| i64::try_from(d.as_nanos() / 100).unwrap_or(i64::MAX);
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => units(after),
+        Err(e) => -units(e.duration()),
+    }
+}
+
+pub(crate) fn same_time_of(before: SystemTime, now: SystemTime) -> bool {
+    same_time(units(before), units(now))
+}
+
 /// What the systems themselves put into a folder when somebody looks into it.
 fn is_the_systems(entry: &DirEntry) -> bool {
     const OWN: [&str; 4] = [".DS_Store", "Thumbs.db", "desktop.ini", ".directory"];
@@ -73,6 +86,30 @@ fn is_apple_double(path: &Path) -> bool {
     let mut begins = [0; 4];
     let read = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut begins));
     read.is_ok() && begins == [0, 5, 0x16, 7]
+}
+
+/// Whether everything in `copy` has the bytes of what's in `from` at the same place. Reads all of it.
+pub(crate) fn same_bytes(from: &Path, copy: &Path, stop: &AtomicBool) -> bool {
+    let Ok(entries) = std::fs::read_dir(copy) else {
+        return false;
+    };
+    let mut entries = entries.map(|e| e.ok().and_then(|e| Some((e.file_type().ok()?, e))));
+    entries.all(|entry| {
+        let Some((kind, entry)) = entry.filter(|_| !stop.load(Ordering::Relaxed)) else {
+            return false;
+        };
+        let (first, second) = (from.join(entry.file_name()), entry.path());
+        if is_the_systems(&entry) {
+            true
+        } else if kind.is_dir() {
+            same_bytes(&first, &second, stop)
+        } else if kind.is_symlink() {
+            let leads = std::fs::read_link;
+            leads(&first).is_ok_and(|to| leads(&second).is_ok_and(|also| to == also))
+        } else {
+            crate::quick_sort::same_bytes(&first, &second).unwrap_or(false)
+        }
+    })
 }
 
 impl Contents {
@@ -117,11 +154,7 @@ impl Contents {
         (folder, link).hash(&mut name);
         let file = !folder && !link;
         let modified = about.modified().ok().filter(|_| file);
-        let units = |d: Duration| i64::try_from(d.as_nanos() / 100).unwrap_or(i64::MAX);
-        let modified = modified.map_or(0, |m| match m.duration_since(UNIX_EPOCH) {
-            Ok(after) => units(after),
-            Err(e) => -units(e.duration()),
-        });
+        let modified = modified.map_or(0, units);
         self.all.push(One {
             name: name.finish(),
             len: if file { about.len() } else { 0 },

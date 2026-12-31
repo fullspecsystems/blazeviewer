@@ -81,7 +81,7 @@ impl AppCore {
             return;
         }
         self.forget_delete_question(); // it's about this photo now
-        let asked = Asked::about_photo(path.clone());
+        let asked = Asked::about_photo(path.clone(), self.listed());
         self.ask_once_known(asked, Then::AskAboutPhoto(path));
     }
 

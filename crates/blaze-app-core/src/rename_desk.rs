@@ -304,7 +304,7 @@ impl Planner {
             along.iter().map(|c| folder.join(&c.name))
         });
         let all = self.paths.iter().cloned().chain(along).collect();
-        self.plan.asked = Asked::about(all, false);
+        self.plan.asked = Asked::about(all, false, None);
     }
 
     fn read_the_first(&mut self) {

@@ -59,6 +59,8 @@ pub struct Facts {
     /// `None` for a folder: that would mean looking through all of it.
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
+    /// The drive's own number for it, so that a command is about the very one that somebody saw in the list. `None`: the listing didn't say.
+    pub number: Option<u64>,
 }
 
 impl Facts {
@@ -73,7 +75,15 @@ impl From<&std::fs::Metadata> for Facts {
         // A photo library is a folder, whatever it looks like.
         let size = about.is_file().then_some(about.len());
         let modified = about.modified().ok();
-        Facts { size, modified }
+        #[cfg(unix)]
+        let number = Some(std::os::unix::fs::MetadataExt::ino(about));
+        #[cfg(not(unix))]
+        let number = None;
+        Facts {
+            size,
+            modified,
+            number,
+        }
     }
 }
 

@@ -97,20 +97,41 @@ impl Expects {
         }
     }
 
-    /// A copy that has just got its name. `made`: what was in it before that, when nobody else knew of it. Also says whether that's what is in there now. If
-    /// somebody has put something into it already, that isn't ours, and an Undo finds another folder than the one it made.
-    fn a_copy_of(path: &Path, made: Contents, stop: &AtomicBool) -> (Self, bool) {
+    /// A copy of `from` that has just got its name. `copied`: which folder that was, and what was in it before that, when nobody else knew of it. Also says whether
+    /// that's what is in there now. If somebody has put something into it already, or something else in the place of one of its files, that isn't ours, and an Undo
+    /// finds another folder than the one it made.
+    fn a_copy_of(path: &Path, from: &Path, copied: &Copied, stop: &AtomicBool) -> (Self, bool) {
         #[cfg(test)]
         if let Some(somebody_does) = AFTER_THE_COPY.take() {
             somebody_does();
         }
-        let there = Contents::of(path, stop);
-        let as_made = made.is_alike(&there);
+        let (seen, there) = (FileStamp::of(path), Contents::of(path, stop));
+        let ours = copied.seen.zip(seen).is_some_and(|(a, b)| a.is_the_one(b));
+        // Some shares call the files by other numbers when the folder around them gets another name. Then somebody has to read all of it.
+        let as_made = ours && copied.made.is_like(&there)
+            || copied.made.is_alike(&there)
+                && crate::folder_contents::same_bytes(from, path, stop)
+                && FileStamp::is_still(path, seen);
         let is = Self {
-            seen: FileStamp::of(path),
-            holds: Some(if as_made { there } else { made }),
+            seen: if as_made { seen } else { copied.seen },
+            holds: Some(match as_made {
+                true => there,
+                false => copied.made.clone(),
+            }),
         };
         (is, as_made)
+    }
+
+    /// A folder that has just got this name, on its own drive. `before`: what it was. If there's another one by now, that isn't ours.
+    fn named(before: Option<FileStamp>, at: &Path) -> Self {
+        let there = FileStamp::of(at);
+        let ours = |(a, b): (FileStamp, FileStamp)| a.is_the_one(b) || a.looks_like(b);
+        let seen = if before.zip(there).is_some_and(ours) {
+            there
+        } else {
+            before
+        };
+        Self { seen, holds: None }
     }
 
     /// Right before something is done with it.
@@ -211,6 +232,8 @@ pub(crate) const EDITED: &str = "Something in it has changed since, so it stays.
 pub(crate) const LIBRARY: &str = "There's a photo library in it.";
 pub(crate) const TOO_MUCH: &str =
     "It would take too long to check it for a photo library, so nothing was changed.";
+pub(crate) const UNREADABLE: &str =
+    "There's a folder in it that Blaze can't look into, so it stays as it is.";
 pub(crate) const INTO_ITSELF: &str = "A folder can't be put into itself.";
 pub(crate) const NOT_EMPTY: &str = "There's something in that folder now, so it stays.";
 
@@ -289,7 +312,7 @@ impl FolderWork {
                 };
                 expects.met_by(from, stop)?;
                 let (at, copied) = first_free_of(to, called, |at| copy_tree(from, at, stop))?;
-                let (is, _) = Expects::a_copy_of(&at, copied.made, stop);
+                let (is, _) = Expects::a_copy_of(&at, from, &copied, stop);
                 Ok(Done { is, ..Done::at(at) })
             }
             Self::Move { from, to } => {
@@ -308,14 +331,14 @@ impl FolderWork {
                 let (at, moved) = moved?;
                 if moved {
                     return Ok(Done {
-                        is: Expects::seen(&at),
+                        is: Expects::named(expects.seen, &at),
                         ..Done::at(at)
                     });
                 }
                 let (at, copied) = first_free(to, |at| copy_tree(from, at, stop))?;
                 // All of it is over there, and somebody looks whether it still is. The first one isn't removed, but goes to the Trash of its own drive. If
                 // something was put into it or edited meanwhile, that isn't over there, and it stays.
-                let (is, all_there) = Expects::a_copy_of(&at, copied.made, stop);
+                let (is, all_there) = Expects::a_copy_of(&at, from, &copied, stop);
                 let as_copied = all_there
                     && copied.from.is_like(&Contents::of(from, stop))
                     && FileStamp::is_still(from, expects.seen)
@@ -366,7 +389,7 @@ impl FolderWork {
                     true => std::fs::rename(from, to),
                     false => rename_no_replace(from, to),
                 };
-                let is = || Expects::seen(to);
+                let is = || Expects::named(expects.seen, to);
                 done.map(|()| Done {
                     is: is(),
                     ..Done::at(to.clone())
@@ -463,6 +486,11 @@ fn no_library(folder: &Path, stop: &AtomicBool) -> Result<(), String> {
     no_library_for(LOOKS, folder, stop)
 }
 
+#[cfg(test)]
+thread_local! {
+    static FLINT_DENIED: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 fn no_library_for(
     long: std::time::Duration,
     folder: &Path,
@@ -475,9 +503,26 @@ fn no_library_for(
         if since.elapsed() > long {
             return Err(TOO_MUCH.into());
         }
-        // One that can't be read says nothing. Its name has been looked at.
-        let inside = std::fs::read_dir(folder).into_iter().flatten().flatten();
-        for entry in inside.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+        #[cfg(not(test))]
+        let listing = std::fs::read_dir(&folder);
+        #[cfg(test)]
+        let listing = if FLINT_DENIED.with(|v| v.borrow().as_ref() == Some(&folder)) {
+            Err(std::io::Error::from(ErrorKind::PermissionDenied))
+        } else {
+            std::fs::read_dir(&folder)
+        };
+        // Nobody knows what's in one that can't be read, and the photo library that somebody else has locked is just that (Flint, 2026-12-30). One that has gone
+        // meanwhile has nothing in it.
+        let inside = match listing {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(_) => return Err(UNREADABLE.into()),
+            Ok(inside) => inside,
+        };
+        for entry in inside {
+            let entry = entry.map_err(|_| UNREADABLE)?;
+            if !entry.file_type().map_err(|_| UNREADABLE)?.is_dir() {
+                continue;
+            }
             let path = entry.path();
             if blaze_source::is_photo_library(&path) {
                 return Err(LIBRARY.into());
@@ -552,6 +597,8 @@ thread_local! {
 struct Copied {
     from: Contents,
     made: Contents,
+    /// Which folder the copy is.
+    seen: Option<FileStamp>,
 }
 
 /// Copy a folder with everything in it to `to`, which only appears when all of it is there. If that can't be, nothing of it stays.
@@ -563,10 +610,11 @@ fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<Copied, String
     let mut copied = Contents::default();
     let within = Path::new("");
     let done = copy_into(from, &temp, within, &mut copied, stop).and_then(|()| {
-        let made = Contents::of(&temp, stop);
+        let (made, seen) = (Contents::of(&temp, stop), FileStamp::of(&temp));
         let named = rename_no_replace(&temp, to).map(|()| Copied {
             from: std::mem::take(&mut copied).sorted(),
             made,
+            seen,
         });
         named.map_err(|e| match e.kind() {
             ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
@@ -817,8 +865,23 @@ impl Moved {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Move a folder, in the tests' own way with the Trash, and take it to the Trash again as an Undo of a copy does.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn moves(from: &Path, to: &Path) -> Expects {
+        let (from, to) = (from.to_path_buf(), to.to_path_buf());
+        let done = FolderWork::Move { from, to }.run_now(&GO).unwrap();
+        assert!(done.copied && !done.stayed);
+        done.is
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn undoes(at: &Path, is: &Expects) {
+        let at = at.to_path_buf();
+        FolderWork::Trash { at }.run(&GO, is).unwrap();
+    }
 
     #[test]
     fn only_what_is_in_the_folder_follows() {
@@ -1282,8 +1345,23 @@ mod tests {
             file.set_modified(later).unwrap();
         }
         type Change = (&'static str, bool, fn(&Path, &Path));
-        let changes: [Change; 4] = [
+        // Just as large and as old (Flint, 2026-12-30).
+        fn another_one(at: &Path) {
+            let was = FileStamp::of(at).unwrap();
+            std::fs::rename(at, at.with_file_name("away.txt")).unwrap();
+            std::fs::write(at, "dlo").unwrap();
+            was.give_time_to(at);
+            std::fs::rename(
+                at.with_file_name("away.txt"),
+                at.ancestors().nth(3).unwrap().join("away.txt"),
+            )
+            .unwrap();
+        }
+        let changes: [Change; 5] = [
             ("nothing", false, |_, _| {}),
+            ("another file in the copy", true, |_, to| {
+                another_one(&to.join("a.txt"))
+            }),
             ("an edit in the first one", true, edited),
             ("the copy isn't there any more", true, |_, to| {
                 std::fs::remove_dir_all(to).unwrap()
@@ -1351,6 +1429,89 @@ mod tests {
         let work = FolderWork::Trash { at: trip };
         assert_eq!(work.run_now(&GO).err(), Some(LIBRARY.into()));
         assert!(library.is_dir());
+    }
+
+    fn flint3_substitution(moving: bool) {
+        let d = tempfile::tempdir().unwrap();
+        let from = d.path().join("trip");
+        let to = d.path().join("other/trip");
+        std::fs::create_dir(&from).unwrap();
+        std::fs::create_dir(to.parent().unwrap()).unwrap();
+        std::fs::write(from.join("a.txt"), b"one").unwrap();
+        let a = to.join("a.txt");
+        AFTER_THE_COPY.set(Some(Box::new(move || {
+            let was = FileStamp::of(&a).unwrap();
+            let other = a.with_file_name("incoming.tmp");
+            std::fs::write(&other, b"two").unwrap();
+            was.give_time_to(&other);
+            std::fs::rename(other, &a).unwrap();
+            assert!(!FileStamp::is_still(&a, Some(was)));
+        })));
+        if moving {
+            let work = FolderWork::Move {
+                from: from.clone(),
+                to: to.clone(),
+            };
+            let result = work.run_with(&GO, &Expects::seen(&from), trash_one, |_, _| {
+                Err(ErrorKind::CrossesDevices.into())
+            });
+            assert_eq!(std::fs::read(to.join("a.txt")).unwrap(), b"two");
+            assert!(
+                from.join("a.txt").is_file(),
+                "moved source into test Trash, ok={}",
+                result.is_ok()
+            );
+        } else {
+            let done = FolderWork::Copy {
+                from,
+                to: to.clone(),
+            }
+            .run_now(&GO)
+            .unwrap();
+            let back = FolderWork::Trash { at: to.clone() };
+            let result = back.run(&GO, &done.is);
+            assert!(
+                to.join("a.txt").exists(),
+                "Undo took a different file, ok={}",
+                result.is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn flint3_copy_must_not_adopt_equal_stamp_substitution() {
+        flint3_substitution(false);
+    }
+
+    #[test]
+    fn flint3_move_must_not_retire_source_after_substitution() {
+        flint3_substitution(true);
+    }
+
+    #[test]
+    fn flint3_a_list_error_is_not_a_clear_library_scan() {
+        let d = tempfile::tempdir().unwrap();
+        let from = d.path().join("trip");
+        let blocked = from.join("sub");
+        let doc = blocked.join("Family.photoslibrary/document.txt");
+        std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
+        std::fs::write(&doc, b"readable").unwrap();
+        assert_eq!(no_library(&from, &GO).err().as_deref(), Some(LIBRARY));
+        // Only the enumeration of this child fails. Parent operations remain available.
+        FLINT_DENIED.with(|v| *v.borrow_mut() = Some(blocked));
+        let to = d.path().join("renamed");
+        let result = FolderWork::Rename {
+            from: from.clone(),
+            to: to.clone(),
+        }
+        .run_now(&GO);
+        FLINT_DENIED.with(|v| *v.borrow_mut() = None);
+        assert!(
+            result.is_err() && doc.exists(),
+            "permission error ignored, rename_ok={}, library travelled={}",
+            result.is_ok(),
+            to.join("sub/Family.photoslibrary/document.txt").exists()
+        );
     }
 
     #[test]

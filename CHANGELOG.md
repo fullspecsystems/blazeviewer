@@ -121,8 +121,8 @@ with any pre-release suffix carried only by the tag.
   where they are, and half a file left on the drive goes with the next copy.
 - A large video sent to another drive with a Quick Sort key says how far it is, and Esc stops it. Before, Esc quit Blaze or did nothing.
 - Quitting a second time while a large file is copied no longer leaves half of the file behind.
-- A file moved to another drive with a Quick Sort key leaves its old place only while its copy is still there. Before, the only copy could be lost if
-  another program, such as one that syncs folders, took it away at that moment.
+- A file moved to another drive with a Quick Sort key leaves its old place only while its copy is still there and is really its copy. Before, the only copy
+  could be lost if another program, such as one that syncs folders, took it away or replaced it at that moment.
 - Undo of a Quick Sort copy on a drive without a Trash or Recycle Bin only deletes the very file that Blaze made.
 - A drive or server that has stopped answering no longer freezes the window when you delete the photo you're looking at, save its rotation, undo, export, or
   on Windows paste or drop files.

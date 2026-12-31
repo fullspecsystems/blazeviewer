@@ -82,7 +82,8 @@ mod bulk {
                 | ATTR_CMN_ERROR
                 | libc::ATTR_CMN_NAME
                 | libc::ATTR_CMN_OBJTYPE
-                | libc::ATTR_CMN_MODTIME,
+                | libc::ATTR_CMN_MODTIME
+                | libc::ATTR_CMN_FILEID,
             volattr: 0,
             dirattr: 0,
             fileattr: libc::ATTR_FILE_DATALENGTH,
@@ -171,6 +172,10 @@ mod bulk {
             let seconds = Duration::from_secs(u64::try_from(seconds).ok()?);
             UNIX_EPOCH.checked_add(seconds + Duration::from_nanos(u64::try_from(nanos).ok()?))
         });
+        let number = (common & libc::ATTR_CMN_FILEID != 0)
+            .then(|| r.i64())
+            .flatten();
+        let number = number.map(i64::cast_unsigned).filter(|&n| n != 0);
         let size = (file & libc::ATTR_FILE_DATALENGTH != 0)
             .then(|| r.i64())
             .flatten();
@@ -179,7 +184,12 @@ mod bulk {
             .filter(|_| kind == FILE);
         let path = folder.join(OsStr::from_bytes(name));
         let entry = Entry::of(path, 1, kind == FILE, kind == FOLDER);
-        Some((entry, Some(Facts { size, modified })))
+        let facts = Facts {
+            size,
+            modified,
+            number,
+        };
+        Some((entry, Some(facts)))
     }
 }
 

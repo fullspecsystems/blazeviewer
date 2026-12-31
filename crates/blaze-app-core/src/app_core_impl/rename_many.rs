@@ -223,7 +223,7 @@ impl AppCore {
             return;
         }
         if let Some(path) = self.shown_to_rename() {
-            let asked = Asked::about(vec![path.clone()], false);
+            let asked = Asked::about(vec![path.clone()], false, self.listed());
             self.rename_many.naming = Some((path, asked));
             self.dialog_open = true;
             let kind = contract::DialogKind::NameFile;

@@ -210,6 +210,14 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-31 · Rowan · Which file a command is about, after a third review of the file commands.**
+  - **What arrived:** `copy_whole` keeps the file it has written open until it has its name, and returns the stamp of what's there only if that's the very one by its number, or has
+    the same bytes. A move to another drive removes the original only then, and Undo only touches what was proven that way. Folders do the same with all numbers in them.
+    On FAT32, exFAT, HFS+ and APFS images on the Mac the numbers always do it (`a_card_says_which_file_it_is`, by hand). **Owed:** the same on exFAT and FAT32 in Windows.
+  - **What somebody saw:** `Facts::number` in a listing is the drive's number of each row, and `Asked` leaves alone what's another one by the time a thread looks. **Owed:** Windows
+    (Ember, `FileIdBothDirectoryInfo`). Linux only says it with the sizes and dates.
+  - A folder that can't be listed is an unknown for the photo library check, so its parent stays as it is.
+  - **Open, for the owner:** whether All Files means exactly what's selected. Today a film takes a text file of its name along, as in the usual list.
 - **2026-12-30 · Rowan · #412, the shared part and the Mac.** The command for the whole Trash is gone, with its script, alert, bridge call and its clean-up of Undo.
   - `trashed.rs` has the list (in memory only), its words and what a look finds. `app_core_impl/trashed.rs` has the command: a thread looks at all of them, then comes the
     question about exactly those, and after Yes the file queue takes one after the other. Esc stops between two. `delete.rs` has the four functions that a system fills in

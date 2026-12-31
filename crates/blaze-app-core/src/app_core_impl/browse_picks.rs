@@ -269,7 +269,7 @@ impl AppCore {
                 _ => "Only files can be moved or deleted",
             });
         }
-        self.browse_trash_these(Self::to_trash_now(files, folders));
+        self.browse_trash_these(self.to_trash_now(files, folders));
     }
 
     /// What Delete in the menu of this row is about: all the selected rows if it's one of them, and otherwise that row alone. A menu asks when it opens and keeps the
@@ -289,14 +289,14 @@ impl AppCore {
             }
         };
         let some = !files.is_empty() || !folders.is_empty();
-        some.then(|| Self::to_trash_now(files, folders))
+        some.then(|| self.to_trash_now(files, folders))
     }
 
     /// These, as they are now.
-    fn to_trash_now(files: Vec<PathBuf>, folders: Vec<PathBuf>) -> ToTrash {
+    fn to_trash_now(&self, files: Vec<PathBuf>, folders: Vec<PathBuf>) -> ToTrash {
         let all = files.iter().chain(&folders).cloned().collect();
         ToTrash {
-            asked: crate::file_stamp::Asked::about(all, false),
+            asked: crate::file_stamp::Asked::about(all, false, self.listed()),
             files,
             folders,
         }
@@ -417,7 +417,7 @@ impl AppCore {
         let path = listing.path(spot.entry)?.to_path_buf();
         Some(Named {
             folder: listing.folder(spot.entry).is_some(),
-            asked: crate::file_stamp::Asked::about(vec![path.clone()], false),
+            asked: crate::file_stamp::Asked::about(vec![path.clone()], false, self.listed()),
             path,
         })
     }
@@ -427,7 +427,7 @@ impl AppCore {
         let path = folder.to_path_buf();
         Named {
             folder: true,
-            asked: crate::file_stamp::Asked::about(vec![path.clone()], false),
+            asked: crate::file_stamp::Asked::about(vec![path.clone()], false, self.listed()),
             path,
         }
     }

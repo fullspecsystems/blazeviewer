@@ -1166,3 +1166,206 @@ fn another_program_gets_a_file_only_after_a_yes() {
         );
     }
 }
+
+#[test]
+fn flint3_menu_during_initial_look() {
+    use crate::file_stamp::late;
+    let (_dir, root, mut core) = start("trip");
+    let out = root.join("trip/out");
+    late::hold();
+    let menu = core.browse_to_trash(at(&core, "out", 0)).unwrap();
+    std::fs::rename(&out, root.join("kept")).unwrap();
+    std::fs::create_dir(&out).unwrap();
+    let new = out.join("only-copy.txt");
+    std::fs::write(&new, b"new work").unwrap();
+    late::let_go();
+    core.browse_trash_these(menu);
+    done(&mut core);
+    assert!(
+        new.exists(),
+        "menu, dialog={}, {}",
+        core.dialog_open,
+        said(&core)
+    );
+}
+
+#[test]
+fn flint3_single_delete_before_initial_look() {
+    use crate::file_stamp::late;
+    let (_dir, root, mut core) = start("trip");
+    core.browse_focus(at(&core, "a.jpg", 0));
+    let a = root.join("trip/a.jpg");
+    late::hold();
+    core.browse_trash_picked();
+    std::fs::rename(&a, root.join("kept.jpg")).unwrap();
+    std::fs::write(&a, b"different size, different identity").unwrap();
+    late::let_go();
+    core.tick();
+    done(&mut core);
+    assert!(
+        a.exists(),
+        "single Delete, dialog={}, {}",
+        core.dialog_open,
+        said(&core)
+    );
+}
+
+#[test]
+fn flint3_single_kind_change_between_refreshes() {
+    let (_dir, root, mut core) = start("trip");
+    core.browse_focus(at(&core, "a.jpg", 0));
+    let a = root.join("trip/a.jpg");
+    std::fs::rename(&a, root.join("kept.jpg")).unwrap();
+    std::fs::create_dir(&a).unwrap();
+    let child = a.join("only-copy.txt");
+    std::fs::write(&child, b"only here").unwrap();
+    core.browse_trash_picked();
+    done(&mut core);
+    assert!(child.exists(), "file became a folder, {}", said(&core));
+}
+
+#[test]
+fn flint3_all_files_changed_movie_stays_after_question() {
+    let (_dir, root, mut core) = with_others("trip");
+    let (still, movie) = crate::live_pair::tests::pair("01234567-89AB-CDEF-0123-456789ABCDEF");
+    let photo = root.join("trip/live.heic");
+    let film = root.join("trip/live.mov");
+    std::fs::write(&photo, still).unwrap();
+    std::fs::write(&film, &movie).unwrap();
+    assert!(crate::live_pair::live_photo_movie(&photo).is_some());
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    core.browse_focus(at(&core, "live.heic", 0));
+    core.browse_pick(at(&core, "live.mov", 0), crate::browse_picks::Pick::Toggle);
+    assert_eq!(core.browse_picked().len(), 2);
+    core.browse_trash_picked();
+    assert!(core.dialog_open);
+    let before = crate::file_stamp::FileStamp::of(&film).unwrap();
+    std::fs::rename(&film, root.join("kept.mov")).unwrap();
+    let mut other = movie;
+    other.extend_from_slice(b"new edit");
+    std::fs::write(&film, &other).unwrap();
+    assert!(crate::file_stamp::FileStamp::changed(&film, Some(before)));
+    assert!(crate::live_pair::live_photo_movie(&photo).is_some());
+    yes(&mut core);
+    assert!(
+        film.exists(),
+        "movie changed after the question but was still trashed: {}",
+        said(&core)
+    );
+}
+
+#[test]
+fn flint3_all_files_independent_film_delete_control() {
+    let (_dir, root, mut core) = with_others("trip");
+    let (still, movie) = crate::live_pair::tests::pair("01234567-89AB-CDEF-0123-456789ABCDEF");
+    let photo = root.join("trip/live.heic");
+    let film = root.join("trip/live.mov");
+    std::fs::write(&photo, &still).unwrap();
+    std::fs::write(&film, &movie).unwrap();
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    core.browse_focus(at(&core, "live.mov", 0));
+    assert_eq!(core.browse_picked().len(), 1);
+    core.browse_trash_picked();
+    done(&mut core);
+    assert!(!film.exists(), "{}", said(&core));
+    assert_eq!(std::fs::read(&photo).unwrap(), still);
+    core.undo();
+    done(&mut core);
+    assert_eq!(std::fs::read(&photo).unwrap(), still);
+    assert_eq!(std::fs::read(&film).unwrap(), movie);
+}
+
+#[test]
+fn flint3_all_files_document_move_undo_control() {
+    let (_dir, root, mut core) = with_others("trip");
+    let doc = root.join("trip/plan.docx");
+    let other = root.join("trip/plan.txt");
+    std::fs::write(&other, "don't move this").unwrap();
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    core.browse_focus(at(&core, "plan.docx", 0));
+    let selected = core.browse_picked();
+    assert!(core.browse_put(selected, &root.join("papers"), Put::Move));
+    done(&mut core);
+    assert!(root.join("papers/plan.docx").is_file() && !doc.exists());
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "don't move this");
+    core.undo();
+    done(&mut core);
+    assert!(doc.is_file() && !root.join("papers/plan.docx").exists());
+    assert!(other.is_file());
+}
+
+#[test]
+#[ignore = "whether All Files means exactly what is selected is the owner's to decide"]
+fn flint3_all_files_film_move_keeps_unselected_document() {
+    let (_dir, root, mut core) = with_others("trip");
+    let (still, movie) = crate::live_pair::tests::pair("01234567-89AB-CDEF-0123-456789ABCDEF");
+    let photo = root.join("trip/live.heic");
+    let film = root.join("trip/live.mov");
+    let text = root.join("trip/live.txt");
+    std::fs::write(&photo, &still).unwrap();
+    std::fs::write(&film, &movie).unwrap();
+    std::fs::write(&text, "unrelated notes").unwrap();
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    core.browse_focus(at(&core, "live.mov", 0));
+    let selected = core.browse_picked();
+    assert_eq!(selected.len(), 1);
+    assert!(core.browse_put(selected, &root.join("papers"), Put::Move));
+    done(&mut core);
+    assert!(root.join("papers/live.mov").exists() && photo.exists());
+    assert!(
+        text.exists(),
+        "an unselected visible text file moved: {}",
+        said(&core)
+    );
+}
+
+#[test]
+#[ignore = "whether All Files means exactly what is selected is the owner's to decide"]
+fn flint3_all_files_film_rename_keeps_unselected_document() {
+    let (_dir, root, mut core) = with_others("trip");
+    let notes = root.join("trip/live.txt");
+    std::fs::write(&notes, "unrelated notes").unwrap();
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    let named = core.browse_named(at(&core, "live.mov", 0)).unwrap();
+    core.browse_rename_it(&named, "clip.mov").unwrap();
+    done(&mut core);
+    assert!(root.join("trip/clip.mov").exists() && root.join("trip/live.heic").is_file());
+    assert!(
+        notes.exists(),
+        "unselected document renamed: {}",
+        said(&core)
+    );
+}
+
+/// A program saved it by putting a new file in its place, and the list is from before that. The first Delete says so, and the next one is about the new file, which is in
+/// the list by then.
+#[test]
+fn a_command_that_was_refused_works_the_next_time() {
+    let (_dir, root, mut core) = start("trip");
+    core.native_toast = true;
+    core.browse_focus(at(&core, "a.jpg", 0));
+    let a = root.join("trip/a.jpg");
+    std::fs::rename(&a, root.join("kept.jpg")).unwrap();
+    std::fs::write(&a, "a newer version of it").unwrap();
+    core.browse_trash_picked();
+    done(&mut core);
+    if !cfg!(target_os = "macos") {
+        return; // the list there doesn't say which file it is
+    }
+    assert!(a.exists(), "{}", said(&core));
+    assert!(
+        said(&core).contains("Another program has changed it"),
+        "{}",
+        said(&core)
+    );
+    settle(&mut core);
+    core.browse_focus(at(&core, "a.jpg", 0));
+    core.browse_trash_picked();
+    done(&mut core);
+    assert!(!a.exists(), "{}", said(&core));
+}

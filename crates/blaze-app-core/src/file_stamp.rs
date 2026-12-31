@@ -5,6 +5,7 @@
 //! takes its stamp first and checks it again right before acting. [`Asked`] has the stamps from when
 //! somebody was asked.
 
+use crate::browse_folder::Listing;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -44,6 +45,33 @@ impl FileStamp {
             },
             which: which.filter(|w| w.number != 0),
         })
+    }
+
+    /// Of a file that's open. While it is, no other one on its drive has its number.
+    pub fn of_open(file: &std::fs::File) -> Option<Self> {
+        let (about, which) = look_at_open(file)?;
+        Some(Self {
+            folder: about.is_dir(),
+            len: about.len(),
+            modified: about.modified().ok()?,
+            which: which.filter(|w| w.number != 0),
+        })
+    }
+
+    /// `file` was `self` before it got its name, and is still open. Whether that's what's `there` now, and nobody has edited it. A card can have rounded its time.
+    pub fn is_that(self, file: &std::fs::File, there: Self) -> bool {
+        let now = Self::of_open(file).and_then(|f| f.which);
+        now.is_some() && now == there.which && self.looks_like(there)
+    }
+
+    /// As large and as old, whatever its number is.
+    pub fn looks_like(self, now: Self) -> bool {
+        let time = crate::folder_contents::same_time_of(self.modified, now.modified);
+        self.folder == now.folder && self.len == now.len && time
+    }
+
+    pub fn number(self) -> Option<u64> {
+        self.which.map(|w| w.number)
     }
 
     /// Whether the drive says which one it is.
@@ -132,27 +160,45 @@ impl FileStamp {
 
 #[cfg(unix)]
 fn look_at(path: &Path) -> Option<(std::fs::Metadata, Option<Which>)> {
-    use std::os::unix::fs::MetadataExt;
     let about = std::fs::metadata(path).ok()?;
+    let which = which_of(&about);
+    Some((about, Some(which)))
+}
+
+#[cfg(unix)]
+fn which_of(about: &std::fs::Metadata) -> Which {
+    use std::os::unix::fs::MetadataExt;
     let (volume, number) = (about.dev(), about.ino());
-    Some((about, Some(Which { volume, number })))
+    Which { volume, number }
+}
+
+#[cfg(unix)]
+fn look_at_open(file: &std::fs::File) -> Option<(std::fs::Metadata, Option<Which>)> {
+    let about = file.metadata().ok()?;
+    let which = which_of(&about);
+    Some((about, Some(which)))
 }
 
 /// One look for all of it: Windows only says which file it is once that's opened.
 #[cfg(windows)]
 fn look_at(path: &Path) -> Option<(std::fs::Metadata, Option<Which>)> {
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-    };
     // Also a folder. Only to ask about it, which works while somebody else has it open.
     const BACKUP_SEMANTICS: u32 = 0x0200_0000;
     let mut options = std::fs::OpenOptions::new();
     options.access_mode(0).custom_flags(BACKUP_SEMANTICS);
     let Ok(file) = options.open(path) else {
         return Some((std::fs::metadata(path).ok()?, None));
+    };
+    look_at_open(&file)
+}
+
+#[cfg(windows)]
+fn look_at_open(file: &std::fs::File) -> Option<(std::fs::Metadata, Option<Which>)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
     };
     let mut about = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle is open until the end of this function, and the structure is of the size that Windows expects.
@@ -215,23 +261,33 @@ impl PartialEq for Asked {
 impl Eq for Asked {}
 
 impl Asked {
-    /// Look at them now. `movies`: also which Live Photo's movie each of them has.
-    pub(crate) fn about(paths: Vec<PathBuf>, movies: bool) -> Self {
+    /// Look at them now. `movies`: also which Live Photo's movie each of them has. `listed`: the list that somebody saw them in. The look can come late, on a slow
+    /// drive, and what isn't the one from the list by then was never seen by anybody.
+    pub(crate) fn about(paths: Vec<PathBuf>, movies: bool, listed: Option<Listing>) -> Self {
         let also = if movies { Also::Movies } else { Also::Nothing };
-        Self::look(paths, also, None)
+        Self::look(paths, also, None, listed)
     }
 
     /// The photo on screen, before somebody is asked whether it may go for good.
-    pub(crate) fn about_photo(path: PathBuf) -> Self {
-        Self::look(vec![path], Also::All, None)
+    pub(crate) fn about_photo(path: PathBuf, listed: Option<Listing>) -> Self {
+        Self::look(vec![path], Also::All, None, listed)
     }
 
     /// Before they go to the Recycle Bin. `first`: somebody has said yes to it already, and then they're what they were at that question.
-    pub(crate) fn about_bins(paths: Vec<PathBuf>, first: Option<Asked>) -> Self {
-        Self::look(paths, Also::Bins, first)
+    pub(crate) fn about_bins(
+        paths: Vec<PathBuf>,
+        first: Option<Asked>,
+        listed: Option<Listing>,
+    ) -> Self {
+        Self::look(paths, Also::Bins, first, listed)
     }
 
-    fn look(paths: Vec<PathBuf>, also: Also, first: Option<Asked>) -> Self {
+    fn look(
+        paths: Vec<PathBuf>,
+        also: Also,
+        first: Option<Asked>,
+        listed: Option<Listing>,
+    ) -> Self {
         let asked = Self(Default::default(), Default::default(), paths.len());
         let (cell, looked) = (asked.0.clone(), asked.1.clone());
         let look = move || {
@@ -244,10 +300,15 @@ impl Asked {
                     None => ask(),
                 }
             };
+            let listed = listed.filter(|_| first.is_none());
+            let listed = listed.map(|l| l.seen(&paths)).unwrap_or_default();
             let mut was = |path: &PathBuf| {
                 let seen = match &first {
                     Some(first) => first.was(path).seen,
-                    None => FileStamp::of(path),
+                    None => FileStamp::of(path).filter(|now| {
+                        let listed = listed.get(path);
+                        !listed.is_some_and(|l| l.is_another(path, *now))
+                    }),
                 };
                 let no_bin = also == Also::Bins && no_bin(path);
                 let movies = no_bin || matches!(also, Also::Movies | Also::All);
@@ -329,6 +390,11 @@ impl Asked {
     /// What it was. **Waits** until somebody has looked, so never on the thread of the window. Nothing: nobody was asked about that one.
     pub(crate) fn was(&self, path: &Path) -> Was {
         self.0.wait().get(path).cloned().unwrap_or_default()
+    }
+
+    /// The same, or `None` if nobody was asked about that one.
+    pub(crate) fn if_asked(&self, path: &Path) -> Option<Was> {
+        self.0.wait().get(path).cloned()
     }
 
     /// The folder of some of them has another name.
