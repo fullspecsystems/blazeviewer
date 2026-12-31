@@ -128,7 +128,18 @@ fn an_entry_that_isnt_the_same_stays() {
             let out = at.ancestors().nth(3).unwrap().join("out");
             std::fs::rename(at, &out).unwrap();
             std::thread::sleep(Duration::from_millis(5));
+            // On Windows a restore takes the `$I` file with it, and deleting again makes a new one.
+            #[cfg(windows)]
+            let info = crate::bin_entry::info_path(at).map(|i| (std::fs::read(&i).unwrap(), i));
+            #[cfg(windows)]
+            if let Some((_, i)) = &info {
+                std::fs::remove_file(i).unwrap();
+            }
             std::fs::rename(&out, at).unwrap();
+            #[cfg(windows)]
+            if let Some((bytes, i)) = info {
+                std::fs::write(i, bytes).unwrap();
+            }
         }),
         ("a link to somebody's file", |at| {
             let kept = at.with_file_name("kept");

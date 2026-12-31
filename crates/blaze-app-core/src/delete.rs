@@ -506,7 +506,12 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
         .filter(|p| p.parent().is_some_and(|f| f.ends_with(".test-trash")))
     {
         let home = handle.0.original_parent.join(&handle.0.name);
-        return crate::rename::rename_no_replace(&at, &home).map_err(|e| e.to_string());
+        crate::rename::rename_no_replace(&at, &home).map_err(|e| e.to_string())?;
+        // A restore takes the `$I` with it.
+        if let Some(info) = crate::bin_entry::info_path(&at) {
+            let _ = std::fs::remove_file(info);
+        }
+        return Ok(());
     }
     trash::os_limited::restore_all([handle.0]).map_err(|e| e.to_string())
 }
@@ -591,6 +596,13 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
         trashed: to,
         is,
     }));
+    // With an `$I` file of its own beside the bin, as Windows makes one.
+    #[cfg(windows)]
+    if let Some(info) = crate::bin_entry::info_path(&to) {
+        let folder = info.parent().ok_or("no folder")?;
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        std::fs::write(&info, path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    }
     #[cfg(windows)]
     return Ok(Some(RestoreHandle::new(trash::TrashItem {
         id: to.into_os_string(),

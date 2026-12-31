@@ -65,9 +65,10 @@ pub struct Entry {
     /// The volume's short number and the file's 64-bit one, as `GetFileInformationByHandle` says them: what
     /// [`FileStamp`](crate::file_stamp::FileStamp) compares. Read through the same handle as `identity`.
     pub short: (u64, u64),
-    /// When the file system last changed anything about it, its name included: somebody who took it out of the bin and put it
-    /// back made that their doing.
-    pub changed: i64,
+    /// For a file, its size and when it was last written: an edit in the bin makes it another. Not its change time, which the
+    /// indexer or a virus scanner can move by itself (Rowan, on the Mac's real Trash). Somebody who put it back and deleted it
+    /// again is told by the `$I`, which a restore deletes and a delete makes anew.
+    pub written: Option<(u64, i64)>,
     pub folder: bool,
     /// For a folder, everything in it, at any depth.
     pub contents: Vec<Inside>,
@@ -94,6 +95,16 @@ pub enum Refused {
 /// The `$I` file that goes with a `$R` entry.
 pub fn info_path(entry: &Path) -> Option<PathBuf> {
     let name = entry.file_name()?.to_str()?;
+    // The tests' own bin keeps its `$I` files in a folder beside it, so that its list holds only what was thrown away.
+    #[cfg(test)]
+    if entry.parent()?.ends_with(".test-trash") {
+        return Some(
+            entry
+                .parent()?
+                .with_file_name(".test-trash-info")
+                .join(name),
+        );
+    }
     let rest = name.strip_prefix("$R")?;
     Some(entry.with_file_name(format!("$I{rest}")))
 }
@@ -144,8 +155,11 @@ fn identity(file: &File) -> std::io::Result<Identity> {
     })
 }
 
-/// When the file system last changed anything about the open file.
-fn changed(file: &File) -> std::io::Result<i64> {
+/// The open file's size and when it was last written; `None` for a folder, which its manifest speaks for.
+fn written(file: &File) -> std::io::Result<Option<(u64, i64)>> {
+    if is_folder(file)? {
+        return Ok(None);
+    }
     use windows::Win32::Storage::FileSystem::{FileBasicInfo, FILE_BASIC_INFO};
     let mut info = FILE_BASIC_INFO::default();
     // SAFETY: a handle of ours, and a struct of the size given.
@@ -158,12 +172,12 @@ fn changed(file: &File) -> std::io::Result<i64> {
         )
     }
     .map_err(std::io::Error::other)?;
-    Ok(info.ChangeTime)
+    Ok(Some((file.metadata()?.len(), info.LastWriteTime)))
 }
 
-/// Whether the open file is the one noted: its numbers, and nothing done to it since.
+/// Whether the open file is the one noted: its numbers, and for a file, not written to since.
 fn is_it(file: &File, entry: &Entry) -> bool {
-    identity(file).ok() == Some(entry.identity) && changed(file).ok() == Some(entry.changed)
+    identity(file).ok() == Some(entry.identity) && written(file).ok() == Some(entry.written)
 }
 
 /// The volume's short number and the file's 64-bit one.
@@ -266,12 +280,41 @@ fn walk(folder: &Path, stop: &AtomicBool) -> std::io::Result<Option<Vec<Inside>>
 }
 
 /// What's in the folder now, compared with what was noted.
-fn as_it_was(entry: &Entry, stop: &AtomicBool) -> Result<(), Refused> {
-    match walk(&entry.path, stop) {
-        Ok(Some(now)) if now == entry.contents => Ok(()),
-        Ok(None) => Err(Refused::Stopped),
-        _ => Err(Refused::Changed),
+/// The folder's contents as noted, and besides them only what Explorer or Finder leave in a folder somebody has looked into
+/// (plain files called `desktop.ini`, `Thumbs.db` or `.DS_Store`): those go with it, and are returned.
+fn as_it_was(entry: &Entry, stop: &AtomicBool) -> Result<Vec<Inside>, Refused> {
+    let now = match walk(&entry.path, stop) {
+        Ok(Some(now)) => now,
+        Ok(None) => return Err(Refused::Stopped),
+        Err(_) => return Err(Refused::Changed),
+    };
+    let noted = |i: &Inside| entry.contents.iter().any(|c| c.below == i.below);
+    let (left, now): (Vec<Inside>, Vec<Inside>) = now
+        .into_iter()
+        .partition(|i| !noted(i) && left_by_a_browser(i));
+    match now == entry.contents {
+        true => Ok(left),
+        false => Err(Refused::Changed),
     }
+}
+
+/// What Explorer or Finder leave in a folder that somebody has looked into.
+fn left_by_a_browser(inside: &Inside) -> bool {
+    const LEFT: [&str; 3] = ["desktop.ini", "Thumbs.db", ".DS_Store"];
+    let name = inside
+        .below
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    !inside.folder && LEFT.iter().any(|l| l.eq_ignore_ascii_case(name))
+}
+
+/// Whether the `$I` file is the one noted, with the same bytes. A restore deletes it, and a delete makes a new one.
+fn info_is_it(file: &mut File, info: &Info) -> bool {
+    let mut bytes = Vec::new();
+    identity(file).ok() == Some(info.identity)
+        && file.read_to_end(&mut bytes).is_ok()
+        && bytes == info.bytes
 }
 
 /// Note the entry the shell just made in the bin, without what's in it ([`note_contents`]). `Err(NotThisDrive)` on a
@@ -306,7 +349,7 @@ pub fn note(entry: &Path) -> Result<Entry, Refused> {
         path: entry.to_path_buf(),
         identity: identity(&file).map_err(failed)?,
         short: short(&file).map_err(failed)?,
-        changed: changed(&file).map_err(failed)?,
+        written: written(&file).map_err(failed)?,
         contents: Vec::new(),
         folder,
         info,
@@ -333,8 +376,24 @@ pub fn still_there(entry: &Entry, stop: &AtomicBool) -> Result<(), Refused> {
     if !is_it(&file, entry) {
         return Err(Refused::Changed);
     }
+    if let Some(info) = &entry.info {
+        let read = FILE_READ_ATTRIBUTES | FILE_READ_DATA;
+        let mut file = match open(
+            &info.path,
+            read,
+            (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0,
+        ) {
+            Ok(file) => file,
+            // Without its `$I` the entry has been put back, or the bin emptied.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Refused::Gone),
+            Err(e) => return Err(Refused::Failed(e.to_string())),
+        };
+        if !info_is_it(&mut file, info) {
+            return Err(Refused::Changed);
+        }
+    }
     match entry.folder {
-        true => as_it_was(entry, stop),
+        true => as_it_was(entry, stop).map(drop),
         false => Ok(()),
     }
 }
@@ -353,14 +412,16 @@ pub fn delete(entry: &Entry, stop: &AtomicBool) -> Result<(), Refused> {
     // What's in a folder, each held and checked before anything goes.
     let mut held = Vec::with_capacity(entry.contents.len());
     if entry.folder {
-        as_it_was(entry, stop)?;
-        for inside in &entry.contents {
+        let left = as_it_was(entry, stop)?;
+        for inside in entry.contents.iter().chain(&left) {
             let file = open_to_delete(&entry.path.join(&inside.below), false)
                 .map_err(|_| Refused::Changed)?;
-            if identity(&file).ok() != Some(inside.identity) {
+            if identity(&file).ok() != Some(inside.identity)
+                || is_folder(&file).ok() != Some(inside.folder)
+            {
                 return Err(Refused::Changed);
             }
-            held.push((inside, file));
+            held.push((inside.clone(), file));
         }
     }
     if stop.load(Ordering::Relaxed) {
@@ -373,11 +434,7 @@ pub fn delete(entry: &Entry, stop: &AtomicBool) -> Result<(), Refused> {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Refused::Gone),
                 Err(_) => return Err(Refused::Changed),
             };
-            let mut bytes = Vec::new();
-            let same = identity(&file).ok() == Some(info.identity)
-                && file.read_to_end(&mut bytes).is_ok()
-                && bytes == info.bytes;
-            if !same {
+            if !info_is_it(&mut file, info) {
                 return Err(Refused::Changed);
             }
             Some(file)
@@ -507,6 +564,27 @@ mod tests {
         assert!(entry.join("inner").join("b.jpg").exists());
     }
 
+    /// What Explorer leaves in a folder somebody looked into goes with it; a folder of that name doesn't count as that.
+    #[test]
+    fn what_explorer_leaves_goes_with_the_folder() {
+        let bin = bin();
+        let entry = binned(bin.path(), "F00005", true);
+        let mine = noted(&entry);
+        std::fs::write(
+            entry.join("inner").join("desktop.ini"),
+            b"[.ShellClassInfo]",
+        )
+        .unwrap();
+        assert_eq!(still_there(&mine, &GO), Ok(()));
+        assert_eq!(delete(&mine, &GO), Ok(()));
+        assert!(!entry.exists());
+        let other = binned(bin.path(), "F00006", true);
+        let theirs = noted(&other);
+        std::fs::create_dir(other.join("Thumbs.db")).unwrap();
+        assert_eq!(delete(&theirs, &GO), Err(Refused::Changed));
+        assert!(other.join("a.jpg").exists());
+    }
+
     #[test]
     fn a_folder_as_it_was_goes_whole() {
         let bin = bin();
@@ -546,6 +624,49 @@ mod tests {
         assert!(made.status.success(), "{made:?}");
         assert_eq!(delete(&noted, &GO), Err(Refused::Changed));
         assert!(target.join("a.jpg").exists() && target.join("inner").join("b.jpg").exists());
+    }
+
+    /// Put back and deleted again, to the very same place: the restore took its `$I`, and the new one is another file.
+    #[test]
+    fn an_entry_put_back_and_binned_again_in_its_place_is_another() {
+        let bin = bin();
+        let entry = binned(bin.path(), "ABC123.jpg", false);
+        let noted = noted(&entry);
+        let info = info_path(&entry).unwrap();
+        let (home, bytes) = (bin.path().join("photo.jpg"), std::fs::read(&info).unwrap());
+        std::fs::rename(&entry, &home).unwrap();
+        std::fs::remove_file(&info).unwrap();
+        std::fs::rename(&home, &entry).unwrap();
+        std::fs::write(&info, bytes).unwrap();
+        assert_eq!(delete(&noted, &GO), Err(Refused::Changed));
+        assert!(entry.exists());
+    }
+
+    #[test]
+    fn a_file_written_to_in_the_bin_is_another() {
+        let bin = bin();
+        let entry = binned(bin.path(), "ABC123.jpg", false);
+        let noted = noted(&entry);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&entry, b"PHOTO").unwrap();
+        assert_eq!(still_there(&noted, &GO), Err(Refused::Changed));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Changed));
+        assert!(entry.exists());
+    }
+
+    /// The file system's change time moves by itself (an indexer, a virus scanner, an attribute): that's no other file.
+    #[test]
+    fn a_moved_change_time_alone_is_the_same_file() {
+        let bin = bin();
+        let entry = binned(bin.path(), "ABC123.jpg", false);
+        let noted = noted(&entry);
+        for readonly in [true, false] {
+            let mut rights = std::fs::metadata(&entry).unwrap().permissions();
+            rights.set_readonly(readonly);
+            std::fs::set_permissions(&entry, rights).unwrap();
+        }
+        assert_eq!(delete(&noted, &GO), Ok(()));
+        assert!(!entry.exists());
     }
 
     #[test]
