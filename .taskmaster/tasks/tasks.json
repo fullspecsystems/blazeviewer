@@ -2517,8 +2517,8 @@
           {
             "id": 2,
             "title": "Windows: Calculate Size in the row menu, and what the listing says about links and the cloud",
-            "description": "A folder with an unknown reparse tag stays closed, and one with RECALL_ON_OPEN as well, both from the listing without opening anything (Ember).",
-            "status": "in-progress"
+            "description": "A folder with an unknown reparse tag stays closed, and one with RECALL_ON_OPEN as well, both from the listing without opening anything (Ember). Built by Ember, 2574062f: 730,796 files in 1.3 s, to the byte as PowerShell adds them up.",
+            "status": "done"
           },
           {
             "id": 3,
@@ -3277,14 +3277,14 @@
           {
             "id": 1,
             "title": "Each line says its text, its time, and whether it's the one being sung or spoken",
-            "description": "With a click on it as its action, as with the mouse. Built by Ember, 01ed8b12, with a test. Armin still has to listen to it with Narrator.",
-            "status": "review"
+            "description": "With a click on it as its action, as with the mouse. Built by Ember, 01ed8b12, with a test. Armin still has to listen to it with Narrator. Tried by Armin on 2026-12-31. The focus from the search field to a line and the tree of hidden panels came with 8b476aa0, still to be tried.",
+            "status": "done"
           },
           {
             "id": 2,
             "title": "The panels are there when a screen reader asks for the first time",
-            "description": "Without the mouse having to move. Built by Ember, 01ed8b12, with a test. Armin still has to listen to it with Narrator.",
-            "status": "review"
+            "description": "Without the mouse having to move. Built by Ember, 01ed8b12, with a test. Armin still has to listen to it with Narrator. Tried by Armin on 2026-12-31. The focus from the search field to a line and the tree of hidden panels came with 8b476aa0, still to be tried.",
+            "status": "done"
           },
           {
             "id": 3,
@@ -3295,8 +3295,8 @@
           {
             "id": 4,
             "title": "Pressing a line goes there, and the playback bar has names",
-            "description": "Armin with a screen reader, 2026-12-31: the panels read well, but pressing a line does nothing yet. Nothing in the playback bar has a name, and the slider without one is the volume. Built by Ember, 9f45eb0b, with tests. Armin still has to try it.",
-            "status": "review"
+            "description": "Armin with a screen reader, 2026-12-31: the panels read well, but pressing a line does nothing yet. Nothing in the playback bar has a name, and the slider without one is the volume. Built by Ember, 9f45eb0b, with tests. Armin still has to try it. Tried by Armin on 2026-12-31. The focus from the search field to a line and the tree of hidden panels came with 8b476aa0, still to be tried.",
+            "status": "done"
           }
         ]
       },
