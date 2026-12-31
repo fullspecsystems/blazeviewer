@@ -24,7 +24,7 @@ struct BrowsePane: View {
     /// because somebody has hidden it (View > Hide Sidebar). Hidden, it leaves its room to the list, as in Finder: the
     /// pane stays as wide as it was. `extra` is that room, which isn't the list's own width.
     ///
-    /// `endsBy`: the pane ends there at the latest, as nobody has chosen a width yet. In a window of less than about 1,180 points the usual width would end in
+    /// `endsBy`: the pane ends there at the latest, unless somebody has dragged its edge further. In a window of less than about 1,180 points the usual width would end in
     /// the middle of the toolbar's arrows (the owner, 2026-12-31).
     static func widths(
         room: CGFloat, treeWidth: CGFloat, listWidth: CGFloat, something: Bool, sidebar: Bool, endsBy: CGFloat? = nil
@@ -42,7 +42,7 @@ struct BrowsePane: View {
         Self.widths(
             room: room, treeWidth: browse.treeWidth, listWidth: browse.listWidth,
             something: browse.state.tree != 0 || browse.places != nil, sidebar: browse.sidebar,
-            endsBy: browse.listIsChosen ? nil : gap)
+            endsBy: browse.listIsPast ? nil : gap)
     }
 
     /// How wide the list gets when its edge is dragged. In the toolbar's gap it catches, unless the drag began there: that one follows the pointer from
@@ -107,7 +107,12 @@ struct BrowsePane: View {
             ResizeHandle(
                 model: model,
                 // What's dragged is the list with the hidden sidebar's room in it. The list's own width is what's kept.
-                width: Binding(get: { list }, set: { browse.listWidth = $0 - widths.extra }),
+                width: Binding(
+                    get: { list },
+                    set: { new in
+                        let ends = (hasTree ? tree + 1 : 0) + new
+                        browse.chooseList(new - widths.extra, past: gap.map { ends > $0 + 0.5 } ?? false)
+                    }),
                 minWidth: Self.leastList, maxWidth: max(Self.leastList, room - (hasTree ? tree : 0)), sign: 1,
                 catches: { Self.dragged($1, from: $0, tree: hasTree ? tree + 1 : 0, gap: model.toolbarIsSeen ? gap : nil) })
         }

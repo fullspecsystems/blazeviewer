@@ -3708,6 +3708,7 @@ final class BrowseTests: XCTestCase {
         try press(.leftMouseDragged, began + 60)
         try press(.leftMouseUp, began + 60)
         XCTAssertTrue(browse.listIsChosen)
+        XCTAssertTrue(browse.listIsPast)
         XCTAssertEqual(try line(), began + 60, accuracy: 0.6)
         // Back from there.
         try press(.leftMouseDown, began + 60)
@@ -3715,6 +3716,7 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(try line(), began + 9, accuracy: 0.6)
         try press(.leftMouseDragged, began + 5)
         XCTAssertEqual(try line(), 465, accuracy: 0.6, "it catches")
+        XCTAssertFalse(browse.listIsPast, "and gives way from now on")
         try press(.leftMouseUp, began + 5)
     }
 
@@ -3728,6 +3730,27 @@ final class BrowseTests: XCTestCase {
         first.listWidth = 340.5
         XCTAssertTrue(first.listIsChosen)
         XCTAssertTrue(BrowseModel(core: core, on: true, kept: kept) {}.listIsChosen)
+        // So is whether it's beyond the toolbar's gap.
+        XCTAssertFalse(BrowseModel(core: core, on: true, kept: kept) {}.listIsPast)
+        first.chooseList(400, past: true)
+        XCTAssertTrue(BrowseModel(core: core, on: true, kept: kept) {}.listIsPast)
+        first.chooseList(300, past: false)
+        XCTAssertFalse(BrowseModel(core: core, on: true, kept: kept) {}.listIsPast)
+        XCTAssertEqual(BrowseModel(core: core, on: true, kept: kept) {}.listWidth, 300)
+    }
+
+    /// A chosen width gives way when the window gets narrower and is back when it gets wider, so that the toolbar's buttons don't go across the edge (the owner,
+    /// 2026-12-31). One that somebody dragged among the buttons stays where it is.
+    func testAChosenEdgeGivesWayToo() {
+        let ends = { (window: CGFloat, list: CGFloat, past: Bool) -> CGFloat in
+            let w = BrowsePane.widths(
+                room: window - 360, treeWidth: 160, listWidth: list, something: true, sidebar: true, endsBy: past ? nil : window - 632)
+            return w.list + (w.tree ?? 0) + 1
+        }
+        XCTAssertEqual([1400, 1100, 1080, 1060, 1100, 1400].map { ends($0, 304, false) }, [465, 465, 448, 428, 465, 465])
+        XCTAssertEqual([1400, 1100, 1060].map { ends($0, 360, true) }, [521, 521, 521])
+        XCTAssertEqual(ends(1600, 304, false), 465, "it never grows by itself")
+        XCTAssertEqual(ends(1100, 200, false), 361, "a narrow one stays narrow")
     }
 
     // MARK: The eye for the photo in the viewer (a try, 2026-12-29)

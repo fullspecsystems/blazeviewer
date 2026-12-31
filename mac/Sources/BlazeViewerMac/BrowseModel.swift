@@ -204,6 +204,18 @@ final class BrowseModel {
     }
     /// Somebody has dragged the edge, now or some other day. Until then the list may be narrower than usual (`BrowsePane.widths`).
     private(set) var listIsChosen = false
+    /// The edge was let go to the right of the gap in the toolbar, among its buttons, on purpose. Then it stays there, whatever the window's width. From the gap, or from the
+    /// left of it, it gives way when the window gets narrower, and comes back as it gets wider: otherwise the buttons went across it (the owner, 2026-12-31).
+    private(set) var listIsPast = false
+    static let pastKey = "BrowseListPastGap"
+
+    /// Somebody drags the edge. `past`: to the right of that gap.
+    func chooseList(_ width: CGFloat, past: Bool) {
+        listWidth = width
+        guard past != listIsPast else { return }
+        listIsPast = past
+        kept?.set(past, forKey: Self.pastKey)
+    }
     /// How far from the window's right edge the gap after Browse's button in the toolbar is, once the toolbar has been laid out.
     var toolbarGap: CGFloat?
     static let (treeKey, listKey) = ("BrowseSidebarWidth", "BrowseListWidth")
@@ -259,6 +271,7 @@ final class BrowseModel {
         self.pump = pump
         if let width = Self.width(Self.treeKey, in: kept) { treeWidth = width }
         if let width = Self.width(Self.listKey, in: kept) { (listWidth, listIsChosen) = (width, true) }
+        listIsPast = kept?.bool(forKey: Self.pastKey) ?? false
     }
 
     /// Something about a panel has changed.
