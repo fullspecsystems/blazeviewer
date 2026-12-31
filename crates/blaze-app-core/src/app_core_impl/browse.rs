@@ -557,18 +557,18 @@ impl AppCore {
         }
     }
 
-    /// Whether somebody would see that they've gone there. The folders of an archive that isn't open any more are all the folder that it's in, so three presses of Back did nothing
-    /// there (Armin, 2026-12-31).
+    /// Whether somebody would see that they've gone there. The folders of an archive that isn't open any more are all the folder that it's in, and before them there's often that same
+    /// folder once more. Six presses of Back did nothing there (Armin, 2026-12-31).
     fn leads_elsewhere(&self, stop: &Stop) -> bool {
+        let same = |place: &Place| *place == self.browse.place && stop.filter == self.browse.filter;
         if !matches!(stop.place, Place::Packed(_)) {
-            return true;
+            return !same(&stop.place);
         }
         let only_the_place = Stop {
             place: stop.place.clone(),
             ..Default::default()
         };
-        let to = self.still_a_place(only_the_place).place;
-        to == stop.place || to != self.browse.place
+        !same(&self.still_a_place(only_the_place).place)
     }
 
     pub(super) fn go_in_browse(&mut self, stop: Stop) {

@@ -495,11 +495,22 @@ fn a_typed_path_stays_in_the_archive() {
 /// something.
 #[test]
 fn back_past_an_archive_thats_closed() {
+    // Into the archive from the folder that it's in, which is how most people get there, and from another one.
+    for from_its_folder in [true, false] {
+        back_past(from_its_folder);
+    }
+}
+
+fn back_past(from_its_folder: bool) {
     let mut o = open(&TRIP);
     let folder = o.dir.path().to_path_buf();
     let above = folder.parent().unwrap().to_path_buf();
     o.core.browse_to(above.clone());
     settle(&mut o.core);
+    if from_its_folder {
+        o.core.browse_to(folder.clone());
+        settle(&mut o.core);
+    }
     for inside in ["", "Trip", "Trip/Rome"] {
         o.go(inside);
     }
