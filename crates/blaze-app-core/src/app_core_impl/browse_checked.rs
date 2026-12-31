@@ -48,16 +48,11 @@ impl AppCore {
             return bar.clone();
         }
         let count = self.browse_checked().count;
-        let files = if count == 1 { "File" } else { "Files" };
         let bar = (count > 0).then(|| CheckedBar {
             says: format!("{} checked", number(count)),
             here: folder.is_some(),
             put: folder.and_then(|f| self.browse_put_checked_titles(Some(&f))),
-            trash: format!(
-                "Move {} Checked {files} to {}",
-                number(count),
-                crate::batch::TRASH
-            ),
+            trash: crate::command_target::trash_checked(count),
         });
         *known = Some((now, bar.clone()));
         bar
@@ -77,13 +72,6 @@ impl AppCore {
     pub fn browse_put_checked_here(&mut self, moving: bool) -> bool {
         let folder = self.checked_go_here();
         folder.is_some_and(|f| self.browse_put_checked(Some(&f), moving))
-    }
-
-    /// The bar's trash button. As for rows of the list, it asks when it's more than one, and says from how many folders they are.
-    pub fn browse_trash_checked(&mut self) {
-        let mut files: Vec<PathBuf> = self.selection.on_disk().map(PathBuf::from).collect();
-        files.sort();
-        self.trash_checked(files);
     }
 
     pub fn browse_checked(&self) -> CheckedFiles {

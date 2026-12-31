@@ -163,7 +163,7 @@ fn nothing_happens_without_a_word() {
     let (_dir, _root, mut core) = start();
     core.browse_pick_none();
     core.browse_copy_picked(false);
-    assert_eq!(said(&core), "Nothing is selected");
+    assert_eq!(said(&core), "Nothing is selected in the file list");
     assert!(copied(&mut core).is_none());
     assert!(!core.browse_paste(Vec::new(), false));
     assert_eq!(said(&core), "There are no files to paste here");

@@ -38,6 +38,7 @@ mod bursts;
 mod chapter_art;
 mod chapters;
 mod clipboard;
+pub(crate) mod command_target;
 pub(crate) mod compare;
 pub(crate) use compare::item_id;
 mod dates;
@@ -816,6 +817,7 @@ impl AppCore {
             Action::DeleteSelected if self.library_can_change() => self.delete_from_library(true),
             Action::DeleteSelected => self.trash_selected(),
             Action::Rename => self.rename_shown(),
+            Action::RenameChecked => self.rename_checked(),
             Action::AdvancedRename => self.advanced_rename_shown(),
             Action::AddToAlbum => self.choose_album(None, false),
             Action::NewAlbum => self.name_album(None),

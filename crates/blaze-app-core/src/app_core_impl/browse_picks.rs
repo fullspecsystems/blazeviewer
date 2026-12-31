@@ -265,7 +265,7 @@ impl AppCore {
         let (files, folders) = self.picked_to_trash();
         if files.is_empty() && folders.is_empty() && !self.dialog_open && !self.quitting() {
             return self.show_toast(match self.browse_view().selected {
-                0 => "Nothing is selected",
+                0 => crate::command_target::NOTHING_SELECTED,
                 _ => "Only files can be moved or deleted",
             });
         }
@@ -295,8 +295,9 @@ impl AppCore {
     /// These, as they are now.
     fn to_trash_now(&self, files: Vec<PathBuf>, folders: Vec<PathBuf>) -> ToTrash {
         let all = files.iter().chain(&folders).cloned().collect();
+        let asked = crate::file_stamp::Asked::about(all, false, self.listed());
         ToTrash {
-            asked: crate::file_stamp::Asked::about(all, false, self.listed()),
+            asked: asked.exactly(self.sees_all_files()),
             files,
             folders,
         }
@@ -419,9 +420,10 @@ impl AppCore {
         let spot = self.browse_spot(at)?;
         let listing = self.browse_rows()?.listing()?;
         let path = listing.path(spot.entry)?.to_path_buf();
+        let asked = crate::file_stamp::Asked::about(vec![path.clone()], false, self.listed());
         Some(Named {
             folder: listing.folder(spot.entry).is_some(),
-            asked: crate::file_stamp::Asked::about(vec![path.clone()], false, self.listed()),
+            asked: asked.exactly(self.sees_all_files()),
             path,
         })
     }
@@ -452,10 +454,7 @@ impl AppCore {
         }
         match it.folder {
             true => self.rename_the_folder(&it.path, name, Some(it.asked.clone())),
-            false => {
-                let alone = self.sees_all_files();
-                self.rename_the_file(&it.path, name, Some(it.asked.clone()), alone)
-            }
+            false => self.rename_the_file(&it.path, name, Some(it.asked.clone())),
         }
     }
 

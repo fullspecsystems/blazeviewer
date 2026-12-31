@@ -35,7 +35,7 @@ impl AppCore {
         repeat: bool,
     ) -> bool {
         self.browse.took_key = false;
-        if !self.browse.has_keys {
+        if !self.list_has_the_keys() {
             return false;
         }
         let action = self.keymap.action_for(&mods.chord_with(key));
@@ -104,25 +104,9 @@ impl AppCore {
         }
     }
 
-    /// For a command about the viewer's selection that has no [`Action`]: nobody at work in Browse means that. Whether it's
-    /// been said.
-    pub(super) fn browse_keeps_it(&mut self) -> bool {
-        let keeps = self.browse.has_keys;
-        if keeps {
-            self.browse_does(Meaning::AboutThePhoto);
-        }
-        keeps
-    }
-
-    /// Nothing is selected in the list, and the photo on screen is in it.
-    pub fn only_the_eye_is_meant(&self) -> bool {
-        let view = self.browse_view();
-        view.selected == 0 && !view.viewer_is_elsewhere && self.displayed_item.is_some()
-    }
-
     /// The same for a command from the menu bar.
     pub(super) fn browse_command(&mut self, action: Action) -> bool {
-        self.browse.has_keys && self.browse_does(of_command(action))
+        self.list_has_the_keys() && self.browse_does(of_command(action))
     }
 
     fn browse_does(&mut self, meaning: Meaning) -> bool {
@@ -134,6 +118,17 @@ impl AppCore {
         let to = |row: usize| At { version, row };
         let went = self.browse.focus.clone();
         match meaning {
+            // Not the photo that has the eye in this list, and not what's checked: somebody would have to guess which (task #414).
+            Meaning::Rename
+            | Meaning::AdvancedRename
+            | Meaning::Trash
+            | Meaning::Check
+            | Meaning::Copy
+            | Meaning::Cut
+                if view.selected == 0 && self.browse.rows_match() =>
+            {
+                self.show_toast(crate::command_target::NOTHING_SELECTED);
+            }
             Meaning::Viewer => return false,
             Meaning::Move(by) => self.browse_move_focus(by),
             Meaning::Page(by) => self.browse_move_focus(by * page),
@@ -172,9 +167,6 @@ impl AppCore {
             Meaning::PickNone => self.browse_pick_none(),
             Meaning::View => _ = self.browse_view_picked(),
             Meaning::Trash => self.browse_trash_picked(),
-            // With no blue row it's the photo that has the eye in this list (Fabio, 2026-12-29), and never one from somewhere else.
-            Meaning::Rename if self.only_the_eye_is_meant() => self.rename_shown(),
-            Meaning::AdvancedRename if self.only_the_eye_is_meant() => self.advanced_rename_shown(),
             Meaning::Rename => self.browse_name_picked(),
             Meaning::AdvancedRename => self.browse_rename_picked(),
             Meaning::Copy => self.browse_copy_picked(false),

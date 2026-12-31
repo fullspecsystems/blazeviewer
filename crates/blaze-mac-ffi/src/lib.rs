@@ -7987,10 +7987,8 @@ mod ffi {
         fn rename_show(&mut self, n: usize);
         // ShowDialog("name_file"): the name of the file on screen, and the new one. That returns why it can't be, or has closed the dialog.
         fn file_to_name(&self) -> String;
-        // How many checked files Rename is about while the photo has the keys. 0: the file on screen.
-        fn checked_to_rename(&self) -> usize;
-        // In Browse with nothing selected, Rename is about the photo on screen if that's in the list.
-        fn only_the_eye_is_meant(&self) -> bool;
+        // The File menu's commands that change files, and which files they're about: "id\ttitle\t1" in each line.
+        fn file_commands(&self) -> String;
         fn name_file(&mut self, name: &str) -> String;
         fn rename_go(&mut self);
         fn rename_cancel(&mut self);

@@ -39,25 +39,15 @@ impl AppCore {
         last.is_some_and(|i| self.source.path(i).is_some()) || !self.checked_elsewhere().is_empty()
     }
 
-    /// Everything that's selected goes to the Trash.
-    pub fn trash_selected(&mut self) {
-        self.selection.for_rows = false;
-        self.flush_pending_delete();
-        let files = self.selected_files();
-        if !self.checked_elsewhere().is_empty() {
-            return self.ask_about_other_folders(files);
-        }
-        self.trash_these(files, None);
-    }
-
-    /// Some of the checked files are in folders that nobody has in view right now, so it says how many there are, and in how many folders (the owner said yes
-    /// to all of them, 2026-12-30). The others go without a question, as ever: Undo brings them back.
-    fn ask_about_other_folders(&mut self, files: Vec<Placed>) {
-        if self.dialog_open || self.quitting() {
-            return;
-        }
+    /// Somebody may not think of all of the checked files, so it says how many there are, and in how many folders (the owner said yes to all of them, 2026-12-30). One
+    /// that isn't in sight is named with its folder.
+    pub(super) fn ask_about_checked(&mut self, files: Vec<Placed>) {
         let files: Vec<PathBuf> = files.into_iter().map(|(_, path)| path).collect();
-        let name = how_many(&files, true);
+        let mut name = how_many(&files, true);
+        if let ([_], Some(folder)) = (&files[..], files[0].parent()) {
+            let folder = crate::fs_tree::display_name(folder);
+            name += &format!(" in “{}”", crate::browse_picks::short(&folder));
+        }
         self.forget_delete_question();
         let many = files.len() > 1;
         let asked = self.about_to_trash(&files, None);
@@ -142,10 +132,12 @@ impl AppCore {
 
     /// Before several are asked about: what they are, and on Windows which of them have a Recycle Bin. `first`: somebody has looked at them already.
     pub(super) fn about_to_trash(&self, files: &[PathBuf], first: Option<Asked>) -> Asked {
-        match cfg!(any(windows, test)) {
+        let exact = first.as_ref().map(Asked::is_exact);
+        let asked = match cfg!(any(windows, test)) {
             true => Asked::about_bins(files.to_vec(), first, self.listed()),
             false => first.unwrap_or_else(|| Asked::about(files.to_vec(), false, self.listed())),
-        }
+        };
+        asked.exactly(exact.unwrap_or_else(|| self.sees_all_files()))
     }
 
     /// "Move 3 photos to the Recycle Bin? Undo brings them back" is only true for those whose drive has one (Armin, 2026-12-31: a share has none). The others are asked
@@ -177,18 +169,6 @@ impl AppCore {
             many: bin.len() > 1,
             to_trash: true,
         })
-    }
-
-    /// With one there's no question, since Undo brings it back.
-    pub(super) fn trash_checked(&mut self, files: Vec<PathBuf>) {
-        self.selection.for_rows = false;
-        self.flush_pending_delete();
-        let files = self.placed(files);
-        match files.len() {
-            0 => {}
-            1 => self.trash_these(files, None),
-            _ => self.ask_about_other_folders(files),
-        }
     }
 
     /// The answer to that. Returns false when the question was another one.
@@ -280,7 +260,7 @@ impl AppCore {
     }
 
     /// Files with their places in the deck, those first. Each once, and none from inside a photo library.
-    fn placed(&self, files: Vec<PathBuf>) -> Vec<Placed> {
+    pub(super) fn placed(&self, files: Vec<PathBuf>) -> Vec<Placed> {
         let mut wanted: HashSet<PathBuf> = HashSet::with_capacity(files.len());
         let mut order = files;
         order.retain(|p| {
@@ -298,12 +278,12 @@ impl AppCore {
 
     /// Windows says beforehand which drives delete for good instead. That's asked on a thread, as one that has stopped answering would keep the window waiting, and
     /// nothing leaves or moves until the answer is there.
-    fn trash_these(&mut self, files: Vec<Placed>, asked: Option<Asked>) {
+    pub(super) fn trash_these(&mut self, files: Vec<Placed>, asked: Option<Asked>) {
         if cfg!(not(any(windows, test))) || files.is_empty() {
             return self.start_batch(What::Trash, None, files, Vec::new(), asked);
         }
         let files: Vec<PathBuf> = files.into_iter().map(|(_, path)| path).collect();
-        let asked = Asked::about_bins(files.clone(), asked, self.listed());
+        let asked = self.about_to_trash(&files, asked);
         let for_rows = self.selection.for_rows;
         self.ask_once_known(asked, Then::Trash { files, for_rows });
     }
@@ -323,7 +303,7 @@ impl AppCore {
         let refused: Vec<PathBuf> = nobin.into_iter().map(|(_, path)| path).collect();
         let (many, name) = match &refused[..] {
             [one] => {
-                let movie = asked.was(one).movie.filter(|_| !self.sees_all_files());
+                let movie = asked.was(one).movie.filter(|_| !asked.is_exact());
                 (false, refused_name(one, movie.as_ref().map(|m| &*m.0)))
             }
             all => (true, count(all.len(), photos)),
@@ -340,12 +320,8 @@ impl AppCore {
         self.ask_once_known(asked, Then::Ask(question));
     }
 
-    /// Everything that's selected goes to the folder of Quick Sort slot `index` (from 0).
+    /// Every checked file goes to the folder of Quick Sort slot `index` (from 0).
     pub fn sort_selected(&mut self, index: u8) {
-        // Files may be checked in Browse as well, and these aren't those.
-        if self.browse_keeps_it() {
-            return;
-        }
         if self.library_can_change() {
             return self.add_to_album_slot(index, true);
         }
@@ -363,7 +339,7 @@ impl AppCore {
         self.selection.for_rows = false;
         let (to, mode) = slot;
         self.flush_pending_delete();
-        let files = self.selected_files();
+        let files = self.checked_files();
         let shown = false;
         self.start_batch(
             What::File { to, mode, shown },
@@ -436,7 +412,11 @@ impl AppCore {
         let checked = checked.filter(|p| self.is_checked(p)).cloned().collect();
         let on_screen = self.playlist.current().and_then(|i| self.source.path(i));
         let on_screen = on_screen.filter(|p| files.iter().any(|f| f.1 == *p));
-        let alone = self.selection.exact || self.sees_all_files();
+        // As it was when the command was given: the list can show something else by now.
+        let given = asked.as_ref().map(Asked::is_exact);
+        let alone = given
+            .or(self.selection.exact)
+            .unwrap_or_else(|| self.sees_all_files());
         let show = match self.selection.for_rows {
             true => Show::OnScreen(on_screen.map(Path::to_path_buf)),
             false => Show::First,
@@ -444,6 +424,7 @@ impl AppCore {
         if let Some(b) = self.selection.batches.last_mut() {
             b.show = show;
             b.checked = checked;
+            b.exactly = alone;
             // Nothing else starts while paths change that it would go by.
             b.names |= leaves && !folders.is_empty();
             if leaves {
@@ -583,6 +564,7 @@ impl AppCore {
             companions_left: 0,
             kept: Vec::new(),
             undo_place: self.undo_stack.reserve(),
+            exactly: false,
             from_trash: false,
             elsewhere: false,
             since: self.now,
@@ -1001,7 +983,7 @@ impl AppCore {
                 };
                 (r.path, was)
             });
-            self.selection.asked = Some(Asked::known(was));
+            self.selection.asked = Some(Asked::known(was).exactly(b.exactly));
             self.dialog_open = true;
             self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
                 name,

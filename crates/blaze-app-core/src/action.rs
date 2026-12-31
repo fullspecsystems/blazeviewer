@@ -162,6 +162,8 @@ pub enum Action {
     Rename,
     /// The dialog with patterns and metadata, for the same files.
     AdvancedRename,
+    /// That dialog for all checked files, in whichever folders. No default key: `F2` is never about those (task #414).
+    RenameChecked,
     DeleteTrashed,
     /// Choose an album of the Mac's Photos library for the photo on screen (task #258).
     AddToAlbum,
@@ -322,6 +324,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::DeleteSelected,
     Action::Rename,
     Action::AdvancedRename,
+    Action::RenameChecked,
     Action::DeleteTrashed,
     Action::AddToAlbum,
     Action::AddSelectedToAlbum,
@@ -510,6 +513,7 @@ impl Action {
             Action::DeleteSelected => "delete_selected",
             Action::Rename => "rename",
             Action::AdvancedRename => "advanced_rename",
+            Action::RenameChecked => "rename_checked",
             Action::DeleteTrashed => "delete_trashed",
             Action::AddToAlbum => "add_to_album",
             Action::NewAlbum => "new_album",
@@ -657,6 +661,7 @@ impl Action {
             Action::DeleteSelected => "Move checked to Trash",
             Action::Rename => "Rename",
             Action::AdvancedRename => "Advanced rename",
+            Action::RenameChecked => "Rename checked files",
             Action::DeleteTrashed => "Permanently delete trashed items",
             Action::AddToAlbum => "Add to album",
             Action::NewAlbum => "New album",

@@ -401,17 +401,34 @@ final class RenameTests: XCTestCase {
         XCTAssertEqual(selected()?.length, 5)
     }
 
-    /// File > Rename: the photo, the checked ones, or what's selected in Browse.
+    /// File > Rename: the photo, or what's selected in Browse while that has the keys. Checked files have an item of their own, and change neither (task #414).
     func testTheFileMenuSaysWhatRenameIsAbout() {
-        func titles(_ commands: [MenuBar.DeleteCommand]) -> [String] { commands.map { $0.title + ($0.enabled ? "" : " (gray)") } }
-        XCTAssertEqual(titles(MenuBar.renameCommands(file: true)), ["Rename…", "Advanced Rename…"])
-        XCTAssertEqual(titles(MenuBar.renameCommands(file: false)), ["Rename… (gray)", "Advanced Rename… (gray)"])
-        XCTAssertEqual(titles(MenuBar.renameCommands(file: true, checked: 12)), ["Rename 12 Checked Files…", " (gray)"])
-        XCTAssertEqual(titles(MenuBar.renameCommands(file: false, checked: 1)).first, "Rename 1 Checked File…")
-        XCTAssertEqual(titles(MenuBar.renameCommands(file: true, checked: 12, browsing: 1)), ["Rename", "Advanced Rename…"])
-        XCTAssertEqual(titles(MenuBar.renameCommands(file: true, browsing: 0)), ["Rename (gray)", "Advanced Rename… (gray)"])
-        XCTAssertEqual(titles(MenuBar.renameCommands(file: false, browsing: 3)).first, "Rename 3 Files…")
-        XCTAssertEqual(titles(MenuBar.renameCommands(file: false, browsing: 3, onlyFiles: false)).first, "Rename 3 Items…")
+        func says(_ id: String) -> String {
+            let command = MenuBar.FileCommand.all(core.file_commands().toString()).first { $0.id == id }
+            return command.map { $0.title + ($0.enabled ? "" : " (gray)") } ?? "no such item"
+        }
+        XCTAssertEqual(says("rename"), "Rename… (gray)")
+        XCTAssertEqual(says("rename_checked"), "Rename Checked Files… (gray)")
+        core.browse_show(true)
+        core.browse_to(root.path)
+        browse.refresh()
+        until("the list") { browse.state.rows == 6 && !browse.state.reading }
+        core.browse_take_keys(true)
+        for row in 0..<4 { _ = core.browse_check(browse.state.version, UInt(row), false) }
+        for selected in [6, 1, 0] {
+            core.browse_pick_none()
+            if selected > 0 { browse.pickRows(browse.state.version, IndexSet(0..<selected), keep: false) }
+            pump()
+            browse.refresh()
+            XCTAssertEqual(says("rename"), ["Rename (gray)", "Rename", "Rename 6 Files…"][min(selected, 2)])
+            XCTAssertEqual(says("advanced_rename"), ["Advanced Rename… (gray)", "Advanced Rename…", " (gray)"][min(selected, 2)])
+            XCTAssertEqual(says("delete"), selected > 0 ? "Move to Trash" : "Move to Trash (gray)")
+            XCTAssertEqual(says("rename_checked"), "Rename 4 Checked Files…")
+            XCTAssertEqual(says("delete_selected"), "Move 4 Checked Files to Trash…")
+        }
+        core.browse_take_keys(false)
+        XCTAssertEqual(says("rename"), "Rename… (gray)", "the viewer has no photo")
+        XCTAssertEqual(says("rename_checked"), "Rename 4 Checked Files…")
     }
 
     /// One piece of text, so that the Mac puts a right-to-left name in order with its number in it.

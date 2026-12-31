@@ -210,7 +210,11 @@ fn beside_the_photo() -> (tempfile::TempDir, PathBuf, AppCore) {
 fn the_number_beside_the_photo_is_that_of_the_list() {
     let (_dir, root, mut core) = beside_the_photo();
     assert_eq!(core.checked_count(), core.browse_checked().count);
-    assert_eq!((core.checked_count(), core.checked_to_rename()), (3, 3));
+    assert_eq!(core.checked_count(), 3);
+    assert_eq!(
+        core.file_commands().rename_checked.title,
+        "Rename 3 Checked Files…"
+    );
     assert_eq!(core.selection_words(), "3 photos");
     assert_eq!(core.checked_elsewhere_words(), "2 in other folders");
     assert_eq!(core.selection_count_here(), Some(3));
@@ -288,7 +292,7 @@ fn deleting_the_checked_ones_in_view_asks_nothing() {
 }
 
 #[test]
-fn moving_and_renaming_mean_all_of_them() {
+fn the_commands_for_checked_files_mean_all_of_them() {
     let (_dir, root, mut core) = beside_the_photo();
     let to = root.join("keepers");
     core.settings.quick_sort[0] = crate::quick_sort::QuickSortSlot {
@@ -314,7 +318,7 @@ fn moving_and_renaming_mean_all_of_them() {
     done(&mut core);
     assert!(root.join("trip/day 2/e.jpg").exists() && root.join("trip/a.jpg").exists());
     assert_eq!(core.checked_count(), 3);
-    core.dispatch_action(Action::Rename);
+    core.dispatch_action(Action::RenameChecked);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while core.rename_view().is_none_or(|v| v.rows == 0) && std::time::Instant::now() < end {
         core.tick();

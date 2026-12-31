@@ -26,6 +26,8 @@ pub struct RenameMany {
     desk: Option<Desk>,
     /// The files and folders it's about, and what was asked last, for when something has happened to them.
     of: (Vec<PathBuf>, Vec<PathBuf>),
+    /// Only those get new names, and nothing that belongs to them ([`AppCore::sees_all_files`] when the command was given).
+    exactly: bool,
     asked: Option<(Way, Extras)>,
     /// The last plan that the host was told about.
     seen: u64,
@@ -139,7 +141,12 @@ impl RenameMany {
 
 impl AppCore {
     /// The dialog for these files and folders. The host shows it as long as there's a [`rename_plan`](Self::rename_plan).
-    pub fn rename_many(&mut self, mut files: Vec<PathBuf>, mut folders: Vec<PathBuf>) {
+    pub fn rename_many(&mut self, files: Vec<PathBuf>, folders: Vec<PathBuf>) {
+        self.rename_these(files, folders, self.sees_all_files());
+    }
+
+    /// `exactly`: nothing else gets such a name along with them. It's decided when the command is given, and stays.
+    fn rename_these(&mut self, mut files: Vec<PathBuf>, mut folders: Vec<PathBuf>, exactly: bool) {
         outermost(&mut files, &mut folders);
         files.retain(|f| blaze_source::photo_library_of(f).is_none());
         let why = match folders.iter().find_map(|f| self.folder_stays(f)) {
@@ -157,15 +164,14 @@ impl AppCore {
         let of = (files.clone(), folders.clone());
         // In its window there may be other files, and now it's about these.
         let last = self.rename_many.desk.as_ref().map(|d| d.plan().0);
-        let alone = self.sees_all_files();
         let desk = match last {
-            Some(last) => Desk::again(files, folders, alone, offset, last),
-            None => Desk::open(files, folders, alone, offset, std::sync::Arc::new(|| {})),
+            Some(last) => Desk::again(files, folders, exactly, offset, last),
+            None => Desk::open(files, folders, exactly, offset, std::sync::Arc::new(|| {})),
         };
         match desk {
             Ok(desk) => {
                 self.rename_many.desk = Some(desk);
-                self.rename_many.of = of;
+                (self.rename_many.of, self.rename_many.exactly) = (of, exactly);
                 self.rename_many.asked = None;
                 self.rename_many.seen = 0;
                 self.dialog_open = !self.rename_many.has_window;
@@ -195,34 +201,9 @@ impl AppCore {
         Some(path)
     }
 
-    /// How many checked files Rename is about while the photo has the keys. 0: it's about the file on screen.
-    pub fn checked_to_rename(&self) -> usize {
-        // Asked with every frame where the menu is drawn like that.
-        let on_disk = |&&item: &&usize| {
-            let path = self.source.path(item);
-            path.is_some_and(|p| blaze_source::photo_library_of(p).is_none())
-        };
-        self.selection.items().iter().filter(on_disk).count() + self.checked_elsewhere().len()
-    }
-
-    /// The checked files, in the list for many (the owner, 2026-12-29). Nothing happens before somebody has seen them all there.
-    fn rename_checked(&mut self) -> bool {
-        self.flush_pending_delete();
-        let files = self.selected_files().into_iter().map(|(_, path)| path);
-        let files: Vec<PathBuf> = files.collect();
-        let some = !files.is_empty();
-        if some && !self.dialog_open && !self.quitting() {
-            self.rename_many(files, Vec::new());
-        }
-        some
-    }
-
     /// Rename for the file on screen: a small dialog with its name (the owner, 2026-12-29). In Browse the row has the field.
     /// The dialog is about this file, whatever a slideshow shows meanwhile.
     pub(super) fn rename_shown(&mut self) {
-        if self.rename_checked() {
-            return;
-        }
         if let Some(path) = self.shown_to_rename() {
             let asked = Asked::about(vec![path.clone()], false, self.listed());
             self.rename_many.naming = Some((path, asked));
@@ -232,13 +213,11 @@ impl AppCore {
         }
     }
 
-    /// Advanced Rename for the file on screen, or for the checked ones.
+    /// Advanced Rename for the file on screen.
     pub(super) fn advanced_rename_shown(&mut self) {
-        if self.rename_checked() {
-            return;
-        }
         if let Some(path) = self.shown_to_rename() {
-            self.rename_many(vec![path], Vec::new());
+            // The viewer shows no files beside its photo, so what belongs to that goes along, whatever the list shows meanwhile.
+            self.rename_these(vec![path], Vec::new(), false);
         }
     }
 
@@ -253,7 +232,7 @@ impl AppCore {
         let Some((path, asked)) = self.rename_many.naming.clone() else {
             return Ok(());
         };
-        self.rename_the_file(&path, name, Some(asked), false)?;
+        self.rename_the_file(&path, name, Some(asked))?;
         self.rename_many.naming = None;
         self.close_rename_dialog();
         Ok(())
@@ -312,14 +291,13 @@ impl AppCore {
     /// Something was renamed, moved or deleted while the window is open. It begins again with what's left of its files, and with what somebody has
     /// typed. Nobody sees that, unless a row is another now.
     pub(super) fn rename_window_looks_again(&mut self) {
-        let alone = self.sees_all_files();
         let many = &mut self.rename_many;
         let Some(last) = many.desk.as_ref().map(|d| d.plan().0) else {
             return;
         };
         let offset = std::sync::Arc::new(crate::dates::local_offset);
         let (files, folders) = many.of.clone();
-        if let Ok(mut desk) = Desk::again(files, folders, alone, offset, last) {
+        if let Ok(mut desk) = Desk::again(files, folders, many.exactly, offset, last) {
             if let Some((way, extras)) = many.asked.clone() {
                 desk.ask(way, extras);
             }

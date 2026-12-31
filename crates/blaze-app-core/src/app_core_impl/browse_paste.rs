@@ -16,7 +16,7 @@ impl AppCore {
             let some = self.browse_view().selected > 0;
             return self.show_toast(match some {
                 true => "What's in an archive or a library can't be copied from here yet",
-                false => "Nothing is selected",
+                false => crate::command_target::NOTHING_SELECTED,
             });
         }
         let what = match &files[..] {
@@ -36,6 +36,7 @@ impl AppCore {
         };
         let files: Vec<PathBuf> = files.into_iter().map(marked).collect();
         self.browse.copied = files.clone();
+        self.browse.copied_exactly = self.sees_all_files();
         let toast = format!("{} {what}", if cut { "Cut" } else { "Copied" });
         self.effects.push(contract::CoreEffect::WriteClipboard(
             contract::ClipboardPayload::Files { files, cut, toast },
@@ -89,9 +90,9 @@ impl AppCore {
         };
         let before = self.selection.batches.len();
         self.selection.twins = true;
-        self.selection.exact = !ours;
+        self.selection.exact = Some(!ours || self.browse.copied_exactly);
         self.sort_all(files, folders, folder, mode);
-        (self.selection.twins, self.selection.exact) = (false, false);
+        (self.selection.twins, self.selection.exact) = (false, None);
         self.selection.batches.len() > before
     }
 }

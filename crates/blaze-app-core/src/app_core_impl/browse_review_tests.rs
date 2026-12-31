@@ -634,30 +634,35 @@ fn the_host_hears_whose_key_it_was() {
     assert!(!core.browse_took_key());
 }
 
-/// Files are selected in the viewer, and others are checked in Browse. A menu for the selected ones does nothing while
-/// somebody is at work in Browse, or it would move files they aren't looking at.
+/// Move Checked To is about the checked files, and says so. So it does the same wherever somebody is, and never means the blue rows (task #414).
 #[test]
-fn a_menu_doesnt_move_the_viewers_files_from_browse() {
-    let (_dir, root) = tree(&FILES);
-    let mut core = viewing(&root, "trip", 0);
-    core.native_toast = true;
-    core.settings.quick_sort[0].folder = Some(root.join("other"));
-    core.click_selected(1, false);
-    core.browse_take_keys(true);
-    core.sort_selected(0);
-    assert!(!core.batch_running());
-    let said = core
-        .toast_native
-        .as_ref()
-        .map_or("", |t| t.message.as_str());
-    assert!(said.starts_with("The keys are in the file list"), "{said}");
-    // A button beside the photo is about the photo, and one about a panel isn't.
-    core.browse_gives_way_to(Action::Thumbnails);
-    assert!(core.browse_view().has_keys);
-    core.browse_gives_way_to(Action::RotateCw);
-    assert!(!core.browse_view().has_keys);
-    core.sort_selected(0);
-    assert!(core.batch_running());
+fn a_command_that_names_the_checked_files_works_from_the_list() {
+    for keys in [false, true] {
+        let (_dir, root) = tree(&FILES);
+        let mut core = viewing(&root, "trip", 0);
+        core.settings.quick_sort[0].folder = Some(root.join("other"));
+        core.click_selected(1, false);
+        core.browse_take_keys(keys);
+        core.sort_selected(0);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while core.batch_running() && std::time::Instant::now() < end {
+            core.tick();
+            core.poll_quick_sort();
+        }
+        assert!(root.join("other/b.jpg").exists() && root.join("trip/a.jpg").exists());
+        // A button beside the photo is about the photo, and one about a panel or the checked files isn't.
+        core.browse_take_keys(true);
+        for others in [
+            Action::Thumbnails,
+            Action::RenameChecked,
+            Action::DeleteSelected,
+        ] {
+            core.browse_gives_way_to(others);
+            assert!(core.browse_view().has_keys);
+        }
+        core.browse_gives_way_to(Action::RotateCw);
+        assert!(!core.browse_view().has_keys);
+    }
 }
 
 /// The viewer has `trip/all.zip` open, which has these files in it.

@@ -122,8 +122,18 @@ pub struct Selection {
     /// It's a Paste, so a file that's copied into its own folder gets a second one beside it.
     pub(crate) twins: bool,
     /// The files come from another program, so it's about exactly those. Nothing else goes along that nobody has chosen there, such as a Live Photo's movie: that
-    /// would be a surprise (the owner, 2026-12-30). Browse doesn't list such files, so from there they do.
-    pub(crate) exact: bool,
+    /// would be a surprise (the owner, 2026-12-30). `None`: it goes by what the list shows now.
+    pub(crate) exact: Option<bool>,
+    /// The checked files on disk, until a check changes.
+    pub(crate) checked_on_disk:
+        std::cell::RefCell<Option<crate::app_core_impl::command_target::CheckedOnDisk>>,
+    /// The File menu's commands, and what they went by.
+    pub(crate) commands: std::cell::RefCell<
+        Option<(
+            crate::command_target::Facts,
+            Arc<crate::command_target::FileCommands>,
+        )>,
+    >,
 }
 
 type BarFor = (

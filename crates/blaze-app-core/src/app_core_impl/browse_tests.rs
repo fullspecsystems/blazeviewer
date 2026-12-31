@@ -522,26 +522,24 @@ fn a_filter_never_adds_to_whats_checked() {
         "the host can say so"
     );
     assert_eq!(checked(&core), ["Beach 2.jpg", "Zoo.jpg"]);
-    // All of them means all that are listed, from the menu as well.
-    core.dispatch_action(Action::SelectAll);
-    assert_eq!(
-        checked(&core),
-        ["Beach 2.jpg", "Lake.jpg", "Lake at night.jpg", "Zoo.jpg"]
-    );
+    // Select All in the list makes the rows blue that are there, and checks nothing.
+    core.browse_take_keys(true);
+    core.handle(contract::CoreEvent::MenuAction(Action::SelectAll));
+    assert_eq!(core.browse_view().selected, 2);
+    assert_eq!(checked(&core), ["Beach 2.jpg", "Zoo.jpg"]);
+    // And then they can be.
+    core.handle(contract::CoreEvent::MenuAction(Action::ToggleSelected));
+    let four = ["Beach 2.jpg", "Lake.jpg", "Lake at night.jpg", "Zoo.jpg"];
+    assert_eq!(checked(&core), four);
     let view = core.browse_view();
     assert_eq!((view.checked, view.checked_hidden), (2, 2));
     assert!(core.selection.all.is_none(), "nothing joins them later");
     filter(&mut core, "no such file");
-    core.dispatch_action(Action::SelectAll);
-    assert_eq!(core.selection.len(), 4);
+    core.handle(contract::CoreEvent::MenuAction(Action::SelectAll));
+    assert_eq!(checked(&core), four);
     filter(&mut core, "");
-    assert_eq!(
-        (
-            core.browse_view().checked,
-            core.browse_view().checked_hidden
-        ),
-        (4, 0)
-    );
+    let view = core.browse_view();
+    assert_eq!((view.checked, view.checked_hidden), (4, 0));
 }
 
 /// Shift takes the rows between, as they're shown. In the folder there are others between them.
@@ -930,19 +928,21 @@ fn nothing_random_opens_or_checks_another_file() {
 
 /// Typed, and Select All or Return at once, before the rows are there. What's still listed was for another filter, so
 /// neither is about it.
+/// Check All by the photo doesn't wait for that: it's about what the viewer goes through (task #414).
 #[test]
 fn nothing_is_done_to_rows_from_before_the_last_letter() {
     let mut core = open(&FILES, 0);
     core.browse_set_filter("lake");
     assert!(core.browse_view().pending);
-    core.dispatch_action(Action::SelectAll);
+    core.browse_take_keys(true);
+    core.handle(contract::CoreEvent::MenuAction(Action::SelectAll));
     assert!(!core.browse_check_all(core.browse_view().version));
     assert!(core.selection.is_empty(), "{:?}", checked(&core));
     core.browse_move_focus(2);
     assert!(!core.browse_open_focus());
     assert_eq!(core.playlist.current(), Some(0));
     settle(&mut core);
-    core.dispatch_action(Action::SelectAll);
+    assert!(core.browse_check_all(core.browse_view().version));
     assert_eq!(checked(&core), ["Lake.jpg", "Lake at night.jpg"]);
     // Nothing is selected yet, and Return in the filter begins at the first one.
     assert!(!core.browse_open_focus());
@@ -955,7 +955,7 @@ fn nothing_is_done_to_rows_from_before_the_last_letter() {
     core.browse_set_layout(Layout::List);
     core.follow_in_browse();
     assert!(core.browse_view().pending);
-    core.dispatch_action(Action::SelectAll);
+    assert!(core.browse_check_all(core.browse_view().version));
     assert_eq!(checked(&core), ["Lake.jpg", "Lake at night.jpg"]);
     // Nothing matches: there's nothing to open.
     filter(&mut core, "zzz");

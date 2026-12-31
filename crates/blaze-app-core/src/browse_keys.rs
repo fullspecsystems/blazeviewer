@@ -193,7 +193,6 @@ pub fn of_command(action: Action) -> Meaning {
         Action::SelectAll => Meaning::PickAll,
         Action::DeselectAll => Meaning::PickNone,
         Action::Refresh => Meaning::Refresh,
-        // But not `DeleteSelected`, which is about the checked files in the viewer.
         Action::Delete => Meaning::Trash,
         Action::Rename => Meaning::Rename,
         Action::AdvancedRename => Meaning::AdvancedRename,
@@ -229,6 +228,9 @@ fn leaves_the_photo_alone(action: Action) -> bool {
             | AudioPrev
             // What was thrown away before, from wherever.
             | DeleteTrashed
+            // They name the checked files, so they're about those wherever somebody is (task #414).
+            | RenameChecked
+            | DeleteSelected
             // How it's looked at.
             | ZoomIn
             | ZoomOut
@@ -448,6 +450,9 @@ mod tests {
                 "GoToFolder",
                 // And this is about what's in the Trash already.
                 "DeleteTrashed",
+                // They name the checked files, wherever they're given.
+                "DeleteSelected",
+                "RenameChecked",
             ];
             assert!(
                 playing.contains(&&*name) || !bad.iter().any(|b| name.contains(b)),
@@ -455,7 +460,7 @@ mod tests {
             );
         }
         assert_eq!(of_command(Action::DeletePermanent), Meaning::AboutThePhoto);
-        assert_eq!(of_command(Action::DeleteSelected), Meaning::AboutThePhoto);
+        assert_eq!(of_command(Action::DeleteSelected), Meaning::Viewer);
         assert_eq!(of_command(Action::Delete), Meaning::Trash);
         assert_eq!(of_command(Action::Rename), Meaning::Rename);
         assert_eq!(of_command(Action::AdvancedRename), Meaning::AdvancedRename);

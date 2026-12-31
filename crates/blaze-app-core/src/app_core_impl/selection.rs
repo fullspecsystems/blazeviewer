@@ -48,15 +48,9 @@ impl AppCore {
         }
     }
 
-    /// All there is in the open folder, archive or album. What's still being read joins them.
+    /// All there is in the open folder, archive or album. What's still being read joins them. It's what the viewer goes through, whatever the list is looking for: there,
+    /// Select All makes the rows blue (the owner, 2026-12-31).
     pub fn select_all(&mut self) {
-        // With a filter in Browse, that's all that match. Nobody has said anything about the others.
-        if self.browse_filters() && !self.browse.strayed {
-            if self.browse_check_all(self.browse.version) {
-                self.say_all_selected();
-            }
-            return;
-        }
         // In the Selected view they are already, and nobody would see the others.
         if !(self.selection.only && self.thumbs_visible()) {
             let id = self.ids_to_select();
@@ -215,7 +209,7 @@ impl AppCore {
         }
     }
 
-    /// How many files Rename, Move and Delete beside the photo mean: every checked one, in other folders, too (the owner, 2026-12-30). The Thumbnails panel
+    /// How many are checked, in other folders, too, for the commands that name them. The Thumbnails panel
     /// can only show those of its own folder.
     pub fn checked_count(&self) -> usize {
         self.selection.len() + self.checked_elsewhere().len()

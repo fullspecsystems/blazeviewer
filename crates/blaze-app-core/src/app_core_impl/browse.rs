@@ -985,7 +985,7 @@ impl AppCore {
             selection: b.picks.changes,
             opens,
             can_view,
-            has_keys: b.has_keys,
+            has_keys: self.list_has_the_keys(),
             top: row(&b.top),
             checked: checked.rows,
             checked_hidden: checked.hidden,
@@ -1028,7 +1028,7 @@ impl AppCore {
     }
 
     /// How many of what's listed is checked. Counted once for each change.
-    fn checked_in_browse(&self, rows: &Rows) -> Checked {
+    pub(super) fn checked_in_browse(&self, rows: &Rows) -> Checked {
         let now = (self.browse.version, self.selection.changes());
         if let Some((_, count)) = self.browse.counted.get().filter(|(at, _)| *at == now) {
             return count;

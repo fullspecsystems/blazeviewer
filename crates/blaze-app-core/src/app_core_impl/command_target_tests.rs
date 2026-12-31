@@ -1,0 +1,371 @@
+//! Which files a command is about (task #414), after R1 to R4 in `.taskmaster/docs/interaction-model-plan.md`.
+
+use super::super::browse::folder_tests::{tree, viewing};
+use super::super::browse::tests::{at, filter, settle};
+use super::super::browse_keys::tests::press;
+use super::*;
+use crate::browse_picks::Pick;
+use contract::{CoreEffect, CoreEvent};
+
+const HERE: [&str; 6] = ["a1.jpg", "a2.jpg", "a3.jpg", "a4.jpg", "a5.jpg", "a6.jpg"];
+const THERE: [&str; 6] = ["b1.jpg", "b2.jpg", "b3.jpg", "b4.jpg", "b5.jpg", "b6.jpg"];
+
+/// Six photos in "trip" and six in "other", so many of them checked, and an unchecked thirteenth on screen.
+fn shelf(checks: usize) -> (tempfile::TempDir, PathBuf, AppCore) {
+    let here = HERE.iter().map(|n| format!("trip/{n}"));
+    let there = THERE.iter().map(|n| format!("other/{n}"));
+    let all: Vec<String> = here
+        .chain(there)
+        .chain([
+            "trip/view.jpg".into(),
+            "third/x.jpg".into(),
+            "third/y.jpg".into(),
+        ])
+        .collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let (dir, root) = tree(&all);
+    let mut core = viewing(&root, "trip", 6);
+    core.native_toast = true;
+    (core.rename_many.has_window, core.rename_many.has_dialog) = (true, true);
+    // One of them here and one there, in turns, so that two are from two folders.
+    let turns = HERE
+        .iter()
+        .zip(THERE)
+        .flat_map(|(h, t)| [("trip", *h), ("other", t)]);
+    for (folder, name) in turns.take(checks) {
+        core.browse_to(root.join(folder));
+        settle(&mut core);
+        core.browse_check(at(&core, name, 0), false);
+    }
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    core.browse_take_keys(false);
+    assert_eq!(core.browse_checked().count, checks);
+    core.effects.clear();
+    (dir, root, core)
+}
+
+/// What Rename and its relatives have brought up: the small dialog's name, or the names in the list for many. It's cancelled then.
+fn offered(core: &mut AppCore) -> Vec<String> {
+    if let Some(name) = core.file_to_name() {
+        core.dialog_open = false;
+        core.handle(CoreEvent::DialogResolved(
+            contract::DialogResult::Dismissed(Some(contract::DialogKind::NameFile)),
+        ));
+        assert!(core.file_to_name().is_none());
+        return vec![name];
+    }
+    let plan = core.rename_plan().map(|p| p.1.names.to_vec());
+    core.rename_cancel();
+    plan.unwrap_or_default()
+}
+
+fn said(core: &AppCore) -> String {
+    let toast = core.toast_native.as_ref();
+    toast.map(|t| t.message.clone()).unwrap_or_default()
+}
+
+fn on_disk(root: &Path) -> Vec<String> {
+    let walk = crate::walk::Walk::new(root, true, Box::new(|a, b| a.path().cmp(b.path())));
+    let files = walk.map(|e| e.into_path()).filter(|p| p.is_file());
+    let names = files.map(|p| p.strip_prefix(root).unwrap().to_string_lossy().into_owned());
+    names.filter(|n| !n.contains(".test-")).collect()
+}
+
+fn done(core: &mut AppCore) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while core.batch_running()
+        || core.quick_sort_queue().busy()
+        || core.selection.question.is_some()
+    {
+        assert!(std::time::Instant::now() < end, "it never ends");
+        core.tick();
+        core.poll_quick_sort();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        if core.dialog_open {
+            break;
+        }
+    }
+}
+
+fn asks(core: &mut AppCore) -> Option<String> {
+    done(core);
+    core.effects.drain(..).find_map(|e| match e {
+        CoreEffect::ShowDeleteConfirm { name, .. } => Some(name),
+        _ => None,
+    })
+}
+
+/// R1. However many files are checked, and wherever: F2 and Advanced Rename beside the photo are about the photo, by key and by menu. The checked ones have a command that
+/// says so, also when it's one.
+#[test]
+fn a_check_never_changes_what_rename_is_about() {
+    for checks in [0, 1, 2, 12] {
+        for browse in [true, false] {
+            let (_dir, root, mut core) = shelf(checks);
+            let before = on_disk(&root);
+            core.show_browse(browse);
+            core.browse_take_keys(false);
+            press(&mut core, "F2");
+            assert_eq!(
+                offered(&mut core),
+                ["view.jpg"],
+                "{checks} checked, Browse: {browse}"
+            );
+            for action in [Action::Rename, Action::AdvancedRename] {
+                core.handle(CoreEvent::MenuAction(action));
+                assert_eq!(
+                    offered(&mut core),
+                    ["view.jpg"],
+                    "{action:?}, {checks} checked"
+                );
+            }
+            core.handle(CoreEvent::MenuAction(Action::RenameChecked));
+            let mut names = offered(&mut core);
+            names.sort();
+            let turns = HERE.iter().zip(THERE).flat_map(|(h, t)| [*h, t]);
+            let mut all: Vec<&str> = turns.take(checks).collect();
+            all.sort();
+            assert_eq!(names, all, "{checks} checked");
+            assert_eq!(
+                core.browse_checked().count,
+                checks,
+                "looking changes no check"
+            );
+            assert_eq!(on_disk(&root), before);
+        }
+    }
+}
+
+/// R1. Delete beside the photo takes the photo, whatever is checked, and Undo brings it back.
+#[test]
+fn a_check_never_changes_what_delete_is_about() {
+    for checks in [0, 1, 12] {
+        let (_dir, root, mut core) = shelf(checks);
+        let before = on_disk(&root);
+        core.handle(CoreEvent::MenuAction(Action::Delete));
+        core.flush_pending_delete();
+        assert_eq!(asks(&mut core), None);
+        let now = on_disk(&root);
+        let gone: Vec<_> = before.iter().filter(|n| !now.contains(n)).collect();
+        assert_eq!(gone, ["trip/view.jpg"], "{checks} checked");
+        core.undo();
+        done(&mut core);
+        assert_eq!(on_disk(&root), before);
+        assert_eq!(core.browse_checked().count, checks);
+    }
+}
+
+/// R2. In the list it's the blue rows, and with none it's nothing at all: not the photo that has the eye there, and not what's checked.
+#[test]
+fn in_the_list_its_the_blue_rows_or_nothing() {
+    let (_dir, root, mut core) = shelf(12);
+    let before = on_disk(&root);
+    core.browse_to(root.join("third"));
+    settle(&mut core);
+    core.browse_take_keys(true);
+    core.browse_focus(at(&core, "x.jpg", 0));
+    core.browse_pick(at(&core, "y.jpg", 0), Pick::Toggle);
+    press(&mut core, "F2");
+    assert_eq!(offered(&mut core), ["x.jpg", "y.jpg"]);
+    core.handle(CoreEvent::MenuAction(Action::RenameChecked));
+    assert_eq!(
+        offered(&mut core).len(),
+        12,
+        "the command that says so works from here as well"
+    );
+    // Both are filtered away, and then the folder with the eye in it has no blue row.
+    filter(&mut core, "no such file");
+    for folder in ["third", "trip"] {
+        core.browse_to(root.join(folder));
+        settle(&mut core);
+        core.browse_take_keys(true);
+        core.browse_pick_none();
+        assert_eq!(core.browse_view().selected, 0);
+        core.effects.clear();
+        press(&mut core, "F2");
+        for action in [Action::Rename, Action::AdvancedRename, Action::Delete] {
+            core.handle(CoreEvent::MenuAction(action));
+            assert!(offered(&mut core).is_empty(), "{action:?} in {folder}");
+            assert_eq!(asks(&mut core), None);
+        }
+        assert_eq!(on_disk(&root), before);
+        assert_eq!(said(&core), "Nothing is selected in the file list");
+    }
+    core.browse_take_keys(false);
+    press(&mut core, "F2");
+    assert_eq!(
+        offered(&mut core),
+        ["view.jpg"],
+        "and beside the photo it's the photo again"
+    );
+}
+
+/// R3. 100 files in the viewer and 8 of them in the list. Check All beside the photo is about the 100, and Select All in the list makes 8 rows blue and checks nothing.
+#[test]
+fn check_all_is_about_the_viewer_and_select_all_about_the_list() {
+    let names: Vec<String> = (0..100)
+        .map(|n| format!("trip/{}{n:03}.jpg", if n < 8 { "match" } else { "other" }))
+        .collect();
+    let names: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .chain(["third/x.jpg"])
+        .collect();
+    let (_dir, root) = tree(&names);
+    for (what, found) in [("match", 8), ("", 100), ("no such file", 0)] {
+        for shown in [true, false] {
+            let mut core = viewing(&root, "trip", 0);
+            core.browse_to(root.join("third"));
+            settle(&mut core);
+            core.browse_check(at(&core, "x.jpg", 0), false);
+            core.browse_to(root.join("trip"));
+            settle(&mut core);
+            filter(&mut core, what);
+            core.browse_take_keys(true);
+            core.handle(CoreEvent::MenuAction(Action::SelectAll));
+            assert_eq!(core.browse_view().selected, found);
+            assert_eq!(core.browse_checked().count, 1, "nothing is checked by that");
+            core.show_browse(shown);
+            core.browse_take_keys(false);
+            core.handle(CoreEvent::MenuAction(Action::SelectAll));
+            assert_eq!(
+                core.browse_checked().count,
+                101,
+                "filter {what:?}, shown {shown}"
+            );
+        }
+    }
+}
+
+/// R4. Moving checked files to the Trash has one rule, from the menu, the strip and the bar alike: it asks about several, and about one that nobody sees right now.
+#[test]
+fn every_way_to_trash_the_checked_ones_asks_the_same() {
+    type Way = (&'static str, fn(&mut AppCore));
+    let ways: [Way; 2] = [
+        ("menu", |core| {
+            core.handle(CoreEvent::MenuAction(Action::DeleteSelected))
+        }),
+        ("bar", |core| core.browse_trash_checked()),
+    ];
+    /// What it is, the files that are checked, and the question.
+    type Case = (
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        Option<&'static str>,
+    );
+    let cases: [Case; 5] = [
+        ("one in sight", &[("trip", "a1.jpg")], None),
+        (
+            "one in another folder",
+            &[("other", "b1.jpg")],
+            Some("b1.jpg in “other”"),
+        ),
+        (
+            "two in sight",
+            &[("trip", "a1.jpg"), ("trip", "a2.jpg")],
+            Some("2 photos"),
+        ),
+        (
+            "one here, one there",
+            &[("trip", "a1.jpg"), ("other", "b1.jpg")],
+            Some("2 photos in 2 folders"),
+        ),
+        (
+            "one that's filtered away",
+            &[("trip", "a2.jpg")],
+            Some("a2.jpg in “trip”"),
+        ),
+    ];
+    for (way, does) in ways {
+        for (what, files, question) in cases {
+            let (_dir, root, mut core) = shelf(0);
+            let before = on_disk(&root);
+            for (folder, name) in files {
+                core.browse_to(root.join(folder));
+                settle(&mut core);
+                core.browse_check(at(&core, name, 0), false);
+            }
+            core.browse_to(root.join("trip"));
+            settle(&mut core);
+            if what.contains("filtered") {
+                filter(&mut core, "a1");
+            }
+            core.browse_take_keys(false);
+            core.effects.clear();
+            does(&mut core);
+            assert_eq!(asks(&mut core).as_deref(), question, "{what}, {way}");
+            if question.is_some() {
+                assert_eq!(
+                    on_disk(&root),
+                    before,
+                    "{what}, {way}: not before the answer"
+                );
+                does(&mut core); // the key is held, or pressed once more
+                assert_eq!(on_disk(&root), before);
+                core.dialog_open = false;
+                core.answer_delete_confirm(true);
+                done(&mut core);
+            }
+            let now = on_disk(&root);
+            let gone: Vec<_> = before
+                .iter()
+                .filter(|n| !now.contains(n))
+                .cloned()
+                .collect();
+            let mut all: Vec<String> = files.iter().map(|(f, n)| format!("{f}/{n}")).collect();
+            all.sort();
+            assert_eq!(gone, all, "{what}, {way}");
+        }
+    }
+}
+
+/// Numbers that look like chance and are the same every time.
+struct Dice(u64);
+
+impl Dice {
+    fn upto(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % n
+    }
+}
+
+/// Whatever somebody does with checks, filters and the list, an ordinary command has one answer, and the checks have no part in it.
+#[test]
+fn checks_have_no_part_in_an_ordinary_command() {
+    for round in 0..40 {
+        let answers = [0, 1, 5, 12].map(|checks| {
+            let mut dice = Dice(round);
+            let (_dir, root, mut core) = shelf(checks);
+            for _ in 0..=dice.upto(5) {
+                match dice.upto(6) {
+                    0 => core.browse_to(root.join(["trip", "other", "third"][dice.upto(3)])),
+                    1 => filter(&mut core, ["", "a", "1", "x"][dice.upto(4)]),
+                    2 => core.browse_pick_none(),
+                    3 => _ = core.browse_pick_all(),
+                    4 => core.browse_take_keys(dice.upto(2) == 0),
+                    _ => core.show_browse(dice.upto(2) == 0),
+                }
+                settle(&mut core);
+            }
+            core.effects.clear();
+            press(&mut core, "F2");
+            let rename = offered(&mut core);
+            let words = core.file_commands();
+            let ordinary = [
+                &words.rename,
+                &words.advanced_rename,
+                &words.trash,
+                &words.delete,
+            ];
+            (rename, ordinary.map(Clone::clone))
+        });
+        assert!(
+            answers.iter().all(|a| a == &answers[0]),
+            "round {round}: {answers:#?}"
+        );
+    }
+}

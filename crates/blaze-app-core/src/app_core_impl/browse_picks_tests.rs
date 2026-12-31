@@ -837,7 +837,7 @@ fn delete_does_nothing_where_it_shouldnt() {
     core.browse_take_keys(true);
     core.browse_pick_none();
     core.browse_trash_picked();
-    assert_eq!(said(&core), "Nothing is selected");
+    assert_eq!(said(&core), "Nothing is selected in the file list");
     core.browse_focus(at(&core, "a.jpg"));
     core.browse_set_filter("b");
     core.browse_trash_picked(); // the new rows aren't there yet

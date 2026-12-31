@@ -261,20 +261,19 @@ final class MenuBar: NSObject {
     /// The commands that change a photo library. In a folder, and in a library that can't be changed,
     /// nothing of them shows.
     func syncAlbums(
-        change: Bool, remove: Bool, favorite: Bool, selected: Int, allFavorites: Bool,
-        delete: [String], sort: String
+        change: Bool, remove: Bool, favorite: Bool, selected: Int, allFavorites: Bool, sort: String
     ) {
         lastAlbums = { [weak self] in
             self?.syncAlbums(
                 change: change, remove: remove, favorite: favorite, selected: selected,
-                allFavorites: allFavorites, delete: delete, sort: sort)
+                allFavorites: allFavorites, sort: sort)
         }
         canChangeAlbums = change
         // The same number keys, for folders or for albums.
         sortSelectedMenu?.supermenu?.items.first { $0.submenu === sortSelectedMenu }?.title =
             change ? "Add Checked To" : sort
-        (deleteInLibrary, selectedCount) = (delete, selected)
-        syncDelete()
+        selectedCount = selected
+        syncFileCommands()
         for id in Self.albumCommands { items[id]?.isHidden = !change }
         guard change else { return }
         items["toggle_favorite"]?.title = favorite ? "Remove from Favorites" : "Favorite"
@@ -286,91 +285,37 @@ final class MenuBar: NSObject {
         items["remove_selected_from_album"]?.isEnabled = selected > 0 && remove
     }
 
-    private var deleteInLibrary: [String] = []
     private var selectedCount = 0
 
-    struct DeleteCommand: Equatable {
+    /// One of the File menu's commands that change files. **The core says which files it's about, and what it's called** (`command_target.rs`, task #414), so that the menu
+    /// never says one thing while the key does another.
+    struct FileCommand: Equatable {
         let id: String
         /// Empty = hidden.
         let title: String
         let enabled: Bool
-    }
 
-    /// The delete commands: about files, or with the core's own titles (`library`) about the photo
-    /// library that's open. There they have to be enabled, because a disabled menu item swallows its
-    /// key, and ⌘⌫ would do nothing without a word.
-    ///
-    /// `browsing`: how many rows are selected in Browse while it has the keys. Then Delete is about those, whatever the viewer
-    /// shows, and the other two, which are about that, do nothing.
-    nonisolated static func deleteCommands(
-        library: [String], file: Bool, selectedFiles: Bool, selected: Int, elsewhere: Bool = false, browsing: Int? = nil
-    ) -> [DeleteCommand] {
-        let ids = ["delete", "delete_permanent", "delete_selected"]
-        // How many that is, for some of them may be in a folder that nobody thinks of. Then it asks first, which the dots say.
-        let counts = selectedFiles && selected > 0 && browsing == nil
-        let checked = counts ? "Move \(selected.formatted()) Checked \(selected == 1 ? "File" : "Files") to Trash" : "Move Checked to Trash"
-        let titles = ["Move to Trash", "Delete Immediately…", checked + (counts && elsewhere ? "…" : "")]
-        if let browsing {
-            return ids.indices.map { DeleteCommand(id: ids[$0], title: titles[$0], enabled: $0 == 0 && browsing > 0) }
-        }
-        let inLibrary = library.count == ids.count
-        let enabled =
-            inLibrary ? [true, true, selected > 0] : [file, file, selectedFiles]
-        return ids.indices.map {
-            DeleteCommand(
-                id: ids[$0], title: inLibrary ? library[$0] : titles[$0], enabled: enabled[$0])
+        nonisolated static func all(_ lines: String) -> [FileCommand] {
+            lines.split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+                return parts.count == 3 ? FileCommand(id: parts[0], title: parts[1], enabled: parts[2] == "1") : nil
+            }
         }
     }
 
-    /// Rename and Advanced Rename in the File menu. By the photo a small dialog asks for the name, so that has the dots, and in Browse the row has the
-    /// field. For several there's only the one item, as in a row's right-click menu.
-    ///
-    /// `browsing`: how many files and folders are selected in Browse while it has the keys. `checked`: by the photo, Rename is about those with a check,
-    /// if there are any, and says so, for some of them may be in a folder that nobody thinks of.
-    nonisolated static func renameCommands(file: Bool, checked: Int = 0, browsing: Int? = nil, onlyFiles: Bool = true) -> [DeleteCommand] {
-        func only(_ title: String) -> [DeleteCommand] {
-            [DeleteCommand(id: "rename", title: title, enabled: true), DeleteCommand(id: "advanced_rename", title: "", enabled: false)]
+    private func syncFileCommands() {
+        for command in model?.fileCommands ?? [] {
+            guard let item = items[command.id] else { continue }
+            item.isHidden = command.title.isEmpty
+            if !command.title.isEmpty { item.title = command.title }
+            item.isEnabled = command.enabled
         }
-        if let browsing, browsing > 1 { return only("Rename \(browsing.formatted()) \(onlyFiles ? "Files" : "Items")…") }
-        if browsing == nil, checked > 0 { return only("Rename \(checked.formatted()) Checked \(checked == 1 ? "File" : "Files")…") }
-        let one = browsing.map { $0 > 0 } ?? file
-        return [
-            DeleteCommand(id: "rename", title: browsing == nil ? "Rename…" : "Rename", enabled: one),
-            DeleteCommand(id: "advanced_rename", title: "Advanced Rename…", enabled: one),
-        ]
     }
 
     static func allTitle(rows: Bool, text: Bool) -> String { rows || text ? "Select All" : "Check All" }
     /// And its counterpart: in the list it's about the blue rows, and the checks stay (Fabio, 2026-12-30: it said Uncheck All there and didn't).
     static func noneTitle(rows: Bool) -> String { rows ? "Deselect All" : "Uncheck All" }
 
-    private func syncRename() {
-        let browse = model?.browse
-        // With no blue row it's about the photo that has the eye in the list, if it's in there.
-        let inBrowse = browse?.state.hasKeys == true && model?.onlyTheEyeIsMeant != true
-        let browsing = browse.flatMap { inBrowse ? ($0.state.selected > 1 ? $0.pickedCount : $0.state.selected) : nil }
-        let commands = Self.renameCommands(
-            file: canQuickSort, checked: browsing == nil ? model?.checkedToRename ?? 0 : 0, browsing: browsing, onlyFiles: browse?.onlyFilesPicked ?? true)
-        for command in commands {
-            guard let item = items[command.id] else { continue }
-            item.isHidden = command.title.isEmpty
-            if !command.title.isEmpty { item.title = command.title }
-            item.isEnabled = command.enabled
-        }
-    }
-
-    private func syncDelete() {
-        let commands = Self.deleteCommands(
-            library: deleteInLibrary, file: canQuickSort, selectedFiles: canSortSelected,
-            selected: selectedCount, elsewhere: model?.selectedElsewhere.isEmpty == false,
-            browsing: model.flatMap { $0.browse.state.hasKeys ? $0.browse.state.selected : nil })
-        for command in commands {
-            guard let item = items[command.id] else { continue }
-            item.isHidden = command.title.isEmpty
-            if !command.title.isEmpty { item.title = command.title }
-            item.isEnabled = command.enabled
-        }
-    }
 
     /// Apply a fresh `SetMenuState`: check marks, enabled flags, the Undo label.
     func sync(_ s: MenuStateFfi) {
@@ -427,7 +372,7 @@ final class MenuBar: NSObject {
         check("show_selected", s.selected_only)
         items["deselect_all"]?.isEnabled = s.selected_count > 0
         canSortSelected = s.selected_files
-        syncDelete()
+        syncFileCommands()
         let trashed = s.trashed.toString()
         items["delete_trashed"]?.isEnabled = !trashed.isEmpty
         items["delete_trashed"]?.title = trashed.isEmpty ? "Permanently Delete Trashed Items…" : trashed
@@ -806,14 +751,15 @@ final class MenuBar: NSObject {
             item("new_album", "New Album…"),
             item("rename_album", "Rename Album…"),
             sep(),
-            // About the photo, or about what's selected in Browse, like Move to Trash below it (the owner, 2026-12-29).
+            // About the photo, or about what's selected in Browse, like Move to Trash below it (the owner, 2026-12-29), and never about what's checked.
             item("rename", "Rename…", enabled: false),
             item("advanced_rename", "Advanced Rename…", enabled: false),
+            item("rename_checked", "Rename Checked Files…", enabled: false),
             sep(),
             // Finder idioms: Move to Trash = ⌘⌫, Delete Immediately = ⌥⌘⌫.
             // ⌘-chords, so no double-fire vs the bare Del keys.
             item("delete", "Move to Trash", key: backspace),
-            item("delete_selected", "Move Checked to Trash", enabled: false),
+            item("delete_selected", "Move Checked Files to Trash", enabled: false),
             item("delete_permanent", "Delete Immediately…", key: backspace, mods: [.command, .option]),
             // Only what was thrown away in Blaze, in this session (task #412). Where Finder has Empty Trash.
             item("delete_trashed", "Permanently Delete Trashed Items…", key: backspace, mods: [.command, .shift], enabled: false),
@@ -823,7 +769,7 @@ final class MenuBar: NSObject {
         fileMenu?.delegate = self
         syncAlbums(
             change: false, remove: false, favorite: false, selected: 0, allFavorites: false,
-            delete: [], sort: "Move Checked To")
+            sort: "Move Checked To")
         main.addItem(submenu("Edit", [
             item("undo", "Undo", key: "z"),
             redoItem(),
@@ -1076,8 +1022,7 @@ extension MenuBar: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === fileMenu {
             model?.syncAlbumCommands() // whether the photo on screen is a favorite
-            syncDelete() // whether it's about that photo at all
-            syncRename()
+            syncFileCommands()
             // Where Browse lists a folder, and not what the viewer has open or the inside of an archive.
             newFolder?.isEnabled = model.map { $0.browse.state.visible && $0.browse.canMakeFolder } ?? false
             syncPutChecked()
@@ -1149,7 +1094,7 @@ extension MenuBar: NSMenuDelegate {
                 item.tag = row.slot
                 // What's selected in the viewer isn't what somebody looks at in Browse.
                 let browsing = model.browse.state.hasKeys
-                item.isEnabled = !browsing && (canSortSelected || (canChangeAlbums && selectedCount > 0))
+                item.isEnabled = canSortSelected || (canChangeAlbums && selectedCount > 0)
                 menu.addItem(item)
             }
             menu.addItem(.separator())

@@ -48,9 +48,9 @@ impl AppCore {
         folder: &Path,
         how: Put,
     ) -> bool {
-        self.selection.exact = true;
+        self.selection.exact = Some(true);
         let begun = self.browse_put(files, folder, how);
-        self.selection.exact = false;
+        self.selection.exact = None;
         begun
     }
 

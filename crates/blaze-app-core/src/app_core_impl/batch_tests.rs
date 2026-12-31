@@ -197,6 +197,21 @@ impl Rig {
         })
     }
 
+    /// Every checked file goes to the Trash, and somebody says yes if it's asked whether they should.
+    pub(in crate::app_core_impl) fn trash_checked(&mut self) {
+        self.core.dispatch_action(Action::DeleteSelected);
+        if self.core.dialog_open && self.core.selection.to_trash.is_some() {
+            let first = |e: &contract::CoreEffect| {
+                matches!(
+                    e,
+                    contract::CoreEffect::ShowDeleteConfirm { to_trash: true, .. }
+                )
+            };
+            self.core.effects.retain(|e| !first(e));
+            self.answer(true);
+        }
+    }
+
     fn answer(&mut self, yes: bool) {
         self.core.dialog_open = false;
         self.core.handle(contract::CoreEvent::DialogResolved(
@@ -272,7 +287,7 @@ fn the_trash_sounds_once_for_a_command() {
     };
     let mut r = rig("sound", &ABCDE);
     r.select(&["a.jpg", "b.jpg", "e.jpg"]);
-    r.core.dispatch_action(Action::DeleteSelected);
+    r.trash_checked();
     assert!(sounds(&mut r).is_empty(), "not before it's done");
     r.settle();
     // Elsewhere nothing says where the file is in the tests' own bin, so there's nothing to undo, and Blaze can't tell.
@@ -291,7 +306,7 @@ fn the_trash_sounds_once_for_a_command() {
         // Whoever has muted Blaze hears nothing.
         r.core.settings.mute_live_audio = true;
         r.select(&["b.jpg"]);
-        r.core.dispatch_action(Action::DeleteSelected);
+        r.trash_checked();
         r.settle();
         assert!(sounds(&mut r).is_empty());
     }
@@ -301,7 +316,7 @@ fn the_trash_sounds_once_for_a_command() {
 fn everything_selected_goes_to_the_trash() {
     let mut r = rig("trash", &ABCDE);
     r.select(&["a.jpg", "b.jpg", "e.jpg"]);
-    r.core.dispatch_action(Action::DeleteSelected);
+    r.trash_checked();
     assert_eq!(
         (r.deck(), r.here().unwrap()),
         (vec!["c.jpg".into(), "d.jpg".into()], "c.jpg".into())
@@ -351,8 +366,8 @@ fn a_photo_that_stays_comes_back_selected() {
     let names = ["a.jpg", "b.jpg", "c-stuck.jpg", "d.jpg", "e.jpg"];
     let mut r = rig("stays", &names);
     r.select(&["b.jpg", "c-stuck.jpg"]);
+    r.trash_checked();
     r.core.dialog_open = true; // so that it only says so
-    r.core.trash_selected();
     assert_eq!(r.deck(), ["a.jpg", "d.jpg", "e.jpg"]);
     r.settle();
     let said = format!(
@@ -396,7 +411,7 @@ fn a_photo_that_stays_comes_back_selected() {
         std::fs::remove_file(r.dir.0.join("photos").join(name)).unwrap();
     }
     std::fs::create_dir(r.dir.0.join("photos/d.jpg")).unwrap();
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     let said = format!(
         "2 of 3 photos couldn't be moved to the {}",
@@ -484,7 +499,7 @@ fn without_a_trash_it_asks_before_deleting_for_good() {
     let names = ["a.jpg", "stuck1.jpg", "stuck2.jpg", "d.jpg"];
     let mut r = rig("refused", &names);
     r.select(&names[..3]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     assert_eq!(
         r.asked().as_deref(),
@@ -503,7 +518,7 @@ fn without_a_trash_it_asks_before_deleting_for_good() {
     r.answer(true);
     assert_eq!(r.files("photos").len(), 3, "and that question is over");
     // Asked again. Meanwhile one is edited, and another one selected.
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     assert!(r.asked().is_some());
     r.select(&["d.jpg"]);
@@ -525,8 +540,8 @@ fn without_a_trash_it_asks_before_deleting_for_good() {
 fn the_question_doesnt_come_on_top_of_another() {
     let mut r = rig("busy", &["a.jpg", "stuck.jpg"]);
     r.select(&["stuck.jpg"]);
+    r.trash_checked();
     r.core.dialog_open = true;
-    r.core.trash_selected();
     r.settle();
     assert_eq!(r.asked(), None);
     assert!(
@@ -540,7 +555,7 @@ fn the_question_doesnt_come_on_top_of_another() {
     );
     // The same from another folder: nobody can see anymore what it's about.
     r.core.dialog_open = false;
-    r.core.trash_selected();
+    r.trash_checked();
     let other = r.dir.0.join("other");
     let paths = vec![other.join("x.jpg")];
     r.core
@@ -553,8 +568,8 @@ fn the_question_doesnt_come_on_top_of_another() {
 #[test]
 fn it_says_what_it_cant_do() {
     let mut r = rig("cant", &["a.jpg", "b.pdf"]);
-    r.core.trash_selected();
-    assert_eq!(r.said(), "", "nothing is selected");
+    r.trash_checked();
+    assert_eq!(r.said(), "Nothing is checked");
     r.select(&["a.jpg", "b.pdf"]);
     r.core.sort_selected(5);
     assert_eq!(r.said(), "No folder set for Quick Sort 6");
@@ -562,7 +577,7 @@ fn it_says_what_it_cant_do() {
     r.core.sort_selected(0);
     assert_eq!(r.said(), "Already in “photos”");
     assert_eq!(r.deck().len(), 2);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     assert_eq!(
         r.said(),
@@ -606,7 +621,7 @@ fn a_deleted_file_comes_back_after_another_folder_was_opened() {
     let mut r = rig("elsewhere", &ABCDE);
     r.trash_one("b.jpg");
     r.select(&["c.jpg", "d.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     r.open("other", &["x.jpg", "y.jpg"]);
     r.core.playlist.jump_to(1);
@@ -842,7 +857,7 @@ fn undo_waits_for_a_drive_that_was_pulled_out() {
 fn undo_of_many_waits_for_the_drive_too() {
     let mut r = rig("drive_many", &ABCDE);
     r.select(&["a.jpg", "b.jpg", "c.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     r.select(&["d.jpg"]);
     r.core.sort_selected(0);
@@ -902,7 +917,7 @@ fn a_live_photos_movie_goes_along_and_comes_back() {
     let mut r = rig("live", &["a.jpg", "b.jpg"]);
     live(&r, "a.jpg", "a.mov");
     r.select(&["a.jpg", "b.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     assert_eq!(r.files("photos/.test-trash"), ["a.jpg", "a.mov", "b.jpg"]);
     if cfg!(not(target_os = "macos")) {
@@ -912,7 +927,7 @@ fn a_live_photos_movie_goes_along_and_comes_back() {
     r.settle();
     assert_eq!(r.files("photos"), ["a.jpg", "a.mov", "b.jpg"]);
     // Another movie has taken its place: the photo is back, and it says what isn't.
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     std::fs::write(r.dir.0.join("photos/a.mov"), "another film").unwrap();
     r.core.undo();
@@ -930,7 +945,7 @@ fn a_movie_that_comes_after_the_question_stays() {
     live(&r, "stuck.jpg", "later");
     live(&r, "stuck2.jpg", "stuck2.mov");
     r.select(&["stuck.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     assert_eq!(r.asked().as_deref(), Some("stuck.jpg"));
     let photos = r.dir.0.join("photos");
@@ -940,7 +955,7 @@ fn a_movie_that_comes_after_the_question_stays() {
     assert_eq!(r.files("photos"), ["stuck.mov", "stuck2.jpg", "stuck2.mov"]);
     // The other one was there when it asked, and it said so.
     r.select(&["stuck2.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     assert_eq!(r.asked().as_deref(), Some("stuck2.jpg + stuck2.mov"));
     r.answer(true);
@@ -1012,7 +1027,7 @@ fn a_photo_librarys_files_arent_among_them() {
         .rebuild_playlist(Arc::new(FsSource::new(paths)), root, None, false, 0);
     r.shown();
     r.select(&["a.jpg", "k.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     assert!(kept.exists());
     assert!(r.said().starts_with("1 photo moved"), "{}", r.said());
@@ -1206,7 +1221,7 @@ fn an_undo_from_browse_leaves_the_photo_on_screen() {
     assert_eq!(r.here().unwrap(), "c.jpg", "not the first of them");
     // From the viewer it's as it was.
     r.select(&["a.jpg", "e.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     r.core.undo();
     r.settle();
@@ -1649,7 +1664,7 @@ fn a_renamed_folder_takes_everything_along() {
 fn what_was_undoable_still_is() {
     let mut r = rig("folder_undo", &ABCDE);
     r.select(&["a.jpg", "b.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     r.select(&["c.jpg"]);
     r.core.sort_selected(0);
@@ -1841,7 +1856,7 @@ fn random_day(seed: u64) {
                 r.core.click_selected(item, roll(4) == 0);
             }
             4 => r.core.sort_selected(0),
-            5 if trash => r.core.trash_selected(),
+            5 if trash => r.trash_checked(),
             6 => {
                 let renames = r.undo_title().is_some_and(|t| t == "Undo Rename");
                 r.core.undo();
@@ -2029,7 +2044,7 @@ fn a_drive_without_a_bin_asks_before_anything_leaves() {
     r.core.playlist.jump_to(1);
     r.shown();
     r.select(&["b-nobin.jpg", "c-nobin.jpg", "d.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     assert_eq!(r.asked().as_deref(), Some("2 photos"));
     assert_eq!(r.deck(), names, "nothing leaves before the answer");
     assert_eq!(r.here().as_deref(), Some("b-nobin.jpg"), "nor moves");
@@ -2047,7 +2062,7 @@ fn a_drive_without_a_bin_asks_before_anything_leaves() {
     assert_eq!(r.selected(), ["b-nobin.jpg", "c-nobin.jpg", "d.jpg"]);
     assert_eq!(r.here().as_deref(), Some("b-nobin.jpg"));
     // Yes: the two go for good, and the one the bin can take goes there.
-    r.core.trash_selected();
+    r.trash_checked();
     assert_eq!(r.asked().as_deref(), Some("2 photos"));
     r.answer(true);
     r.settle();
@@ -2057,7 +2072,7 @@ fn a_drive_without_a_bin_asks_before_anything_leaves() {
     // One alone names itself.
     let mut r = rig("asks_first_one", &["a.jpg", "b-nobin.jpg"]);
     r.select(&["b-nobin.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     assert_eq!(r.asked().as_deref(), Some("b-nobin.jpg"));
     assert_eq!(r.deck(), ["a.jpg", "b-nobin.jpg"]);
 }

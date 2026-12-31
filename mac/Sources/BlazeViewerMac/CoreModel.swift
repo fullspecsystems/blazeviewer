@@ -82,8 +82,6 @@ final class CoreModel {
             change: canChangeLibrary, remove: canRemoveFromAlbum,
             favorite: canChangeLibrary && core.is_favorite_here(), selected: selectedCount,
             allFavorites: selectedAreFavorites,
-            delete: canChangeLibrary
-                ? (0..<3).map { core.library_delete_title(UInt($0)).toString() } : [],
             sort: core.sort_selected_title(false).toString())
     }
 
@@ -175,8 +173,7 @@ final class CoreModel {
     /// The window for renaming many files, while there is one.
     @ObservationIgnored private var renamePanel: RenamePanel?
 
-    var onlyTheEyeIsMeant: Bool { core.only_the_eye_is_meant() }
-    var checkedToRename: Int { Int(core.checked_to_rename()) }
+    var fileCommands: [MenuBar.FileCommand] { MenuBar.FileCommand.all(core.file_commands().toString()) }
 
     /// The name of the file on screen that gets another one.
     private(set) var fileToName = ""

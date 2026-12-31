@@ -753,23 +753,29 @@ fn a_heading_sorts_the_list_and_nothing_else() {
 
 /// "If you've checked photos, rename from the viewer could apply to the checked photos" (the owner, 2026-12-29).
 #[test]
-fn with_checked_photos_its_about_those() {
+fn with_checked_photos_its_still_about_the_one_on_screen() {
     let (_trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg"]);
     core.rename_many.has_window = true;
     core.mark_resolved(1);
     core.dispatch_action(Action::SelectAll);
     core.dispatch_action(Action::ToggleSelected);
-    assert_eq!(core.checked_to_rename(), 2);
-    for action in [Action::Rename, Action::AdvancedRename] {
-        core.dispatch_action(action);
-        let plan = core.rename_plan().expect("the list").1;
-        assert_eq!(*plan.names, ["a.jpg", "c.jpg"]);
-        assert!(core.file_to_name().is_none());
-        core.rename_cancel();
-    }
-    core.dispatch_action(Action::DeselectAll);
     core.dispatch_action(Action::Rename);
     assert_eq!(core.file_to_name().as_deref(), Some("b.jpg"));
+    core.name_file("b.jpg").unwrap();
+    core.dispatch_action(Action::AdvancedRename);
+    assert_eq!(*core.rename_plan().expect("the list").1.names, ["b.jpg"]);
+    core.rename_cancel();
+    // The checked ones have a command that says so.
+    core.dispatch_action(Action::RenameChecked);
+    assert_eq!(
+        *core.rename_plan().expect("the list").1.names,
+        ["a.jpg", "c.jpg"]
+    );
+    assert!(core.file_to_name().is_none());
+    core.rename_cancel();
+    core.dispatch_action(Action::DeselectAll);
+    core.dispatch_action(Action::RenameChecked);
+    assert!(core.rename_plan().is_none());
 }
 
 /// Somebody types over the whole name and forgets the ending (found by Fabio, 2026-12-29): the photo was called "x" and gone from every list. It keeps its

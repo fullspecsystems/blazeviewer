@@ -255,12 +255,21 @@ impl AppCoreHandle {
         self.core.rename_show(n, false);
     }
 
-    pub(crate) fn checked_to_rename(&self) -> usize {
-        self.core.checked_to_rename()
-    }
-
-    pub(crate) fn only_the_eye_is_meant(&self) -> bool {
-        self.core.only_the_eye_is_meant()
+    /// A line for each: its id, its title, and "1" when it can be used. The title is empty when it isn't there.
+    pub(crate) fn file_commands(&self) -> String {
+        let all = self.core.file_commands();
+        let lines = [
+            ("rename", &all.rename),
+            ("advanced_rename", &all.advanced_rename),
+            ("rename_checked", &all.rename_checked),
+            ("delete", &all.trash),
+            ("delete_permanent", &all.delete),
+            ("delete_selected", &all.trash_checked),
+        ];
+        let line = |(id, c): &(&str, &blaze_app_core::command_target::FileCommand)| {
+            format!("{id}\t{}\t{}", flat(&c.title), u8::from(c.enabled))
+        };
+        lines.iter().map(line).collect::<Vec<_>>().join("\n")
     }
 
     pub(crate) fn file_to_name(&self) -> String {

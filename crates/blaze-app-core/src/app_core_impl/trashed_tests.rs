@@ -54,7 +54,7 @@ fn only_what_was_thrown_away_here_goes() {
     throw_away(&mut r, "a.jpg");
     std::fs::write(r.dir.0.join("photos/.test-trash/other app.txt"), "keep").unwrap();
     r.select(&["b.jpg", "c.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     assert_eq!(
         said(&r).as_deref(),
@@ -333,7 +333,7 @@ fn a_live_photo_goes_with_its_movie_or_stays() {
 fn undo_keeps_what_stayed() {
     let mut r = rig("partly", &ABCDE);
     r.select(&["a.jpg", "b.jpg", "c.jpg"]);
-    r.core.trash_selected();
+    r.trash_checked();
     r.settle();
     ask(&mut r).unwrap();
     std::fs::write(r.dir.0.join("photos/.test-trash/b.jpg"), "edited there").unwrap();

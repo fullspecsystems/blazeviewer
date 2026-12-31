@@ -470,6 +470,8 @@ pub struct Browse {
     pub(crate) ours: Option<Ours>,
     /// What was last copied or cut here, to tell it from another program's files at a Paste.
     pub(crate) copied: Vec<PathBuf>,
+    /// With All Files on, it's exactly those, also when the list shows something else at the Paste.
+    pub(crate) copied_exactly: bool,
     pub(crate) picks: crate::browse_picks::Picks,
     /// The viewer still shows what's in this archive, and it has been deleted from here. It has no row in the tree any more.
     pub(crate) lost_archive: Option<PathBuf>,
@@ -533,6 +535,8 @@ pub struct Browse {
     pub(crate) on_screen: (u64, Option<usize>),
     /// The last check that was clicked, for Shift.
     pub(crate) check_from: Option<Spot>,
+    /// How many files and folders are selected, for the menus, and what that was counted for.
+    pub(crate) picked_rows: std::cell::Cell<Option<((u64, u64), crate::command_target::Rows)>>,
     /// How many files are checked, and what that was counted for.
     pub(crate) counted: std::cell::Cell<Option<((u64, u64), Checked)>>,
     desk: Option<Desk>,

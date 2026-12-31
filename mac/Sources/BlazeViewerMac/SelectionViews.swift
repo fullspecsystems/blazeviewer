@@ -490,7 +490,7 @@ struct SelectionFoot: View {
             Button { model.menuAction("delete_selected") } label: {
                 FootLabel(title: "Trash", icon: "trash", style: style, tint: .red)
             }
-            .help(model.withShortcut("Move Checked to Trash", "delete_selected"))
+            .help(model.withShortcut(model.fileCommands.first { $0.id == "delete_selected" }?.title ?? "", "delete_selected"))
         }
         .buttonStyle(.plain)
     }
