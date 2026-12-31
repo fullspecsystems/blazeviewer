@@ -141,6 +141,9 @@ impl AppCore {
 
     /// Read a file's picture anew, with all that's known about it. The old one stays on screen until the new one is there.
     fn read_again(&mut self, item: usize) {
+        if let Some(path) = self.source.path(item) {
+            self.archive_look.forget(path);
+        }
         self.meta_cache.remove(&item);
         self.forget_details(item);
         self.recognized_text.remove(&item);

@@ -153,6 +153,16 @@ fn a_drive_letter_in_an_archive_is_a_folder_in_it() {
     );
     assert!(shown_path(c.parent().unwrap()).ends_with("Users"));
     assert!(shown_path(&c).contains("C:") && !shown_path(&c).contains('\u{F03A}'));
+    // And so it does in an archive, if it was there from the start.
+    let real = ["12\u{F03A}30/a.jpg", "12:30/b.jpg", "\u{F07F}/c.jpg"];
+    let p2 = packed(&real);
+    for name in real {
+        let folder = p2.path_of(name).parent().unwrap().to_path_buf();
+        let (dir, file) = name.split_once('/').unwrap();
+        assert_eq!(rows(&p2.list(&folder, true).unwrap()), [file], "{dir:?}");
+        assert!(shown_path(&folder).ends_with(dir));
+        assert_eq!(p2.typed(&p2.text_of(&folder).unwrap()), Some(folder));
+    }
     // On a disk the sign belongs to the name.
     assert!(shown_path(Path::new("/a/b\u{F03A}")).ends_with('\u{F03A}'));
     // What isn't in there isn't a folder either.
@@ -184,7 +194,7 @@ proptest::proptest! {
     /// Whatever an archive has in it: each file is in exactly one folder, and all folders together have all of them.
     #[test]
     fn every_file_is_in_one_folder(
-        names in proptest::collection::hash_set("([aC.:é\\\\]{1,2}/){0,3}[a-c]{1,2}\\.(jpg|txt)", 0..30)
+        names in proptest::collection::hash_set("([aC.:é\\\\\u{F03A}\u{F05C}\u{F07F}]{1,2}/){0,3}[a-c]{1,2}\\.(jpg|txt)", 0..30)
     ) {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let p = packed(&names);

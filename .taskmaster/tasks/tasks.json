@@ -3265,8 +3265,23 @@
             "title": "Listen to it with VoiceOver on a Mac",
             "description": "In a test Mac, not on anybody's own.",
             "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Pressing a line goes there, and the playback bar has names",
+            "description": "Armin with a screen reader, 2026-12-31: the panels read well, but pressing a line does nothing yet. Nothing in the playback bar has a name, and the slider without one is the volume.",
+            "status": "pending"
           }
         ]
+      },
+      {
+        "id": 428,
+        "title": "Open a ZIP with very many files without holding the window",
+        "description": "A ZIP with 200,000 files holds the window for 1.2 s when it opens on Windows ARM64, because a plain ZIP on this computer is read on the window's thread (Armin, 2026-12-31). After that everything is quick. The rest goes through the open that shows its progress, so a ZIP with many entries could as well: its table of contents says how many there are.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

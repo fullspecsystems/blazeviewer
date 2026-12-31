@@ -248,17 +248,36 @@ fn parts(name: &str) -> impl Iterator<Item = &str> {
 /// What a colon and a backslash are in a made-up path. **An archive can have a folder called `C:`**, and Windows joins that to a path by starting anew from the drive: the
 /// browser stood in a real folder there, and New Folder made a real one (Armin, 2026-12-31). These are the signs that Windows itself uses for them on drives that allow such names.
 const STAND_INS: [(char, char); 2] = [(':', '\u{F03A}'), ('\\', '\u{F05C}')];
+/// A folder can also really have one of these signs in its name: Linux in Windows writes them there. This one goes before such a sign, so that no two names are the same path.
+const ITSELF: char = '\u{F07F}';
+
+fn is_a_sign(c: char) -> bool {
+    c == ITSELF || STAND_INS.iter().any(|s| s.1 == c)
+}
 
 /// A folder's name as one plain part of a path, on every system.
 fn as_part(name: &str) -> String {
-    let stands_in = |c: char| STAND_INS.iter().find(|s| s.0 == c).map_or(c, |s| s.1);
-    name.chars().map(stands_in).collect()
+    let mut part = String::with_capacity(name.len());
+    for c in name.chars() {
+        if is_a_sign(c) {
+            part.push(ITSELF);
+        }
+        part.push(STAND_INS.iter().find(|s| s.0 == c).map_or(c, |s| s.1));
+    }
+    part
 }
 
 /// And back again: what the folder is called.
 fn as_name(part: &str) -> String {
-    let stands_for = |c: char| STAND_INS.iter().find(|s| s.1 == c).map_or(c, |s| s.0);
-    part.chars().map(stands_for).collect()
+    let mut name = String::with_capacity(part.len());
+    let mut signs = part.chars();
+    while let Some(c) = signs.next() {
+        name.push(match c {
+            ITSELF => signs.next().unwrap_or(c),
+            c => STAND_INS.iter().find(|s| s.1 == c).map_or(c, |s| s.0),
+        });
+    }
+    name
 }
 
 /// What to call the folder with this made-up path, for a title or a step of the address bar.
@@ -269,15 +288,14 @@ pub(crate) fn shown_name(folder: &Path) -> String {
 /// A path as somebody reads it: with the real names of an archive's folders. A folder on a disk that has one of the stand-ins in its own name keeps it.
 pub fn shown_path(path: &Path) -> String {
     let text = path.display().to_string();
-    let made_up = |text: &str| text.contains(STAND_INS.map(|s| s.1));
-    let in_an_archive = || {
-        path.ancestors()
-            .any(|p| blaze_source::archive_kind(p).is_some())
-    };
-    match made_up(&text) && in_an_archive() {
-        true => as_name(&text),
-        false => text,
+    if !text.contains(is_a_sign) {
+        return text;
     }
+    let is_archive = |p: &&Path| blaze_source::archive_kind(p).is_some();
+    let archive = path.ancestors().filter(is_archive).last();
+    let own = archive.map_or(text.len(), |a| a.display().to_string().len());
+    let (own, inside) = text.split_at_checked(own).unwrap_or((&text, ""));
+    own.to_string() + &as_name(inside)
 }
 
 impl Packed {

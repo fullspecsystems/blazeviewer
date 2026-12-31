@@ -982,12 +982,17 @@ pub(crate) fn proven_audio(source: &dyn ItemSource, item: usize, cancel: &Atomic
 /// [`crate::video::item_kind`] calls it a song. That reads the ZIP's table of contents and nothing else, on a worker. One that's only in the cloud stays
 /// a door, as looking into it would download it.
 pub(crate) fn is_packed_song(source: &dyn ItemSource, item: usize) -> bool {
+    let here = |p: &&Path| !crate::browse_counts::only_in_the_cloud(p);
+    // One that was a song can be another file by now, so it's looked at again. That only asks for its date.
+    let was_a_song = source.song_inside(item).is_some();
+    if let Some(path) = source.path(item).filter(|_| was_a_song).filter(here) {
+        crate::karaoke::look_into_bin(path);
+    }
     let archive = crate::video::item_kind(source, item);
     let archive = matches!(archive, crate::video::LibraryItemKind::Archive(_));
-    if !archive || !crate::karaoke::may_be_packed(source.name(item)) {
+    if !(archive || was_a_song) || !crate::karaoke::may_be_packed(source.name(item)) {
         return false;
     }
-    let here = |p: &&Path| !crate::browse_counts::only_in_the_cloud(p);
     let look = |path| blaze_source::PackedSong::look(path, crate::karaoke::packed);
     let path = source.path(item).filter(here);
     path.and_then(look).is_some() && now_audio(source, item)
@@ -1772,7 +1777,9 @@ pub fn point_in_rect([x0, y0, x1, y1]: [f32; 4], x: f32, y: f32) -> bool {
 
 /// The window-title string for a photo: `name (idx/n)`.
 pub fn title_for(name: &str, idx: usize, n: usize) -> String {
-    format!("{} ({}/{n})", file_name_of(name), idx + 1)
+    // A name in an archive can have any sign in it. Windows ends a title at the first NUL, and a line break has no place in one either.
+    let name = file_name_of(name).replace(char::is_control, " ");
+    format!("{name} ({}/{n})", idx + 1)
 }
 
 /// The playlist cursor after removing item `removed` from a list of `len`, or `None` when the
@@ -1983,6 +1990,12 @@ pub fn companion_motion(still: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows ends the title at a NUL, and the "(2/20)" went with the rest (Armin, 2026-12-31).
+    #[test]
+    fn a_title_is_one_line() {
+        assert_eq!(title_for("Trip/a\0b\n.jpg", 1, 20), "a b .jpg (2/20)");
+    }
 
     /// The hold-to-zoom/pan ease-in (#67): 0 at press, 1 at the ramp end, and a
     /// quadratic middle (a tap barely moves) — clamped past the ramp, monotonic.

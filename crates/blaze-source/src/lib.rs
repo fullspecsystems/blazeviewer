@@ -354,7 +354,36 @@ pub struct FsSource {
     /// [`size_hint`](FsSource::size_hint). `None` for everything else.
     sizes: Vec<Option<u64>>,
     /// For each ZIP and each `.bin` the song in it, once that's known. By its number among the paths.
-    songs: HashMap<usize, OnceLock<Arc<dyn ItemSource>>>,
+    songs: HashMap<usize, Songs>,
+}
+
+/// The song in a file, and those it has been before. Another program can put another file in its place at any time, and whoever has the old song still holds on to it.
+#[derive(Default)]
+struct Songs {
+    song: OnceLock<Arc<dyn ItemSource>>,
+    next: OnceLock<Box<Songs>>,
+}
+
+impl Songs {
+    /// `song` is the one now.
+    fn keep(&self, song: Arc<dyn ItemSource>) -> &dyn ItemSource {
+        let mut at = self;
+        loop {
+            let has = at.song.get_or_init(|| song.clone());
+            if Arc::ptr_eq(has, &song) {
+                return &**has;
+            }
+            at = at.next.get_or_init(Default::default);
+        }
+    }
+
+    fn last(&self) -> Option<&dyn ItemSource> {
+        let mut at = self;
+        while let Some(next) = at.next.get().filter(|n| n.song.get().is_some()) {
+            at = next;
+        }
+        at.song.get().map(|song| &**song)
+    }
 }
 
 impl FsSource {
@@ -464,7 +493,7 @@ impl FsSource {
                 .any(|e| ending.eq_ignore_ascii_case(e))
         };
         let songs = (0..paths.len()).filter(|&i| may_be(&paths[i]));
-        let songs = songs.map(|i| (i, OnceLock::new())).collect();
+        let songs = songs.map(|i| (i, Songs::default())).collect();
         Self {
             songs,
             passwords: Default::default(),
@@ -489,16 +518,19 @@ pub trait DocumentPasswords: Send + Sync {
 
 impl ItemSource for FsSource {
     fn song_inside(&self, i: usize) -> Option<&dyn ItemSource> {
-        let slot = self.songs.get(&i.checked_sub(self.features.len())?)?;
-        if slot.get().is_none() {
-            let path = self.path(i)?;
-            let song: Arc<dyn ItemSource> = match RawBin::known(path) {
-                Some(RawBin::Song(song)) => song,
-                _ => PackedSong::known(path)?,
+        let songs = self.songs.get(&i.checked_sub(self.features.len())?)?;
+        let path = self.path(i)?;
+        if let Some(bin) = RawBin::answer(path) {
+            return match bin {
+                Some(RawBin::Song(song)) => Some(songs.keep(song)),
+                _ => None,
             };
-            let _ = slot.set(song);
         }
-        slot.get().map(|song| &**song)
+        match PackedSong::answer(path) {
+            Some(song) => song.map(|song| songs.keep(song)),
+            // What's known of all files is given up now and then. This folder's own answer stays.
+            None => songs.last(),
+        }
     }
 
     fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {

@@ -67,6 +67,14 @@ pub struct ArchiveLook {
 const KEPT: usize = 64;
 
 impl ArchiveLook {
+    /// It's another file now.
+    pub(super) fn forget(&mut self, path: &Path) {
+        self.known.retain(|(known, _), _| known != path);
+        if self.looking.as_ref().is_some_and(|l| l.at.0 == path) {
+            self.stop();
+        }
+    }
+
     fn stop(&mut self) {
         if let Some(l) = self.looking.take() {
             l.progress.request_cancel();

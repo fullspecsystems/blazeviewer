@@ -54,7 +54,7 @@ pub fn zip_list(path: &Path, most: u64) -> Option<Vec<Listed>> {
 }
 
 /// The song in such a ZIP, as a source with one item. The other files of its folder in there are beside it.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct PackedSong {
     path: PathBuf,
     name: String,
@@ -76,8 +76,13 @@ const FEW: u64 = 64;
 impl PackedSong {
     /// The song in the ZIP at `path`, if somebody has looked already. Touches no disk.
     pub fn known(path: &Path) -> Option<Arc<Self>> {
+        Self::answer(path).flatten()
+    }
+
+    /// The same, and `None` only when nobody has looked. `Some(None)`: it isn't a song.
+    pub(crate) fn answer(path: &Path) -> Option<Option<Arc<Self>>> {
         let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-        known.get(path)?.1.clone()
+        Some(known.get(path)?.1.clone())
     }
 
     /// Look into the ZIP, unless that's been done and it hasn't changed since. `choose` picks the song from the files in there. For a
@@ -103,6 +108,12 @@ impl PackedSong {
             }))
         });
         let mut known = lock();
+        // The same song as before stays the same one, for those who compare them.
+        let before = known.get(path).and_then(|k| k.1.clone());
+        let song = match before.filter(|b| Some(&**b) == song.as_deref()) {
+            Some(before) => Some(before),
+            None => song,
+        };
         if known.len() >= KNOWN_MAX {
             known.clear();
         }
@@ -251,5 +262,24 @@ mod tests {
         std::fs::write(&path, b"not a zip").unwrap();
         assert!(PackedSong::look(&path, first_mp3).is_none());
         assert_eq!(zip_list(&path, 9), None);
+    }
+
+    /// The folder that's open hears of it as well. It kept the song that it had been told of first, until Blaze was closed (Armin, 2026-12-31).
+    #[test]
+    fn an_open_folder_hears_of_another_zip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.zip");
+        let folder = FsSource::new(vec![path.clone()]);
+        zip(&path, &[("one.mp3", b"1")]);
+        PackedSong::look(&path, first_mp3);
+        let one = folder.song_inside(0).unwrap();
+        zip(&path, &[("a.txt", b"nothing"), ("b.txt", b"to hear")]);
+        PackedSong::look(&path, first_mp3);
+        assert!(folder.song_inside(0).is_none());
+        zip(&path, &[("another.mp3", b"22")]);
+        PackedSong::look(&path, first_mp3);
+        assert_eq!(folder.song_inside(0).unwrap().name(0), "another.mp3");
+        // Whoever holds the first one still can.
+        assert_eq!(one.name(0), "one.mp3");
     }
 }

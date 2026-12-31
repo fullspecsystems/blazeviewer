@@ -47,11 +47,16 @@ fn is_bin(path: &Path) -> bool {
 impl RawBin {
     /// What this file is, if somebody has looked. Touches no disk.
     pub fn known(path: &Path) -> Option<Self> {
+        Self::answer(path).flatten()
+    }
+
+    /// The same, and `None` only when nobody has looked. `Some(None)`: there's nothing in it for Blaze.
+    pub(crate) fn answer(path: &Path) -> Option<Option<Self>> {
         if !is_bin(path) {
             return None;
         }
         let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-        known.get(path)?.1.clone()
+        Some(known.get(path)?.1.clone())
     }
 
     /// Look into the file, if it's a `.bin` and that hasn't been done. `is_karaoke` says whether these are graphics: it gets a song's from its beginning. For a worker, as it

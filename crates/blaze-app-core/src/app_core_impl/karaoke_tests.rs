@@ -187,6 +187,32 @@ fn a_karaoke_zip_is_a_song_in_its_folder() {
     assert!(details.track.is_some());
 }
 
+/// Another program puts an ordinary ZIP in the place of a song, and then a song again. The folder is the same one all the time. It stayed the first song until Blaze was closed, and
+/// Play said that the file can't be read (Armin, 2026-12-31).
+#[test]
+fn a_song_that_becomes_an_ordinary_zip_is_a_door() {
+    use crate::decode_pool::Purpose;
+    use crate::video::{item_kind, LibraryItemKind};
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Song.zip");
+    let song: [(&str, &[u8]); 2] = [("Song.cdg", &made_up(60, 120)), ("Song.flac", b"fLaC")];
+    zip(&path, &song);
+    let source = blaze_source::FsSource::new(vec![path.clone()]);
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let decode =
+        |purpose| crate::engine::decode_item_for(&source, 0, None, false, purpose, &never).unwrap();
+    for purpose in [Purpose::Display, Purpose::Thumb] {
+        assert!(decode(purpose).karaoke);
+        zip(&path, &[("a.jpg", b"a"), ("b.jpg", b"b"), ("c.jpg", b"c")]);
+        assert!(!decode(purpose).karaoke, "{purpose:?}");
+        assert!(matches!(item_kind(&source, 0), LibraryItemKind::Archive(_)));
+        zip(&path, &song);
+        assert!(decode(purpose).karaoke, "{purpose:?}");
+        assert!(matches!(item_kind(&source, 0), LibraryItemKind::Audio(_)));
+    }
+}
+
 /// Looking into a ZIP that's only in the cloud would download it. It stays a door.
 #[test]
 fn a_zip_in_the_cloud_is_left_alone() {

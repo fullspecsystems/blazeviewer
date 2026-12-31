@@ -560,3 +560,19 @@ fn a_typed_path_in_other_capitals() {
         assert_eq!(here.as_deref(), Some(folder), "{typed}");
     }
 }
+
+/// Linux in Windows writes U+F03A for a colon on a disk, and a ZIP of that folder has it as well. Its folder was empty in the list, and with a real `12:30` beside it the list showed that one
+/// and lost the photos for good (Armin, 2026-12-31).
+#[test]
+fn a_folder_that_really_has_the_sign() {
+    let mut o = open(&["12\u{F03A}30/a.jpg", "12:30/b.jpg", "cover.jpg"]);
+    for (item, folder, file) in [(0, "12:30", "b.jpg"), (1, "12\u{F03A}30", "a.jpg")] {
+        let found = (0..o.core.source.len()).find(|&i| o.core.source.name(i).ends_with(file));
+        o.core.thumb_jump(found.unwrap_or(item));
+        shown(&mut o.core);
+        settle(&mut o.core);
+        assert_eq!(rows(&o.core), [file], "{folder:?}");
+        assert_eq!(o.here(), [file]);
+        assert_eq!(o.core.browse_view().title, folder);
+    }
+}
