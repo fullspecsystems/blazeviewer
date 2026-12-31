@@ -142,6 +142,7 @@ with any pre-release suffix carried only by the tag.
 - When you undo a delete and there's a new file with that name, Blaze says so, and you can undo again once that file is gone.
 - When another program replaces the archive that's open in Blaze, a message says so. Open the archive again, or refresh Browse, to see what's in it now.
 - Save Rotation on a photo that's in the folder through a symbolic link rotates the photo itself. Before, the link was replaced with a rotated copy.
+- On Windows, a photo or folder that you move to another folder on the same drive gets that folder's permissions, as in File Explorer. Before, it kept the old ones, so others couldn't open it in a shared folder.
 - On the Mac, copying a file that's locked in Finder with Quick Sort works. Before, it failed and left a temporary file behind.
 - On the Mac, a file that you move to another drive with Quick Sort keeps its creation date.
 - When some settings can't be read, the message says that the old file was kept.

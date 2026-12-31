@@ -16,16 +16,37 @@ pub(crate) fn after_a_move(from_folder: &Path, to: &Path) {
     let Some(to_folder) = to.parent() else {
         return;
     };
-    match (passed_on(from_folder), passed_on(to_folder)) {
-        (Some(a), Some(b)) if a == b => {}
-        // On a drive without rights neither has a list, and nothing is to be done.
-        (None, None) => {}
-        _ => {
-            if let Err(code) = inherit_from_folder(to) {
-                eprintln!("move: the rights weren't taken from the new folder (error {code})");
-            }
-        }
+    if pass_on_the_same(from_folder, to_folder) {
+        return;
     }
+    if let Err(code) = inherit_from_folder(to) {
+        eprintln!("move: the rights weren't taken from the new folder (error {code})");
+    }
+}
+
+/// Whether both folders pass on the same. On a drive without rights neither has a list, which is the same as well.
+///
+/// It's asked once for all files of a move. On a server each look goes there and back a few times, and for thousands of photos that would be minutes.
+#[cfg(windows)]
+fn pass_on_the_same(a: &Path, b: &Path) -> bool {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+    type Last = Option<(PathBuf, PathBuf, bool, Instant)>;
+    thread_local! {
+        static LAST: RefCell<Last> = const { RefCell::new(None) };
+    }
+    const HOLDS: Duration = Duration::from_secs(5);
+    let known = LAST.with_borrow(|last| {
+        let last = last.as_ref();
+        let last = last.filter(|(x, y, _, at)| x == a && y == b && at.elapsed() < HOLDS);
+        last.map(|last| last.2)
+    });
+    known.unwrap_or_else(|| {
+        let same = passed_on(a) == passed_on(b);
+        LAST.set(Some((a.into(), b.into(), same, Instant::now())));
+        same
+    })
 }
 
 #[cfg(not(windows))]
