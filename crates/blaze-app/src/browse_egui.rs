@@ -1742,13 +1742,18 @@ fn beside_the_rows(
             }
         });
     }
-    if !view.empty.is_empty() {
+    // Why there's nothing: the folder can't be read, or nothing is checked. Otherwise what an empty folder says.
+    let why = view.trouble.as_deref().unwrap_or(&view.empty);
+    if !why.is_empty() {
         let words = beside.shrink2(egui::vec2(16.0, 24.0));
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(words), |ui| {
             ui.vertical_centered(|ui| {
-                ui.weak(&view.empty);
+                ui.weak(why);
                 ui.add_space(8.0);
-                if view.offers_all_files && ui.button("Show all files").clicked() {
+                if view.trouble.is_none()
+                    && view.offers_all_files
+                    && ui.button("Show all files").clicked()
+                {
                     events.push(Event::AllFiles(true));
                 }
             });

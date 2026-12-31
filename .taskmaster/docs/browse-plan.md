@@ -212,7 +212,7 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 - **2026-12-31 · Rowan · Checked is a pinned row (the owner).** Above the scrolling part of the sidebar, below Viewing, only while something is checked. Count and x are always visible, and
   the x asks nothing: it says what it did, and Undo brings the checks and the row back. While the checked files are listed and the last one goes, the list stays, empty, so that Undo brings
-  them back in place. Built on the Mac (`BrowsePinnedRows`), which also moved out of `BrowseSideRow`. Ember does the same on Windows and Linux after #414.
+  them back in place. Built on the Mac (`BrowsePinnedRows`), which also moved out of `BrowseSideRow`. Ember built the same for Windows and Linux (`3fe62d47`), tried on both.
 - **2026-12-31 · Rowan · Which file a command is about, after a third review of the file commands.**
   - **What arrived:** `copy_whole` keeps the file it has written open until it has its name, and returns the stamp of what's there only if that's the very one by its number, or has
     the same bytes. A move to another drive removes the original only then, and Undo only touches what was proven that way. Folders do the same with all numbers in them.
