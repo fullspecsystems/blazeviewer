@@ -3058,7 +3058,14 @@
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Reach the lines of a panel by keyboard without a screen reader",
+            "description": "After 0.12. Tab beside the photo hides the panels, so it can't also go through them without JD deciding on it. Screen readers reach the lines with their own keys.",
+            "status": "pending"
+          }
+        ]
       },
       {
         "id": 417,
@@ -3224,8 +3231,8 @@
           {
             "id": 4,
             "title": "Title cards: blaze-cdg 0.4.1",
-            "description": "In 42 of 1,209 songs the picture before playing was a screen of words that are being sung, and not the title. Fixed by Rach in 0.4.1. Waits for JD's OK to release it, and then for the tag. Time a folder of a few hundred songs before and after, since title_seconds() does more work now.",
-            "status": "pending"
+            "description": "In 42 of 1,209 songs the picture before playing was a screen of words that are being sung, and not the title. Fixed by Rach in 0.4.1. Waits for JD's OK to release it, and then for the tag. Time a folder of a few hundred songs before and after, since title_seconds() does more work now. Released with JD's OK and taken in on 2026-12-31. Counted on 252 songs: 9 wrong before, none now. The middle song takes 26 ms in place of 3, but 3 of the 252 take 0.2 to 0.8 s on the Mac Studio. Rach has the numbers.",
+            "status": "done"
           }
         ]
       },
