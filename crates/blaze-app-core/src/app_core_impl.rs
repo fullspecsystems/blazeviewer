@@ -1891,7 +1891,8 @@ impl AppCore {
         // is down; on release the current slide's dwell restarts at the new speed (the dwell
         // counts from `dwell_anchor`, the later of the present and the last adjustment).
         let adjusting = self.tick_slideshow_adjust(now);
-        let busy = self.held_nav().is_some() || adjusting || self.dialog_open;
+        let waits = self.slideshow.waits_for_menu;
+        let busy = self.held_nav().is_some() || adjusting || self.dialog_open || waits;
         // With the setting on, what moves plays by itself, and that has rules of its own.
         let motion = self.tick_slide_motion(busy);
         let slideshow_running =

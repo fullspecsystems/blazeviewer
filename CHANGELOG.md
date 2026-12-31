@@ -85,6 +85,7 @@ with any pre-release suffix carried only by the tag.
 - Rename, Advanced Rename and Delete are always about what you're looking at: the photo while you view it, or the highlighted rows while you use the list. What
   you've checked never changes that. Commands for checked files say so and count them, such as Rename 12 Checked Files and Move 12 Checked Files to Trash, and
   they include checked files in other folders.
+- On the Mac, a slideshow waits while a menu is open, so that a command is about the photo you opened the menu for.
 - Moving checked files to the Trash asks first when there are several, or when the one you've checked isn't in sight.
 - Command-A or Ctrl+A while you view a photo checks everything you're viewing, even while the list is filtered. In the list, it highlights the rows that are there.
 - Shift-V shows the checked files in Browse instead of the Thumbnails panel, which still has its switch. In archives, PDFs and your Photos library it shows

@@ -2739,6 +2739,12 @@ impl AppCoreHandle {
         ));
     }
 
+    /// A menu has opened, or the last one has closed.
+    fn menu_is_open(&mut self, open: bool) {
+        self.core.now = Instant::now();
+        self.core.menu_is_open(open);
+    }
+
     /// Whether the window is in its own (Spaces) full screen, where Esc may ask before it quits,
     /// and the shortcut that leaves it.
     fn set_native_fullscreen(&mut self, on: bool, shortcut: String) {
@@ -8143,6 +8149,7 @@ mod ffi {
         fn copy_failed(&mut self);
         fn copy_question_stands(&self) -> bool;
         fn dialog_copy_answered(&mut self, with_file: bool, remember: bool);
+        fn menu_is_open(&mut self, open: bool);
         fn set_native_fullscreen(&mut self, on: bool, shortcut: String);
         fn password_submitted(&mut self, password: String);
         fn password_cancelled(&mut self);

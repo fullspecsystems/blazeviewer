@@ -1050,6 +1050,7 @@ final class CoreModel {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.menuTrackingDepth += 1
+                    self.core.menu_is_open(true)
                     self.restoreIdleCursor()
                     let title = (note.object as? NSMenu)?.title ?? "?"
                     self.log("menu didBeginTracking \"\(title)\" depth=\(self.menuTrackingDepth)")
@@ -1069,6 +1070,7 @@ final class CoreModel {
                     // Apply any chrome / main-menu clobber that arrived while the
                     // menu was open.
                     if self.menuTrackingDepth == 0 {
+                        self.core.menu_is_open(false)
                         self.restartCursorTimer()
                         self.assertWindowChrome()
                         self.reassertMenuBar()

@@ -134,6 +134,8 @@ pub struct Slideshow {
     /// speed change gives the slide a full interval at the new speed instead of
     /// advancing the moment the new interval is shorter than the time already shown.
     pub adjusted_at: Option<Instant>,
+    /// A menu is open, and the slideshow waits ([`AppCore::menu_is_open`](crate::AppCore::menu_is_open)).
+    pub waits_for_menu: bool,
 }
 
 impl Default for Slideshow {
@@ -143,6 +145,7 @@ impl Default for Slideshow {
             interval: DEFAULT_INTERVAL,
             hold: None,
             adjusted_at: None,
+            waits_for_menu: false,
         }
     }
 }

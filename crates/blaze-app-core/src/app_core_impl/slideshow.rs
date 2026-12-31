@@ -43,6 +43,14 @@ impl AppCore {
         }
     }
 
+    /// A menu of the menu bar or a context menu has opened or closed. The slideshow waits while one is open: Move to Trash was about the photo that had just come up, and not
+    /// the one that somebody opened the menu for (task #414). The photo on screen has its whole time again after that, so nothing changes right before the command either.
+    pub fn menu_is_open(&mut self, open: bool) {
+        if std::mem::replace(&mut self.slideshow.waits_for_menu, open) && !open {
+            self.slideshow.adjusted_at = Some(self.now);
+        }
+    }
+
     /// A View ▸ Slideshow Faster / Slower click (`-1` faster, `+1` slower): jump to the
     /// next round value in [`crate::slideshow::MENU_STOPS`] and flash it (e.g. `5.0s`).
     /// The keys go through [`Self::slideshow_adjust_press`] instead, for fine taps that
@@ -285,6 +293,25 @@ mod tests {
             Some(1),
             "advances once the fresh interval is up"
         );
+    }
+
+    #[test]
+    fn the_slideshow_waits_while_a_menu_is_open() {
+        let mut core = running_slideshow();
+        let interval = core.slideshow.interval;
+        core.menu_is_open(true);
+        run_for(&mut core, interval * 3);
+        assert_eq!(core.target_item, Some(0));
+        core.menu_is_open(false);
+        core.tick();
+        assert_eq!(
+            core.target_item,
+            Some(0),
+            "nor in the moment before the command"
+        );
+        let frame = core.frame_interval;
+        run_for(&mut core, interval + frame);
+        assert_eq!(core.target_item, Some(1));
     }
 
     #[test]
