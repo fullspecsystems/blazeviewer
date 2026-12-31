@@ -38,7 +38,7 @@ static LEAVE_THE_TRASH_ALONE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 const LEFT_ALONE: &str = "tests leave the real Trash alone";
 
-/// From now on nothing in this process goes to the Trash: every attempt fails and says why. There's no way back.
+/// From now on nothing in this process goes to the Trash, as if no drive had one. There's no way back.
 pub fn leave_the_trash_alone() {
     LEAVE_THE_TRASH_ALONE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -212,7 +212,7 @@ impl RestoreHandle {
 /// `Err` when the OS refused the trash operation (the caller then offers permanent delete).
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
-    trash_is_left_alone().map_err(NotTrashed::Failed)?;
+    trash_is_left_alone().map_err(NotTrashed::NoBin)?;
     not_in_a_photo_library(path).map_err(NotTrashed::Failed)?;
     // Windows says which item it made in the bin: that's the one to restore, with nothing to search for.
     #[cfg(windows)]
@@ -896,7 +896,7 @@ impl RestoreHandle {
 /// permanent delete with confirmation.
 #[cfg(target_os = "macos")]
 pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
-    trash_is_left_alone().map_err(NotTrashed::Failed)?;
+    trash_is_left_alone().map_err(NotTrashed::NoBin)?;
     not_in_a_photo_library(path).map_err(NotTrashed::Failed)?;
     let is = crate::file_stamp::FileStamp::of(path);
     let trashed = macos::trash_item(path)?;

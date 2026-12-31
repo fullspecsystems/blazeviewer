@@ -204,6 +204,9 @@ final class BrowseTests: XCTestCase {
         let again = try XCTUnwrap(other.make().documentView as? NSTableView)
         other.show(browse.state, width: 560)
         XCTAssertEqual(again.tableColumns.map(\.isHidden), [false, false, true, true])
+        // The sizes of the folders may have come meanwhile, and the rows are in another order then.
+        wait("the rows") { browse.state.rows == 6 }
+        list.show(browse.state, width: 560)
         let dragged = list.tableView(table, pasteboardWriterForRow: 0) as? NSURL
         XCTAssertEqual(dragged?.path, root.appending(path: "Iceland/Day 2").path)
     }
