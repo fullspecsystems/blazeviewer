@@ -843,7 +843,8 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
             });
             // Headings are dim; This PC is a row of its own, as in Explorer.
             let heading = matches!(&node, Some(Node::Heading(title)) if *title != "This PC");
-            if heading || matches!(node, Some(Node::Up | Node::Pinned)) {
+            let contrast = SHARED.with(|s| s.borrow().contrast_text);
+            if contrast.is_none() && (heading || matches!(node, Some(Node::Up | Node::Pinned))) {
                 let dark = SHARED.with(|s| s.borrow().dark);
                 cd.clrText = super::rgb(if dark {
                     super::DARK.dim
@@ -884,11 +885,13 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
                     right: r.right + (4.0 * scale) as i32 + w,
                     ..r
                 };
-                let color = if dark {
-                    super::DARK.text
-                } else {
-                    super::LIGHT.text
-                };
+                let color = SHARED
+                    .with(|s| s.borrow().contrast_text)
+                    .unwrap_or(if dark {
+                        super::DARK.text
+                    } else {
+                        super::LIGHT.text
+                    });
                 super::draw_eye(cd.nmcd.hdc, at, (13.0 * scale).round() as i32, color);
             }
             CDRF_DODEFAULT

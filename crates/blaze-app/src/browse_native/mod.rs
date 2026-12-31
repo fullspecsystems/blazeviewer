@@ -440,6 +440,8 @@ struct Geometry {
 /// What the window procedures read and write, on the app's one thread.
 #[derive(Default)]
 struct Shared {
+    /// The text colour of a high-contrast theme while one is on: the tree's rows are drawn in it, none dimmed.
+    contrast_text: Option<u32>,
     version: u64,
     rows: Vec<RowText>,
     events: Vec<Event>,
@@ -1271,7 +1273,8 @@ pub struct NativePane {
     layout_key: Option<LayoutKey>,
     /// Where the photo on screen and the selected row were last, as the core follows them while a key is held.
     followed: Option<blaze_app_core::browse::Follow>,
-    dark: Option<bool>,
+    /// The theme the controls were last given: Blaze's dark or light, and a high-contrast theme's colours.
+    dark: Option<(bool, Option<crate::toolbar_native::Contrast>)>,
     version: Option<u64>,
     focus: Option<usize>,
     has_keys: Option<bool>,
@@ -2026,10 +2029,12 @@ impl NativePane {
     }
 
     fn theme(&mut self, dark: bool) {
-        if self.dark == Some(dark) {
+        // A plain read of the system's settings, asked each turn so a theme switched while Blaze runs is followed.
+        let contrast = crate::toolbar_native::high_contrast();
+        if self.dark == Some((dark, contrast)) {
             return;
         }
-        self.dark = Some(dark);
+        self.dark = Some((dark, contrast));
         let c = colors(dark);
         let theme = |h: HWND, name: PCWSTR| {
             crate::darkmode::allow_for_window(h.0 as isize);
@@ -2060,9 +2065,23 @@ impl NativePane {
         send(self.list, LVM_SETTEXTCOLOR, 0, rgb(c.text).0 as isize);
         send(self.tree.hwnd, TVM_SETBKCOLOR, 0, rgb(c.back).0 as isize);
         send(self.tree.hwnd, TVM_SETTEXTCOLOR, 0, rgb(c.text).0 as isize);
+        // In a high-contrast theme the tree and the list's heading are the system's own, in the theme's colours, as the
+        // toolbar is (Rowan, for 0.12): Explorer's and ItemsView's styles drew the tree's arrows in the theme's text on
+        // our white (1.0 to 1, Armin) and the sorted column's name pale on light blue (1.5 to 1). The rest of Browse
+        // follows a contrast theme later (task #424).
+        if let Some(hc) = contrast {
+            // SAFETY: back to the system's own style, for two of our own controls.
+            unsafe {
+                let _ = SetWindowTheme(self.tree.hwnd, PCWSTR::null(), PCWSTR::null());
+                let _ = SetWindowTheme(self.header, PCWSTR::null(), PCWSTR::null());
+            }
+            send(self.tree.hwnd, TVM_SETBKCOLOR, 0, rgb(hc.window).0 as isize);
+            send(self.tree.hwnd, TVM_SETTEXTCOLOR, 0, rgb(hc.text).0 as isize);
+        }
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
             s.dark = dark;
+            s.contrast_text = contrast.map(|hc| hc.text);
             // SAFETY: brushes for painting, and the ones they replace, which nothing holds any more.
             unsafe {
                 for old in [s.back_brush, s.field_brush] {
