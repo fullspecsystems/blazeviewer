@@ -1372,17 +1372,15 @@ fn pattern_text(
 ) -> egui::text_edit::TextEditOutput {
     let mut layouter = signs_layouter(p, signs);
     // One line is as tall as Add Field beside it, and as Find (JD, 2026-12-31).
-    let (edit, margin) = match lines {
-        1 => (egui::TextEdit::singleline(text), blaze_ui::field_margin(ui)),
-        n => (
-            egui::TextEdit::multiline(text).desired_rows(n),
-            egui::Margin::symmetric(8.0, 7.0),
-        ),
+    let edit = match lines {
+        1 => blaze_ui::field_height(ui, egui::TextEdit::singleline(text)),
+        n => egui::TextEdit::multiline(text)
+            .desired_rows(n)
+            .margin(egui::Margin::symmetric(8.0, 7.0)),
     };
     let out = edit
         .id(egui::Id::new(id))
         .desired_width(width)
-        .margin(margin)
         .layouter(&mut layouter)
         .show(ui);
     // A line break becomes a space, as everywhere in a name.
@@ -1759,9 +1757,7 @@ mod tests {
                 });
             });
         }
-        // A line of text isn't a whole number of points tall. Four were missing.
-        let near = |h: f32| (h - CONTROL_H).abs() < 0.25;
-        assert!(tall.get().into_iter().all(near), "{:?}", tall.get());
+        assert_eq!(tall.get(), [CONTROL_H; 3]);
     }
 
     /// A name is cut where what Find found begins and ends; a ( ) lies over all that was found, and a cut that isn't
