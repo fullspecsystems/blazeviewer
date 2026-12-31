@@ -314,8 +314,12 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
     if blaze_source::is_photo_library(folder) {
         return Err(Trouble::Unreadable);
     }
-    let entries =
-        crate::folder_list::list(folder, off).map_err(|e| why(&e, cfg!(target_os = "windows")))?;
+    // The Recycle Bin is Windows' to show, even when somebody types its path: it lists as empty (JD, 2026-12-31).
+    let entries = match crate::folder_tree::is_recycle_bin(folder) {
+        true => Vec::new(),
+        false => crate::folder_list::list(folder, off)
+            .map_err(|e| why(&e, cfg!(target_os = "windows")))?,
+    };
     let (mut folders, mut files, mut songs) = (Vec::new(), Vec::new(), Vec::new());
     let mut left_out = 0;
     for (entry, facts) in entries {
