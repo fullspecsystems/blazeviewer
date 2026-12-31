@@ -210,10 +210,23 @@ fn tidy(path: &Path) -> PathBuf {
             Component::ParentDir => {
                 out.pop();
             }
-            part => out.push(part),
+            part => out = with(out, part.as_os_str()),
         }
     }
     out
+}
+
+/// One part more, and always after the others. Windows' own way of joining begins anew with a part such as `C:`, wherever it comes in the text, so `D:\Trips\C:` was the drive C
+/// (Armin, 2026-12-31). Like this it's a folder that can't exist.
+fn with(path: PathBuf, part: &std::ffi::OsStr) -> PathBuf {
+    let joined = path.join(part);
+    if joined.starts_with(&path) {
+        return joined;
+    }
+    let mut text = path.into_os_string();
+    text.push(std::path::MAIN_SEPARATOR_STR);
+    text.push(part);
+    text.into()
 }
 
 /// A text as far as its last folder, which is where the offers come from, and the beginning of a name after it. `~` alone isn't the beginning of a name.
@@ -329,6 +342,18 @@ mod tests {
             (r"\\server\share\x", r"\\server\share\x"),
         ] {
             assert_eq!(read(text).as_deref(), Some(path), "{text:?}");
+        }
+    }
+
+    /// Whatever somebody types, it stays under where it begins.
+    #[test]
+    fn no_part_leads_somewhere_else() {
+        let begin = if cfg!(windows) { r"D:\Trips" } else { "/Trips" };
+        for part in ["C:", "C:/Users", "c:name", "D:", "a:b"] {
+            let text = format!("{begin}/{part}/x");
+            let path = read(&text, None, None).unwrap();
+            assert!(path.starts_with(begin), "{text}: {}", path.display());
+            assert!(path.ends_with("x"), "{text}: {}", path.display());
         }
     }
 

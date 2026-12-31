@@ -287,6 +287,66 @@ impl Packed {
         path
     }
 
+    /// The path of a folder in here as somebody reads and types it, with the real names.
+    pub fn text_of(&self, folder: &Path) -> Option<String> {
+        let mut text = self.at.display().to_string();
+        for name in self.inside(folder)? {
+            text.push(std::path::MAIN_SEPARATOR);
+            text.push_str(&name);
+        }
+        Some(text)
+    }
+
+    /// The folder that a typed text means, if it begins with the path of this archive. **The rest are names, and no path is made of them first:** Windows would begin anew at a `C:`,
+    /// and somebody who typed that stood on the real drive (Armin, 2026-12-31). Whether there is such a folder is another question ([`list`](Self::list)).
+    pub fn typed(&self, text: &str) -> Option<PathBuf> {
+        let text = text.trim().trim_matches('"');
+        let is_slash = std::path::is_separator;
+        let same = |a: char, b: char| {
+            let folded = || cfg!(windows) && a.to_lowercase().eq(b.to_lowercase());
+            a == b || is_slash(a) && is_slash(b) || folded()
+        };
+        let mut rest = text.chars();
+        let own = self.at.to_str()?.chars();
+        if !own
+            .into_iter()
+            .all(|c| rest.next().is_some_and(|r| same(c, r)))
+        {
+            return None;
+        }
+        let rest = rest.as_str();
+        if !(rest.is_empty() || rest.starts_with(is_slash)) {
+            return None; // another file, whose name only begins like that
+        }
+        let mut names: Vec<&str> = Vec::new();
+        for name in rest.split(is_slash) {
+            match name {
+                "" | "." => {}
+                // Out of the archive is no place in it.
+                ".." => _ = names.pop()?,
+                name => names.push(name),
+            }
+        }
+        Some(
+            names
+                .into_iter()
+                .fold(self.at.clone(), |at, name| self.child(&at, name)),
+        )
+    }
+
+    /// The folder with this name in another one.
+    pub fn child(&self, folder: &Path, name: &str) -> PathBuf {
+        folder.join(as_part(name))
+    }
+
+    /// What the folders in there are called.
+    pub fn folders_in(&self, folder: &Path) -> Vec<String> {
+        let list = self.list(folder, false);
+        list.map_or(Vec::new(), |l| {
+            l.folders.iter().map(|f| f.name.clone()).collect()
+        })
+    }
+
     /// What's directly in `folder`, folders first and by name, as in a folder on a disk. `others`: with the files that Blaze can't show. `None` when the archive has no such folder.
     pub fn list(&self, folder: &Path, others: bool) -> Option<Listing> {
         let inside = self.inside(folder)?;

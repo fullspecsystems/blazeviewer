@@ -422,3 +422,71 @@ fn the_address_bar_knows_the_archive() {
     settle(&mut o.core);
     assert_eq!(rows(&o.core), ["a.jpg", "b.jpg"]);
 }
+
+/// Typed, it's the same folder as when somebody goes there with the mouse, whatever it's called. On Windows `trip.zip\C:` led to the real drive.
+#[test]
+fn a_typed_path_stays_in_the_archive() {
+    let mut o = open(&[
+        "cover.jpg",
+        "C:/one.jpg",
+        "C:/Users/two.jpg",
+        "C:name/x.jpg",
+        "Trip/a.jpg",
+    ]);
+    let slash = std::path::MAIN_SEPARATOR;
+    let text = |inside: &str| {
+        format!(
+            "{}{slash}{}",
+            o.at.display(),
+            inside.replace('/', &slash.to_string())
+        )
+    };
+    let ways = [
+        ("C:", "C:", "Users"),
+        ("C:/Users", "C:/Users", "two.jpg"),
+        ("C:/Users/..", "C:", "Users"),
+        ("C:name/", "C:name", "x.jpg"),
+        // The first folder that begins like that, as on a disk.
+        ("Tr", "Trip", "a.jpg"),
+    ];
+    let texts: Vec<_> = ways.iter().map(|w| (text(w.0), w.1, w.2)).collect();
+    let nowhere = text("C:/Windows/x");
+    let offered = text("C");
+    for (typed, folder, first) in texts {
+        o.go("");
+        o.core.browse_open_address();
+        o.core.browse_address_typed(&typed);
+        o.core.browse_address_go();
+        settle(&mut o.core);
+        let names = o.core.open_archive_names().unwrap();
+        let here = o.core.browse.packed().and_then(|f| names.name_of(f));
+        assert_eq!(here.as_deref(), Some(folder), "{typed}");
+        assert_eq!(rows(&o.core)[0], first, "{typed}");
+        // The field has the real name, and leads back to where one is.
+        o.core.browse_open_address();
+        assert!(
+            Path::new(&o.core.browse_address().text).ends_with(folder.rsplit('/').next().unwrap())
+                || cfg!(windows)
+        );
+        assert!(!o.core.browse_address().text.contains('\u{F03A}'));
+        o.core.browse_address_go();
+        settle(&mut o.core);
+        let here = o.core.browse.packed().and_then(|f| names.name_of(f));
+        assert_eq!(here.as_deref(), Some(folder), "{typed}, once more");
+    }
+    // What isn't in there is nowhere, and the field stays open.
+    o.go("");
+    o.core.browse_open_address();
+    o.core.browse_address_typed(&nowhere);
+    o.core.browse_address_go();
+    settle(&mut o.core);
+    assert!(o.core.browse_address().open && !o.core.browse_address().trouble.is_empty());
+    assert_eq!(o.core.browse.place, Place::Packed(o.at.clone()));
+    // The offers are the archive's own folders.
+    o.core.browse_address_typed(&offered);
+    assert_eq!(o.core.browse_address().offers, ["C:", "C:name"]);
+    o.core.browse_address_move(false);
+    o.core.browse_address_go();
+    settle(&mut o.core);
+    assert!(o.core.browse.packed().is_some_and(|f| f != o.at));
+}

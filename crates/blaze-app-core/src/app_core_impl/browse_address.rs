@@ -13,6 +13,8 @@ use crate::readers::Place as Drive;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::TryRecvError;
 
+const NOTHING_THERE: &str = "There’s nothing at this address";
+
 /// The field, for a host to draw.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct AddressField {
@@ -99,7 +101,11 @@ impl AppCore {
         }
         let steps = self.browse_crumbs();
         let path = steps.iter().rev().find(|s| !s.path.as_os_str().is_empty());
-        let text = path.map_or(String::new(), |s| s.path.display().to_string());
+        let inside = self.browse.packed().zip(self.open_archive_names());
+        let text = match inside.and_then(|(folder, archive)| archive.text_of(folder)) {
+            Some(text) => text,
+            None => path.map_or(String::new(), |s| s.path.display().to_string()),
+        };
         let bar = &mut self.browse.address;
         *bar = Bar {
             open: true,
@@ -206,26 +212,16 @@ impl AppCore {
     /// Return: go to what the text says, or to the offer that somebody has gone to. When the text leads nowhere it's the first folder that begins like that,
     /// whether it has been offered yet or not, so a quick Return does the same as a slow one.
     pub fn browse_address_go(&mut self) {
-        let bar = &self.browse.address;
-        if !bar.open {
+        if !self.browse.address.open || self.go_in_the_archive() {
             return;
         }
+        let bar = &self.browse.address;
         let home = home();
         let here = self.folder_here();
         let mean = |text: &str| read(text, here.as_deref(), home.as_deref());
         let Some(path) = mean(&bar.text) else {
             return self.browse_close_address();
         };
-        // A folder in the archive that's open is known without asking a drive.
-        if bar.chosen.filter(|_| bar.moved).is_none() {
-            let archive = self.open_archive_names();
-            if archive.is_some_and(|a| a.list(&path, true).is_some()) {
-                self.browse_close_address();
-                self.browse_to(path);
-                return self.browse_take_keys(true);
-            }
-        }
-        let bar = &self.browse.address;
         let (folder, begins) = split(&bar.text);
         let above = match folder.is_empty() {
             true => here.clone(),
@@ -267,6 +263,46 @@ impl AppCore {
         });
     }
 
+    /// Return on a text that means something in the archive that's open. That's known without asking a drive, **and never looked for on one**. `false`: it's about something else.
+    fn go_in_the_archive(&mut self) -> bool {
+        let bar = &self.browse.address;
+        let Some(archive) = self.open_archive_names() else {
+            return false;
+        };
+        let (above, begins) = split(&bar.text);
+        let above = archive.typed(above);
+        let offer = bar.chosen.filter(|_| bar.moved);
+        let offer = offer.and_then(|i| bar.offers.get(i));
+        let to = match offer {
+            Some(name) => above.as_ref().map(|above| archive.child(above, name)),
+            None => archive.typed(&bar.text),
+        };
+        let Some(to) = to else {
+            return false;
+        };
+        let there = |folder: &PathBuf| archive.list(folder, true).is_some();
+        // As on a disk: a text that leads nowhere is the first folder that begins like it.
+        let first = || {
+            let above = above.as_ref().filter(|_| !begins.trim().is_empty())?;
+            let names = archive.folders_in(above);
+            Some(archive.child(above, offers(&names, begins.trim_end()).first()?))
+        };
+        let to = Some(to).filter(there).or_else(first);
+        match to {
+            Some(to) => {
+                self.browse_close_address();
+                self.browse_to(to);
+                self.browse_take_keys(true);
+            }
+            None => {
+                let bar = &mut self.browse.address;
+                (bar.trouble, bar.version) = (Some(NOTHING_THERE), bar.version + 1);
+                self.emit_panels_changed();
+            }
+        }
+        true
+    }
+
     /// The folder that a path without a beginning starts in.
     fn folder_here(&self) -> Option<PathBuf> {
         match &self.browse.place {
@@ -280,11 +316,20 @@ impl AppCore {
     /// Offer what fits the text, or ask for the folders that it could be.
     fn find_offers(&mut self) {
         let (home, here) = (home(), self.folder_here());
+        let archive = self.open_archive_names();
         let bar = &mut self.browse.address;
         bar.version += 1;
         (bar.chosen, bar.moved) = (None, false);
         bar.offers.clear();
         let (folder, begins) = split(&bar.text);
+        let inside = archive.and_then(|a| Some(a.folders_in(&a.typed(folder)?)));
+        if let Some(names) = inside {
+            let fits = offers(&names, begins.trim_end());
+            bar.offers = fits.into_iter().map(str::to_string).collect();
+            bar.chosen = (!begins.trim().is_empty() && !bar.offers.is_empty()).then_some(0);
+            bar.asking = None;
+            return;
+        }
         let above = match folder.is_empty() {
             true => here.clone(),
             false => read(folder, here.as_deref(), home.as_deref()),
@@ -357,7 +402,7 @@ impl AppCore {
         };
         (bar.going, bar.looking) = (None, false);
         match there {
-            There::Nothing => bar.trouble = Some("There’s nothing at this address"),
+            There::Nothing => bar.trouble = Some(NOTHING_THERE),
             There::Folder(folder) if blaze_source::is_photo_library(&folder) => {
                 bar.trouble = Some("Blaze can’t list what’s in a photo library")
             }
