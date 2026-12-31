@@ -79,6 +79,7 @@ impl AppCore {
 
         let job = SortJob {
             alone: false,
+            chosen: Default::default(),
             batch: None,
             undo_place: self.undo_stack.reserve(),
             index: Some(item),
@@ -140,6 +141,7 @@ impl AppCore {
                     name,
                     mode,
                     result,
+                    stayed,
                     again,
                     ..
                 } => {
@@ -184,7 +186,9 @@ impl AppCore {
                             self.restore_sorted_photo(index, &from);
                             self.has_its_check_again(&from);
                         }
-                        if result == Ok(mode) {
+                        if let (Ok(_), Some(left)) = (&result, stayed_there(stayed)) {
+                            self.file_failed(&format!("Returned {name}, but {left}"));
+                        } else if result == Ok(mode) {
                             self.show_toast_icon(&format!("Returned {name}"), ToastIcon::Undo);
                         } else {
                             self.file_failed(&format!(
@@ -206,9 +210,15 @@ impl AppCore {
                                 let said = format!("Removed the copy of {name}");
                                 self.show_toast_icon(&said, ToastIcon::Undo);
                             }
-                            _ => {
-                                self.show_toast_icon(&format!("Returned {back}"), ToastIcon::Undo);
-                            }
+                            _ => match stayed_there(stayed) {
+                                Some(left) => {
+                                    self.file_failed(&format!("Returned {back}, but {left}"));
+                                }
+                                None => {
+                                    let said = format!("Returned {back}");
+                                    self.show_toast_icon(&said, ToastIcon::Undo);
+                                }
+                            },
                         }
                     }
                 }
@@ -442,6 +452,18 @@ impl AppCore {
     }
 }
 
+/// What belongs to a photo and didn't come back with it, because another program has changed it since, or because there's a new one in its old place.
+fn stayed_there(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("1 file that belongs with it stayed there".into()),
+        n => Some(format!(
+            "{} files that belong with it stayed there",
+            crate::words::number(n)
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +573,7 @@ mod tests {
             core.source = Arc::new(FsSource::new(vec![a.clone()]));
             let job = SortJob {
                 alone: false,
+                chosen: Default::default(),
                 makes_folder: true,
                 name: None,
                 batch: None,
@@ -574,7 +597,7 @@ mod tests {
         assert_eq!(
             said(
                 moving,
-                file_photo(&a, &t.path("out"), moving, None, None, false)
+                file_photo(&a, &t.path("out"), moving, None, None, None)
             ),
             "Couldn't move a.jpg to “Keepers”. Another program has changed it."
         );
@@ -603,6 +626,7 @@ mod tests {
         core.pending_delete = Some((core.now, 0)); // the keypress retired it
         let job = SortJob {
             alone: false,
+            chosen: Default::default(),
             makes_folder: true,
             name: None,
             batch: None,

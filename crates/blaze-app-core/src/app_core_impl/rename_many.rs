@@ -672,7 +672,8 @@ impl AppCore {
         if !self.rename_many.has_dialog {
             return self.rename_answer(Answer::Stop);
         }
-        let (title, text) = words::question(&q.name, &q.why, q.done, work.all);
+        let undoes = work.why != Why::Rename;
+        let (title, text) = words::question(&q.name, &q.why, q.done, work.all, undoes);
         self.rename_many.asks = true;
         self.dialog_open = true;
         self.effects
@@ -724,7 +725,18 @@ impl AppCore {
                 all,
                 again: true,
             }),
-            Why::Undo { .. } => None,
+            // Somebody has stopped it, or left some out. The others are worth one more try, and nobody has to rename them by hand.
+            Why::Undo { .. } => {
+                let left = units.into_iter().filter(|u| !out.renamed.contains(u));
+                let units: Vec<Unit> = left.collect();
+                (!units.is_empty()).then(|| UndoAction::Renames {
+                    all: units.iter().map(|u| u.counts).sum(),
+                    units,
+                    made,
+                    are: asked.unwrap_or_default(),
+                    again: true,
+                })
+            }
         };
         let undoes = why != Why::Rename;
         let Some(b) = self.selection.batches.iter_mut().find(|b| b.id == batch) else {

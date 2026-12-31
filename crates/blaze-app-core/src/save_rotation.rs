@@ -106,6 +106,12 @@ fn replace(
     read: Option<FileStamp>,
     orientation: u8,
 ) -> std::io::Result<Option<FileStamp>> {
+    // By way of a link it's the photo that's rotated. The link would become a photo of its own, and the real one would stay as it was.
+    let real = match std::fs::symlink_metadata(path)?.is_symlink() {
+        true => Some(path.canonicalize()?),
+        false => None,
+    };
+    let path = real.as_deref().unwrap_or(path);
     crate::delete::not_in_a_photo_library(path).map_err(std::io::Error::other)?;
     let changed = with_orientation(jpeg, orientation)
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
@@ -318,5 +324,24 @@ mod tests {
                 "{no} should be blocked"
             );
         }
+    }
+
+    /// A photo that's in the folder by way of a link. The link became a rotated photo of its own, and the real one stayed as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stays_a_link() {
+        const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/orient6.jpg");
+        let t = tempfile::tempdir().unwrap();
+        let (real, link) = (t.path().join("real.jpg"), t.path().join("link.jpg"));
+        std::fs::write(&real, FIXTURE).unwrap();
+        std::os::unix::fs::symlink("real.jpg", &link).unwrap();
+        write_orientation(&link, blaze_render::Rotation::R90).unwrap();
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        let now = std::fs::read(&real).unwrap();
+        assert_ne!(now, FIXTURE);
+        assert_ne!(
+            blaze_decode::exif_orientation(&now),
+            blaze_decode::exif_orientation(FIXTURE)
+        );
     }
 }

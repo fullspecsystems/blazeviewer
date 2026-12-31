@@ -62,6 +62,7 @@ impl AppCore {
         self.open_batch(id, What::Rename, 1, is_picture(path));
         let job = SortJob {
             alone: asked.as_ref().is_some_and(Asked::is_exact),
+            chosen: Default::default(),
             index,
             src: path.to_path_buf(),
             dest_dir: folder,

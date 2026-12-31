@@ -119,7 +119,7 @@ fn words(e: &io::Error) -> String {
     let in_use = cfg!(windows) && e.raw_os_error() == Some(32);
     match e.kind() {
         _ if in_use => "Another program is using it.".into(),
-        io::ErrorKind::AlreadyExists => "Something with the new name is there already.".into(),
+        io::ErrorKind::AlreadyExists => "Something with that name is there already.".into(),
         io::ErrorKind::NotFound => "It isn't there anymore.".into(),
         io::ErrorKind::PermissionDenied => "You don't have permission to change it.".into(),
         io::ErrorKind::ReadOnlyFilesystem => "The disk can't be written to.".into(),

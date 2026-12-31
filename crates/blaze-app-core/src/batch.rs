@@ -162,6 +162,8 @@ pub(crate) fn one_is_at(to: &str, mode: SortMode, bytes: u64, of: u64) -> String
 /// Why an undo couldn't take back a copy that's still where it was put.
 pub(crate) const COPY_STAYS: &str = "The copy is still there.";
 
+/// A move whose original is still there, too: a card that can only be read, or a folder that couldn't go to the Trash.
+pub(crate) const ORIGINAL_STAYS: &str = "copied, but the original couldn't be removed";
 /// Nor may it: something in it, or in the original, has changed. So it may be the only one of its kind.
 pub(crate) const COPY_KEPT: &str = "It or its original has changed since.";
 
@@ -252,7 +254,7 @@ impl Batch {
             }
             FolderWork::Move { from, .. } if done.stayed => {
                 self.folders_there.push(at.clone());
-                let why = "copied, but the first one couldn't go to the Trash".to_string();
+                let why = ORIGINAL_STAYS.to_string();
                 self.failed.push(((None, from), why));
                 let says = format!("{now} is copied, and it's still where it was, too");
                 (says, Some(FolderWork::Trash { at }))
@@ -529,6 +531,7 @@ impl Batch {
         });
         parts.extend(match self.companions_left {
             0 => None,
+            1 if self.done() == 1 => Some("1 file that belongs with it stayed behind".into()),
             1 => Some("1 file that belongs with them stayed behind".to_string()),
             n => Some(format!(
                 "{} files that belong with them stayed behind",
@@ -593,6 +596,19 @@ impl Batch {
                 _ => ("copies stay", "They or their originals have changed since"),
             };
             return Some(format!("{} {it}. {or}", number(all)));
+        }
+        // They are over there, and nothing is lost. Said as a failure, somebody would do it again and have two of each.
+        if let (What::File { to, .. }, true) = (
+            &self.what,
+            self.failed.iter().all(|(_, why)| why == ORIGINAL_STAYS),
+        ) {
+            let originals = match self.failed.len() {
+                1 => "original",
+                _ => "originals",
+            };
+            return Some(format!(
+                "{n} copied to {to}, but the {originals} couldn't be removed"
+            ));
         }
         if self.copies_stay() {
             let copies = if self.total == 1 { "copy" } else { "copies" };
@@ -764,6 +780,24 @@ mod tests {
             "Copying 1 photo to Trip… Esc stops."
         );
         assert!(!to(5, 2, What::Undo).how_far(None).contains("Esc"));
+    }
+
+    /// From a card that can only be read, a move ends as a copy. "Couldn't be moved" made somebody do it again, and there were two of each.
+    #[test]
+    fn a_move_that_left_the_originals_says_so() {
+        let to = || What::File {
+            to: "keep".into(),
+            mode: SortMode::Move,
+            shown: false,
+        };
+        let b = batch(to(), 2, &[ORIGINAL_STAYS, ORIGINAL_STAYS]);
+        let said = "2 photos copied to keep, but the originals couldn't be removed";
+        assert_eq!(b.problem().unwrap(), said);
+        let b = batch(to(), 3, &[ORIGINAL_STAYS]);
+        let said = "1 of 3 photos copied to keep, but the original couldn't be removed";
+        assert_eq!(b.problem().unwrap(), said);
+        let b = batch(to(), 3, &[ORIGINAL_STAYS, "Something else."]);
+        assert!(b.problem().unwrap().contains("couldn't be moved"));
     }
 
     /// A card with 10,000 files said "Bringing back 10000 photos…" where the dialog had said "Rename 10,000 Files"

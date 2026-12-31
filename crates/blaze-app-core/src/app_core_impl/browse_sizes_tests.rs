@@ -46,7 +46,10 @@ fn added_up(core: &mut AppCore) {
         core.now = Instant::now();
         core.tick_browse(core.now);
         let b = &core.browse;
-        if b.sizes.adding.is_none() && b.sizes.planned.is_some() && b.rows_match() {
+        // The plan has to be about the rows there are now. Read again just as the sizes came in, they had another version, and this ended before the sorting (the CI, 2026-12-31).
+        let planned = b.sizes.planned.is_some_and(|plan| plan.0 == b.version);
+        let sorted = b.sort.by != SortBy::Size || b.sizes.sorted == b.sizes.told;
+        if b.sizes.adding.is_none() && planned && sorted && b.rows_match() {
             return;
         }
         assert!(Instant::now() < end, "it never ends");

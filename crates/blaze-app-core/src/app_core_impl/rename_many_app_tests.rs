@@ -181,7 +181,7 @@ fn a_question_waits_for_its_answer() {
     let (title, text) = asked.unwrap();
     assert_eq!(title, "\u{201c}a.jpg\u{201d} can't be renamed");
     assert!(
-        text.starts_with("Something with the new name is there already. 0 of 2 files"),
+        text.starts_with("Something with that name is there already. 0 of 2 files"),
         "{text}"
     );
     assert!(core.batch_running() && core.rename_many.busy());
@@ -907,4 +907,111 @@ fn folders_that_change_places_are_told_apart() {
     core.undo();
     settle(&mut core);
     assert_eq!(trip.now(), before);
+}
+
+fn settle_files(core: &mut AppCore) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while core.batch_running() || core.quick_sort_queue().busy() {
+        assert!(Instant::now() < end);
+        core.now = Instant::now();
+        core.poll_quick_sort();
+        core.poll_renaming();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The settings of a photo that was moved are edited there, and then the move is undone. They stay, and that's said.
+#[test]
+fn undo_says_what_stayed_there() {
+    let (trip, mut core) = Trip::new(&["src/a.jpg", "src/a.xmp", "keep/z.jpg"]);
+    let (src, keep) = (trip.0.join("src/a.jpg"), trip.0.join("keep"));
+    core.sort_files(
+        vec![src.clone()],
+        keep.clone(),
+        crate::quick_sort::SortMode::Move,
+    );
+    settle_files(&mut core);
+    std::fs::write(keep.join("a.xmp"), "edited since").unwrap();
+    core.undo();
+    settle_files(&mut core);
+    assert!(src.is_file() && keep.join("a.xmp").is_file());
+    let said = toast(&core).to_string();
+    assert!(
+        said.contains("1 file that belongs with it stayed"),
+        "{said}"
+    );
+}
+
+/// While old names are put back, one is taken, and somebody stops. The question said that Undo goes on, and then there was none.
+#[test]
+fn a_stopped_undo_can_go_on() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    let before = trip.now();
+    rename(
+        &mut core,
+        trip.at(&["a.jpg", "b.jpg", "c.jpg"]),
+        vec![],
+        regex("$", "x"),
+    );
+    finish(&mut core);
+    std::fs::write(trip.0.join("b.jpg"), "new").unwrap();
+    core.effects.clear();
+    core.undo();
+    until(&mut core, "a question", |c| c.rename_many.asks);
+    let asked = core.effects.iter().find_map(|e| match e {
+        contract::CoreEffect::ShowRenameQuestion { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    let asked = asked.unwrap();
+    assert!(
+        asked.contains("old name") && !asked.contains("new name"),
+        "{asked}"
+    );
+    core.rename_answer(Answer::Stop);
+    finish(&mut core);
+    assert_ne!(trip.now(), before);
+    std::fs::remove_file(trip.0.join("b.jpg")).unwrap();
+    core.undo();
+    finish(&mut core);
+    assert_eq!(trip.now(), before);
+}
+
+/// Two of three were skipped, and the message was about the one that wasn't, as if that were all.
+#[test]
+fn one_of_three_isnt_all_of_them() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    core.rename_many(trip.at(&["a.jpg", "b.jpg", "c.jpg"]), vec![]);
+    core.rename_ask(regex("$", "x"), Duplicates::Number);
+    until(&mut core, "the plan", |c| c.rename_can_go());
+    for name in ["bx.jpg", "cx.jpg"] {
+        std::fs::write(trip.0.join(name), "new").unwrap();
+    }
+    core.rename_go();
+    until(&mut core, "a question", |c| c.rename_many.asks);
+    core.rename_answer(Answer::SkipAlike);
+    finish(&mut core);
+    let said = toast(&core).to_string();
+    assert!(
+        said.contains("1 of 3") && said.contains("skipped"),
+        "{said}"
+    );
+}
+
+/// The drive is away for a moment, and Undo works when it's back, for a folder as for a file.
+#[test]
+fn undo_waits_for_a_folders_drive() {
+    let (trip, mut core) = Trip::new(&["card/a/Trip/x.jpg", "card/b/z.jpg"]);
+    let before = trip.now();
+    let to = trip.0.join("card/b");
+    let mode = crate::quick_sort::SortMode::Move;
+    core.sort_all(vec![], vec![trip.0.join("card/a/Trip")], to, mode);
+    settle_files(&mut core);
+    assert_ne!(trip.now(), before);
+    std::fs::rename(trip.0.join("card"), trip.0.join("away")).unwrap();
+    core.undo();
+    settle_files(&mut core);
+    std::fs::rename(trip.0.join("away"), trip.0.join("card")).unwrap();
+    core.undo();
+    settle_files(&mut core);
+    assert_eq!(trip.now(), before, "{}", toast(&core));
 }

@@ -265,7 +265,7 @@ fn whats_in_the_way_stays() {
     assert_eq!(
         why,
         [
-            "Something with the new name is there already.",
+            "Something with that name is there already.",
             "A file is where its new folder should be.",
             "It isn't there anymore."
         ]
@@ -1313,10 +1313,7 @@ fn links() {
     // The link to nowhere keeps its name, and the file that wanted it keeps its own.
     assert_eq!(
         asked,
-        [(
-            s("a.jpg"),
-            s("Something with the new name is there already.")
-        )]
+        [(s("a.jpg"), s("Something with that name is there already."))]
     );
     assert!(std::fs::symlink_metadata(at.join("taken.jpg"))
         .unwrap()

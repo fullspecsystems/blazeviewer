@@ -330,20 +330,23 @@ pub fn put_back(done: usize, all: usize) -> String {
 }
 
 /// The question when one can't be renamed: a title, and what there is to say about it.
-pub fn question(name: &str, why: &str, done: usize, all: usize) -> (String, String) {
+/// `undoes`: the old names are being put back.
+pub fn question(name: &str, why: &str, done: usize, all: usize, undoes: bool) -> (String, String) {
     let title = format!("\u{201c}{name}\u{201d} can't be renamed");
     let undo = match done {
         0 => String::new(),
+        _ if undoes => " If you stop, Undo tries the others once more.".into(),
         1 => " If you stop, Undo gives that file its old name back.".into(),
         n => format!(
             " If you stop, one Undo gives those {} files their old names back.",
             number(n)
         ),
     };
-    let have = if done == 1 {
-        "has its new name"
-    } else {
-        "have their new names"
+    let have = match (done, undoes) {
+        (1, false) => "has its new name",
+        (_, false) => "have their new names",
+        (1, true) => "has its old name back",
+        (_, true) => "have their old names back",
     };
     let text = format!(
         "{why} {} of {} files {have} so far.{undo}",
@@ -515,13 +518,13 @@ mod tests {
             "Renamed 2 of 3 files. One was skipped and has its old name."
         );
         assert_eq!(number(1_234_567), "1,234,567");
-        let (_, text) = question("a.jpg", "Another program is using it.", 212, 1200);
+        let (_, text) = question("a.jpg", "Another program is using it.", 212, 1200, false);
         assert_eq!(
             text,
             "Another program is using it. 212 of 1,200 files have their new names so far. If you stop, one Undo gives those 212 files their old names back."
         );
         assert_eq!(
-            question("a", "Why.", 0, 2).1,
+            question("a", "Why.", 0, 2, false).1,
             "Why. 0 of 2 files have their new names so far."
         );
         assert!(interrupted(1, 2)

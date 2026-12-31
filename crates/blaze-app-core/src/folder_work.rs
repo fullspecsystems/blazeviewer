@@ -266,6 +266,15 @@ impl FolderWork {
             {
                 format!("{AWAY} {e}")
             }
+            // Undo of a move is a rename back. Its drive may have been pulled out, and then it's worth another try, as with a single file.
+            Self::Rename { from, to }
+                if !(crate::undo::folder_is_there(from) && crate::undo::folder_is_there(to)) =>
+            {
+                format!("{AWAY} {e}")
+            }
+            Self::Move { from, .. } if !crate::undo::folder_is_there(from) => {
+                format!("{AWAY} {e}")
+            }
             _ => e,
         })
     }
@@ -659,6 +668,7 @@ fn copy_into(
             return Err("There's something in it that can't be copied.".into());
         }
     }
+    crate::copying::like_the_folder(from, to);
     // Last, because what's written into it changes its date, and it may not be writable at all.
     if let Ok(about) = std::fs::metadata(from) {
         if let (Ok(date), Ok(dir)) = (about.modified(), open_for_its_date(to)) {
@@ -698,6 +708,7 @@ fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
     ) {
         let _ = file.set_modified(date);
     }
+    crate::copying::made_when(&about, to);
     Ok(())
 }
 

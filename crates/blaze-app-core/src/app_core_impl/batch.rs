@@ -390,7 +390,11 @@ impl AppCore {
         // A Live Photo's movie goes along with its photo. If both are selected, the photo is filed first and takes it along, so that they
         // keep one name. In the Trash each has its own place, so there the movie goes first.
         let last = matches!(what, What::File { .. });
-        files.sort_by_key(|(_, path)| crate::quick_sort::may_go_along(path) == last);
+        let goes_along = match self.sees_all_files() {
+            true => crate::quick_sort::may_belong,
+            false => crate::quick_sort::may_go_along,
+        };
+        files.sort_by_key(|(_, path)| goes_along(path) == last);
         let leaves = !matches!(
             &what,
             What::File {
@@ -435,11 +439,14 @@ impl AppCore {
                 b.taken = files.iter().filter_map(|&(i, _)| i).collect();
             }
         }
+        let chosen = files.iter().filter(|_| alone).map(|f| f.1.clone());
+        let chosen = Arc::new(chosen.collect::<HashSet<PathBuf>>());
         for (index, path) in &files {
             let (index, path) = (*index, path.clone());
             let work = match (&what, &folder) {
                 (What::File { to, mode, .. }, Some(folder)) => SortWork::File(SortJob {
                     alone,
+                    chosen: chosen.clone(),
                     index,
                     src: path,
                     dest_dir: folder.clone(),
@@ -707,7 +714,7 @@ impl AppCore {
                 b.companions_left += outcome.sidecar_failures;
                 // Copied, but the original couldn't be removed: it's still here, and so is the copy.
                 if job.mode == SortMode::Move && outcome.mode == SortMode::Copy {
-                    let why = "copied, but the original couldn't be removed".to_string();
+                    let why = crate::batch::ORIGINAL_STAYS.to_string();
                     b.failed.push(((job.index, job.src.clone()), why));
                 } else if job.name.is_some() {
                     b.renamed.push((job.src.clone(), outcome.dest.clone()));
@@ -760,6 +767,7 @@ impl AppCore {
                 to,
                 mode,
                 result,
+                stayed,
                 again,
                 ..
             } => match result {
@@ -776,6 +784,7 @@ impl AppCore {
                         b.withdrawn.push(to);
                     }
                     b.copies_left += usize::from(how != mode);
+                    b.companions_left += stayed;
                     b.returned.push((index, from));
                 }
                 Err(e) => {
@@ -932,7 +941,8 @@ impl AppCore {
         if let ([(_, file)], [], true) = (&others[..], &back[..], undoing) {
             one = Some(format!("Restored {}", crate::undo::back_in(file)));
         }
-        if let [(_, new)] = &b.renamed[..] {
+        // One of three isn't all of it: then the message with the others counts.
+        if let ([(_, new)], true) = (&b.renamed[..], b.total <= 1) {
             let name = crate::engine::file_name_of(&new.to_string_lossy());
             one = Some(format!("Renamed to {name}"));
         }

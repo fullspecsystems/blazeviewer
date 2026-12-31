@@ -112,13 +112,106 @@ pub(crate) fn take_halves_away() {
 }
 
 fn taken_away(half: &Path) -> bool {
-    let done = match std::fs::symlink_metadata(half) {
+    let remove = || match std::fs::symlink_metadata(half) {
         Ok(it) if it.is_dir() => std::fs::remove_dir_all(half),
         Ok(_) => std::fs::remove_file(half),
         Err(e) => Err(e),
     };
+    let done = remove().or_else(|_| {
+        // A copy of a file that's locked in Finder is locked, too, and nobody can remove it like that.
+        unlock_all(half);
+        remove()
+    });
     // It was never made, if at least its folder is there.
     done.is_ok() || !half.exists() && half.parent().is_some_and(Path::is_dir)
+}
+
+/// Finder's Locked on a file, or a folder: nobody can rename or remove it. Takes it off and says what there was, for [`lock_again`]. Only ever for copies that Blaze is making.
+#[cfg(target_os = "macos")]
+pub(crate) fn unlock(path: &Path) -> Option<u32> {
+    use std::os::macos::fs::MetadataExt;
+    let about = std::fs::symlink_metadata(path).ok()?;
+    let flags = about.st_flags();
+    let locked = flags & LOCKED != 0 && !about.is_symlink();
+    (locked && set_flags(path, flags & !LOCKED)).then_some(flags)
+}
+
+#[cfg(target_os = "macos")]
+const LOCKED: u32 = libc::UF_IMMUTABLE | libc::UF_APPEND;
+
+#[cfg(target_os = "macos")]
+fn set_flags(path: &Path, flags: u32) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: a path that ends with a nul.
+    unsafe { libc::chflags(path.as_ptr(), flags) == 0 }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn lock_again(path: &Path, flags: Option<u32>) {
+    if let Some(flags) = flags {
+        set_flags(path, flags);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn unlock(_: &Path) -> Option<u32> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn lock_again(_: &Path, _: Option<u32>) {}
+
+fn unlock_all(half: &Path) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    unlock(half);
+    let is_folder = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if is_folder(half) {
+        let inside = std::fs::read_dir(half).into_iter().flatten().flatten();
+        inside.for_each(|e| unlock_all(&e.path()));
+    }
+}
+
+/// The day a file was made goes along on the Mac, as with Finder. It's the only date that some scans have, and after a move to another drive nobody has the first one any more. A failure only
+/// costs the date.
+pub(crate) fn made_when(original: &std::fs::Metadata, copy: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::FileTimesExt;
+        let file = std::fs::File::open(copy);
+        if let (Ok(made), Ok(file)) = (original.created(), file) {
+            let _ = file.set_times(std::fs::FileTimes::new().set_created(made));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (original, copy);
+}
+
+/// What a Mac keeps about a folder besides its files: Finder's tags and icon, whether it's hidden, and the day it was made.
+pub(crate) fn like_the_folder(from: &Path, to: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        use std::os::unix::ffi::OsStrExt;
+        let text = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+        if let (Ok(a), Ok(b)) = (text(from), text(to)) {
+            let what = libc::COPYFILE_XATTR | libc::COPYFILE_ACL;
+            // SAFETY: two paths that end with a nul, and no state.
+            unsafe { libc::copyfile(a.as_ptr(), b.as_ptr(), std::ptr::null_mut(), what) };
+        }
+        if let Ok(about) = std::fs::symlink_metadata(from) {
+            if about.st_flags() & libc::UF_HIDDEN != 0 {
+                set_flags(to, libc::UF_HIDDEN);
+            }
+            made_when(&about, to);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (from, to);
 }
 
 /// Whether what this thread is at has been stopped.

@@ -657,6 +657,18 @@ pub(crate) fn may_go_along(path: &Path) -> bool {
     ending.is_some_and(|e| MOTION_EXTS.iter().any(|m| e.eq_ignore_ascii_case(m)))
 }
 
+/// The same where all files are listed and somebody has chosen the companions themselves.
+pub(crate) fn may_belong(path: &Path) -> bool {
+    let ending = path.extension().and_then(|e| e.to_str());
+    let all = || {
+        SIDECAR_EXTS
+            .iter()
+            .chain(SONG_EXTS)
+            .chain(&["srt", "ass", "ssa", "vtt", "sub", "idx"])
+    };
+    may_go_along(path) || ending.is_some_and(|e| all().any(|m| e.eq_ignore_ascii_case(m)))
+}
+
 /// One file a sort filed: the original as it was before, and what arrived.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SortedFile {
@@ -821,7 +833,8 @@ pub(crate) fn io_text(e: std::io::Error) -> String {
 /// `name`: what it's called there. That's Rename, with the folder it's in (task #360). What belongs to the photo gets the new
 /// name, too, and if any of those names is taken, nothing happens at all.
 ///
-/// `alone`: only this file, and nothing that belongs to it. Somebody has chosen it in another program, which shows them all.
+/// `alone`: only this file, and nothing that belongs to it. Somebody has chosen it in another program, which shows them all. What they have chosen as well does go along, so that the two
+/// have one name there: a photo beside a stranger's `.xmp` of the same name would get the stranger's edits.
 ///
 /// **Runs on a worker, never the event loop** (see the module doc).
 pub(crate) fn file_photo(
@@ -830,7 +843,7 @@ pub(crate) fn file_photo(
     mode: SortMode,
     seen: Option<FileStamp>,
     name: Option<&str>,
-    alone: bool,
+    alone: Option<&std::collections::HashSet<PathBuf>>,
 ) -> Result<SortOutcome, String> {
     if mode == SortMode::Move {
         not_in_a_photo_library(src)?;
@@ -862,10 +875,10 @@ pub(crate) fn file_photo(
                 .collect()
         })
         .unwrap_or_default();
-    let present = match alone {
-        true => Vec::new(),
-        false => companions_in(src_name, &siblings),
-    };
+    let mut present = companions_in(src_name, &siblings);
+    if let Some(chosen) = alone {
+        present.retain(|one| chosen.contains(&src_dir.join(&one.name)));
+    }
 
     // By another way, such as /tmp for /private/tmp. The file itself would be in its own way, and get a number.
     if mode == SortMode::Move && name.is_none() && same_folder(src_dir, dest_dir) {
@@ -942,7 +955,7 @@ pub(crate) fn file_photo(
 /// [`file_photo`] for a photo that hasn't changed.
 #[cfg(test)]
 pub(crate) fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcome, String> {
-    file_photo(src, dest_dir, mode, FileStamp::of(src), None, false)
+    file_photo(src, dest_dir, mode, FileStamp::of(src), None, None)
 }
 
 /// Whether both lead to one folder. **Asks the drive.**
@@ -996,15 +1009,24 @@ fn copy_whole(from: &Path, to: &Path) -> Result<Option<FileStamp>, String> {
                 original.len()
             ));
         }
+        crate::copying::made_when(&original, &temp);
+        // Locked in Finder, it couldn't even get its name.
+        let locked = crate::copying::unlock(&temp);
         // It stays open until it has its name and somebody has looked, so that no other one can have its number.
         let ours = std::fs::File::open(&temp).ok();
         let ours = ours.and_then(|file| Some((FileStamp::of_open(&file)?, file)));
         commit_no_clobber(&temp, to).map_err(|e| format!("{e:?}"))?;
+        crate::copying::lock_again(to, locked);
         #[cfg(test)]
         if let Some(somebody_does) = NAMED.take() {
             somebody_does();
         }
-        Ok(what_arrived(ours, from, to))
+        let arrived = what_arrived(ours, from, to);
+        // Esc, while the two were compared. Nobody has done anything to the copy, and it stays, as nobody knows either that it's ours.
+        if arrived.is_none() && crate::copying::is_stopped() {
+            return Err(crate::copying::STOPPED.into());
+        }
+        Ok(arrived)
     };
     copy().inspect_err(|_| crate::copying::take_away(&temp))
 }
@@ -1184,8 +1206,9 @@ pub struct SortJob {
     pub(crate) seen: Option<FileStamp>,
     /// Somebody was asked about it, or typed a new name for it. Then it's the one from that time.
     pub(crate) asked: Option<Asked>,
-    /// Nothing that belongs to it goes along ([`file_photo`]).
+    /// Nothing that belongs to it goes along ([`file_photo`]), unless it's `chosen` as well.
     pub(crate) alone: bool,
+    pub(crate) chosen: std::sync::Arc<std::collections::HashSet<PathBuf>>,
     pub(crate) batch: BatchId,
     /// Where the undo of a single one goes ([`crate::undo::UndoStack::reserve`]).
     pub(crate) undo_place: u64,
@@ -1420,6 +1443,8 @@ pub(crate) enum SortDone {
         mode: SortMode,
         /// What really happened: a Move that came back as a `Copy` left the sorted file there.
         result: Result<SortMode, UndoError>,
+        /// How many files that belong to it stayed there: another program has changed them, or the old place is taken.
+        stayed: usize,
         /// All of it once more, when it failed because a folder wasn't there.
         again: Option<Box<UndoAction>>,
         batch: BatchId,
@@ -1547,7 +1572,7 @@ impl SortWork {
                     job.mode,
                     job.seen,
                     job.name.as_deref(),
-                    job.alone,
+                    job.alone.then_some(&*job.chosen),
                 );
                 SortDone::Filed(job, result)
             }
@@ -1563,8 +1588,10 @@ impl SortWork {
             } => {
                 let result = match mode {
                     SortMode::Move => undo_move(&from, &to, &sidecars, &files),
-                    SortMode::Copy => undo_copy(&files, to_trash).map(|()| mode),
+                    SortMode::Copy => undo_copy(&files, to_trash).map(|()| (mode, 0)),
                 };
+                let stayed = result.as_ref().map_or(0, |r| r.1);
+                let result = result.map(|r| r.0);
                 let away = || !(folder_is_there(&from) && folder_is_there(&to));
                 let result = match result {
                     Err(UndoError::Failed(e)) if away() => {
@@ -1598,6 +1625,7 @@ impl SortWork {
                     name,
                     mode,
                     result,
+                    stayed,
                     again,
                     batch,
                 }
@@ -2078,13 +2106,13 @@ fn undo_copy(
 ///
 /// Only what the sort put there comes back. A file that another program edited or replaced since
 /// stays where it is. A sorted file that can't be removed stays too, and so do its companions:
-/// the original's folder gets copies of them all, and the answer is `Copy`.
+/// the original's folder gets copies of them all, and the answer is `Copy`. The number is how many of the companions stayed there.
 fn undo_move(
     from: &Path,
     to: &Path,
     sidecars: &[(PathBuf, PathBuf)],
     files: &[SortedFile],
-) -> Result<SortMode, UndoError> {
+) -> Result<(SortMode, usize), UndoError> {
     let changed = |at: &Path| {
         let ours = files.iter().find(|f| f.to == at);
         ours.is_none_or(|f| f.to.exists() && f.arrival_changed())
@@ -2110,6 +2138,7 @@ fn undo_move(
     restore_time(to);
     // Sidecars are best-effort on the way back too: the image is the operation, and a stuck
     // `.xmp` must not leave the undo half-done and unreportable.
+    let mut stayed = 0;
     for (orig, moved) in sidecars {
         // ⚠ The same no-clobber rule the image gets above. Undo used to move a sidecar back
         // unconditionally, so an editor that wrote a fresh `a.xmp` after the sort had it
@@ -2121,6 +2150,7 @@ fn undo_move(
                 "quick sort undo: {} reappeared — leaving the sorted copy alone",
                 crate::console::file(&orig)
             );
+            stayed += 1;
             continue;
         }
         if changed(moved) {
@@ -2128,17 +2158,21 @@ fn undo_move(
                 "quick sort undo: {} has changed, so it stays",
                 crate::console::file(&moved)
             );
+            stayed += 1;
             continue;
         }
         match transfer(moved, orig, mode) {
             Ok(_) => restore_time(moved),
-            Err(e) => eprintln!(
-                "quick sort undo: sidecar {} not restored: {e}",
-                crate::console::file(&moved)
-            ),
+            Err(e) => {
+                eprintln!(
+                    "quick sort undo: sidecar {} not restored: {e}",
+                    crate::console::file(&moved)
+                );
+                stayed += 1;
+            }
         }
     }
-    Ok(mode)
+    Ok((mode, stayed))
 }
 
 /// A path's file name as UTF-8. Refuses rather than going lossy: a lossy conversion would have
@@ -3244,7 +3278,7 @@ mod tests {
                 assert!(!src.exists() && there.files[0].to_stamp.is_some(), "{fs}");
                 let to = card.join("a.jpg");
                 let mode = undo_move(&src, &to, &[], &there.files);
-                assert_eq!(mode.unwrap(), SortMode::Move, "{fs}");
+                assert_eq!(mode.unwrap(), (SortMode::Move, 0), "{fs}");
                 assert!(src.exists() && !to.exists(), "{fs}");
                 t.write("trip/in/b.jpg", "one");
                 t.write("trip/c.jpg", "two");
@@ -3562,6 +3596,7 @@ mod tests {
             let work = SortWork::File(SortJob {
                 asked: None,
                 alone: false,
+                chosen: Default::default(),
                 makes_folder: true,
                 name: None,
                 batch: None,
@@ -3620,6 +3655,7 @@ mod tests {
         assert!(queue.submit(SortWork::File(SortJob {
             asked: None,
             alone: false,
+            chosen: Default::default(),
             batch: None,
             undo_place: 0,
             index: Some(0),
@@ -3659,5 +3695,118 @@ mod tests {
 
         assert!(out.is_err(), "a create_dir_all failure is reported");
         assert!(src.exists(), "and nothing was moved");
+    }
+
+    /// All Files lists a photo and its settings, both are selected, and one of the names is taken there. They keep one name: beside a stranger's `.xmp` the photo would get the
+    /// stranger's edits.
+    #[test]
+    fn what_was_chosen_together_keeps_one_name() {
+        let t = tempfile::tempdir().unwrap();
+        let (a, b) = (t.path().join("a"), t.path().join("b"));
+        for folder in [&a, &b] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        for name in ["IMG_1.jpg", "IMG_1.xmp", "IMG_1.txt"] {
+            std::fs::write(a.join(name), "mine").unwrap();
+        }
+        std::fs::write(b.join("IMG_1.xmp"), "a stranger's").unwrap();
+        let src = a.join("IMG_1.jpg");
+        let chosen = [src.clone(), a.join("IMG_1.xmp")].into_iter().collect();
+        let seen = FileStamp::of(&src);
+        let out = file_photo(&src, &b, SortMode::Move, seen, None, Some(&chosen)).unwrap();
+        assert_eq!(out.dest, b.join("IMG_1-1.jpg"));
+        let text = |p: PathBuf| std::fs::read_to_string(p).unwrap();
+        assert_eq!(text(b.join("IMG_1-1.xmp")), "mine");
+        assert_eq!(text(b.join("IMG_1.xmp")), "a stranger's");
+        assert!(a.join("IMG_1.txt").is_file(), "nobody has chosen that one");
+        // Alone it goes alone.
+        std::fs::write(a.join("IMG_2.jpg"), "x").unwrap();
+        std::fs::write(a.join("IMG_2.xmp"), "x").unwrap();
+        let src = a.join("IMG_2.jpg");
+        let none = Default::default();
+        let seen = FileStamp::of(&src);
+        file_photo(&src, &b, SortMode::Move, seen, None, Some(&none)).unwrap();
+        assert!(a.join("IMG_2.xmp").is_file());
+        for (name, is) in [
+            ("a.xmp", true),
+            ("a.MOV", true),
+            ("a.srt", true),
+            ("a.jpg", false),
+        ] {
+            assert_eq!(may_belong(Path::new(name)), is, "{name}");
+        }
+    }
+
+    /// Locked in Finder. The copy was locked before it had its name, so it never got one, and nobody could remove it either.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_locked_file_can_be_copied() {
+        use std::os::macos::fs::MetadataExt;
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("from"), t.path().join("to"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        let src = from.join("a.jpg");
+        std::fs::write(&src, "pixels").unwrap();
+        let lock = |on: &str, p: &Path| {
+            let done = std::process::Command::new("chflags")
+                .args(["-R", on])
+                .arg(p)
+                .status();
+            assert!(done.unwrap().success());
+        };
+        lock("uchg", &src);
+        let out = file_photo(&src, &to, SortMode::Copy, FileStamp::of(&src), None, None);
+        let there: Vec<_> = std::fs::read_dir(&to)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        let flags = std::fs::metadata(to.join("a.jpg")).map(|m| m.st_flags() & libc::UF_IMMUTABLE);
+        // Half of a copy with such a file in it can be taken away.
+        let half = t.path().join("half");
+        std::fs::create_dir(&half).unwrap();
+        std::fs::write(half.join("b.jpg"), "x").unwrap();
+        lock("uchg", &half);
+        crate::copying::take_away(&half);
+        let gone = !half.exists();
+        lock("nouchg", t.path());
+        assert_eq!(out.unwrap().dest, to.join("a.jpg"));
+        assert_eq!(there, ["a.jpg"], "nothing else stays");
+        assert_ne!(flags.unwrap(), 0, "and the copy is locked, as in Finder");
+        assert!(gone);
+    }
+
+    /// The day it was made is the only date that a scan has. After a move to another drive it was the day of the move.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_day_it_was_made_goes_along() {
+        use std::os::macos::fs::FileTimesExt;
+        use std::time::{Duration, SystemTime};
+        let t = tempfile::tempdir().unwrap();
+        let (a, b) = (t.path().join("a.jpg"), t.path().join("b.jpg"));
+        std::fs::write(&a, "x").unwrap();
+        std::fs::write(&b, "x").unwrap();
+        let day = SystemTime::UNIX_EPOCH + Duration::from_secs(1_262_304_000);
+        let times = std::fs::FileTimes::new().set_modified(day).set_created(day);
+        std::fs::File::open(&a).unwrap().set_times(times).unwrap();
+        crate::copying::made_when(&std::fs::metadata(&a).unwrap(), &b);
+        assert_eq!(std::fs::metadata(&b).unwrap().created().unwrap(), day);
+        let (from, to) = (t.path().join("from"), t.path().join("to"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        let run = |c: &str, a: &[&str], p: &Path| {
+            let out = std::process::Command::new(c)
+                .args(a)
+                .arg(p)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        run("xattr", &["-w", "com.example.tag", "red"], &from);
+        run("chflags", &["hidden"], &from);
+        crate::copying::like_the_folder(&from, &to);
+        assert_eq!(run("xattr", &["-p", "com.example.tag"], &to), "red");
+        assert_eq!(run("stat", &["-f", "%Sf"], &to), "hidden");
     }
 }
