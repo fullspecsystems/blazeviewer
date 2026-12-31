@@ -85,7 +85,7 @@ final class MenuChordTests: XCTestCase {
     func testAHeldReturnAnswersNothing() {
         let (enter, space, esc): (CGKeyCode, CGKeyCode, CGKeyCode) = (36, 49, 53)
         func held(_ code: CGKeyCode, again: Bool, up: Bool = false) -> Bool {
-            AlertAnswers.isHeld(key(code, [], again: again, up: up))
+            CoreModel.isHeldAnswer(key(code, [], again: again, up: up))
         }
         for code in [enter, 76, space] {
             XCTAssertTrue(held(code, again: true), "\(code)")

@@ -210,6 +210,9 @@ Use distinct synthetic file identities and record the exact affected set, confir
   - **31 December · on `main` as `e9290352`.** 14,520 Rust tests and 40 Swift suites on the Mac, 3,383 on Linux and the Windows job pass. Every fault that a review found is fixed:
     a closed folder that was selected as a whole, a refused file after which the next one was up, a slideshow behind an open menu, a held Return that answered a question, and Undo
     that reached past a delete that had only begun.
+  - **31 December, later · held keys, the last piece.** On Windows a held Space still answered, as the rule took a focused button for a text field (Armin). Fixed in `bb6b196a`, and
+    12 of 12 questions wait. The Mac had the fault with Return in every try before its fix, and 13 of 13 tries hold with it (Fabio). When the Trash won't take a file the question
+    says so, and a question about a photo stands over that very photo, with nothing going on behind it.
   - **Outstanding risks, none known to touch a wrong file:**
     1. *A drive that goes away in the middle* is covered by tests and by the silent drives in Armin's VM, and nobody has pulled a real stick yet (the owner, around 3 January).
     2. *A drive without a Trash or Recycle Bin* is only simulated in tests.

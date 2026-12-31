@@ -225,6 +225,8 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   mistake "always one file", one file needs no question, and a made-up picture went to the Trash of the Mac it ran on. A Swift test's
   core now refuses the Trash (`delete::leave_the_trash_alone`). A deliberate mistake that can delete, move or overwrite only runs with
   that guard in the built library: `strings` on the library finds "tests leave the real Trash alone". (Hit 2026-12-29.)
+- **Two key logs, one added before the app's own `addLocalMonitorForEvents` and one after it, don't say what the app let through.** AppKit asks its monitors in no fixed order:
+  with the same code one run asked the last one first and another run the app's own. Log inside the app's own monitor, what comes in and what it hands on. (Hit 2026-12-31.)
 
 ## When something only appears after a click
 
@@ -319,6 +321,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   looks for translations in the folder that the program is in, and for a test that's `target/debug/deps`. With 243,000 old files in there, a small PNG took
   more than ten seconds. `sample PID` shows threads in `CFBundleCopyLProjDirectories`. Count with `ls -f target/debug/deps | wc -l`, and clean with
   `scripts/clean-caches.sh --delete`. The app has a bundle of its own and isn't affected. (Hit 2026-12-30.)
+- **A fix that passes its tests fails in the test machine, every single time, and builds that only differ by a log line hold.** The package that ran there was the one from
+  before the fix. It has the same name and the same folder, and the copy that somebody had compared was the one on the host. Two people looked for a fault in the compiler and
+  in AppKit for an hour. So read the build id **inside** the test machine right before each run (`PBBuildID` in the Info.plist, About on Windows), with a hash of the
+  executable, and write both down with the result. (Hit 2026-12-31.)
 
 ## Comparing pictures with a reference
 
