@@ -1,0 +1,1133 @@
+//! The toolbar as a window of Windows' own (JD, 2026-12-31: "build the native win32 toolbar as an alternate design so we can
+//! see what it looks like"), beside the egui strip ([`crate::toolbar`]) for a comparison. `BLAZE_TOOLBAR=native` shows it.
+//!
+//! The same buttons, the same order, the same actions and the same plan for a narrow window as the egui strip: only the
+//! drawing differs. It's drawn the way Windows 11 draws a command bar (Explorer's, WinUI's): its glyphs from Segoe Fluent
+//! Icons, the system's own icon font (Segoe MDL2 Assets on Windows 10), Segoe UI Variable for the words, a subtle fill
+//! under the pointer and a quieter one while pressed, 4-pixel corners, thin lines between the groups, the accent for a
+//! button that's on, and the system's tooltips. Nothing of it is bundled: the fonts are Windows'.
+//!
+//! Like Browse's pane it's a child of the main window, in the strip the egui toolbar reserves at the top, so the picture
+//! is fitted below it as before. It never takes the keyboard.
+
+use blaze_app_core::{Action, Keymap};
+use std::cell::RefCell;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
+    DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, InvalidateRect, SelectObject, SetBkMode,
+    SetGraphicsMode, SetTextColor, SetWorldTransform, CLEARTYPE_QUALITY, DEFAULT_CHARSET,
+    DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FONT_CLIP_PRECISION,
+    FONT_OUTPUT_PRECISION, FW_NORMAL, GM_ADVANCED, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    XFORM,
+};
+use windows::Win32::UI::Controls::{TOOLTIP_FLAGS, TTTOOLINFOW};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, KillTimer, LoadCursorW,
+    RegisterClassW, SendMessageW, SetTimer, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW,
+    HMENU, IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NOTIFY, WM_PAINT, WM_TIMER, WNDCLASSW,
+    WS_CHILD, WS_CLIPSIBLINGS, WS_EX_TOPMOST, WS_POPUP,
+};
+
+use crate::browse_native::{rgb, smooth_round_rect, wide};
+use crate::panels_ui::PanelAction;
+use crate::toolbar::{self, ToolbarState};
+
+/// Whether the native toolbar is asked for instead of egui's: `BLAZE_TOOLBAR=native`, read once.
+pub fn wanted() -> bool {
+    static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WANTED.get_or_init(|| {
+        std::env::var("BLAZE_TOOLBAR").is_ok_and(|v| v.eq_ignore_ascii_case("native"))
+    })
+}
+
+/// Whether the two-tone icons have their part in the accent: `BLAZE_TOOLBAR_DETAILS=off` leaves them plain, to compare.
+fn details() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("BLAZE_TOOLBAR_DETAILS").is_ok_and(|v| v.eq_ignore_ascii_case("off"))
+    })
+}
+
+/// Points, as the egui strip has them.
+/// A button: as high as the egui strip's, and as wide as Explorer's command bar has them, 48 points from one to the next.
+const BTN: f64 = 32.0;
+const BTN_W: f64 = 40.0;
+const ITEM_GAP: f64 = 8.0;
+const GROUP_GAP: f64 = 17.0;
+/// The egui strip's pitch, for its plan of what fits in a narrow window.
+const EGUI_PITCH: f64 = 34.0;
+const EDGE_PAD: f64 = 8.0;
+const ICON: f64 = 16.0;
+const LABEL_W: f64 = 6.0 + 5.0 * 7.0;
+const RADIUS: f64 = 4.0;
+/// The line between two groups: as high as a glyph and a bit, as WinUI's AppBarSeparator.
+const SEPARATOR_H: f64 = 20.0;
+
+/// Windows 11's command bar, light and dark: the layer behind it, the subtle fills under the pointer and while pressed, the
+/// text, the quieter text, text that can't be used, the lines between groups and below the strip.
+struct Look {
+    back: u32,
+    hover: u32,
+    pressed: u32,
+    text: u32,
+    quiet: u32,
+    off: u32,
+    line: u32,
+}
+
+const DARK: Look = Look {
+    back: 0x202020,
+    hover: 0x2D2D2D,
+    pressed: 0x292929,
+    text: 0xFFFFFF,
+    quiet: 0xC5C5C5,
+    off: 0x6E6E6E,
+    line: 0x333333,
+};
+const LIGHT: Look = Look {
+    back: 0xF3F3F3,
+    hover: 0xEAEAEA,
+    pressed: 0xEDEDED,
+    text: 0x1A1A1A,
+    quiet: 0x5D5D5D,
+    off: 0x9D9D9D,
+    line: 0xE0E0E0,
+};
+
+/// What a button does when it's used.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Does {
+    /// Once, on the click.
+    Click(Action),
+    /// Held, it goes on (hold-to-blaze), as the egui strip's Previous, Next and the random ones.
+    Hold(Action),
+    Browse,
+}
+
+#[derive(Clone, Debug)]
+struct Button {
+    glyph: char,
+    mirror: bool,
+    does: Does,
+    on: bool,
+    enabled: bool,
+    tip: String,
+    /// The slideshow's interval beside its glyph, and how much of it is filled with the accent.
+    label: Option<(String, Option<f32>)>,
+    /// A second glyph under the first, in Windows' accent, as Windows 11's two-tone icons have a part in it (JD): Play's
+    /// triangle, the info disc, the folder.
+    fill: Option<char>,
+    /// In the window's pixels, once laid out.
+    rect: RECT,
+}
+
+#[derive(Default)]
+struct Shared {
+    hwnd: isize,
+    tip: isize,
+    dark: bool,
+    /// The two-tone icons' accent, as `0xRRGGBB`.
+    detail: u32,
+    scale: f64,
+    buttons: Vec<Button>,
+    /// Where the lines between groups go, and the counter's words and place.
+    lines: Vec<i32>,
+    counter: Option<(String, RECT)>,
+    hover: Option<usize>,
+    pressed: Option<usize>,
+    /// For the app's next turn.
+    actions: Vec<PanelAction>,
+    icons: isize,
+    words: isize,
+    small: isize,
+    /// The slide on screen, as the core last said it: how far it was, how long it had to go, and when that was. The fill is
+    /// worked out from it each time the button is drawn, so it moves smoothly (JD: as it does on the Mac).
+    glide: Option<(f32, Option<f32>, std::time::Instant)>,
+}
+
+thread_local! {
+    static SHARED: RefCell<Shared> = RefCell::new(Shared::default());
+}
+
+/// The toolbar window, while there is one.
+pub struct NativeToolbar {
+    hwnd: HWND,
+    /// What it shows now, and the keymap's words for its tooltips, compared each turn.
+    state: Option<ToolbarState>,
+    placed: Option<(i32, i32, i32, i32)>,
+    timer: bool,
+}
+
+const TIMER: usize = 0x7B;
+
+impl NativeToolbar {
+    /// A child of the main window, hidden until it's placed.
+    pub fn new(parent: isize) -> Option<Self> {
+        // SAFETY: a window class and a child window of our own, on the app's thread.
+        unsafe {
+            let class = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(proc),
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                lpszClassName: w!("BlazeToolbar"),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&class);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("BlazeToolbar"),
+                PCWSTR::null(),
+                WS_CHILD | WS_CLIPSIBLINGS,
+                0,
+                0,
+                0,
+                0,
+                Some(HWND(parent as *mut _)),
+                Some(HMENU(std::ptr::null_mut())),
+                None,
+                None,
+            )
+            .ok()?;
+            SHARED.with(|s| s.borrow_mut().hwnd = hwnd.0 as isize);
+            make_tip(hwnd);
+            Some(Self {
+                hwnd,
+                state: None,
+                placed: None,
+                timer: false,
+            })
+        }
+    }
+
+    /// In the strip at the top of the main window's client area, `(x, y, w, h)` in its pixels; `None` hides it.
+    pub fn place(&mut self, at: Option<(i32, i32, i32, i32)>) {
+        if self.placed == at {
+            return;
+        }
+        self.placed = at;
+        // SAFETY: our own child window.
+        unsafe {
+            match at {
+                Some((x, y, w, h)) => {
+                    let _ =
+                        SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                    let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                }
+                None => {
+                    let _ = ShowWindow(self.hwnd, SW_HIDE);
+                }
+            }
+        }
+        self.state = None; // laid out again for the new width
+    }
+
+    /// What it shows, as the egui strip's state says, at the display's `scale`. Drawn again only when that changed.
+    pub fn show(&mut self, st: ToolbarState, keymap: &Keymap, scale: f64) {
+        if self.state == Some(st) {
+            return;
+        }
+        self.state = Some(st);
+        let hwnd = self.hwnd;
+        // SAFETY: our own window, asked its size.
+        let width = unsafe {
+            let mut r = RECT::default();
+            let _ = GetClientRect(hwnd, &mut r);
+            r.right
+        };
+        let scale = scale.max(0.5);
+        let (buttons, lines, counter) = lay_out(&st, keymap, width, scale);
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.scale != scale || s.icons == 0 {
+                fonts(&mut s, scale);
+            }
+            if s.dark != st.dark || s.detail == 0 {
+                s.detail = detail_colour(st.dark);
+            }
+            s.dark = st.dark;
+            s.scale = scale;
+            // A tool for each button, so that each says its own words where it is.
+            let tools_changed = s.buttons.len() != buttons.len()
+                || s.buttons
+                    .iter()
+                    .zip(&buttons)
+                    .any(|(a, b)| a.rect != b.rect);
+            s.buttons = buttons;
+            s.lines = lines;
+            s.counter = counter;
+            if tools_changed {
+                retool(&s);
+            }
+        });
+        // SAFETY: our own window's repaint.
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+
+    /// The slide on screen, from the core each turn. While it runs the slideshow's button is drawn again about 60 times a
+    /// second, by itself, and only that button: a few dozen pixels.
+    pub fn slide(&mut self, progress: Option<blaze_app_core::slide_motion::Progress>) {
+        let glide = progress.map(|p| (p.part, p.left, std::time::Instant::now()));
+        let moving = glide.is_some_and(|(_, left, _)| left.is_some());
+        SHARED.with(|s| s.borrow_mut().glide = glide);
+        // SAFETY: our own window's timer.
+        unsafe {
+            if moving && !self.timer {
+                let _ = SetTimer(Some(self.hwnd), TIMER, 15, None);
+                self.timer = true;
+            } else if !moving && self.timer {
+                let _ = KillTimer(Some(self.hwnd), TIMER);
+                self.timer = false;
+                let _ = InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
+    }
+
+    /// What was used since the last turn, for the app to do as it does the egui strip's.
+    pub fn take_actions(&self) -> Vec<PanelAction> {
+        SHARED.with(|s| std::mem::take(&mut s.borrow_mut().actions))
+    }
+}
+
+impl Drop for NativeToolbar {
+    fn drop(&mut self) {
+        // SAFETY: our own window, and its tooltip with it.
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+fn fonts(s: &mut Shared, scale: f64) {
+    // SAFETY: fonts of our own, the old ones deleted.
+    unsafe {
+        for f in [s.icons, s.words, s.small] {
+            if f != 0 {
+                let _ = DeleteObject(HGDIOBJ(f as *mut _));
+            }
+        }
+        let font = |name: PCWSTR, points: f64| {
+            CreateFontW(
+                -((points * scale).round() as i32),
+                0,
+                0,
+                0,
+                FW_NORMAL.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                FONT_OUTPUT_PRECISION(0),
+                FONT_CLIP_PRECISION(0),
+                CLEARTYPE_QUALITY,
+                0,
+                name,
+            )
+            .0 as isize
+        };
+        // Windows 11's icons, or Windows 10's, which have the same code points for these.
+        s.icons = if has_font("Segoe Fluent Icons") {
+            font(w!("Segoe Fluent Icons"), ICON)
+        } else {
+            font(w!("Segoe MDL2 Assets"), ICON)
+        };
+        let text = if has_font("Segoe UI Variable Text") {
+            w!("Segoe UI Variable Text")
+        } else {
+            w!("Segoe UI")
+        };
+        s.words = font(text, 13.0);
+        s.small = font(text, 12.0);
+    }
+}
+
+/// Whether a font of that name is installed: Segoe Fluent Icons and Segoe UI Variable came with Windows 11.
+fn has_font(name: &str) -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        EnumFontFamiliesExW, GetDC, ReleaseDC, LOGFONTW, TEXTMETRICW,
+    };
+    unsafe extern "system" fn found(
+        _: *const LOGFONTW,
+        _: *const TEXTMETRICW,
+        _: u32,
+        seen: LPARAM,
+    ) -> i32 {
+        *(seen.0 as *mut bool) = true;
+        0
+    }
+    let mut seen = false;
+    let mut want = LOGFONTW {
+        lfCharSet: DEFAULT_CHARSET,
+        ..Default::default()
+    };
+    for (i, c) in name.encode_utf16().take(31).enumerate() {
+        want.lfFaceName[i] = c;
+    }
+    // SAFETY: the screen's DC, asked for one family and let go.
+    unsafe {
+        let dc = GetDC(None);
+        EnumFontFamiliesExW(
+            dc,
+            &want,
+            Some(found),
+            LPARAM(&mut seen as *mut bool as isize),
+            0,
+        );
+        ReleaseDC(None, dc);
+    }
+    seen
+}
+
+/// The buttons as the egui strip has them, laid out in `width` pixels: the groups from the left with a line between two, and
+/// the counter and Full Screen at the right. The same plan drops the folder buttons first, then rotate, then random.
+fn lay_out(
+    st: &ToolbarState,
+    keymap: &Keymap,
+    width: i32,
+    scale: f64,
+) -> (Vec<Button>, Vec<i32>, Option<(String, RECT)>) {
+    let px = |points: f64| (points * scale).round() as i32;
+    // The egui strip's plan, for the same width of buttons: these are wider.
+    let plan = toolbar::plan((f64::from(width) / scale * EGUI_PITCH / (BTN_W + ITEM_GAP)) as f32);
+    let tip = |name: &str, action| toolbar::tip(keymap, name, action);
+    let button = |glyph: u32, does, tip: String| Button {
+        glyph: char::from_u32(glyph).unwrap_or(' '),
+        mirror: false,
+        does,
+        on: false,
+        enabled: true,
+        tip,
+        label: None,
+        fill: None,
+        rect: RECT::default(),
+    };
+    let mut groups: Vec<Vec<Button>> = Vec::new();
+    if let Some(open) = st.browse {
+        groups.push(vec![Button {
+            on: open,
+            ..button(0xE8A0, Does::Browse, tip("Browse", Action::Browse))
+        }]);
+    }
+    groups.push(vec![
+        button(
+            0xE76B,
+            Does::Hold(Action::Prev),
+            toolbar::hold_tip(keymap, "Previous", Action::Prev),
+        ),
+        button(
+            0xE76C,
+            Does::Hold(Action::Next),
+            toolbar::hold_tip(keymap, "Next", Action::Next),
+        ),
+    ]);
+    if plan.random {
+        groups.push(vec![
+            Button {
+                mirror: true,
+                ..button(
+                    0xE8B1,
+                    Does::Hold(Action::RandomPrev),
+                    tip("Previous random", Action::RandomPrev),
+                )
+            },
+            button(
+                0xE8B1,
+                Does::Hold(Action::Random),
+                tip("Random", Action::Random),
+            ),
+        ]);
+    }
+    if plan.folder_nav {
+        groups.push(vec![
+            button(
+                0xE892,
+                Does::Click(Action::PrevFolder),
+                tip("Previous folder", Action::PrevFolder),
+            ),
+            button(
+                0xE893,
+                Does::Click(Action::NextFolder),
+                tip("Next folder", Action::NextFolder),
+            ),
+        ]);
+    }
+    let (play, play_name) = if st.playing {
+        (0xE769, "Pause")
+    } else {
+        (0xE768, "Play")
+    };
+    groups.push(vec![
+        Button {
+            on: st.playing,
+            enabled: st.has_motion,
+            fill: (!st.playing).then_some('\u{F5B0}'),
+            ..button(
+                play,
+                Does::Click(Action::PlayPause),
+                tip(play_name, Action::PlayPause),
+            )
+        },
+        Button {
+            on: st.slideshow,
+            label: Some((
+                toolbar::interval(st.slideshow_interval),
+                st.slide.map(|s| s.part()),
+            )),
+            ..button(
+                0xE786,
+                Does::Click(Action::SlideshowToggle),
+                tip("Slideshow", Action::SlideshowToggle),
+            )
+        },
+    ]);
+    if plan.rotate {
+        groups.push(vec![
+            Button {
+                mirror: true,
+                ..button(
+                    0xE7AD,
+                    Does::Click(Action::RotateCcw),
+                    tip("Rotate left", Action::RotateCcw),
+                )
+            },
+            button(
+                0xE7AD,
+                Does::Click(Action::RotateCw),
+                tip("Rotate right", Action::RotateCw),
+            ),
+        ]);
+    }
+    groups.push(vec![Button {
+        enabled: st.can_delete,
+        ..button(
+            0xE74D,
+            Does::Click(Action::Delete),
+            tip("Delete", Action::Delete),
+        )
+    }]);
+    groups.push(vec![
+        Button {
+            on: st.tree_visible,
+            fill: Some('\u{E8D5}'),
+            ..button(
+                0xE8B7,
+                Does::Click(Action::FolderTree),
+                tip("Folder tree", Action::FolderTree),
+            )
+        },
+        Button {
+            on: st.info_basic,
+            ..button(
+                0xEA37,
+                Does::Click(Action::Info),
+                tip("Info line", Action::Info),
+            )
+        },
+        Button {
+            on: st.info_full,
+            fill: Some('\u{F167}'),
+            ..button(
+                0xE946,
+                Does::Click(Action::FullExif),
+                tip("Info panel", Action::FullExif),
+            )
+        },
+    ]);
+    let (height, side, wide) = (px(toolbar::TOOLBAR_H as f64), px(BTN), px(BTN_W));
+    let top = (height - side) / 2;
+    let mut x = px(EDGE_PAD);
+    let mut lines = Vec::new();
+    let mut buttons = Vec::new();
+    for (g, group) in groups.into_iter().enumerate() {
+        if g > 0 {
+            // The line in the middle of the gap between two groups.
+            lines.push(x + px(GROUP_GAP) / 2 - px(ITEM_GAP));
+            x += px(GROUP_GAP) - px(ITEM_GAP);
+        }
+        for mut b in group {
+            let w = wide + if b.label.is_some() { px(LABEL_W) } else { 0 };
+            b.rect = RECT {
+                left: x,
+                top,
+                right: x + w,
+                bottom: top + side,
+            };
+            x += w + px(ITEM_GAP);
+            buttons.push(b);
+        }
+    }
+    // At the right: Full Screen, and the counter before it.
+    let right = width - px(EDGE_PAD);
+    let mut full = button(
+        0xE740,
+        Does::Click(Action::Fullscreen),
+        tip("Fullscreen", Action::Fullscreen),
+    );
+    full.rect = RECT {
+        left: right - side,
+        top,
+        right,
+        bottom: top + side,
+    };
+    let counter = st.counter.map(|(i, n)| {
+        let words = format!(
+            "{} / {}",
+            blaze_hud::hud::format_thousands(i as u64),
+            blaze_hud::hud::format_thousands(n as u64)
+        );
+        let end = full.rect.left - px(GROUP_GAP);
+        (
+            words,
+            RECT {
+                left: (end - px(120.0)).max(x),
+                top: 0,
+                right: end,
+                bottom: height,
+            },
+        )
+    });
+    buttons.push(full);
+    (buttons, lines, counter)
+}
+
+/// A tooltip window for the toolbar, its words asked for when they're shown. Dark in the dark theme.
+fn make_tip(owner: HWND) {
+    const TTS_ALWAYSTIP: u32 = 0x01;
+    const TTS_NOPREFIX: u32 = 0x02;
+    const TTM_SETMAXTIPWIDTH: u32 = 0x0400 + 24;
+    // SAFETY: a tooltip window of our own, owned by the toolbar.
+    unsafe {
+        let Ok(tip) = CreateWindowExW(
+            WS_EX_TOPMOST,
+            w!("tooltips_class32"),
+            PCWSTR::null(),
+            WINDOW_STYLE(WS_POPUP.0 | TTS_ALWAYSTIP | TTS_NOPREFIX),
+            0,
+            0,
+            0,
+            0,
+            Some(owner),
+            None,
+            None,
+            None,
+        ) else {
+            return;
+        };
+        SendMessageW(tip, TTM_SETMAXTIPWIDTH, Some(WPARAM(0)), Some(LPARAM(480)));
+        SHARED.with(|s| s.borrow_mut().tip = tip.0 as isize);
+    }
+}
+
+/// One tool for each button, where it is, its words asked for when shown (`TTN_GETDISPINFOW`).
+fn retool(s: &Shared) {
+    const TTM_ADDTOOLW: u32 = 0x0400 + 50;
+    const TTM_DELTOOLW: u32 = 0x0400 + 51;
+    const TTF_SUBCLASS: u32 = 0x10;
+    if s.tip == 0 {
+        return;
+    }
+    let tip = HWND(s.tip as *mut _);
+    let hwnd = HWND(s.hwnd as *mut _);
+    // SAFETY: our own tooltip, told of rectangles of our own window.
+    unsafe {
+        let theme = if s.dark {
+            w!("DarkMode_Explorer")
+        } else {
+            w!("Explorer")
+        };
+        let _ = windows::Win32::UI::Controls::SetWindowTheme(tip, theme, PCWSTR::null());
+        for id in 0..32usize {
+            let info = TTTOOLINFOW {
+                cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+                hwnd,
+                uId: id,
+                ..Default::default()
+            };
+            SendMessageW(
+                tip,
+                TTM_DELTOOLW,
+                Some(WPARAM(0)),
+                Some(LPARAM(&info as *const _ as isize)),
+            );
+        }
+        for (id, b) in s.buttons.iter().enumerate() {
+            let info = TTTOOLINFOW {
+                cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+                uFlags: TOOLTIP_FLAGS(TTF_SUBCLASS),
+                hwnd,
+                uId: id,
+                rect: b.rect,
+                lpszText: windows::core::PWSTR(-1isize as *mut u16), // LPSTR_TEXTCALLBACKW
+                ..Default::default()
+            };
+            SendMessageW(
+                tip,
+                TTM_ADDTOOLW,
+                Some(WPARAM(0)),
+                Some(LPARAM(&info as *const _ as isize)),
+            );
+        }
+    }
+}
+
+fn hit(x: i32, y: i32) -> Option<usize> {
+    SHARED.with(|s| {
+        s.borrow().buttons.iter().position(|b| {
+            b.enabled
+                && x >= b.rect.left
+                && x < b.rect.right
+                && y >= b.rect.top
+                && y < b.rect.bottom
+        })
+    })
+}
+
+fn point(lp: LPARAM) -> (i32, i32) {
+    (
+        (lp.0 & 0xFFFF) as i16 as i32,
+        ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+    )
+}
+
+fn redraw(h: HWND) {
+    // SAFETY: our own window.
+    unsafe {
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        // Clicked, it never takes the keyboard from the photo or from Browse.
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(h, &mut ps);
+            paint(h, hdc);
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = point(lp);
+            let at = hit(x, y);
+            let changed = SHARED.with(|s| std::mem::replace(&mut s.borrow_mut().hover, at) != at);
+            if changed {
+                redraw(h);
+            }
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: h,
+                dwHoverTime: 0,
+            };
+            let _ = TrackMouseEvent(&mut track);
+        }
+        // WM_MOUSELEAVE
+        0x02A3 => {
+            SHARED.with(|s| s.borrow_mut().hover = None);
+            redraw(h);
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = point(lp);
+            if let Some(i) = hit(x, y) {
+                SetCapture(h);
+                SHARED.with(|s| {
+                    let mut s = s.borrow_mut();
+                    s.pressed = Some(i);
+                    // Held, Previous and Next go on until it's let go, as their keys do.
+                    if let Does::Hold(action) = s.buttons[i].does {
+                        s.actions.push(PanelAction::ToolbarNavPress(action));
+                    }
+                });
+                redraw(h);
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = point(lp);
+            let over = hit(x, y);
+            let pressed = SHARED.with(|s| s.borrow_mut().pressed.take());
+            if let Some(i) = pressed {
+                SHARED.with(|s| {
+                    let mut s = s.borrow_mut();
+                    match s.buttons[i].does {
+                        Does::Hold(_) => s.actions.push(PanelAction::ToolbarNavRelease),
+                        // A click is a press and a release on the same button.
+                        Does::Click(action) if over == Some(i) => {
+                            s.actions.push(PanelAction::ToolbarAction(action))
+                        }
+                        Does::Browse if over == Some(i) => {
+                            s.actions.push(PanelAction::ToggleBrowse)
+                        }
+                        _ => {}
+                    }
+                });
+                let _ = ReleaseCapture();
+                redraw(h);
+            }
+            return LRESULT(0);
+        }
+        // Another window took the mouse in the middle of a press: a held button lets go.
+        WM_CAPTURECHANGED => {
+            let pressed = SHARED.with(|s| s.borrow_mut().pressed.take());
+            if let Some(i) = pressed {
+                SHARED.with(|s| {
+                    let mut s = s.borrow_mut();
+                    if matches!(s.buttons[i].does, Does::Hold(_)) {
+                        s.actions.push(PanelAction::ToolbarNavRelease);
+                    }
+                });
+                redraw(h);
+            }
+        }
+        WM_TIMER if wp.0 == TIMER => {
+            // Only the slideshow's button.
+            let at = SHARED.with(|s| {
+                s.borrow()
+                    .buttons
+                    .iter()
+                    .find(|b| b.label.is_some())
+                    .map(|b| b.rect)
+            });
+            if let Some(r) = at {
+                let _ = InvalidateRect(Some(h), Some(&r), false);
+            }
+            return LRESULT(0);
+        }
+        WM_NOTIFY => {
+            const TTN_GETDISPINFOW: u32 = (-530i32) as u32;
+            let head = &*(lp.0 as *const windows::Win32::UI::Controls::NMHDR);
+            if head.code == TTN_GETDISPINFOW {
+                let info = &mut *(lp.0 as *mut windows::Win32::UI::Controls::NMTTDISPINFOW);
+                let id = info.hdr.idFrom;
+                thread_local! {
+                    static WORDS: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
+                }
+                let words = SHARED.with(|s| s.borrow().buttons.get(id).map(|b| b.tip.clone()));
+                if let Some(words) = words {
+                    WORDS.with(|w| {
+                        let mut w = w.borrow_mut();
+                        *w = wide(&words);
+                        info.lpszText = windows::core::PWSTR(w.as_mut_ptr());
+                    });
+                }
+                return LRESULT(0);
+            }
+        }
+        WM_DESTROY => {
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                for f in [s.icons, s.words, s.small] {
+                    if f != 0 {
+                        let _ = DeleteObject(HGDIOBJ(f as *mut _));
+                    }
+                }
+                *s = Shared::default();
+            });
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, msg, wp, lp)
+}
+
+/// The strip, drawn whole into a bitmap first and then put on the screen at once, so nothing flickers.
+unsafe fn paint(h: HWND, screen: HDC) {
+    let mut r = RECT::default();
+    let _ = GetClientRect(h, &mut r);
+    let (w, hh) = (r.right, r.bottom);
+    if w <= 0 || hh <= 0 {
+        return;
+    }
+    let dc = CreateCompatibleDC(Some(screen));
+    let bitmap = CreateCompatibleBitmap(screen, w, hh);
+    let old_bitmap = SelectObject(dc, HGDIOBJ(bitmap.0));
+    SHARED.with(|s| draw(dc, r, &s.borrow()));
+    let _ = BitBlt(screen, 0, 0, w, hh, Some(dc), 0, 0, SRCCOPY);
+    SelectObject(dc, old_bitmap);
+    let _ = DeleteObject(HGDIOBJ(bitmap.0));
+    let _ = DeleteDC(dc);
+}
+
+unsafe fn fill(dc: HDC, r: RECT, color: u32) {
+    let brush = CreateSolidBrush(rgb(color));
+    FillRect(dc, &r, brush);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+}
+
+unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
+    let look = if s.dark { &DARK } else { &LIGHT };
+    let px = |points: f64| (points * s.scale).round() as i32;
+    fill(dc, all, look.back);
+    // The line below the strip, between it and what's under it, as below Explorer's command bar.
+    fill(
+        dc,
+        RECT {
+            top: all.bottom - 1,
+            ..all
+        },
+        look.line,
+    );
+    // The lines between the groups.
+    let line_h = px(SEPARATOR_H);
+    for &x in &s.lines {
+        let top = (all.bottom - line_h) / 2;
+        fill(
+            dc,
+            RECT {
+                left: x,
+                top,
+                right: x + 1,
+                bottom: top + line_h,
+            },
+            look.line,
+        );
+    }
+    let accent = accent();
+    SetBkMode(dc, TRANSPARENT);
+    for (i, b) in s.buttons.iter().enumerate() {
+        let hovered = s.hover == Some(i) && b.enabled;
+        let pressed = s.pressed == Some(i) && s.hover == Some(i);
+        let back = match (b.on, pressed, hovered) {
+            // On: the accent, a shade lighter under the pointer and darker pressed, as WinUI's toggle buttons.
+            (true, true, _) => Some(shade(accent, 0x000000, 0.14)),
+            (true, false, true) => Some(shade(accent, 0xFFFFFF, 0.10)),
+            (true, false, false) => Some(accent),
+            (false, true, _) => Some(look.pressed),
+            (false, false, true) => Some(look.hover),
+            _ => None,
+        };
+        if let Some(back) = back {
+            let fill_part = b
+                .label
+                .as_ref()
+                .and_then(|_| glide_part(s))
+                .filter(|_| b.on);
+            // The slideshow's button: the part that's gone by in the full accent, the rest a shade darker.
+            let rest = if fill_part.is_some() {
+                shade(back, 0x000000, 0.24)
+            } else {
+                back
+            };
+            smooth_round_rect(dc, b.rect, px(RADIUS), rest, None);
+            if let Some(part) = fill_part {
+                let done = ((b.rect.right - b.rect.left) as f32 * part).round() as i32;
+                if done > 0 {
+                    let clip = RECT {
+                        right: b.rect.left + done,
+                        ..b.rect
+                    };
+                    let region = windows::Win32::Graphics::Gdi::CreateRectRgnIndirect(&clip);
+                    let _ = windows::Win32::Graphics::Gdi::SelectClipRgn(dc, Some(region));
+                    smooth_round_rect(dc, b.rect, px(RADIUS), back, None);
+                    let _ = windows::Win32::Graphics::Gdi::SelectClipRgn(dc, None);
+                    let _ = DeleteObject(HGDIOBJ(region.0));
+                }
+            }
+        }
+        let ink = match (b.enabled, b.on) {
+            (false, _) => look.off,
+            (true, true) => 0xFFFFFF,
+            (true, false) if pressed => look.quiet,
+            _ => look.text,
+        };
+        SetTextColor(dc, rgb(ink));
+        let glyph_box = RECT {
+            right: b.rect.left + px(BTN_W),
+            ..b.rect
+        };
+        // Its part in the accent first, under the outline: not while it's on (it would vanish in the fill) or can't be used.
+        if let (Some(part), true, false, true) = (b.fill, b.enabled, b.on, details()) {
+            SetTextColor(dc, rgb(s.detail));
+            glyph(dc, s.icons, glyph_box, part, b.mirror);
+        }
+        SetTextColor(dc, rgb(ink));
+        glyph(dc, s.icons, glyph_box, b.glyph, b.mirror);
+        if let Some((words, _)) = &b.label {
+            let old = SelectObject(dc, HGDIOBJ(s.small as *mut _));
+            let mut at = RECT {
+                left: glyph_box.right,
+                ..b.rect
+            };
+            let mut text = wide(words);
+            let n = text.len() - 1;
+            DrawTextW(
+                dc,
+                &mut text[..n],
+                &mut at,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            SelectObject(dc, old);
+        }
+    }
+    if let Some((words, mut at)) = s.counter.clone() {
+        let old = SelectObject(dc, HGDIOBJ(s.words as *mut _));
+        SetTextColor(dc, rgb(look.quiet));
+        let mut text = wide(&words);
+        let n = text.len() - 1;
+        DrawTextW(
+            dc,
+            &mut text[..n],
+            &mut at,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        SelectObject(dc, old);
+    }
+}
+
+/// How far the slide on screen is now: where the core last said it was, moved on by the time since then.
+fn glide_part(s: &Shared) -> Option<f32> {
+    let (part, left, at) = s.glide?;
+    let part = match left {
+        Some(left) if left > 0.0 => {
+            part + (1.0 - part) * (at.elapsed().as_secs_f32() / left).min(1.0)
+        }
+        _ => part,
+    };
+    Some(part.clamp(0.0, 1.0))
+}
+
+/// One glyph of the icon font in the middle of `r`, mirrored left to right for the other way round.
+unsafe fn glyph(dc: HDC, font: isize, r: RECT, c: char, mirror: bool) {
+    let old = SelectObject(dc, HGDIOBJ(font as *mut _));
+    let mut text = [0u16; 2];
+    let text = c.encode_utf16(&mut text);
+    let mut at = r;
+    if mirror {
+        let mode = SetGraphicsMode(dc, GM_ADVANCED);
+        let flip = XFORM {
+            eM11: -1.0,
+            eM22: 1.0,
+            eDx: (r.left + r.right) as f32,
+            ..Default::default()
+        };
+        let _ = SetWorldTransform(dc, &flip);
+        DrawTextW(
+            dc,
+            text,
+            &mut at,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        let _ = SetWorldTransform(
+            dc,
+            &XFORM {
+                eM11: 1.0,
+                eM22: 1.0,
+                ..Default::default()
+            },
+        );
+        SetGraphicsMode(dc, windows::Win32::Graphics::Gdi::GRAPHICS_MODE(mode));
+    } else {
+        DrawTextW(
+            dc,
+            text,
+            &mut at,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+    }
+    SelectObject(dc, old);
+}
+
+/// Windows' accent in the shade its own apps use for a glyph on this theme: a lighter one on dark, a darker one on light, so
+/// that any accent stays readable. Blaze's own accent if Windows doesn't say.
+fn detail_colour(dark: bool) -> u32 {
+    crate::accent::system_accent_shade(dark)
+        .map(|[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
+        .unwrap_or_else(accent)
+}
+
+fn accent() -> u32 {
+    let c = blaze_ui::accent();
+    (u32::from(c.r()) << 16) | (u32::from(c.g()) << 8) | u32::from(c.b())
+}
+
+/// `a` mixed toward `b` by `t`.
+fn shade(a: u32, b: u32, t: f32) -> u32 {
+    let ch = |c: u32, s: u32| ((c >> s) & 0xFF) as f32;
+    let mix = |s: u32| ((ch(a, s) + (ch(b, s) - ch(a, s)) * t).round() as u32) << s;
+    mix(16) | mix(8) | mix(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn state() -> ToolbarState {
+        ToolbarState {
+            dark: true,
+            alpha: 255,
+            counter: Some((12, 1340)),
+            has_motion: false,
+            playing: false,
+            slideshow: true,
+            slideshow_interval: Duration::from_millis(2500),
+            slide: None,
+            info_basic: false,
+            info_full: true,
+            tree_visible: false,
+            browse: Some(true),
+            can_delete: true,
+        }
+    }
+
+    /// The same buttons as the egui strip, side by side without touching, the counter before Full Screen at the right, and
+    /// in a narrow window the same groups go first: the folder buttons, then rotate, then random.
+    #[test]
+    fn the_buttons_lie_side_by_side_as_the_egui_strips_do() {
+        let keymap = Keymap::defaults();
+        for scale in [1.0, 1.5, 2.0] {
+            let (buttons, lines, counter) =
+                lay_out(&state(), &keymap, (1400.0 * scale) as i32, scale);
+            assert_eq!(
+                buttons.len(),
+                16,
+                "Browse, 2 nav, 2 random, 2 folder, 2 playback, 2 rotate, delete, 3 panels, full screen"
+            );
+            for pair in buttons.windows(2).take(buttons.len() - 2) {
+                assert!(
+                    pair[0].rect.right <= pair[1].rect.left,
+                    "{scale}: {:?}",
+                    pair.iter().map(|b| b.rect).collect::<Vec<_>>()
+                );
+            }
+            assert_eq!(lines.len(), 7, "a line between each two of the 8 groups");
+            let full = buttons.last().unwrap();
+            assert_eq!(full.does, Does::Click(Action::Fullscreen));
+            let (words, at) = counter.unwrap();
+            assert_eq!(words, "12 / 1,340");
+            assert!(at.right <= full.rect.left);
+            assert!(
+                buttons[buttons.len() - 2].rect.right <= at.left,
+                "the counter clears the last group"
+            );
+            assert!(buttons
+                .iter()
+                .any(|b| b.label.as_ref().is_some_and(|(l, _)| l == "2.5s")));
+            assert!(
+                buttons
+                    .iter()
+                    .any(|b| b.tip.starts_with("Previous") && b.tip.contains('\u{b7}')),
+                "says what holding does"
+            );
+        }
+        let narrow = |w| lay_out(&state(), &keymap, w, 1.0).0;
+        let has = |b: &[Button], a| {
+            b.iter()
+                .any(|b| b.does == Does::Click(a) || b.does == Does::Hold(a))
+        };
+        let plan = toolbar::plan((700.0 * EGUI_PITCH / (BTN_W + ITEM_GAP)) as f32);
+        let b = narrow(700);
+        assert_eq!(has(&b, Action::PrevFolder), plan.folder_nav);
+        assert_eq!(has(&b, Action::RotateCw), plan.rotate);
+        assert_eq!(has(&b, Action::Random), plan.random);
+    }
+}

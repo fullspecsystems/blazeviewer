@@ -111,6 +111,8 @@ mod speech;
 mod stall_watch;
 mod toolbar;
 #[cfg(windows)]
+mod toolbar_native;
+#[cfg(windows)]
 mod touchpad;
 // The speech engine's files as downloaded components (tasks #305, #308), written by scripts/publish-speech-engine.ps1.
 // x64 only so far: ARM64 has no published engine yet and keeps the one beside the program.
@@ -752,6 +754,9 @@ struct App {
     /// tracks one `pointer_nav`; this mirrors which button owns it so press/release edges are
     /// detected across frames. Cleared on release; the core also has a focus-loss safety net.
     toolbar_nav_held: Option<blaze_app_core::Action>,
+    /// The toolbar as a window of Windows' own, while `BLAZE_TOOLBAR=native` asks for it (`toolbar_native`).
+    #[cfg(windows)]
+    native_toolbar: Option<toolbar_native::NativeToolbar>,
     /// A toast queued to appear at a later instant (message + fire time). Used for the toolbar's
     /// "Press F to exit" fullscreen hint: shown a beat *after* the click so it lands once the
     /// borderless-fullscreen transition has settled, not flickering over the windowed frame first.
@@ -1541,6 +1546,8 @@ impl App {
             last_overlay_render: None,
             last_highlight_sig: None,
             toolbar_nav_held: None,
+            #[cfg(windows)]
+            native_toolbar: None,
             pending_toast: None,
             last_info_line: None,
             movie_picker: None,
@@ -1923,7 +1930,7 @@ impl App {
             || self.menu_bar_visible()
             // The docked toolbar (task #61) is interactive — route pointer events to it (egui
             // only consumes a click actually over the strip, so the photo below stays pannable).
-            || self.toolbar_visible()
+            || self.egui_toolbar()
     }
 
     /// Browse's width in the window's pixels: as wide as it was made, and always leaving room for the picture.
@@ -2326,6 +2333,52 @@ impl App {
         cfg!(not(target_os = "macos")) && self.core.windowed && self.core.settings.show_toolbar
     }
 
+    /// The toolbar is egui's, drawn in the overlay: not while the native one stands in for it.
+    fn egui_toolbar(&self) -> bool {
+        self.toolbar_visible() && !(cfg!(windows) && native_toolbar_wanted())
+    }
+
+    /// The native toolbar (`BLAZE_TOOLBAR=native`): made with the window, placed in the strip the toolbar reserves, shown
+    /// what the egui strip would show, and what was used in it done as the egui strip's is.
+    #[cfg(windows)]
+    fn sync_native_toolbar(&mut self) {
+        if !toolbar_native::wanted() {
+            return;
+        }
+        let at = self.toolbar_visible().then(|| {
+            let w = self
+                .window
+                .as_ref()
+                .map_or(0, |w| w.inner_size().width as i32);
+            (
+                0,
+                self.menu_inset_px() as i32,
+                w,
+                self.toolbar_inset_px() as i32,
+            )
+        });
+        if self.native_toolbar.is_none() && at.is_some() {
+            let parent = self.window.as_ref().and_then(|w| hwnd_of(w));
+            self.native_toolbar = parent.and_then(toolbar_native::NativeToolbar::new);
+        }
+        let st = at.map(|_| self.build_toolbar_state());
+        let Some(bar) = self.native_toolbar.as_mut() else {
+            return;
+        };
+        bar.place(at);
+        if let Some(st) = st {
+            bar.show(
+                st,
+                &self.core.keymap,
+                f64::from(self.core.viewport.scale_factor),
+            );
+            bar.slide(self.core.slide_progress());
+        }
+        for action in bar.take_actions() {
+            self.apply_panel_action(action);
+        }
+    }
+
     /// Physical-pixel strip the toolbar reserves at the top (below any menu bar), 0 when hidden.
     /// Added to the renderer's `content_insets` so a fit photo sits below the bar, not under it.
     fn toolbar_inset_px(&self) -> u32 {
@@ -2420,7 +2473,7 @@ impl App {
     /// bar is a scrubber.)
     fn overlay_visible(&self) -> bool {
         self.overlay_panel_visible()
-            || self.toolbar_visible()
+            || self.egui_toolbar()
             || self.core.info_line_visible()
             // The check of a selected photo (task #259).
             || self.core.selected_here()
@@ -2810,7 +2863,9 @@ impl App {
         // or while a nav button is held (so the mouse-up release edge is observed within a tick,
         // even if the blaze loop is momentarily idle). Retained otherwise — a static toolbar over a
         // still photo re-renders nothing.
-        if self.toolbar_visible() {
+        #[cfg(windows)]
+        self.sync_native_toolbar();
+        if self.egui_toolbar() {
             let st = self.build_toolbar_state();
             if self.last_toolbar_state != Some(st) {
                 self.last_toolbar_state = Some(st);
@@ -2898,7 +2953,7 @@ impl App {
         };
         // The toolbar's state (task #61), computed before the immutable-borrow closure below
         // (`current_has_motion` needs `&mut`). `None` when the toolbar is hidden.
-        let toolbar_state = self.toolbar_visible().then(|| self.build_toolbar_state());
+        let toolbar_state = self.egui_toolbar().then(|| self.build_toolbar_state());
         let mut frame = panels_ui::PanelFrame::snapshot(&self.core);
         if let Some(t) = frame.inspector.as_mut().and_then(|i| i.transcript.as_mut()) {
             t.follows = self.transcript_follows;
@@ -2991,8 +3046,8 @@ impl App {
         if self.menu_bar_visible() {
             frame.top_inset = panels_ui::MENU_BAR_H;
         }
-        // The toolbar (task #61) stacks below any menu bar, so the top-anchored panels clear both.
-        if toolbar_state.is_some() {
+        // The toolbar (task #61) stacks below any menu bar, so the top-anchored panels clear both. The native one too.
+        if self.toolbar_visible() {
             frame.top_inset += toolbar::TOOLBAR_H;
         }
         let mut actions: Vec<panels_ui::PanelAction> = Vec::new();
@@ -9700,4 +9755,12 @@ mod touch_gesture_tests {
             "a panel-owned contact must not be able to form a pinch"
         );
     }
+}
+
+/// Whether the native toolbar stands in for egui's (`BLAZE_TOOLBAR=native`, Windows only).
+fn native_toolbar_wanted() -> bool {
+    #[cfg(windows)]
+    return toolbar_native::wanted();
+    #[cfg(not(windows))]
+    false
 }

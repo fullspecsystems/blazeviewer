@@ -150,7 +150,7 @@ fn colors(dark: bool) -> &'static Colors {
 }
 
 /// A colour as `0xRRGGBB` for GDI, which wants `0x00BBGGRR`.
-pub(super) fn rgb(c: u32) -> COLORREF {
+pub(crate) fn rgb(c: u32) -> COLORREF {
     COLORREF(((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF))
 }
 
@@ -159,7 +159,7 @@ fn accent() -> u32 {
     (u32::from(c.r()) << 16) | (u32::from(c.g()) << 8) | u32::from(c.b())
 }
 
-pub(super) fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -5928,7 +5928,7 @@ fn round_rect_coverage(w: i32, h: i32, radius: f64) -> Vec<u8> {
 
 /// A rectangle with round corners of `radius`, filled with `fill`, and a line of `edge` round it, one pixel, all smooth.
 /// GDI's RoundRect has no smoothing: its corners and the slider's knob were lumpy (JD).
-pub(super) unsafe fn smooth_round_rect(
+pub(crate) unsafe fn smooth_round_rect(
     hdc: HDC,
     r: RECT,
     radius: i32,
