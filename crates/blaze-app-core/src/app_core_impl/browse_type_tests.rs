@@ -245,15 +245,16 @@ fn a_held_key_is_one_letter() {
     assert!(!core.browse_type(BlazeKey::Space, NONE, " ", true));
 }
 
-/// Whoever wanted the shortcut hears where it works.
+/// A letter that no name begins with is only that. The line below the list says so, and no message about shortcuts gets in the way (JD, 2026-12-31: it was nonsense). Only
+/// for checking there's another key right here.
 #[test]
-fn a_letter_that_leads_nowhere_may_have_been_a_shortcut() {
+fn a_letter_that_leads_nowhere_makes_no_fuss() {
     let (_dir, root) = tree(&FILES);
     let mut core = list(&root);
     core.native_toast = true;
     type_in(&mut core, "m");
-    let says = toast(&core);
-    assert!(says.contains("Click the photo to use M for"), "{says}");
+    assert_eq!(core.browse_view().typed, "No name begins with “m”");
+    assert!(core.toast_native.is_none(), "{}", toast(&core));
     wait(&mut core, 5000);
     type_in(&mut core, "v");
     let says = toast(&core);
