@@ -1,5 +1,9 @@
 //! The toolbar as a window of Windows' own (JD, 2026-12-31: "build the native win32 toolbar as an alternate design so we can
-//! see what it looks like"), beside the egui strip ([`crate::toolbar`]) for a comparison. `BLAZE_TOOLBAR=native` shows it.
+//! see what it looks like"; he went with it). It's Windows' toolbar; Linux keeps the egui strip ([`crate::toolbar`]).
+//!
+//! **The egui strip on Windows, for comparing:** `BLAZE_TOOLBAR=egui` brings it back. Take the switch out (the
+//! `native_toolbar_wanted` branches in `main.rs`, and this note) once a release has shipped with the native toolbar and
+//! nothing has come back about it: by 0.13. The egui strip itself stays, as Linux's.
 //!
 //! The same buttons, the same order, the same actions and the same plan for a narrow window as the egui strip: only the
 //! drawing differs. It's drawn the way Windows 11 draws a command bar (Explorer's, WinUI's): its glyphs from Segoe Fluent
@@ -39,11 +43,11 @@ use crate::browse_native::{rgb, smooth_round_rect, wide};
 use crate::panels_ui::PanelAction;
 use crate::toolbar::{self, ToolbarState};
 
-/// Whether the native toolbar is asked for instead of egui's: `BLAZE_TOOLBAR=native`, read once.
+/// Whether the native toolbar is shown: always, unless `BLAZE_TOOLBAR=egui` asks for the egui strip to compare. Read once.
 pub fn wanted() -> bool {
     static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *WANTED.get_or_init(|| {
-        std::env::var("BLAZE_TOOLBAR").is_ok_and(|v| v.eq_ignore_ascii_case("native"))
+        !std::env::var("BLAZE_TOOLBAR").is_ok_and(|v| v.eq_ignore_ascii_case("egui"))
     })
 }
 

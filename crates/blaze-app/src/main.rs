@@ -754,7 +754,7 @@ struct App {
     /// tracks one `pointer_nav`; this mirrors which button owns it so press/release edges are
     /// detected across frames. Cleared on release; the core also has a focus-loss safety net.
     toolbar_nav_held: Option<blaze_app_core::Action>,
-    /// The toolbar as a window of Windows' own, while `BLAZE_TOOLBAR=native` asks for it (`toolbar_native`).
+    /// The toolbar as a window of Windows' own, unless `BLAZE_TOOLBAR=egui` asks for the egui strip (`toolbar_native`).
     #[cfg(windows)]
     native_toolbar: Option<toolbar_native::NativeToolbar>,
     /// A toast queued to appear at a later instant (message + fire time). Used for the toolbar's
@@ -2338,7 +2338,7 @@ impl App {
         self.toolbar_visible() && !(cfg!(windows) && native_toolbar_wanted())
     }
 
-    /// The native toolbar (`BLAZE_TOOLBAR=native`): made with the window, placed in the strip the toolbar reserves, shown
+    /// The native toolbar (Windows' own; `BLAZE_TOOLBAR=egui` for the egui strip): made with the window, placed in the strip the toolbar reserves, shown
     /// what the egui strip would show, and what was used in it done as the egui strip's is.
     #[cfg(windows)]
     fn sync_native_toolbar(&mut self) {
@@ -9766,7 +9766,7 @@ mod touch_gesture_tests {
     }
 }
 
-/// Whether the native toolbar stands in for egui's (`BLAZE_TOOLBAR=native`, Windows only).
+/// Whether the native toolbar stands in for egui's: on Windows, unless `BLAZE_TOOLBAR=egui` (`toolbar_native`).
 fn native_toolbar_wanted() -> bool {
     #[cfg(windows)]
     return toolbar_native::wanted();
