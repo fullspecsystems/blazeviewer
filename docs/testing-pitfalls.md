@@ -115,6 +115,14 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   which is longer than the quarter after which Blaze goes on by itself. It looks like a key that counts twice. Send press and release back to back, and log the key events inside the
   machine: one key-down without repeats means that it was held. (Hit on macOS 15, 2026-12-31.)
 
+- **A size or date in Browse's list on Windows reads as empty, and never comes:** the row may be out of sight. The list only
+  fills in the rows on the screen, so `LVM_GETITEMTEXT` gives nothing for the others. It also keeps its top row when rows
+  come in above it, so a folder that returns can be above the first one in sight. `LVM_ENSUREVISIBLE` first, then read.
+  (Hit 2026-12-31: a large folder seemed never to get its size back.)
+- **A posted Ctrl+letter sometimes does nothing:** Ctrl isn't really down, and another window's keys can put the borrowed key
+  state back in between. Look whether the command had its effect, and send it through the menu otherwise. (Hit 2026-12-31:
+  Browse stayed closed, and all that followed looked wrong.)
+
 ## Updates (Velopack)
 
 - **Update.exe `apply` ends every process running from the install folder** before it swaps files, other
