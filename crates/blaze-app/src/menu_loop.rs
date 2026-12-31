@@ -15,12 +15,14 @@ static OPENED: AtomicU64 = AtomicU64::new(0);
 static OPEN: AtomicBool = AtomicBool::new(false);
 
 /// A menu opens.
+#[cfg(windows)]
 pub fn opened() {
     OPENED.fetch_add(1, Ordering::Relaxed);
     OPEN.store(true, Ordering::Relaxed);
 }
 
 /// The last one closed.
+#[cfg(windows)]
 pub fn closed() {
     OPEN.store(false, Ordering::Relaxed);
 }
