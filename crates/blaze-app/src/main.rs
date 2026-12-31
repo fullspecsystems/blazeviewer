@@ -6639,8 +6639,10 @@ impl ApplicationHandler for App {
                         // the same keypress returns as a replay: see `is_focus_replay_press`.
                         let kind = self.dialog.as_ref().map(|d| d.kind());
                         let enter = matches!(code, KeyCode::Enter | KeyCode::NumpadEnter);
+                        // Not while it repeats: a held key never answers a question (Armin).
                         if kind == Some(dialog::DialogKind::Message)
                             && (enter || code == KeyCode::Space)
+                            && !repeat
                         {
                             self.dialog = None;
                         }
