@@ -81,6 +81,7 @@ mod keyboard_layout;
 mod live_audio;
 mod md;
 mod menu;
+mod open_with;
 mod panels_ui;
 mod passing;
 mod pattern_row;
@@ -626,6 +627,9 @@ struct App {
     deselect_shown: Option<Option<usize>>,
     /// Whether the core knows the fixed drives yet, for the address bar's offers.
     told_own_drives: Option<u64>,
+    /// A file Blaze can't show, while somebody is asked whether it opens elsewhere (task #411), with what Windows said
+    /// about its ending then; and after an Open, the program's class, until the core says to open it.
+    elsewhere_asked: Option<ElsewhereAsked>,
     /// The folders Browse lists are watched for new files (task #362).
     browse_watch: Option<browse_watch::Watcher>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
@@ -1012,6 +1016,16 @@ struct AudioMenuSig {
 /// A deferred dialog open (see [`App::pending_dialog`]). Carries only what the opener
 /// computed; `settings`/`keymap`/the parent window are read from `self` when the shell
 /// actually opens it, so no borrows are captured here.
+/// A file Blaze can't show, and what Windows said about its ending when somebody was asked about it (task #411).
+struct ElsewhereAsked {
+    path: PathBuf,
+    starts: bool,
+    /// The question offered to open it.
+    open: bool,
+    /// The program's class, which it's opened through.
+    class: Option<String>,
+}
+
 enum DialogRequest {
     /// A plain themed dialog — About / Settings / Confirm / Message / Password — with a
     /// body message (empty for About/Settings).
@@ -1495,6 +1509,7 @@ impl App {
             all_label_shown: None,
             deselect_shown: None,
             told_own_drives: None,
+            elsewhere_asked: None,
             browse_watch: None,
             browse_menu_shown: None,
             browse_menu_layout: None,
@@ -1740,6 +1755,39 @@ impl App {
             .take_if(|d| matches!(d, DialogRequest::Loading { .. }));
         self.dialog
             .take_if(|d| d.kind() == dialog::DialogKind::Loading);
+    }
+
+    /// Ask whether a file Blaze can't show opens in its usual program (task #411). Windows is asked about the ending only;
+    /// the core has the words.
+    fn ask_open_elsewhere(&mut self, path: PathBuf) {
+        use blaze_app_core::elsewhere::{Answer, Usual, SHOW};
+        let usual = open_with::usual(&path);
+        let said = Usual {
+            program: usual.program.as_deref(),
+            starts: usual.starts,
+        };
+        let Some(question) = self.core.elsewhere_question(said) else {
+            self.core.elsewhere_answer(Answer::Cancel, usual.starts);
+            return;
+        };
+        let buttons = (question.open.iter().map(String::as_str))
+            .chain([SHOW, "Cancel"])
+            .collect::<Vec<_>>()
+            .join("\u{1f}");
+        let message = format!("{}\n{}\u{1f}{buttons}", question.title, question.text);
+        self.elsewhere_asked = Some(ElsewhereAsked {
+            path,
+            starts: usual.starts,
+            open: question.open.is_some(),
+            class: usual.class,
+        });
+        self.pending_dialog = Some(DialogRequest::Simple {
+            kind: dialog::DialogKind::OpenElsewhere,
+            message,
+            password_error: String::new(),
+            archive_optout: false,
+            store_url: None,
+        });
     }
 
     /// Close the egui dialog window (if any). Dropping it scrubs an entered password.
@@ -4765,6 +4813,23 @@ impl App {
                     1 => Answer::Again,
                     _ => Answer::Stop,
                 }),
+                dialog::DialogKind::OpenElsewhere => {
+                    use blaze_app_core::elsewhere::Answer;
+                    let asked = self.elsewhere_asked.take();
+                    let opens = asked.as_ref().is_some_and(|a| a.open);
+                    let answer = match (opens, choice) {
+                        (true, 0) => Answer::Open,
+                        (true, 1) | (false, 0) => Answer::Show,
+                        _ => Answer::Cancel,
+                    };
+                    let starts = asked.as_ref().is_some_and(|a| a.starts);
+                    // The class waits for the core's word to open it.
+                    if answer == Answer::Open {
+                        self.elsewhere_asked = asked;
+                    }
+                    self.core.elsewhere_answer(answer, starts);
+                    self.close_dialog();
+                }
                 dialog::DialogKind::RenameInterrupted => {
                     self.core.rename_after_crash(match choice {
                         0 => AfterCrash::PutBack,
@@ -4878,6 +4943,13 @@ impl App {
     /// re-opens the archive via `BeginArchiveOpen`) — and emits the close / cancel / begin effects,
     /// which the drain right after `dialog_event` (window_event) carries out.
     fn route_dialog_outcome(&mut self, outcome: DialogOutcome) {
+        // Esc or the window's close on the question whether a file opens elsewhere (task #411) is Cancel.
+        if let DialogOutcome::Dismissed(Some(dialog::DialogKind::OpenElsewhere)) = outcome {
+            if let Some(asked) = self.elsewhere_asked.take() {
+                let cancel = blaze_app_core::elsewhere::Answer::Cancel;
+                self.core.elsewhere_answer(cancel, asked.starts);
+            }
+        }
         let result = match outcome {
             DialogOutcome::Dismissed(kind) => {
                 contract::DialogResult::Dismissed(kind.map(core_dialog_kind))
@@ -5251,15 +5323,16 @@ impl App {
                     } => {
                         self.open_confirm_delete(&name, many, to_trash);
                     }
-                    // Whether another program may open a file (task #411). There's no dialog for it here yet, so nobody's asked and nothing's opened.
-                    contract::CoreEffect::AskOpenElsewhere(path) => {
-                        let no = blaze_app_core::elsewhere::Answer::Cancel;
-                        self.core.elsewhere_answer(no, false);
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        self.core
-                            .show_toast(&format!("Blaze can't show “{name}”"));
+                    // Whether another program may open a file Blaze can't show (task #411). Windows is asked about its
+                    // ending only, and the program kept by its class.
+                    contract::CoreEffect::AskOpenElsewhere(path) => self.ask_open_elsewhere(path),
+                    // The answer was yes: the program that was named opens it, on a thread of its own.
+                    contract::CoreEffect::OpenElsewhere(path) => {
+                        let asked = self.elsewhere_asked.take().filter(|a| a.path == path);
+                        if let Some(class) = asked.and_then(|a| a.class) {
+                            open_with::open(path, class);
+                        }
                     }
-                    contract::CoreEffect::OpenElsewhere(_) => {}
                     // What was thrown away in this session goes for good (task #412). Only asked where
                     // `delete::deletes_from_trash()` says so.
                     contract::CoreEffect::ShowDeleteTrashed { title, text } => {
@@ -7608,6 +7681,7 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
         dialog::DialogKind::Confirm
         | dialog::DialogKind::ConfirmTrash
         | dialog::DialogKind::DeleteTrashed => contract::DialogKind::Confirm,
+        dialog::DialogKind::OpenElsewhere => contract::DialogKind::Message,
         dialog::DialogKind::Message => contract::DialogKind::Message,
         dialog::DialogKind::Password => contract::DialogKind::Password,
         dialog::DialogKind::AskImage => contract::DialogKind::AskImage,
