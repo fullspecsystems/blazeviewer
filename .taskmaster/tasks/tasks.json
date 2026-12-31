@@ -2906,10 +2906,11 @@
         "id": 404,
         "title": "Paste: a folder in a plain list from another program",
         "description": "Some programs put only paths on the clipboard, without saying which are folders. Blaze takes them all for files, so a folder isn't pasted, and after a cut the clipboard is emptied all the same (Armin, 2026-12-30). Explorer, Finder and Blaze itself say it. The worker could look, with the same checks as for any other folder.",
-        "status": "pending",
+        "status": "done",
         "priority": "low",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Done on ember/next, 2026-12-31 (Windows): a plain CF_HDROP list gets its folder marks from a look, on the system drive at once and elsewhere on a thread, waited for no longer than a second for all of them (browse_native/drop.rs marked_folders), as the core waits for any other \"is it there\". A path that doesn't answer stays unmarked and its copy says it couldn't be done. Tests: a folder in a plain list is marked and the file beside it isn't; a list with an address nobody has returns within two seconds. Not tried on screen: a real paste from a .NET program (Armin's case). Linux lists come from arboard and aren't marked either; not changed."
       },
       {
         "id": 405,
