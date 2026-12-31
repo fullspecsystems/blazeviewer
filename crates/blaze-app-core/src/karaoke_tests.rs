@@ -108,25 +108,42 @@ fn its_read_from_a_folder_and_from_an_archive() {
 /// The first picture is the title, not the empty screen at the beginning nor a line of the words.
 #[test]
 fn the_first_picture_is_the_title() {
-    let mut player = Player::new(song(&made_up(60, 120)).unwrap());
-    go_to_first_picture(&mut player);
-    let title = draw(&player);
-    assert!(how_full(&title) > 0.05);
-    player.seek_seconds(10.0);
-    assert!(
-        draw(&player) == title,
-        "it's what's up from 2 to 20 seconds"
-    );
+    let song = song(&made_up(60, 120)).unwrap();
+    let at = song.title_seconds();
+    assert!((2.0..=20.0).contains(&at), "{at}");
+    let mut player = Player::new(song);
+    player.seek_seconds(at);
+    assert!(how_full(&draw(&player)) > 0.05);
     player.seek_seconds(0.5);
     assert_eq!(
         how_full(&draw(&player)),
         0.0,
-        "and at the beginning there's nothing"
+        "at the beginning there's nothing"
     );
-    // Without a title it's whatever comes, and nothing at all is no trouble.
-    let mut empty = Player::new(song(&made_up(5, 0)).unwrap());
-    go_to_first_picture(&mut empty);
-    assert_eq!(how_full(&draw(&empty)), 0.0);
+}
+
+/// The song plays at once as it is, and the better one takes its place. Nobody waits for that, and whoever has gone on doesn't get it.
+#[test]
+fn a_damaged_song_plays_at_once_and_gets_better() {
+    let mut bytes = made_up(60, 120);
+    // One tile of the title has five wrong symbols, which is more than the parity can put right.
+    let at = (2 * PACKETS_PER_SECOND + 60) * PACKET_LEN;
+    (8..13).for_each(|i| bytes[at + i] ^= 0x15);
+    let damaged = song(&bytes).unwrap();
+    assert_eq!(damaged.report().lost, 1);
+    let better = damaged.restored(|| false).is_some();
+    let mut karaoke = Karaoke::open(move || Some(damaged));
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let mut pictures = Vec::new();
+    while karaoke.may_get_better() {
+        assert!(std::time::Instant::now() < end, "it never ends");
+        pictures.extend(karaoke.follow(Duration::from_secs(5), false));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(pictures.len(), 1 + usize::from(better));
+    let left = karaoke.left.clone();
+    drop(karaoke);
+    assert!(left.load(Ordering::Relaxed));
 }
 
 /// Real files, from a list of paths to songs in `BLAZE_KARAOKE_LIST`. It says how many have graphics and how long that takes, never a name. With `BLAZE_KARAOKE_SHEET` it
@@ -153,7 +170,8 @@ fn real_songs() {
         let mut player = Player::new(song);
         ready.push(t.elapsed().as_secs_f64() * 1000.0);
         let t = std::time::Instant::now();
-        go_to_first_picture(&mut player);
+        let title = player.song().title_seconds();
+        player.seek_seconds(title);
         first.push(t.elapsed().as_secs_f64() * 1000.0);
         let picture = draw(&player);
         empty += usize::from(how_full(&picture) == 0.0);

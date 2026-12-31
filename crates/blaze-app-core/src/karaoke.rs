@@ -7,7 +7,9 @@ use blaze_cdg::{
     Alpha, Command, Player, Song, HEIGHT, PACKETS_PER_SECOND, PACKET_LEN, RGBA_LEN, WIDTH,
 };
 use blaze_decode::{ColorTransform, DecodedImage, PixelFormat};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::song_file::SongFile;
@@ -79,27 +81,6 @@ pub fn draw(player: &Player) -> Vec<u8> {
     rgba
 }
 
-/// Goes to the title, or whatever a song shows first, and stays there. At the very beginning the screen is empty.
-///
-/// Rach's rule, found with real songs: the fullest picture before most of it is wiped away for the words. The crate will have this itself, refined, and then it goes from here.
-pub fn go_to_first_picture(player: &mut Player) {
-    const LEAST: f32 = 0.03;
-    const WIPED: f32 = 0.35;
-    let (mut best, mut at) = (0.0, 0);
-    for half in 1..=2 * OPENING {
-        let here = half * PACKETS_PER_SECOND / 2;
-        player.seek(here);
-        let full = how_full(&draw(player));
-        if best > LEAST && full < best * WIPED {
-            break;
-        }
-        if full > best {
-            (best, at) = (full, here);
-        }
-    }
-    player.seek(at);
-}
-
 /// How much of the picture isn't in its commonest colour, from 0 to 1.
 fn how_full(rgba: &[u8]) -> f32 {
     let mut colors = std::collections::HashMap::<&[u8], usize>::new();
@@ -132,8 +113,10 @@ pub fn draw_for_window(player: &Player) -> Vec<u8> {
 
 /// What a song with graphics shows before it plays, and in thumbnails. It only reads the beginning.
 pub fn still(file: SongFile<'_>, codec: &'static str, for_window: bool) -> Option<DecodedImage> {
-    let mut player = Player::new(read(file, Some(OPENING))?);
-    go_to_first_picture(&mut player);
+    let song = read(file, Some(OPENING))?;
+    let title = song.title_seconds();
+    let mut player = Player::new(song);
+    player.seek_seconds(title);
     let (pixels, (width, height)) = match for_window {
         true => (draw_for_window(&player), SIZE),
         false => (draw(&player), (WIDTH as u32, HEIGHT as u32)),
@@ -163,10 +146,19 @@ pub fn still(file: SongFile<'_>, codec: &'static str, for_window: bool) -> Optio
 /// The graphics while their song plays. They come along to wherever it is.
 #[derive(Default)]
 pub struct Karaoke {
-    opening: Option<Receiver<Player>>,
+    /// First the song as it is, and then a better one, if there was damage that takes longer to put right.
+    coming: Option<Receiver<Player>>,
     player: Option<Player>,
     /// Something has been drawn. Until then the title stays up instead of the empty screen that a song begins with.
     begun: bool,
+    /// Somebody has gone on, so nobody needs the better one.
+    left: Arc<AtomicBool>,
+}
+
+impl Drop for Karaoke {
+    fn drop(&mut self) {
+        self.left.store(true, Ordering::Relaxed);
+    }
 }
 
 impl std::fmt::Debug for Karaoke {
@@ -179,32 +171,48 @@ impl Karaoke {
     /// Read them on a thread. `song` gives them.
     pub fn open(song: impl FnOnce() -> Option<Song> + Send + 'static) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
+        let left = Arc::<AtomicBool>::default();
+        let gone = left.clone();
         std::thread::spawn(move || {
-            if let Some(song) = song() {
-                let _ = tx.send(Player::new(song));
+            let Some(song) = song() else {
+                return;
+            };
+            if tx.send(Player::new(song.clone())).is_err() {
+                return;
+            }
+            if let Some(better) = song.restored(|| gone.load(Ordering::Relaxed)) {
+                let _ = tx.send(Player::new(better));
             }
         });
         Karaoke {
-            opening: Some(rx),
-            ..Default::default()
+            coming: Some(rx),
+            player: None,
+            begun: false,
+            left,
         }
     }
 
+    /// Whether there's nothing yet.
     pub fn is_opening(&self) -> bool {
-        self.opening.is_some()
+        self.coming.is_some() && self.player.is_none()
+    }
+
+    /// Whether a better one may still come.
+    pub fn may_get_better(&self) -> bool {
+        self.coming.is_some()
     }
 
     /// Come to where the song is. The picture for the window, if it's another one. `again`: whatever was drawn is gone.
     pub fn follow(&mut self, at: Duration, again: bool) -> Option<Vec<u8>> {
-        match self.opening.as_ref().map(Receiver::try_recv) {
-            Some(Ok(player)) => (self.player, self.opening) = (Some(player), None),
-            Some(Err(TryRecvError::Disconnected)) => self.opening = None,
+        let mut again = again;
+        match self.coming.as_ref().map(Receiver::try_recv) {
+            Some(Ok(player)) => (self.player, again) = (Some(player), true),
+            Some(Err(TryRecvError::Disconnected)) => self.coming = None,
             Some(Err(TryRecvError::Empty)) | None => {}
         }
         let player = self.player.as_mut()?;
-        let first = !self.begun;
         let changed = player.seek_seconds(at.as_secs_f64());
-        if !changed && !again && !first {
+        if !changed && !again {
             return None;
         }
         self.begun |= how_full(&draw(player)) > 0.0;

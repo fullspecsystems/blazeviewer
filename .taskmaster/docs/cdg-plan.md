@@ -61,3 +61,5 @@ they're called. Two or more pairs are an ordinary archive, in which each pair go
 - **31 December 2026 · Rowan.** Plan written after reading the crate at `d5c4599`. Rach has been asked. 
 - **31 December · Rowan.** `karaoke.rs`: the pair in a folder and in an archive, read with a limit, and the first picture by Rach's rule. In 100 real songs all pairs were found, and 34
   had damage that the parity put right. Reading one from the file server took 130 ms, and the rest a few.
+- **31 December · Rowan.** It plays: title, whole window, the song's own clock, controls as for a film. Seen on Linux with the demo song and a silent soundtrack. `blaze-cdg` 0.2.0 is in:
+  the title is the crate's now, and a damaged song plays at once while the better one is worked out, stopped when somebody goes on. Next: ZIPs as songs.

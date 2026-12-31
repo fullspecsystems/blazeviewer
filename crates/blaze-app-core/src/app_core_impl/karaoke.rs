@@ -45,6 +45,9 @@ impl AppCore {
         let next = a.karaoke.next_change(at).filter(|_| speed > 0.0);
         let next = next.map(|n| now + n.div_f32(speed).max(self.frame_interval));
         let opening = a.karaoke.is_opening().then(|| now + self.frame_interval);
+        // Somebody looks at a picture that may be damaged. It's looked at now and then whether the better one is there.
+        let better = a.karaoke.may_get_better() && speed > 0.0;
+        let better = better.then(|| now + Duration::from_millis(250));
         if let Some(rgba) = picture {
             let srgb = render_color(&blaze_decode::ColorTransform::srgb());
             if let Some(r) = self.renderer.as_mut() {
@@ -52,7 +55,7 @@ impl AppCore {
             }
             self.draw();
         }
-        [next, opening].into_iter().flatten().min()
+        [next, opening, better].into_iter().flatten().min()
     }
 }
 
