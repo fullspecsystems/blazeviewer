@@ -170,7 +170,10 @@ mod win {
     /// (#102) is **deliberately absent** — plan rev2 §8: no new OS association
     /// surface for tar/gz suffixes in v1 (a bare `.gz` isn't even necessarily an
     /// archive we open); those files open via the picker, drag-drop, and the CLI.
-    const ARCHIVE_EXTS: &[&str] = &[".zip", ".7z"];
+    /// A disc image (`.iso`, task #421) is offered here too, and never more: a double-click on
+    /// one goes on mounting it in Explorer. A `.bin` isn't registered at all: it can be anything,
+    /// and Blaze finds out by looking inside, so it opens through the picker and drag-drop.
+    const ARCHIVE_EXTS: &[&str] = &[".zip", ".7z", ".iso"];
     /// Video containers the library lists (task #79) → the `BlazeViewer.Video` ProgId.
     /// Open-With candidacy only, never the default (ADR-018) — Blaze Viewer must not
     /// steal video files from the user's actual video player. Mirrors the one
@@ -180,14 +183,16 @@ mod win {
         ".mts", ".m2ts", ".3gp", ".3g2",
     ];
     /// Audio files (task #179) → the `<APP_IDENT>.Audio` ProgId. Open-With candidacy only, never
-    /// the default, as for videos. Mirrors `blaze_app_core::audio`'s list, and the usual tracker
-    /// modules (task #294).
+    /// the default, as for videos. Mirrors `blaze_app_core::audio`'s list, the usual tracker
+    /// modules (task #294), and karaoke graphics (`.cdg`, `.mcg`, task #418), played with the
+    /// song beside them.
     const AUDIO_EXTS: &[&str] = &[
         ".mp3", ".mp2", ".mpa", ".m4a", ".m4b", ".m4r", ".aac", ".adts", ".ogg", ".oga", ".opus",
         ".spx", ".flac", ".wav", ".wave", ".w64", ".rf64", ".bwf", ".aif", ".aiff", ".aifc",
         ".caf", ".au", ".snd", ".voc", ".ape", ".mpc", ".mp+", ".wv", ".tta", ".tak", ".shn",
         ".dsf", ".dff", ".wma", ".mka", ".weba", ".ac3", ".eac3", ".ec3", ".dts", ".dtshd", ".thd",
-        ".mlp", ".amr", ".awb", ".gsm", ".mod", ".xm", ".it", ".s3m", ".mptm", ".mo3",
+        ".mlp", ".amr", ".awb", ".gsm", ".mod", ".xm", ".it", ".s3m", ".mptm", ".mo3", ".cdg",
+        ".mcg",
     ];
     /// 3D models (task #151) → the `<APP_IDENT>.Model` ProgId. Open-With candidacy only,
     /// never the default (owner decision D5, 2026-11-23): a slicer owns `.3mf`, a CAD tool
@@ -492,6 +497,31 @@ mod win {
                 .iter()
                 .any(|(exts, progid, _, _)| exts.contains(&".pdf")
                     && progid == &format!("{APP_IDENT}.PDF")));
+        }
+
+        /// Rowan, 2026-12-31: karaoke graphics with the audio, a disc image with the archives
+        /// (Open With only, as every type here), and `.bin` nowhere, as it can be anything.
+        #[test]
+        fn karaoke_and_disc_images_are_offered_and_bin_is_not() {
+            let of = |ext: &str| {
+                progids()
+                    .into_iter()
+                    .find(|(exts, _, _, _)| exts.contains(&ext))
+                    .map(|(_, progid, _, _)| progid)
+            };
+            assert_eq!(of(".cdg"), Some(format!("{APP_IDENT}.Audio")));
+            assert_eq!(of(".mcg"), Some(format!("{APP_IDENT}.Audio")));
+            assert_eq!(of(".iso"), Some(format!("{APP_IDENT}.Archive")));
+            assert_eq!(of(".bin"), None);
+            // Every audio type the core knows by its name is offered (the tracker modules are
+            // the usual ones only, task #294).
+            for ext in ["mp3", "flac", "cdg", "mcg", "gsm"] {
+                assert!(
+                    blaze_app_core::audio::AudioContainer::from_extension(ext).is_some(),
+                    "{ext} isn't audio in the core"
+                );
+                assert!(of(&format!(".{ext}")).is_some(), ".{ext} isn't offered");
+            }
         }
 
         #[test]
