@@ -51,6 +51,12 @@ impl FileStamp {
         self.which.is_some()
     }
 
+    /// Whether the disk's own numbers for it are these.
+    #[cfg(windows)]
+    pub(crate) fn number_is(self, volume: u64, number: u64) -> bool {
+        self.which == Some(Which { volume, number })
+    }
+
     pub fn is_folder(self) -> bool {
         self.folder
     }

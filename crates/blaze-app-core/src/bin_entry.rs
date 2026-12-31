@@ -18,6 +18,7 @@ use std::io::Read;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
@@ -61,6 +62,12 @@ pub struct Info {
 pub struct Entry {
     pub path: PathBuf,
     pub identity: Identity,
+    /// The volume's short number and the file's 64-bit one, as `GetFileInformationByHandle` says them: what
+    /// [`FileStamp`](crate::file_stamp::FileStamp) compares. Read through the same handle as `identity`.
+    pub short: (u64, u64),
+    /// When the file system last changed anything about it, its name included: somebody who took it out of the bin and put it
+    /// back made that their doing.
+    pub changed: i64,
     pub folder: bool,
     /// For a folder, everything in it, at any depth.
     pub contents: Vec<Inside>,
@@ -80,6 +87,8 @@ pub enum Refused {
     Partly(String),
     /// The system refused before anything was deleted.
     Failed(String),
+    /// Somebody stopped it before anything was deleted.
+    Stopped,
 }
 
 /// The `$I` file that goes with a `$R` entry.
@@ -135,6 +144,43 @@ fn identity(file: &File) -> std::io::Result<Identity> {
     })
 }
 
+/// When the file system last changed anything about the open file.
+fn changed(file: &File) -> std::io::Result<i64> {
+    use windows::Win32::Storage::FileSystem::{FileBasicInfo, FILE_BASIC_INFO};
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: a handle of ours, and a struct of the size given.
+    unsafe {
+        GetFileInformationByHandleEx(
+            handle(file),
+            FileBasicInfo,
+            (&mut info as *mut FILE_BASIC_INFO).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    }
+    .map_err(std::io::Error::other)?;
+    Ok(info.ChangeTime)
+}
+
+/// Whether the open file is the one noted: its numbers, and nothing done to it since.
+fn is_it(file: &File, entry: &Entry) -> bool {
+    identity(file).ok() == Some(entry.identity) && changed(file).ok() == Some(entry.changed)
+}
+
+/// The volume's short number and the file's 64-bit one.
+fn short(file: &File) -> std::io::Result<(u64, u64)> {
+    use windows::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut about = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: a handle of ours, and the struct Windows expects.
+    unsafe { GetFileInformationByHandle(handle(file), &mut about) }
+        .map_err(std::io::Error::other)?;
+    Ok((
+        u64::from(about.dwVolumeSerialNumber),
+        u64::from(about.nFileIndexHigh) << 32 | u64::from(about.nFileIndexLow),
+    ))
+}
+
 /// Whether the open file is on a drive whose files keep their numbers: NTFS or ReFS.
 fn lasting_numbers(file: &File) -> bool {
     let mut name = [0u16; 32];
@@ -167,9 +213,7 @@ fn delete_by_handle(file: &File) -> std::io::Result<()> {
     if at_once.is_ok() {
         return Ok(());
     }
-    let on_close = FILE_DISPOSITION_INFO {
-        DeleteFile: true.into(),
-    };
+    let on_close = FILE_DISPOSITION_INFO { DeleteFile: true };
     // SAFETY: as above.
     unsafe {
         SetFileInformationByHandle(
@@ -194,11 +238,14 @@ fn is_reparse(about: &std::fs::Metadata) -> bool {
     about.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
-/// Everything in a folder at any depth, innermost last, without following links.
-fn walk(folder: &Path) -> std::io::Result<Vec<Inside>> {
+/// Everything in a folder at any depth, innermost last, without following links. `None` when stopped.
+fn walk(folder: &Path, stop: &AtomicBool) -> std::io::Result<Option<Vec<Inside>>> {
     let mut found = Vec::new();
     let mut todo = vec![PathBuf::new()];
     while let Some(below) = todo.pop() {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         for item in std::fs::read_dir(folder.join(&below))? {
             let item = item?;
             let below = below.join(item.file_name());
@@ -215,10 +262,20 @@ fn walk(folder: &Path) -> std::io::Result<Vec<Inside>> {
         }
     }
     found.sort_by(|a, b| a.below.cmp(&b.below));
-    Ok(found)
+    Ok(Some(found))
 }
 
-/// Note the entry the shell just made in the bin. `Err(NotThisDrive)` on a drive without lasting numbers.
+/// What's in the folder now, compared with what was noted.
+fn as_it_was(entry: &Entry, stop: &AtomicBool) -> Result<(), Refused> {
+    match walk(&entry.path, stop) {
+        Ok(Some(now)) if now == entry.contents => Ok(()),
+        Ok(None) => Err(Refused::Stopped),
+        _ => Err(Refused::Changed),
+    }
+}
+
+/// Note the entry the shell just made in the bin, without what's in it ([`note_contents`]). `Err(NotThisDrive)` on a
+/// drive without lasting numbers.
 pub fn note(entry: &Path) -> Result<Entry, Refused> {
     let failed = |e: std::io::Error| Refused::Failed(e.to_string());
     let file = open_to_look(entry).map_err(failed)?;
@@ -248,49 +305,55 @@ pub fn note(entry: &Path) -> Result<Entry, Refused> {
     Ok(Entry {
         path: entry.to_path_buf(),
         identity: identity(&file).map_err(failed)?,
-        contents: if folder {
-            walk(entry).map_err(failed)?
-        } else {
-            Vec::new()
-        },
+        short: short(&file).map_err(failed)?,
+        changed: changed(&file).map_err(failed)?,
+        contents: Vec::new(),
         folder,
         info,
     })
 }
 
+/// For a folder, everything in it.
+pub fn note_contents(entry: &mut Entry, stop: &AtomicBool) -> Result<(), Refused> {
+    if entry.folder {
+        entry.contents = walk(&entry.path, stop)
+            .map_err(|e| Refused::Failed(e.to_string()))?
+            .ok_or(Refused::Stopped)?;
+    }
+    Ok(())
+}
+
 /// Whether the entry is still in the bin as it was, for the question before it's deleted. Looks only.
-pub fn still_there(entry: &Entry) -> Result<(), Refused> {
+pub fn still_there(entry: &Entry, stop: &AtomicBool) -> Result<(), Refused> {
     let file = match open_to_look(&entry.path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Refused::Gone),
         Err(e) => return Err(Refused::Failed(e.to_string())),
     };
-    if identity(&file).ok() != Some(entry.identity) {
+    if !is_it(&file, entry) {
         return Err(Refused::Changed);
     }
-    if entry.folder && walk(&entry.path).ok().as_ref() != Some(&entry.contents) {
-        return Err(Refused::Changed);
+    match entry.folder {
+        true => as_it_was(entry, stop),
+        false => Ok(()),
     }
-    Ok(())
 }
 
 /// Delete the entry for good, if it's the very one that was noted; then its `$I`. All of it is checked first, through
 /// the handles that delete it.
-pub fn delete(entry: &Entry) -> Result<(), Refused> {
+pub fn delete(entry: &Entry, stop: &AtomicBool) -> Result<(), Refused> {
     let top = match open_to_delete(&entry.path, false) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Refused::Gone),
         Err(e) => return Err(Refused::Failed(e.to_string())),
     };
-    if identity(&top).ok() != Some(entry.identity) || is_folder(&top).ok() != Some(entry.folder) {
+    if !is_it(&top, entry) || is_folder(&top).ok() != Some(entry.folder) {
         return Err(Refused::Changed);
     }
     // What's in a folder, each held and checked before anything goes.
     let mut held = Vec::with_capacity(entry.contents.len());
     if entry.folder {
-        if walk(&entry.path).ok().as_ref() != Some(&entry.contents) {
-            return Err(Refused::Changed);
-        }
+        as_it_was(entry, stop)?;
         for inside in &entry.contents {
             let file = open_to_delete(&entry.path.join(&inside.below), false)
                 .map_err(|_| Refused::Changed)?;
@@ -299,6 +362,9 @@ pub fn delete(entry: &Entry) -> Result<(), Refused> {
             }
             held.push((inside, file));
         }
+    }
+    if stop.load(Ordering::Relaxed) {
+        return Err(Refused::Stopped);
     }
     let info = match &entry.info {
         Some(info) => {
@@ -359,6 +425,14 @@ mod tests {
         entry
     }
 
+    static GO: AtomicBool = AtomicBool::new(false);
+
+    fn noted(entry: &Path) -> Entry {
+        let mut noted = note(entry).unwrap();
+        note_contents(&mut noted, &GO).unwrap();
+        noted
+    }
+
     fn bin() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
     }
@@ -367,9 +441,9 @@ mod tests {
     fn the_entry_and_its_info_go() {
         let bin = bin();
         let entry = binned(bin.path(), "ABC123.jpg", false);
-        let noted = note(&entry).unwrap();
-        assert_eq!(still_there(&noted), Ok(()));
-        assert_eq!(delete(&noted), Ok(()));
+        let noted = noted(&entry);
+        assert_eq!(still_there(&noted, &GO), Ok(()));
+        assert_eq!(delete(&noted, &GO), Ok(()));
         assert!(!entry.exists());
         assert!(!info_path(&entry).unwrap().exists());
     }
@@ -378,7 +452,7 @@ mod tests {
     fn another_file_of_the_same_name_size_and_date_stays() {
         let bin = bin();
         let entry = binned(bin.path(), "ABC123.jpg", false);
-        let noted = note(&entry).unwrap();
+        let noted = noted(&entry);
         let when = std::fs::metadata(&entry).unwrap().modified().unwrap();
         std::fs::remove_file(&entry).unwrap();
         std::fs::write(&entry, b"photo").unwrap();
@@ -388,8 +462,8 @@ mod tests {
             .unwrap()
             .set_modified(when)
             .unwrap();
-        assert_eq!(still_there(&noted), Err(Refused::Changed));
-        assert_eq!(delete(&noted), Err(Refused::Changed));
+        assert_eq!(still_there(&noted, &GO), Err(Refused::Changed));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Changed));
         assert_eq!(std::fs::read(&entry).unwrap(), b"photo");
         assert!(info_path(&entry).unwrap().exists(), "nothing was deleted");
     }
@@ -398,15 +472,15 @@ mod tests {
     fn an_entry_that_was_put_back_is_gone_and_its_file_stays() {
         let bin = bin();
         let entry = binned(bin.path(), "ABC123.jpg", false);
-        let noted = note(&entry).unwrap();
+        let noted = noted(&entry);
         let home = bin.path().join("photo.jpg");
         std::fs::rename(&entry, &home).unwrap();
-        assert_eq!(still_there(&noted), Err(Refused::Gone));
-        assert_eq!(delete(&noted), Err(Refused::Gone));
+        assert_eq!(still_there(&noted, &GO), Err(Refused::Gone));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Gone));
         // Deleted again, it's another entry: the same file under another name, which this record never deletes.
         let again = bin.path().join("$RXYZ789.jpg");
         std::fs::rename(&home, &again).unwrap();
-        assert_eq!(delete(&noted), Err(Refused::Gone));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Gone));
         assert!(again.exists());
     }
 
@@ -414,11 +488,11 @@ mod tests {
     fn a_folder_that_gained_a_file_is_left_whole() {
         let bin = bin();
         let entry = binned(bin.path(), "F00001", true);
-        let noted = note(&entry).unwrap();
+        let noted = noted(&entry);
         assert_eq!(noted.contents.len(), 3);
         std::fs::write(entry.join("inner").join("new.jpg"), b"n").unwrap();
-        assert_eq!(still_there(&noted), Err(Refused::Changed));
-        assert_eq!(delete(&noted), Err(Refused::Changed));
+        assert_eq!(still_there(&noted, &GO), Err(Refused::Changed));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Changed));
         assert!(entry.join("a.jpg").exists() && entry.join("inner").join("b.jpg").exists());
     }
 
@@ -426,10 +500,10 @@ mod tests {
     fn a_folder_with_a_file_swapped_is_left_whole() {
         let bin = bin();
         let entry = binned(bin.path(), "F00002", true);
-        let noted = note(&entry).unwrap();
+        let noted = noted(&entry);
         std::fs::remove_file(entry.join("a.jpg")).unwrap();
         std::fs::write(entry.join("a.jpg"), b"a").unwrap();
-        assert_eq!(delete(&noted), Err(Refused::Changed));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Changed));
         assert!(entry.join("inner").join("b.jpg").exists());
     }
 
@@ -437,8 +511,8 @@ mod tests {
     fn a_folder_as_it_was_goes_whole() {
         let bin = bin();
         let entry = binned(bin.path(), "F00003", true);
-        let noted = note(&entry).unwrap();
-        assert_eq!(delete(&noted), Ok(()));
+        let noted = noted(&entry);
+        assert_eq!(delete(&noted, &GO), Ok(()));
         assert!(!entry.exists());
         assert!(!info_path(&entry).unwrap().exists());
     }
@@ -449,8 +523,8 @@ mod tests {
         let entry = binned(bin.path(), "ABC123.jpg", false);
         let elsewhere = bin.path().join("elsewhere.jpg");
         std::fs::hard_link(&entry, &elsewhere).unwrap();
-        let noted = note(&entry).unwrap();
-        assert_eq!(delete(&noted), Ok(()));
+        let noted = noted(&entry);
+        assert_eq!(delete(&noted, &GO), Ok(()));
         assert!(!entry.exists());
         assert_eq!(std::fs::read(&elsewhere).unwrap(), b"photo");
     }
@@ -459,7 +533,7 @@ mod tests {
     fn a_link_put_in_its_place_is_not_followed() {
         let bin = bin();
         let entry = binned(bin.path(), "F00004", true);
-        let noted = note(&entry).unwrap();
+        let noted = noted(&entry);
         // A junction where the folder was, to a folder of the same contents: needs no rights to make.
         let target = bin.path().join("target");
         std::fs::rename(&entry, &target).unwrap();
@@ -470,7 +544,7 @@ mod tests {
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
-        assert_eq!(delete(&noted), Err(Refused::Changed));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Changed));
         assert!(target.join("a.jpg").exists() && target.join("inner").join("b.jpg").exists());
     }
 
@@ -478,9 +552,9 @@ mod tests {
     fn a_changed_info_leaves_the_entry() {
         let bin = bin();
         let entry = binned(bin.path(), "ABC123.jpg", false);
-        let noted = note(&entry).unwrap();
+        let noted = noted(&entry);
         std::fs::write(info_path(&entry).unwrap(), b"\x02\0\0\0\0\0\0\0elsewhere").unwrap();
-        assert_eq!(delete(&noted), Err(Refused::Changed));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Changed));
         assert!(entry.exists());
     }
 
@@ -488,9 +562,9 @@ mod tests {
     fn a_file_held_open_for_writing_is_left() {
         let bin = bin();
         let entry = binned(bin.path(), "ABC123.jpg", false);
-        let noted = note(&entry).unwrap();
+        let noted = noted(&entry);
         let _writer = File::options().write(true).open(&entry).unwrap();
-        assert!(matches!(delete(&noted), Err(Refused::Failed(_))));
+        assert!(matches!(delete(&noted, &GO), Err(Refused::Failed(_))));
         assert!(entry.exists());
     }
 }
