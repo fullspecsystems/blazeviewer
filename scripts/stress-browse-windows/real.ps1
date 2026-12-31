@@ -7,6 +7,8 @@ function Pump([int]$ms){ $t=[Environment]::TickCount64; do{ [Windows.Forms.Appli
 function Until([scriptblock]$c,[int]$ms=3000){ $t=[Environment]::TickCount64; while([Environment]::TickCount64-$t -lt $ms){ if(& $c){ return $true }; Pump 10 }; $false }
 function To($x,$y){ Real {[B]::RealMove($x,$y)}; $p=[B]::Mouse().Split(','); if([Math]::Abs($p[0]-$x) -gt 3 -or [Math]::Abs($p[1]-$y) -gt 3){ throw "the pointer is at $($p -join ','), not at $x,$y (is somebody moving it?)" } }
 function Tap-Mouse { Real {[B]::RealButton($true)}; Pump 40; Real {[B]::RealButton($false)} }
+# One notch of the wheel is 120, and down is negative.
+function Turn-Wheel([int]$by){ Real {[B]::RealWheel($by)} }
 function Who { $h=[B]::GetForegroundWindow(); if($h -eq $Main){'Blaze'}elseif($ex -and $h -eq $ex){'Explorer (the test''s)'}elseif($form -and $h -eq $form.Handle){'the window over it'}elseif([B]::Front() -eq $P.Id){'another window of Blaze'}else{ "another program ($((Get-Process -Id ([B]::Front()) -EA SilentlyContinue).Name))" } }
 # A real key, but never to a window that isn't the test's.
 function Tap-Key([int[]]$with,[int]$vk){ $w=Who; if($w -like 'another program*'){ return "not pressed: $w is in front" }; foreach($k in $with){ Real {[B]::RealKey($k,$true)} }; Real {[B]::RealKey($vk,$true)}; Start-Sleep -Milliseconds 40; Real {[B]::RealKey($vk,$false)}; foreach($k in $with){ Real {[B]::RealKey($k,$false)} }; "to $w" }
