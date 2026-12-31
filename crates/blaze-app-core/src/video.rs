@@ -289,6 +289,11 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
     if let Some(c) = crate::audio::container_of(source.name(item)) {
         return LibraryItemKind::Audio(c);
     }
+    // A karaoke song in a ZIP of its own, once somebody has looked into it (task #418).
+    let song = source.song_inside(item);
+    if let Some(c) = song.and_then(|s| crate::audio::container_of(s.name(0))) {
+        return LibraryItemKind::Audio(c);
+    }
     // Doors are **path**-gated (task #104): only an archive sitting on disk is
     // enterable, so an archive entry (`path` = `None`) can never be one. This is
     // what makes nested archives unrepresentable rather than merely disallowed.

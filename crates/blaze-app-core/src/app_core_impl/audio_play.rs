@@ -291,7 +291,7 @@ impl AppCore {
         let (notes, karaoke) = read.unzip();
         self.stop_playback();
         self.speeds.song = speed;
-        let on_disk = self.source.path(item).is_some();
+        let on_disk = SongFile::new(self.source.as_ref(), item).path().is_some();
         let input = on_disk.then(|| SongFile::new(self.source.as_ref(), item).input().ok());
         let unpacking = (!on_disk).then(|| {
             let (tx, rx) = std::sync::mpsc::channel();

@@ -61,4 +61,4 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "karaoke_tests.rs"]
-mod tests;
+pub(super) mod tests;

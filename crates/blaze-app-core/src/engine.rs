@@ -827,6 +827,7 @@ pub fn decode_item_for(
 ) -> Result<DecodedImage, DecodeError> {
     use crate::video::LibraryItemKind::Audio;
     let on_screen = purpose == crate::decode_pool::Purpose::Display;
+    is_packed_song(source, item);
     let kind = crate::video::item_kind(source, item);
     let mut img = match kind {
         Audio(container) if on_screen => {
@@ -975,6 +976,20 @@ pub(crate) fn proven_audio(source: &dyn ItemSource, item: usize, cancel: &Atomic
         let _ = (source, item, cancel);
         false
     }
+}
+
+/// Looks into a ZIP that nobody has looked into yet, whether it's a karaoke song in a ZIP of its own (task #418). From then on
+/// [`crate::video::item_kind`] calls it a song. That reads the ZIP's table of contents and nothing else, on a worker. One that's only in the cloud stays
+/// a door, as looking into it would download it.
+pub(crate) fn is_packed_song(source: &dyn ItemSource, item: usize) -> bool {
+    let zip = crate::video::LibraryItemKind::Archive(blaze_source::ArchiveKind::Zip);
+    if !crate::audio::enabled() || crate::video::item_kind(source, item) != zip {
+        return false;
+    }
+    let here = |p: &&Path| !crate::browse_counts::only_in_the_cloud(p);
+    let look = |path| blaze_source::PackedSong::look(path, crate::karaoke::packed);
+    let path = source.path(item).filter(here);
+    path.and_then(look).is_some() && now_audio(source, item)
 }
 
 /// Whether `item` is a song now: the check before starting over on the audio path, so a
@@ -1203,6 +1218,9 @@ pub fn decode_item_cancellable(
         // in the prefetch window costs a solid-colour tile, never a decompression,
         // so scrubbing past a folder of 2 GB archives touches none of them. The
         // archive is read only when the viewer presses `P` to enter it.
+        crate::video::LibraryItemKind::Archive(_) if is_packed_song(source, item) => {
+            return decode_item_cancellable(source, item, fit, allow_preview, cancel);
+        }
         crate::video::LibraryItemKind::Archive(kind) => return Ok(archive_placeholder(kind)),
         // A track (audio plan §5.5): never read whole, never poster-walked. Its picture comes
         // from bounded reads of the cover and folder art, or it's a card with the title.

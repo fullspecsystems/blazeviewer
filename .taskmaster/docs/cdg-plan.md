@@ -63,3 +63,7 @@ they're called. Two or more pairs are an ordinary archive, in which each pair go
   had damage that the parity put right. Reading one from the file server took 130 ms, and the rest a few.
 - **31 December · Rowan.** It plays: title, whole window, the song's own clock, controls as for a film. Seen on Linux with the demo song and a silent soundtrack. `blaze-cdg` 0.2.0 is in:
   the title is the crate's now, and a damaged song plays at once while the better one is worked out, stopped when somebody goes on. Next: ZIPs as songs.
+- **31 December · Rowan.** A ZIP with one karaoke song is a song in its folder: title, playing, details, small picture in the browser. `ItemSource::song_inside` says so without touching a disk once a worker has
+  looked (`PackedSong::look`, the table of contents only, 64 entries at most, never a file that's only in the cloud). `SongFile` goes through it, so everything about the music follows. For everything done with
+  files the item stays the ZIP. Seen on Windows by Ember (playing from a folder), and the words still to be compared with real sound. **Next:** a `.cdg` opened by itself, Delete for both files, raw `.bin` rips
+  (#420), then disc images (#421).

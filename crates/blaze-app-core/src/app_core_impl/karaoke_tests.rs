@@ -115,3 +115,90 @@ fn the_controls_get_out_of_the_words_way() {
     core.video_hover_reveal(900.0);
     assert!(core.info_line_visible(), "the pointer brings them back");
 }
+
+/// A ZIP with these files in it.
+pub(in crate::app_core_impl) fn zip(path: &Path, files: &[(&str, &[u8])]) {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, bytes) in files {
+        let how = zip::write::SimpleFileOptions::default();
+        zip.start_file(*name, how).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+/// JD, 2026-12-31: a folder full of karaoke ZIPs is a folder full of songs. Another ZIP stays a door, and what's done with files is done with the ZIP.
+#[test]
+fn a_karaoke_zip_is_a_song_in_its_folder() {
+    use crate::decode_pool::Purpose;
+    use crate::video::{item_kind, LibraryItemKind};
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let (song, photos) = (dir.path().join("Song.zip"), dir.path().join("photos.zip"));
+    zip(
+        &song,
+        &[("Song.cdg", &made_up(60, 120)), ("Song.flac", b"fLaC")],
+    );
+    zip(&photos, &[("a.jpg", b"a"), ("b.jpg", b"b")]);
+    let source: Arc<dyn blaze_source::ItemSource> =
+        Arc::new(blaze_source::FsSource::new(vec![song.clone(), photos]));
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let decode = |i, purpose| {
+        crate::engine::decode_item_for(source.as_ref(), i, None, false, purpose, &never).unwrap()
+    };
+    for purpose in [Purpose::Thumb, Purpose::Display] {
+        let title = decode(0, purpose);
+        assert!(title.karaoke, "{purpose:?}");
+        assert_eq!(title.codec, "FLAC");
+        assert!(!decode(1, purpose).karaoke);
+    }
+    let kind = |i| item_kind(source.as_ref(), i);
+    assert!(matches!(kind(0), LibraryItemKind::Audio(_)));
+    assert!(matches!(kind(1), LibraryItemKind::Archive(_)));
+
+    let mut core = super::super::test_support::test_core();
+    core.source = source.clone();
+    core.playlist = blaze_core::Playlist::new(2, 1);
+    (core.displayed_item, core.target_item) = (Some(0), Some(0));
+    let meta =
+        crate::engine::meta_for(source.as_ref(), 0, dir.path(), &decode(0, Purpose::Display));
+    core.meta_cache.insert(0, meta.clone());
+    core.current = Some(meta);
+    core.toggle_play_pause();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let plays = |fx: Vec<contract::CoreEffect>| {
+        let starts = |e: &_| matches!(e, contract::CoreEffect::StartAudio { .. });
+        fx.iter().any(starts)
+    };
+    while !plays(effects(&mut core)) {
+        assert!(std::time::Instant::now() < end, "it never starts");
+        core.poll_audio();
+        core.tick_karaoke(core.now);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    while core.audio_play.as_ref().unwrap().karaoke.is_opening() {
+        assert!(std::time::Instant::now() < end, "no graphics");
+        core.tick_karaoke(core.now);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(core.source.path(0), Some(&*song), "the file is the ZIP");
+    let details = crate::media_details::probe_job(source.as_ref(), 0, 1);
+    assert!(details.track.is_some());
+}
+
+/// Looking into a ZIP that's only in the cloud would download it. It stays a door.
+#[test]
+fn a_zip_in_the_cloud_is_left_alone() {
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = dir.path().join(crate::browse_counts::TEST_CLOUD);
+    std::fs::create_dir(&cloud).unwrap();
+    let song = cloud.join("Song.zip");
+    zip(
+        &song,
+        &[("Song.cdg", &made_up(60, 120)), ("Song.flac", b"fLaC")],
+    );
+    let source = blaze_source::FsSource::new(vec![song]);
+    assert!(!crate::engine::is_packed_song(&source, 0));
+}

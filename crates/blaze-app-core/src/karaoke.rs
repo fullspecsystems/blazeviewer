@@ -7,6 +7,7 @@ use blaze_cdg::{
     Alpha, Command, Player, Song, HEIGHT, PACKETS_PER_SECOND, PACKET_LEN, RGBA_LEN, WIDTH,
 };
 use blaze_decode::{ColorTransform, DecodedImage, PixelFormat};
+use blaze_source::Listed;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
@@ -29,7 +30,8 @@ pub fn is_graphics(name: &str) -> bool {
     ENDINGS.iter().any(|e| ending.eq_ignore_ascii_case(e))
 }
 
-/// Which of these files has the graphics of the song `name`: the same name but for the ending, whatever the capitals. Exactly the same comes first.
+/// Which of these files has the graphics of the song `name`: the same name but for the ending, whatever the capitals. Exactly the same comes first. One song and one
+/// file with graphics belong together whatever they're called.
 fn graphics_of<'a>(name: &str, beside: &'a [String]) -> Option<&'a str> {
     let stem = |n: &str| n.rsplit_once('.').map(|(s, _)| s.to_string());
     let song = stem(name)?;
@@ -37,8 +39,39 @@ fn graphics_of<'a>(name: &str, beside: &'a [String]) -> Option<&'a str> {
         is_graphics(n) && stem(n).is_some_and(|s| s.to_lowercase() == song.to_lowercase())
     };
     let all = beside.iter().filter(same);
-    all.min_by_key(|n| (stem(n).as_ref() != Some(&song), n.as_str()))
-        .map(String::as_str)
+    let named = all.min_by_key(|n| (stem(n).as_ref() != Some(&song), n.as_str()));
+    let only = || {
+        let mut graphics = beside.iter().filter(|n| is_graphics(n));
+        let one = graphics.next().filter(|_| graphics.next().is_none())?;
+        let songs = beside.iter().filter(|n| is_song(n));
+        (songs.count() == 1).then_some(one)
+    };
+    named.or_else(only).map(String::as_str)
+}
+
+fn is_song(name: &str) -> bool {
+    crate::audio::container_of(name).is_some()
+}
+
+/// Which of the files in a ZIP is the song, if the ZIP is one karaoke song and nothing else that plays: one file with graphics and its song, whatever else is in there.
+/// With two or more it's a collection.
+pub fn packed(files: &[Listed]) -> Option<usize> {
+    let mut graphics = files.iter().filter(|f| is_graphics(&f.name));
+    let graphics = graphics.next().filter(|_| graphics.next().is_none())?;
+    let dir = |f: &Listed| f.name.rsplit_once('/').map(|(d, _)| d.to_string());
+    let beside: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
+    let its = |f: &&(usize, &Listed)| {
+        let same = graphics_of(&f.1.name, &beside) == Some(&graphics.name);
+        same && dir(f.1) == dir(graphics) && !f.1.encrypted && !graphics.encrypted
+    };
+    let songs: Vec<(usize, &Listed)> = files
+        .iter()
+        .enumerate()
+        .filter(|f| is_song(&f.1.name))
+        .collect();
+    let mut its = songs.iter().filter(its);
+    let one = its.next().filter(|_| its.next().is_none())?;
+    Some(one.0)
 }
 
 /// The graphics that belong to a song, repaired where the disc's own parity allows it: all of them, or only so many seconds from the beginning. For a worker, as it reads the file.

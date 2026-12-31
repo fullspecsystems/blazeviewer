@@ -569,6 +569,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
 }
 
 fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> ItemDetails {
+    crate::engine::is_packed_song(source, item);
     // A door's facts are its size and its format. What is inside is unknown until the viewer enters
     // it, and saying so honestly beats opening 2 GB to find out.
     if let crate::video::LibraryItemKind::Archive(kind) = crate::video::item_kind(source, item) {
