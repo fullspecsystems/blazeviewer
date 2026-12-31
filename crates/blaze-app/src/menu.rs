@@ -1171,10 +1171,6 @@ impl SelectionItems {
             .set_text(labeled(keymap, "Browse as Grid", Action::BrowseGrid));
         self.browse_list
             .set_text(labeled(keymap, "Browse as List", Action::BrowseList));
-        let label = select_label(s.selection.here);
-        self.toggle
-            .set_text(labeled(keymap, label, Action::ToggleSelected));
-        self.toggle.set_enabled(s.compare_pin_enabled); // a photo is on screen
         self.show.set_checked(s.selection.only);
         self.all.set_enabled(s.compare_pin_enabled);
         self.checked_count.set(s.selection.count);
@@ -1221,6 +1217,8 @@ impl SelectionItems {
         set(&self.delete_now, &c.delete, Action::DeletePermanent);
         // Edit ▸ Deselect All (the blue rows) or Uncheck All, which also says when it reaches files elsewhere.
         set(&self.deselect, &c.none, Action::DeselectAll);
+        // Edit ▸ Check or Uncheck, the photo or the files among the blue rows ("Check 8 Files"), grey without a file.
+        set(&self.toggle, &c.check, Action::ToggleSelected);
         let wanted = !c.advanced_rename.title.is_empty();
         if wanted == self.advanced_in.get() {
             return;
@@ -1911,8 +1909,8 @@ pub fn menu_bar_spec(
                 sep(),
                 item(
                     MenuAction::Selection(Action::ToggleSelected),
-                    &l(select_label(s.selection.here), Action::ToggleSelected),
-                    s.compare_pin_enabled,
+                    &l(&commands.check.title, Action::ToggleSelected),
+                    commands.check.enabled,
                 ),
                 check(
                     MenuAction::Selection(Action::ShowSelected),
