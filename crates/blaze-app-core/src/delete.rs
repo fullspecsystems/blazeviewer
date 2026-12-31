@@ -535,90 +535,9 @@ mod windows_bin {
         Ok(Some(RecycleOutcome::Recycled(handle)))
     }
 
-    /// The rights a file or folder inherits are taken again from the folder it's in now, and passed on to all that's in it;
-    /// those set on it stay. Not for one whose inheritance is switched off, nor on a drive without rights (FAT, exFAT),
-    /// where there's no list: set, an empty one would let everybody in. `Err`: Windows' error code.
+    /// The rights it inherits taken from the folder it's in now ([`crate::rights::inherit_from_folder`]).
     pub(super) fn inherit_from_folder(path: &Path) -> Result<(), u32> {
-        use std::ffi::c_void;
-        use std::os::windows::ffi::OsStrExt;
-        use std::ptr::null_mut;
-        #[link(name = "advapi32")]
-        extern "system" {
-            fn GetNamedSecurityInfoW(
-                name: *const u16,
-                kind: i32,
-                info: u32,
-                owner: *mut *mut c_void,
-                group: *mut *mut c_void,
-                dacl: *mut *mut c_void,
-                sacl: *mut *mut c_void,
-                descriptor: *mut *mut c_void,
-            ) -> u32;
-            fn SetNamedSecurityInfoW(
-                name: *const u16,
-                kind: i32,
-                info: u32,
-                owner: *mut c_void,
-                group: *mut c_void,
-                dacl: *mut c_void,
-                sacl: *mut c_void,
-            ) -> u32;
-            fn GetSecurityDescriptorControl(
-                descriptor: *mut c_void,
-                control: *mut u16,
-                revision: *mut u32,
-            ) -> i32;
-        }
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn LocalFree(memory: *mut c_void) -> *mut c_void;
-        }
-        const SE_FILE_OBJECT: i32 = 1;
-        const DACL_SECURITY_INFORMATION: u32 = 0x4;
-        const UNPROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x2000_0000;
-        const SE_DACL_PROTECTED: u16 = 0x1000;
-        // As the rename before it: a photo deep in folders, past 260 letters, gets its rights back too (Rowan).
-        let path = crate::rename::long(path).map_err(|_| u32::MAX - 1)?;
-        let wide: Vec<u16> = path.encode_wide().chain(Some(0)).collect();
-        let (mut dacl, mut descriptor) = (null_mut(), null_mut());
-        // SAFETY: a path that ends in a nul; what Windows hands back is freed below, once.
-        unsafe {
-            let got = GetNamedSecurityInfoW(
-                wide.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                null_mut(),
-                null_mut(),
-                &mut dacl,
-                null_mut(),
-                &mut descriptor,
-            );
-            if got != 0 {
-                return Err(got);
-            }
-            let (mut control, mut revision) = (0u16, 0u32);
-            let known = GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0;
-            let done = if !known {
-                Err(u32::MAX)
-            } else if dacl.is_null() || control & SE_DACL_PROTECTED != 0 {
-                Ok(())
-            } else {
-                match SetNamedSecurityInfoW(
-                    wide.as_ptr(),
-                    SE_FILE_OBJECT,
-                    DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
-                    null_mut(),
-                    null_mut(),
-                    dacl,
-                    null_mut(),
-                ) {
-                    0 => Ok(()),
-                    code => Err(code),
-                }
-            };
-            LocalFree(descriptor);
-            done
-        }
+        crate::rights::inherit_from_folder(path)
     }
 
     /// Explorer told that a file came out of the bin: where it is now, and that the bin changed, so that an open Recycle Bin

@@ -344,6 +344,10 @@ impl FolderWork {
                 });
                 let (at, moved) = moved?;
                 if moved {
+                    // The rights its new folder passes on, to all that's in it, as Explorer gives them (task #429).
+                    if let Some(folder) = from.parent() {
+                        crate::rights::after_a_move(folder, &at);
+                    }
                     return Ok(Done {
                         is: Expects::named(expects.seen, &at),
                         ..Done::at(at)
@@ -1151,6 +1155,39 @@ pub(crate) mod tests {
     }
 
     static GO: AtomicBool = AtomicBool::new(false);
+
+    /// A folder moved into one that others may read: all in it is readable for them, but a file whose inheritance is
+    /// switched off is left as it is (Rowan, task #429).
+    #[cfg(windows)]
+    #[test]
+    fn a_moved_folder_takes_the_rights_of_its_new_folder() {
+        use crate::rights::tests::{icacls, readable, two_folders};
+        let dir = tempfile::tempdir().unwrap();
+        let (shared, private) = two_folders(dir.path());
+        let trip = private.join("trip");
+        let day = trip.join("day one");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(day.join("photo.jpg"), b"x").unwrap();
+        std::fs::write(day.join("protected.jpg"), b"x").unwrap();
+        let me = std::env::var("USERNAME").unwrap();
+        icacls(
+            &day.join("protected.jpg"),
+            &["/inheritance:r", "/grant", &format!("{me}:F")],
+        );
+        let to = shared.join("trip");
+        let done = FolderWork::Move {
+            from: trip,
+            to: to.clone(),
+        }
+        .run_now(&GO)
+        .unwrap();
+        assert!(!done.copied);
+        assert!(readable(&to.join("day one").join("photo.jpg")));
+        assert!(
+            !readable(&to.join("day one").join("protected.jpg")),
+            "inheritance switched off stays so"
+        );
+    }
 
     #[test]
     fn a_copy_is_the_same_down_to_the_dates() {

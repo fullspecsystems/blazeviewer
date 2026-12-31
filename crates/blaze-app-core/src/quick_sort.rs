@@ -1156,7 +1156,13 @@ fn move_file_with(
     }
     let before = FileStamp::of(from);
     match rename(from, to) {
-        Ok(()) => return Ok((SortMode::Move, renamed_to(before, to))),
+        Ok(()) => {
+            // Into another folder on this drive: the rights its new folder passes on, as Explorer gives them (task #429).
+            if let Some(folder) = from.parent() {
+                crate::rights::after_a_move(folder, to);
+            }
+            return Ok((SortMode::Move, renamed_to(before, to)));
+        }
         // It couldn't go away afterwards, and there would be two. On one drive the system says no as well.
         Err(e)
             if e.kind() == std::io::ErrorKind::CrossesDevices && crate::delete::is_locked(from) =>
