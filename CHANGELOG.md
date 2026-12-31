@@ -69,7 +69,10 @@ with any pre-release suffix carried only by the tag.
 - **Karaoke songs with CD+G graphics** (.cdg). The title shows before the song plays, and then the words move with the music and fill the window. That works with the
   .cdg file beside a song of any format, with both in a ZIP, which counts as one song in its folder, and with a raw rip in one .bin file. Damaged graphics are repaired while
   the song plays, and Details say how much was repaired.
+- On the Mac, **the Transcript tab shows the words of a karaoke song**, read from its graphics. The line being sung is highlighted, a click on a word goes there, and Copy gives you the lyrics.
 - A .cdg file without its song opens as well, and plays silently. Beside its song it isn't listed by itself. Deleting, moving and renaming a song take its .cdg along.
+- **An archive's folders are in Browse**, as on a disk: open one in the list or go into it, and Up, Back and the path at the top lead through the archive. All Files lists what Blaze can't show, too.
+  What's in an archive can't be renamed, moved or deleted.
 - **Disc images** (.iso) open like archives, and so does a .bin file that holds a disc with files. Images that only use UDF, as many DVDs do, can't be opened yet. On Windows and the Mac, Blaze is
   offered under Open With for .iso and .cdg files. Double-clicking an .iso still mounts it.
 - The card that stands in for an archive says what's in it: how many photos, videos and songs, and the folders and files at the top. For .tar.gz and similar files, which

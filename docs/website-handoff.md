@@ -15,6 +15,9 @@ the published manual. Use the Git history of this file for earlier releases.
 - **Raw rips:** one .bin file with music and graphics. Blaze looks into a .bin to find out. Any other .bin isn't listed.
 - **A .cdg alone** plays silently, with a message that it has no sound. Opening the .cdg of a song opens the song.
 - **Details** have a Karaoke section: "2,007 damaged pieces, all repaired", "No damage found" or "Can't be checked for damage".
+- **Lyrics (Mac first):** the Transcript tab (W) reads the words from the graphics on the Mac itself, nothing leaves it. Lines and verses, a time above each verse, the sung line highlighted, and Copy
+  without times. It says that a few words may be wrong. Linux and Windows follow with a reader of our own, which doesn't know every disc's lettering.
+- **Folders inside archives:** Browse shows an open archive like a folder. No file commands in there. A compressed tar shows only what Blaze can open.
 - **Disc images:** .iso, and .bin with a disc's raw sectors. Long names (Joliet, Rock Ridge) are used. UDF-only and Mac (HFS) images say that they can't be opened. Music tracks
   on a disc image don't play yet.
 - **The archive card** lists what's at the top of an archive, folders first, and grays out what Blaze can't show. Encrypted names are said to be so. TAR.GZ and its relatives keep the plain card.

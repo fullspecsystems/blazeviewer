@@ -3197,12 +3197,25 @@
         "id": 425,
         "title": "Karaoke lyrics as text in the Transcript tab",
         "description": "JD's idea, through Rach on 2026-12-31: the words of a karaoke song as text, in the info panel or the transcript. The Transcript tab fits, since it takes timed words, follows the sound and jumps on a click. Rach is writing Song::pages() in blaze-cdg: each finished screen of words with its picture and the time any rectangle is sung. Blaze reads them with the OCR in image_text.rs, or the crate reads the letters by their shapes, which would work on Linux, too. Apple's reader got 298 of 302 words of the demo song (accurate mode, drawn at 3x). To say in the app that the words were read from the picture. For 0.12: JD to Rach, 2026-12-31, \"I think we can land this in Blaze 0.12.\" How to use it (Rach, 2026-12-31, released in blaze-cdg v0.3.0): song.pages() gives pages with seconds(), screen(), is_new(x, y) and sung_seconds(x, y), x and y as pixel ranges of the 300x216 picture, down to one column. Keep a line only if is_new. Skip one without sung_seconds, as that's a title, a credit or a break. Sort by when they're sung, since pages overlap. A word ends with the next one, or at the time of its last column. If nothing in a song is sung, keep all lines with their page's time. At most 0.25 s and about 3 MB for a song. With Apple's reader all 302 words of the demo song were right, and the lines began within 0.09 s. What worked: Vision in accurate mode with language correction, the picture enlarged 3x with smooth scaling. Windows' reader has to be tried on real songs before anything is promised there. Linux has none. JD, 2026-12-31: \"I did want the karaoke lyrics in 0.12.\" On the Mac with Apple's reader, which may be a little better and more flexible, though much slower. On Linux with Rach's own reader in blaze-cdg, which knows the letters by their shapes. For Windows: compare Rach's reader with Microsoft's.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [
           418
         ],
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "The Mac: Apple's reader and the Transcript tab",
+            "description": "karaoke_lyrics.rs, TextFrom::Karaoke, Page::of_lyrics. All 302 words of the demo song, first lines after 0.8 s, all after 2.3 s. The very first use took 26 s once while macOS got its reader ready.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Linux and Windows: the reader in blaze-cdg 0.4.0",
+            "description": "Song::lyrics(). Shown from share_read 0.95 on, without the lines that have a letter it couldn't read (LyricWord::is_whole). Not timed (is_timed false): no word is highlighted. Waits for the tag v0.4.0 and its CI on Windows and Ubuntu.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
