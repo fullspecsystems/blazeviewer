@@ -207,11 +207,11 @@ Use distinct synthetic file identities and record the exact affected set, confir
     selected alone. When the Trash refused a file, the viewer and the blue row had moved on to the next one already, and a second try took that (Fabio, with a file locked in Finder). Closing a folder in the list selected the folder itself, and Delete was about all that's in it (Fabio). A click on a heading dropped the selection. A checked photo that was deleted by the photo and brought back at once, with the list open, had lost its check (Armin's random test).
   - **Privacy:** checks, targets and what Undo knows are in memory only. `checking_files_writes_nothing_to_disk` holds it: no file and no setting changes by checking, listing or asking.
   - **31 December · Ember · the winit host is on it** (`e2512051`, merged as `111f8378`): native and egui menus from `file_commands()`, 9 of 9 cases with real key and menu events.
-  - **31 December · on `main` as `e9290352`.** 14,520 Rust tests and 40 Swift suites on the Mac, 3,383 on Linux and the Windows job pass. Every fault that a review found is fixed:
+  - **31 December · on `main` as `e9290352`, and with the held keys as `4a1e9caa`.** 14,528 Rust tests and 41 Swift suites on the Mac, and 3,386 on Linux pass. Every fault that a review found is fixed:
     a closed folder that was selected as a whole, a refused file after which the next one was up, a slideshow behind an open menu, a held Return that answered a question, and Undo
     that reached past a delete that had only begun.
   - **31 December, later · held keys, the last piece.** On Windows a held Space still answered, as the rule took a focused button for a text field (Armin). Fixed in `bb6b196a`, and
-    12 of 12 questions wait. The Mac had the fault with Return in every try before its fix, and 13 of 13 tries hold with it (Fabio). When the Trash won't take a file the question
+    12 of 12 questions wait. The Mac had the fault with Return in every try before its fix, and 18 of 18 tries hold with it (Fabio, the last ones on `4a1e9caa`). When the Trash won't take a file the question
     says so, and a question about a photo stands over that very photo, with nothing going on behind it.
   - **Outstanding risks, none known to touch a wrong file:**
     1. *A drive that goes away in the middle* is covered by tests and by the silent drives in Armin's VM, and nobody has pulled a real stick yet (the owner, around 3 January).
