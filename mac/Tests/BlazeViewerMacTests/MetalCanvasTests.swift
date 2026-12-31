@@ -21,6 +21,33 @@ final class MetalCanvasTests: XCTestCase {
         XCTAssertEqual(canvas.layer?.backgroundColor?.components, [0, 0.5, 1, 1])
     }
 
+    /// Beside Browse nothing of an old frame reaches over the canvas's edge: it was a black strip along it while the window got narrower (the owner, 2026-12-31).
+    /// And while a border of the window is dragged, the frame is in the middle, where the photo is.
+    @MainActor
+    func testAnOldFrameNeverLiesOverBrowse() {
+        let canvas = MetalCanvasNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let isCut = {
+            canvas.layoutSubtreeIfNeeded()
+            return canvas.clipsToBounds && canvas.layer?.masksToBounds == true
+        }
+        XCTAssertFalse(isCut(), "alone it has nothing beside it")
+        canvas.staysAtTheRight = true
+        XCTAssertTrue(isCut())
+        XCTAssertEqual(canvas.layer?.contentsGravity, .right)
+        canvas.viewWillStartLiveResize()
+        XCTAssertTrue(isCut())
+        XCTAssertEqual(canvas.layer?.contentsGravity, .center)
+        XCTAssertEqual(canvas.layerContentsPlacement, .center)
+        canvas.setFrameSize(NSSize(width: 700, height: 600))
+        XCTAssertTrue(isCut())
+        XCTAssertEqual(canvas.layer?.contentsGravity, .center)
+        canvas.viewDidEndLiveResize()
+        XCTAssertEqual(canvas.layer?.contentsGravity, .right, "for Browse's own edge again")
+        canvas.staysAtTheRight = false
+        XCTAssertFalse(isCut())
+        XCTAssertEqual(canvas.layer?.contentsGravity, .center)
+    }
+
     @MainActor
     func testScreenChangeBurstCoalescesWithoutReapplyingUnchangedHeadroom() {
         var edr = CanvasEDR()

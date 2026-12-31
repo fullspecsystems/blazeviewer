@@ -79,17 +79,33 @@ final class MetalCanvasNSView: NSView {
     /// middle, the photo jumped aside for a moment, and a bar of the window was seen beside it (the owner, 2026-12-29).
     ///
     /// That has to be known before the size changes, so it's said beforehand, and in a transaction of its own.
-    var staysAtTheRight = false {
-        didSet {
-            guard staysAtTheRight != oldValue else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            // The view's as well, because AppKit gives the layer that one again with every new frame.
-            layerContentsPlacement = staysAtTheRight ? .right : .center
-            layer?.contentsGravity = staysAtTheRight ? .right : .center
-            CATransaction.commit()
-            CATransaction.flush()
-        }
+    ///
+    /// **While somebody drags a border of the window it's the middle again,** as the photo is in the middle of the canvas and goes by half of what the border does.
+    /// **And beside Browse the canvas is cut off at its edges:** it lies above Browse, and a frame from before the window got narrower reached over the edge, a black strip along
+    /// all of it, as wide as the last step (the owner and Giz, 2026-12-31).
+    var staysAtTheRight = false { didSet { if staysAtTheRight != oldValue { place() } } }
+    private var windowIsDragged = false { didSet { if windowIsDragged != oldValue { place() } } }
+
+    override func viewWillStartLiveResize() {
+        super.viewWillStartLiveResize()
+        windowIsDragged = true
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        windowIsDragged = false
+    }
+
+    private func place() {
+        let right = staysAtTheRight && !windowIsDragged
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // The view's as well, because AppKit gives the layer that one again with every new frame.
+        layerContentsPlacement = right ? .right : .center
+        layer?.contentsGravity = right ? .right : .center
+        clipsToBounds = staysAtTheRight
+        CATransaction.commit()
+        CATransaction.flush()
     }
 
     /// The colour around photos, for the part of the canvas that no frame has covered yet, and for a video's surroundings.
