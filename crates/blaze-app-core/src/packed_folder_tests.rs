@@ -112,6 +112,40 @@ fn odd_names_stay_in_the_archive() {
     assert_eq!(p.path_of("../../c.jpg"), Path::new("/x/a.zip/c.jpg"));
 }
 
+/// Old backups kept the drive's letter. On Windows, joining `C:` to a path leads to the drive itself, so the browser stood in a real folder, and could change it (Armin, 2026-12-31).
+#[test]
+fn a_drive_letter_in_an_archive_is_a_folder_in_it() {
+    let names = [
+        "C:/one.jpg",
+        "C:/Users/two.jpg",
+        "C:three/x.jpg",
+        "D:",
+        "a\\b/y.jpg",
+        "\\\\server\\share/z.jpg",
+    ];
+    let p = packed(&names);
+    let top = p.list(&p.at, true).unwrap();
+    assert_eq!(
+        rows(&top),
+        ["\\\\server\\share/", "a\\b/", "C:/", "C:three/", "(D:)"]
+    );
+    for folder in top.folders.iter() {
+        assert_eq!(folder.at().parent(), Some(&*p.at), "{}", folder.name);
+        assert_eq!(folder.on_disk(), None);
+        assert_eq!(shown_name(folder.at()), folder.name);
+        assert_eq!(p.name_of(folder.at()).as_deref(), Some(&*folder.name));
+    }
+    let c = p.path_of("C:/Users/two.jpg");
+    assert!(c.starts_with(&p.at));
+    assert_eq!(p.name_of(c.parent().unwrap()).unwrap(), "C:/Users");
+    assert_eq!(
+        rows(&p.list(c.parent().unwrap(), true).unwrap()),
+        ["two.jpg"]
+    );
+    // What isn't in there isn't a folder either.
+    assert!(p.list(Path::new("C:/Users"), true).is_none());
+}
+
 /// The triangles: folders that are open in the list, woven into one.
 #[test]
 fn folders_open_in_the_list() {
@@ -137,7 +171,7 @@ proptest::proptest! {
     /// Whatever an archive has in it: each file is in exactly one folder, and all folders together have all of them.
     #[test]
     fn every_file_is_in_one_folder(
-        names in proptest::collection::hash_set("([ab.é]{1,2}/){0,3}[a-c]{1,2}\\.(jpg|txt)", 0..30)
+        names in proptest::collection::hash_set("([aC.:é\\\\]{1,2}/){0,3}[a-c]{1,2}\\.(jpg|txt)", 0..30)
     ) {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let p = packed(&names);
@@ -146,7 +180,10 @@ proptest::proptest! {
             let list = p.list(&folder, true);
             proptest::prop_assert!(list.is_some() || names.is_empty() || folder != p.at);
             let Some(list) = list else { continue };
-            left.extend(list.folders.iter().map(|f| f.at().to_path_buf()));
+            for f in list.folders.iter() {
+                proptest::prop_assert_eq!(f.at().parent(), Some(&*folder), "it leads out of there");
+                left.push(f.at().to_path_buf());
+            }
             for i in 0..list.files.len() {
                 let name = list.files.name(i).to_string();
                 let path = p.path_of(&name);

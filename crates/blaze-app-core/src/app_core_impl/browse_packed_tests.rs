@@ -346,6 +346,62 @@ fn nothing_in_an_archive_is_a_file_on_a_disk() {
     assert_eq!(left.len(), 2, "nothing has come or gone");
 }
 
+/// Up leads out of the archive, and there's a way back in: a double-click, Return, and its address. It was open already, so nothing happened (Armin, 2026-12-31).
+#[test]
+fn back_into_the_archive_thats_open() {
+    let mut o = open(&TRIP);
+    for way in ["click", "address"] {
+        o.go("");
+        assert!(o.core.browse_up());
+        settle(&mut o.core);
+        assert_eq!(o.core.browse.place, Place::Folder(o.dir.path().into()));
+        let gen = o.core.content_gen;
+        if way == "click" {
+            let row = o.row("trip.zip");
+            assert!(o.core.browse_open(row));
+        } else {
+            o.core.browse_open_address();
+            o.core.browse_address_typed(&o.at.display().to_string());
+            o.core.browse_address_go();
+        }
+        settle(&mut o.core);
+        assert_eq!(o.core.browse.place, Place::Packed(o.at.clone()), "{way}");
+        assert_eq!(o.core.content_gen, gen, "{way}: nothing is opened again");
+    }
+}
+
+/// A folder called `C:` is a folder in the archive like any other, and on Windows it was the drive itself: New Folder and Paste worked there, on real folders.
+#[test]
+fn a_drive_letter_leads_to_no_drive() {
+    let mut o = open(&["cover.jpg", "C:/one.jpg", "C:/Users/two.jpg"]);
+    o.go("");
+    assert_eq!(rows(&o.core), ["C:", "cover.jpg"]);
+    let c = o.row("C:");
+    assert!(o.core.browse_open(c));
+    settle(&mut o.core);
+    assert!(o.core.browse.packed().is_some_and(|f| f.starts_with(&o.at)));
+    assert_eq!(rows(&o.core), ["Users", "one.jpg"]);
+    let view = o.core.browse_view();
+    assert_eq!((view.title.as_str(), view.folder), ("C:", None));
+    let last = o.core.browse_crumbs().pop().unwrap();
+    assert_eq!(last.name, "C:");
+    assert!(o.core.browse_new_folder().is_err());
+    let beside = o.dir.path().join("beside.jpg");
+    assert!(!o.core.browse_paste(vec![beside], false));
+    // The photo in there, and back out.
+    let one = o.row("one.jpg");
+    assert!(o.core.browse_click(one));
+    shown(&mut o.core);
+    settle(&mut o.core);
+    assert_eq!(
+        (o.on_screen(), o.here()),
+        ("C:/one.jpg", vec!["one.jpg".to_string()])
+    );
+    assert!(o.core.browse_up());
+    settle(&mut o.core);
+    assert_eq!(rows(&o.core), ["C:", "cover.jpg"]);
+}
+
 /// The path of a folder in it can be typed, and leaving the field as it was goes nowhere else.
 #[test]
 fn the_address_bar_knows_the_archive() {

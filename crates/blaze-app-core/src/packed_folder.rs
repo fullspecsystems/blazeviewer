@@ -245,11 +245,34 @@ fn parts(name: &str) -> impl Iterator<Item = &str> {
     name.split('/').filter(|p| !matches!(*p, "" | "." | ".."))
 }
 
+/// What a colon and a backslash are in a made-up path. **An archive can have a folder called `C:`**, and Windows joins that to a path by starting anew from the drive: the
+/// browser stood in a real folder there, and New Folder made a real one (Armin, 2026-12-31). These are the signs that Windows itself uses for them on drives that allow such names.
+const STAND_INS: [(char, char); 2] = [(':', '\u{F03A}'), ('\\', '\u{F05C}')];
+
+/// A folder's name as one plain part of a path, on every system.
+fn as_part(name: &str) -> String {
+    let stands_in = |c: char| STAND_INS.iter().find(|s| s.0 == c).map_or(c, |s| s.1);
+    name.chars().map(stands_in).collect()
+}
+
+/// And back again: what the folder is called.
+fn as_name(part: &str) -> String {
+    let stands_for = |c: char| STAND_INS.iter().find(|s| s.1 == c).map_or(c, |s| s.0);
+    part.chars().map(stands_for).collect()
+}
+
+/// What to call the folder with this made-up path, for a title or a step of the address bar.
+pub(crate) fn shown_name(folder: &Path) -> String {
+    as_name(&crate::fs_tree::display_name(folder))
+}
+
 impl Packed {
     /// The folders in the archive that a made-up path stands for. None of them for the archive itself, and `None` for a path that isn't in it.
-    fn inside<'a>(&self, folder: &'a Path) -> Option<Vec<&'a str>> {
+    fn inside(&self, folder: &Path) -> Option<Vec<String>> {
         let inside = folder.strip_prefix(&self.at).ok()?.components();
-        inside.map(|part| part.as_os_str().to_str()).collect()
+        inside
+            .map(|part| Some(as_name(part.as_os_str().to_str()?)))
+            .collect()
     }
 
     /// The name in the archive that a folder with this made-up path has, as [`ArchiveScope`](crate::ArchiveScope) wants it. Empty for the whole archive.
@@ -260,7 +283,7 @@ impl Packed {
     /// The made-up path of a file or a folder that has this name in the archive.
     pub fn path_of(&self, name: &str) -> PathBuf {
         let mut path = self.at.clone();
-        path.extend(parts(name));
+        path.extend(parts(name).map(as_part));
         path
     }
 
@@ -278,7 +301,7 @@ impl Packed {
         let rest = rest.map(|(i, f)| (f.name.as_str(), File::Other(i)));
         for (name, file) in names.chain(rest) {
             let mut parts = parts(name);
-            if !inside.iter().all(|&folder| parts.next() == Some(folder)) {
+            if !inside.iter().all(|folder| parts.next() == Some(folder)) {
                 continue;
             }
             let Some(name) = parts.next() else {
@@ -301,7 +324,7 @@ impl Packed {
         files.sort_by(|a, b| blaze_source::order::name_cmp(a.0, b.0));
         let folders: Vec<Folder> = folders
             .into_iter()
-            .map(|name| Folder::in_an_archive(folder.join(name), name.into()))
+            .map(|name| Folder::in_an_archive(folder.join(as_part(name)), name.into()))
             .collect();
         let view = View::new(self.clone(), files.into_iter().map(|f| f.1).collect());
         let sizes = (0..view.len()).map(|i| Facts {

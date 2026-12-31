@@ -574,18 +574,33 @@ impl AppCore {
 
     /// Have a folder in the viewer that the browser lists, or that's a row in it.
     pub(super) fn view_folder(&mut self, folder: PathBuf) {
-        let inside = self.browse.packed().and(self.open_archive_names());
-        match inside.and_then(|archive| archive.name_of(&folder)) {
-            Some(name) => self.rescope_archive(name),
-            None => self.open_paths(vec![folder], None),
+        if self.browse.packed().is_none() {
+            return self.open_paths(vec![folder], None);
+        }
+        // A made-up path is never looked for on a disk.
+        let archive = self.open_archive_names();
+        if let Some(name) = archive.and_then(|archive| archive.name_of(&folder)) {
+            self.rescope_archive(name);
         }
     }
 
     /// The path of a row's folder, which is made up for one in an archive. Only for going there and for opening it in the list.
     fn browse_folder_at(&self, at: At) -> Option<PathBuf> {
+        self.row_folder(at).map(|f| f.at().to_path_buf())
+    }
+
+    fn row_folder(&self, at: At) -> Option<crate::browse_folder::Folder> {
         let spot = self.browse_spot(at)?;
-        let folder = self.browse_rows()?.listing()?.folder(spot.entry)?;
-        Some(folder.at().to_path_buf())
+        self.browse_rows()?.listing()?.folder(spot.entry).cloned()
+    }
+
+    /// Into the folder of a row. One in an archive leads there or nowhere, and never to a folder on a disk, whatever its path looks like.
+    fn go_into(&mut self, folder: &crate::browse_folder::Folder) {
+        let to = folder.at().to_path_buf();
+        let inside = matches!(self.place_at(to.clone()), Place::Packed(_));
+        if folder.on_disk().is_some() || inside {
+            self.browse_to(to);
+        }
     }
 
     // ── What's listed ──
@@ -1147,7 +1162,8 @@ impl AppCore {
     pub(super) fn browse_title(&self) -> String {
         let name = |path: &Path| crate::fs_tree::display_name(path);
         match &self.browse.place {
-            Place::Folder(folder) | Place::Packed(folder) => name(folder),
+            Place::Folder(folder) => name(folder),
+            Place::Packed(folder) => crate::packed_folder::shown_name(folder),
             Place::Checked => "Checked".into(),
             Place::Deck => self.deck_title(),
         }
@@ -1523,7 +1539,8 @@ impl AppCore {
                 let photo = self.displayed_item.map(|i| self.source.name(i))?;
                 file_name(photo).to_string()
             }
-            Place::Folder(folder) | Place::Packed(folder) => crate::fs_tree::display_name(&folder),
+            Place::Folder(folder) => crate::fs_tree::display_name(&folder),
+            Place::Packed(folder) => crate::packed_folder::shown_name(&folder),
             Place::Deck | Place::Checked => self.deck_title(),
         };
         Some(crate::browse_picks::short(&name))
@@ -1626,10 +1643,20 @@ impl AppCore {
     /// play**, as Return does there. An archive opens. A folder is looked into, which the viewer doesn't notice. `false` when
     /// the file is gone, or when the row was drawn before the rows changed.
     pub fn browse_open(&mut self, at: At) -> bool {
-        if let Some(folder) = self.browse_folder_at(at) {
+        if let Some(folder) = self.row_folder(at) {
             self.browse_focus(at);
-            self.browse_to(folder);
+            self.go_into(&folder);
             return true;
+        }
+        // The archive that's open: into it again, as into a folder. There's nothing to open.
+        let open = self.open_archive_names().map(|archive| archive.at);
+        if let Some(archive) = open.filter(|_| self.browse.on_disk().is_some()) {
+            let row = self.browse_spot(at).map(|s| s.id);
+            if row == Some(path_id(&archive)) {
+                self.browse_focus(at);
+                self.browse_to(archive);
+                return true;
+            }
         }
         let id = self.browse_spot(at).map(|s| s.id);
         let row = self.browse_row(at.row).filter(|_| id.is_some());

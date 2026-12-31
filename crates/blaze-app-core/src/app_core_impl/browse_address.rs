@@ -82,6 +82,8 @@ impl AppCore {
             step.opens = true;
             if archive == Some(&step.path) {
                 step.kind = CrumbKind::Archive;
+            } else if archive.is_some_and(|a| step.path.starts_with(a)) {
+                step.name = crate::packed_folder::shown_name(&step.path);
             }
         }
         if let Some(last) = steps.last_mut() {
@@ -217,7 +219,7 @@ impl AppCore {
         // A folder in the archive that's open is known without asking a drive.
         if bar.chosen.filter(|_| bar.moved).is_none() {
             let archive = self.open_archive_names();
-            if archive.is_some_and(|a| path != a.at && a.list(&path, true).is_some()) {
+            if archive.is_some_and(|a| a.list(&path, true).is_some()) {
                 self.browse_close_address();
                 self.browse_to(path);
                 return self.browse_take_keys(true);
