@@ -246,6 +246,8 @@ struct Shared {
     pressed: Option<usize>,
     /// For the app's next turn.
     actions: Vec<PanelAction>,
+    /// The button a screen reader has just pressed, and when: its new state is said when it comes ([`announce`]).
+    pressed_by_reader: Option<(usize, std::time::Instant)>,
     /// Narrator's stand-in for each button ([`sync_proxies`]), whether it's one that's on or off, and what it last said:
     /// where it was, its words, whether it was on and could be used.
     proxies: Vec<Proxy>,
@@ -838,11 +840,21 @@ fn sync_proxies() {
             .iter()
             .map(|b| (toggles(b), (b.rect, b.tip.clone(), b.on, b.enabled)))
             .collect();
-        (s.hwnd, wants, std::mem::take(&mut s.proxies))
+        // A press by a screen reader is said for two seconds: the app turns it on or off at its next turn.
+        let reader = s
+            .pressed_by_reader
+            .filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(2));
+        (
+            s.hwnd,
+            wants,
+            std::mem::take(&mut s.proxies),
+            reader.map(|(i, _)| i),
+        )
     });
-    let Some((parent, wants, mut proxies)) = taken else {
+    let Some((parent, wants, mut proxies, reader)) = taken else {
         return;
     };
+    let mut said = None;
     let parent = HWND(parent as *mut _);
     // SAFETY: child windows of our own toolbar, made, changed and destroyed on its thread.
     unsafe {
@@ -887,7 +899,7 @@ fn sync_proxies() {
         // Nothing is set on a stand-in: a button control draws itself whenever its words or its check are set, and the
         // slideshow's showed "Slideshow (S)" in large black letters on white for a moment at each step (JD). It answers
         // from the strip instead ([`proxy_proc`]); here it's only moved, enabled, and the system told what changed.
-        for (p, (_, now)) in proxies.iter_mut().zip(wants) {
+        for (i, (p, (_, now))) in proxies.iter_mut().zip(wants).enumerate() {
             let h = HWND(p.hwnd as *mut _);
             let before = p.said.replace(now.clone());
             let r = now.0;
@@ -912,10 +924,58 @@ fn sync_proxies() {
                 if (before.2, before.3) != (now.2, now.3) {
                     changed(h, EVENT_OBJECT_STATECHANGE);
                 }
+                // The button a screen reader pressed: its new state said aloud, as Narrator says it for a check box that
+                // has the keyboard. This one gives the keyboard back to the photo (Armin), so Narrator said nothing.
+                if reader == Some(i) && p.toggle && before.2 != now.2 {
+                    let name = now.1.split("  ").next().unwrap_or(&now.1);
+                    announce(h, &format!("{name} {}", if now.2 { "on" } else { "off" }));
+                    said = Some(i);
+                }
             }
         }
     }
-    write(|s| s.proxies = proxies);
+    write(|s| {
+        s.proxies = proxies;
+        if said.is_some() {
+            s.pressed_by_reader = None;
+        }
+    });
+}
+
+/// A sentence for screen readers to say whatever has the keyboard (UI Automation's notification, Windows 10 1709 and later),
+/// from a stand-in's window. Narrator and NVDA read it. Nothing happens without a screen reader, or on an older Windows.
+fn announce(h: HWND, words: &str) {
+    use windows::core::{IUnknown, Interface, BSTR, HRESULT};
+    #[link(name = "uiautomationcore")]
+    extern "system" {
+        fn UiaHostProviderFromHwnd(hwnd: HWND, provider: *mut *mut core::ffi::c_void) -> HRESULT;
+        fn UiaRaiseNotificationEvent(
+            provider: *mut core::ffi::c_void,
+            kind: i32,
+            processing: i32,
+            display: *const u16,
+            activity: *const u16,
+        ) -> HRESULT;
+    }
+    const NOTIFICATION_KIND_ACTION_COMPLETED: i32 = 2;
+    const NOTIFICATION_PROCESSING_MOST_RECENT: i32 = 3;
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: a host provider for our own window, released when `provider` goes; the strings live past the call.
+    unsafe {
+        if UiaHostProviderFromHwnd(h, &mut raw).is_err() || raw.is_null() {
+            return;
+        }
+        let provider = IUnknown::from_raw(raw);
+        let display = BSTR::from(words);
+        let activity = BSTR::from("BlazeToolbar");
+        let _ = UiaRaiseNotificationEvent(
+            provider.as_raw(),
+            NOTIFICATION_KIND_ACTION_COMPLETED,
+            NOTIFICATION_PROCESSING_MOST_RECENT,
+            std::mem::transmute_copy::<BSTR, *const u16>(&display),
+            std::mem::transmute_copy::<BSTR, *const u16>(&activity),
+        );
+    }
 }
 
 /// A stand-in draws nothing, lets the mouse through to the strip, and Narrator's click on it uses its button.
@@ -995,6 +1055,7 @@ unsafe extern "system" fn proxy_proc(
             write(|s| {
                 if let Some(does) = s.buttons.get(index).filter(|b| b.enabled).map(|b| b.does) {
                     used(does, &mut s.actions);
+                    s.pressed_by_reader = Some((index, std::time::Instant::now()));
                 }
             });
             return LRESULT(0);
