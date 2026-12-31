@@ -203,6 +203,27 @@ pub enum Then {
     Put { folder: PathBuf, how: Put },
 }
 
+/// How long the paths of a plain list are held back for the drives and computers to answer, so that one paste stays one
+/// batch. A share that answers does so in milliseconds; only one that doesn't keeps the rest waiting this long.
+const TOGETHER: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Posts a batch to the pane; if it can't, the batch is let go here.
+fn post(pane: isize, late: Late) {
+    let late = Box::into_raw(Box::new(late));
+    // SAFETY: the pane takes the box back in `arrived`; if the message can't be posted, it's ours again.
+    unsafe {
+        let posted = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+            Some(hwnd(pane)),
+            WM_APP_LATE,
+            windows::Win32::Foundation::WPARAM(0),
+            windows::Win32::Foundation::LPARAM(late as isize),
+        );
+        if posted.is_err() {
+            drop(Box::from_raw(late));
+        }
+    }
+}
+
 /// One drive's or computer's paths, marked, on their way to the pane.
 struct Late {
     files: Vec<PathBuf>,
@@ -219,33 +240,63 @@ impl Asking {
         self.0.iter().flatten()
     }
 
-    /// Each drive or computer on its own thread: its paths come to the pane marked when it has answered, or unmarked when it
-    /// has given up, and then the core says that they couldn't be copied. The pane takes them in its turn ([`arrived`]).
-    pub fn go(self, then: Then) {
+    /// Each drive or computer on its own thread, and the window waits for none of them. Those that answer within a moment
+    /// ([`TOGETHER`]) come to the pane as one batch with `known`, the paths already marked, so one paste is one message and
+    /// one Undo (Armin: a list from this disk and a share said "1 photo copied" and undid only one). One that takes longer
+    /// comes by itself when it has answered, or unmarked when it has given up, and then the core says that it couldn't be
+    /// copied. The pane takes them in its turn ([`arrived`]).
+    pub fn go(self, then: Then, known: Vec<PathBuf>) {
         let Some(pane) = SHARED.with(|s| (s.borrow().pane != 0).then(|| s.borrow().pane)) else {
             return;
         };
+        let _ = std::thread::Builder::new()
+            .name("plain-list".into())
+            .spawn(move || {
+                for files in self.gather(TOGETHER, known) {
+                    post(
+                        pane,
+                        Late {
+                            files,
+                            then: then.clone(),
+                        },
+                    );
+                }
+            });
+    }
+
+    /// `first` with the marked paths of all drives and computers that answer within `together`, as one batch; after that
+    /// each one that answers later, as it does.
+    fn gather(
+        self,
+        together: std::time::Duration,
+        mut first: Vec<PathBuf>,
+    ) -> impl Iterator<Item = Vec<PathBuf>> {
+        let (tell, answers) = std::sync::mpsc::channel::<Vec<PathBuf>>();
+        let places = self.0.len();
         for wanted in self.0 {
-            let then = then.clone();
+            let tell = tell.clone();
             let _ = std::thread::Builder::new()
                 .name("plain-list".into())
                 .spawn(move || {
-                    let files = wanted.into_iter().map(|p| mark(is_folder(&p), p)).collect();
-                    let late = Box::into_raw(Box::new(Late { files, then }));
-                    // SAFETY: the pane takes the box back in `arrived`; if the message can't be posted, it's ours again.
-                    unsafe {
-                        let posted = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                            Some(hwnd(pane)),
-                            WM_APP_LATE,
-                            windows::Win32::Foundation::WPARAM(0),
-                            windows::Win32::Foundation::LPARAM(late as isize),
-                        );
-                        if posted.is_err() {
-                            drop(Box::from_raw(late));
-                        }
-                    }
+                    let _ = tell.send(wanted.into_iter().map(|p| mark(is_folder(&p), p)).collect());
                 });
         }
+        drop(tell);
+        let until = std::time::Instant::now() + together;
+        let mut answered = 0;
+        while answered < places {
+            match answers.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+                Ok(files) => {
+                    first.extend(files);
+                    answered += 1;
+                }
+                Err(_) => break,
+            }
+        }
+        (!first.is_empty())
+            .then_some(first)
+            .into_iter()
+            .chain(answers)
     }
 
     /// For a test: all of them marked, waiting for each drive no longer than `most` together. One that doesn't answer keeps
@@ -679,17 +730,19 @@ impl IDropTarget_Impl for Target_Impl {
             Some(how),
         ) = (dropped, operation)
         {
-            // Those of another drive or computer go when it has said which are folders; the window doesn't wait for it.
+            // Those of another drive or computer go when it has said which are folders, and those of this disk with them,
+            // as one; the window doesn't wait for it.
             files.truncate(files.len() - asking.paths().count());
-            if !files.is_empty() {
+            if asking.is_empty() {
                 push(Event::Put {
                     files,
-                    folder: folder.clone(),
+                    folder,
                     how,
                     ours,
                 });
+            } else {
+                asking.go(Then::Put { folder, how }, files);
             }
-            asking.go(Then::Put { folder, how });
             // The worker owns any move. The source must never remove the originals itself.
             unsafe { *effect = DROPEFFECT_COPY };
         }
@@ -800,6 +853,44 @@ mod tests {
             }
             assert_eq!(marked[1 - at], gone, "the silent one stays as it was");
         }
+    }
+
+    /// A list from this disk and a drive that answers is one batch, so one paste is one message and one Undo (Armin); a
+    /// computer that doesn't answer comes by itself afterwards, and holds the rest back no longer than `together`.
+    #[test]
+    fn what_answers_at_once_is_one_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("trip");
+        std::fs::create_dir(&folder).unwrap();
+        let here = vec![dir.path().join("a.jpg")];
+        let elsewhere = PathBuf::from(format!(
+            r"\\localhost\{}",
+            folder.to_string_lossy().replacen(':', "$", 1)
+        ));
+        let gone = PathBuf::from(r"\\192.0.2.7\nobody\b.jpg");
+        let together = std::time::Duration::from_millis(300);
+        let asked = std::time::Instant::now();
+        let mut batches = Asking(vec![vec![elsewhere.clone()]]).gather(together, here.clone());
+        let first = batches.next().unwrap();
+        assert!(
+            asked.elapsed() < together,
+            "nobody held it back: {:?}",
+            asked.elapsed()
+        );
+        assert_eq!(
+            first.len(),
+            2,
+            "this disk's and the share's together: {first:?}"
+        );
+        assert!(batches.next().is_none());
+        let asked = std::time::Instant::now();
+        let mut batches = Asking(vec![vec![gone.clone()], vec![elsewhere.clone()]])
+            .gather(together, here.clone());
+        let first = batches.next().unwrap();
+        let waited = asked.elapsed();
+        assert!(waited >= together && waited < together * 3, "{waited:?}");
+        assert_eq!(first.len(), 2, "the silent one isn't in it: {first:?}");
+        assert!(!first.contains(&gone));
     }
 
     /// What a drive or computer answered goes where the paste or the drop asked, in the pane's turn.
