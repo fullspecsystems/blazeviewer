@@ -16,7 +16,8 @@ pub(crate) fn after_a_move(from_folder: &Path, to: &Path) {
     let Some(to_folder) = to.parent() else {
         return;
     };
-    if pass_on_the_same(from_folder, to_folder) {
+    // Only another name.
+    if from_folder == to_folder || pass_on_the_same(from_folder, to_folder) {
         return;
     }
     if let Err(code) = inherit_from_folder(to) {
@@ -288,6 +289,20 @@ pub(crate) mod tests {
         assert!(readable(&there), "the others may read it now");
         crate::quick_sort::move_file(&there, &mine).unwrap();
         assert!(!readable(&mine), "and not after it went back");
+    }
+
+    /// A new name can have a folder in it.
+    #[test]
+    fn a_photo_renamed_into_another_folder_takes_its_rights() {
+        use crate::rename_batch::{Disk, Real};
+        let dir = tempfile::tempdir().unwrap();
+        let (shared, private) = two_folders(dir.path());
+        let (mine, there) = (private.join("a.jpg"), shared.join("b.jpg"));
+        std::fs::write(&mine, b"x").unwrap();
+        Real.rename(&mine, &there).unwrap();
+        assert!(readable(&there));
+        Real.rename(&there, &mine).unwrap();
+        assert!(!readable(&mine));
     }
 
     /// The answer for two folders is kept a while (Rowan: on a server each question is several round trips): a second

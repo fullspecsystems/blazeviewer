@@ -148,7 +148,12 @@ impl Disk for Real {
             // It would only be in its own way.
             true => std::fs::rename(from, to),
             false => crate::rename::rename_no_replace(from, to),
+        }?;
+        // A name with a folder in it, into one that's there already and may be open to others (task #429).
+        if let Some(folder) = from.parent() {
+            crate::rights::after_a_move(folder, to);
         }
+        Ok(())
     }
 }
 

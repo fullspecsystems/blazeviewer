@@ -407,14 +407,17 @@ impl FolderWork {
                     true => std::fs::rename(from, to),
                     false => rename_no_replace(from, to),
                 };
-                let is = || Expects::named(expects.seen, to);
-                done.map(|()| Done {
-                    is: is(),
-                    ..Done::at(to.clone())
-                })
-                .map_err(|e| match e.kind() {
+                done.map_err(|e| match e.kind() {
                     ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
                     _ => e.to_string(),
+                })?;
+                // The undo of a move is a rename, too, and what's back in its old folder has that one's rights again (Armin, task #429).
+                if let Some(folder) = from.parent() {
+                    crate::rights::after_a_move(folder, to);
+                }
+                Ok(Done {
+                    is: Expects::named(expects.seen, to),
+                    ..Done::at(to.clone())
                 })
             }
             Self::Remove { at } => {
@@ -1187,6 +1190,21 @@ pub(crate) mod tests {
             !readable(&to.join("day one").join("protected.jpg")),
             "inheritance switched off stays so"
         );
+        // And the way back, as Undo takes it.
+        let back = private.join("trip");
+        FolderWork::Rename {
+            from: to,
+            to: back.clone(),
+        }
+        .run_now(&GO)
+        .unwrap();
+        for at in [
+            back.clone(),
+            back.join("day one"),
+            back.join("day one/photo.jpg"),
+        ] {
+            assert!(!readable(&at), "{}", at.display());
+        }
     }
 
     #[test]
