@@ -7302,6 +7302,14 @@ impl ApplicationHandler for App {
         self.core.now = Instant::now();
         let now = self.core.now;
         self.tell_menus();
+        // The file on screen written over in place, which its folder's own time doesn't show: the core reads it again once
+        // the writing is over. Nothing is looked at while a film or song plays: the core names no file then.
+        if let Some(watch) = self.browse_watch.as_mut() {
+            watch.watch_file(self.core.shown_file());
+            if let Some(file) = watch.take_file() {
+                self.core.shown_file_changed(&file);
+            }
+        }
         // Something changed in a folder Browse watches (task #362): the core gathers it and reads the folder.
         if let Some(watch) = self.browse_watch.as_ref() {
             for folder in watch.take() {
