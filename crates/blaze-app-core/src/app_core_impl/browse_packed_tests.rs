@@ -97,6 +97,9 @@ fn an_archive_has_folders() {
         [count("Fonts"), count("Trip"), count("Zoo")],
         [Some(0), Some(2), Some(1)]
     );
+    // And how large they are: each file here has ten bytes.
+    let size = |name: &str| o.core.browse_facts(o.row(name).row).and_then(|f| f.size);
+    assert_eq!([size("Fonts"), size("Trip")], [Some(10), Some(30)]);
     // In with a double-click, up again, and the row is the one somebody comes from.
     let trip = o.row("Trip");
     assert!(o.core.browse_open(trip));

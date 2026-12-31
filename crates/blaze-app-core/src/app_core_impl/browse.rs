@@ -161,6 +161,7 @@ impl AppCore {
             self.settings.browse_all_files = all;
             self.save_settings_soon();
             self.browse.counts.look_again();
+            self.browse.sizes.look_again();
             self.read_for_browse();
             self.emit_panels_changed();
         }
@@ -507,6 +508,7 @@ impl AppCore {
             self.browse.stale |= stale || paths.iter().any(one_of_them);
         }
         self.browse.counts.look_again();
+        self.browse.sizes.look_again();
     }
 
     /// To a folder above the one that's listed, by a click on its name. As with Up, the focus is on where somebody comes from.
@@ -655,7 +657,7 @@ impl AppCore {
         Some(listing)
     }
 
-    fn ask_browse(&mut self) {
+    pub(super) fn ask_browse(&mut self) {
         let Some(listing) = self.browse_listing() else {
             return; // it's asked when it's here
         };
@@ -1088,6 +1090,7 @@ impl AppCore {
         new |= self.drive_browse_tree();
         new |= self.tick_browse_tiles();
         new |= self.tick_browse_counts();
+        new |= self.tick_browse_sizes();
         new |= self.poll_address();
         if new {
             self.emit_panels_changed();
@@ -1099,6 +1102,7 @@ impl AppCore {
             b.reading.as_ref().map(|r| r.asked),
             tiles.asking.as_ref().map(|a| a.asked),
             b.counts.asking.as_ref().map(|a| a.asked),
+            b.sizes.adding.as_ref().map(|a| a.began),
             b.asking.as_ref().map(|a| a.asked),
             b.names.as_ref().and_then(|n| n.coming_since()),
             b.address.asking.as_ref().map(|a| a.asked),
@@ -1111,7 +1115,10 @@ impl AppCore {
         let waiting = soon || drives.iter().any(Option::is_some);
         let next = waiting.then(|| now + next);
         let typing = self.tick_browse_typing();
-        next.into_iter().chain(watch).chain(typing).min()
+        // A folder that's added up again after a while.
+        let sizes = self.browse.sizes.due.filter(|&due| due > now);
+        let waits = next.into_iter().chain(watch).chain(typing).chain(sizes);
+        waits.min()
     }
 
     // ── What a host draws ──

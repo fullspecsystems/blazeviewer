@@ -27,6 +27,8 @@ pub struct Folder {
     packed: bool,
     /// How much is in there, for one in an archive: that's known with the names. On a disk somebody has to look ([`browse_counts`](crate::browse_counts)).
     pub count: Option<usize>,
+    /// And how large all of that is together. On a disk it has to be added up ([`folder_size`](crate::folder_size)).
+    pub size: Option<u64>,
 }
 
 impl Folder {
@@ -36,15 +38,22 @@ impl Folder {
             name,
             packed: false,
             count: None,
+            size: None,
         }
     }
 
-    pub(crate) fn in_an_archive(made_up: PathBuf, name: String, count: usize) -> Self {
+    pub(crate) fn in_an_archive(
+        made_up: PathBuf,
+        name: String,
+        count: usize,
+        size: Option<u64>,
+    ) -> Self {
         Folder {
             at: made_up,
             name,
             packed: true,
             count: Some(count),
+            size,
         }
     }
 

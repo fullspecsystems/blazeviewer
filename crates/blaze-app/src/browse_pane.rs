@@ -217,6 +217,8 @@ pub enum Event {
     ToggleBrowse,
     /// Advanced Rename, or Rename for several: the dialog for what's selected (task #369).
     RenameMany,
+    /// Add up how large the selected folders and files are together (task #365).
+    CalculateSize,
     /// Select Checked Files, from a right-click as from the Edit menu (task #361).
     SelectChecked,
     /// The sidebar's Checked entry: the checked files are listed.
@@ -468,6 +470,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::Escape => core.browse_escape(),
         Event::ToggleBrowse => core.toggle_browse(),
         Event::RenameMany => core.browse_rename_picked(),
+        Event::CalculateSize => core.browse_calculate_sizes(),
         Event::SelectChecked => core.browse_pick_checked(),
         Event::ToChecked => {
             core.browse_take_keys(true);

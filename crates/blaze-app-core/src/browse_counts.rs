@@ -139,7 +139,7 @@ pub(crate) fn mac_would_ask(home: &Path, listed: &Path, folder: &Path) -> bool {
 pub(crate) const TEST_CLOUD: &str = "only in the cloud";
 
 /// Folders that belong to a program of Apple's: `Photos Library.photoslibrary`, `Music Library.musiclibrary` and the like.
-fn is_a_library(name: &str) -> bool {
+pub(crate) fn is_a_library(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
     ending.is_some_and(|e| e.ends_with("library")) || name == "photo booth library"
@@ -147,7 +147,7 @@ fn is_a_library(name: &str) -> bool {
 
 /// Whether the folder itself says that looking into it means something else: it's a link to anywhere, or it's in the cloud and
 /// would be downloaded.
-fn stays_closed(folder: &Path) -> bool {
+pub(crate) fn stays_closed(folder: &Path) -> bool {
     let Ok(about) = std::fs::symlink_metadata(folder) else {
         return true;
     };
