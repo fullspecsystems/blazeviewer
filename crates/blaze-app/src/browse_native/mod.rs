@@ -3954,7 +3954,11 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_COMMAND => {
             let id = loword(wp.0);
             let code = hiword(wp.0);
-            if code == BN_CLICKED {
+            // An owner-drawn button says a quick second click is a double click, and not a click: Back clicked twice
+            // went back once (JD). Back, Forward and Up go as far as they're clicked, as in Explorer; the others, which
+            // open or switch something, take one click.
+            let again = code == BN_DOUBLECLICKED && matches!(id, ID_BACK | ID_FORWARD | ID_UP);
+            if code == BN_CLICKED || again {
                 button_clicked(h, id);
                 return LRESULT(0);
             }
