@@ -81,8 +81,29 @@ impl AppCore {
             return;
         }
         self.forget_delete_question(); // it's about this photo now
+        self.stand_still();
         let asked = Asked::about_photo(path.clone(), self.listed());
         self.ask_once_known(asked, Then::AskAboutPhoto(path));
+    }
+
+    /// Space or an arrow may still be down when the command comes from the mouse, and the photos go on.
+    fn stand_still(&mut self) {
+        self.held.clear();
+        self.pointer_nav = None;
+        self.end_hold();
+    }
+
+    /// The question about a photo stands over that photo. The next one could be up by then: one was named, and another one was behind it (Fabio, 2026-12-31).
+    fn back_to(&mut self, path: &Path) {
+        let item = self.index_of_path(path);
+        let Some(item) = item.filter(|_| item != self.playlist.current()) else {
+            return;
+        };
+        self.stop_playback();
+        self.playlist.jump_to(item);
+        self.target_item = self.playlist.current();
+        self.try_present_target();
+        self.request_prefetch();
     }
 
     /// The question itself. Both files of a Live Photo go, so it names both. `no_trash`: it was only to go to the Trash.
@@ -95,6 +116,8 @@ impl AppCore {
     ) {
         let name = super::batch::refused_name(&path, movie.as_ref().map(|m| &*m.0));
         self.forget_delete_question();
+        self.stand_still();
+        self.back_to(&path);
         self.pending_confirm_delete = Some(crate::app_core::PendingDelete { stamp, path, movie });
         self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
             name,

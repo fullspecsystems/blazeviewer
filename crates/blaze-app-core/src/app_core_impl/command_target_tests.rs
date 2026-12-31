@@ -813,6 +813,33 @@ fn a_refusal_says_so_in_the_question() {
     assert!(words.contains(". Delete them "), "{words}");
 }
 
+/// R8. Space is held for the photos, and somebody chooses Delete Permanently with the mouse. The question stands over the photo it names, and nothing goes on behind it.
+#[test]
+fn a_question_stands_over_the_photo_its_about() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "trip/c-nobin.jpg", "trip/d.jpg"]);
+    for (photo, name, action) in [
+        (0, "a.jpg", Action::DeletePermanent),
+        (2, "c-nobin.jpg", Action::Delete),
+    ] {
+        let mut core = viewing(&root, "trip", photo);
+        core.browse_take_keys(false);
+        core.effects.clear();
+        core.held.insert(crate::BlazeKey::Space, Action::Next);
+        crate::file_stamp::late::hold();
+        core.handle(CoreEvent::MenuAction(action));
+        core.handle(CoreEvent::MenuAction(Action::Next));
+        crate::file_stamp::late::let_go();
+        assert_eq!(asks(&mut core).as_deref(), Some(name));
+        assert_eq!(core.playlist.current(), Some(photo), "{name}");
+        assert!(core.held.is_empty(), "{name}");
+        for _ in 0..40 {
+            core.now += std::time::Duration::from_millis(50);
+            core.tick();
+        }
+        assert_eq!(core.playlist.current(), Some(photo), "{name}");
+    }
+}
+
 /// R8. Whoever has gone on to another photo before the Trash refuses isn't taken back.
 #[test]
 fn a_refusal_takes_nobody_back() {
