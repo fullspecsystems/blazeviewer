@@ -3004,7 +3004,7 @@
         "id": 414,
         "title": "Make file commands predictable for Current, Selected and Checked",
         "description": "Before 0.12 if practical. The owner wants ordinary file commands to follow the viewer or the focused Browse selection, independent of checkmarks. Give operations on checked files their own explicit commands across folders. Viewer Check All marks the current viewing sequence, regardless of Browse filters. In Browse Select All highlights the listed rows. In All Files, operations on rows include exactly their targets. Keep normal media pairing elsewhere.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [],
         "details": "Rowan to coordinate from .taskmaster/docs/interaction-model-plan.md. Keep #385’s cross-folder reach for explicit checked commands. Separate Rename Checked from F2 and Advanced Rename, decline an empty selection even with the eye present, and reconcile checked Trash confirmations. Share target resolution, labels and availability in blaze-app-core. Preserve #386, #391, #403, #411 and #412. Audit shortcuts, menus, context menus, focus, clipboard, drag, confirmations and Undo across the three hosts.",
@@ -3014,31 +3014,31 @@
             "id": 1,
             "title": "Reproduce the target and focus differences",
             "description": "Capture the baseline and failing cases R1–R4. Agree the shared policy and interfaces before splitting host work.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 2,
             "title": "Resolve ordinary and explicit checked actions in the shared core",
             "description": "Make Rename the first end-to-end example. Separate Check All from Select All. Cover empty and stale targets, destinations, questions, pairing and Undo.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 3,
             "title": "Apply the same command rules in the Mac host",
             "description": "Check the bridge, first responder, native menus, shortcuts, controls, context clicks and drag sources. Exercise list, grid and text fields.",
-            "status": "pending"
+            "status": "in-progress"
           },
           {
             "id": 4,
             "title": "Apply the same command rules on Windows and Linux",
             "description": "Verify Windows native Browse and menu routing, egui paths and Linux desktop input separately. Preserve remaps and prevent double dispatch.",
-            "status": "pending"
+            "status": "in-progress"
           },
           {
             "id": 5,
             "title": "Verify the integrated behaviour and report release readiness",
             "description": "Run R1–R10, record exact target and Undo results per host, compare privacy and speed, and update the guides and Handoff.",
-            "status": "pending"
+            "status": "in-progress"
           }
         ]
       }

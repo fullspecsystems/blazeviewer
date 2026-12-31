@@ -85,9 +85,22 @@ impl AppCore {
         if let Some(known) = known.as_ref().filter(|k| k.changes == changes) {
             return known.clone();
         }
-        let mut files = self.checked_files();
-        let count = files.len();
-        let one = files.pop().filter(|_| count == 1);
+        // Counted without making a list, as there can be tens of thousands and somebody checks one after the other.
+        let items = self.selection.items();
+        let on_disk = |path: &Path| blaze_source::photo_library_of(path).is_none();
+        let here = items
+            .iter()
+            .filter(|&&i| self.source.path(i).is_some_and(on_disk));
+        let mut count = here.count() + self.checked_elsewhere().len();
+        if count == 0 && self.selection.is_empty() {
+            count = self
+                .selection
+                .on_disk()
+                .map(Path::new)
+                .filter(|p| on_disk(p))
+                .count();
+        }
+        let one = (count == 1).then(|| self.checked_files().pop()).flatten();
         known
             .insert(CheckedOnDisk {
                 changes,

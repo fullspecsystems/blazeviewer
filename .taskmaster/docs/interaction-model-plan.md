@@ -184,6 +184,25 @@ Use distinct synthetic file identities and record the exact affected set, confir
 - **30 December 2026 · Rafael → Rowan · #414 pending.** Mac workspace, source and test review of `next` through `69b40d91`. JD decided separate checked operations, viewer-sequence Check All and exact selected rows in All Files. #411 already has an implementation. Check delayed and cross-focus cases before changing it. This is a planning handoff. No host build, runtime test or performance result is claimed.
 - **Next update requested from Rowan.** Record branch, baseline, owners, decisions differing from proposals, commit IDs and first failing tests. For each host list R1–R10 as passed, failed, skipped with reason or unavailable. Report any surprises with a minimal reproduction, measurements and outstanding work for 0.12. Hand back a short list of actions for JD to try on synthetic files.
 
+- **31 December 2026 · Rowan · the shared core and the Mac host are built.** Branch `next`, baseline `9dfc5b2c` (also on `main`, without any of this). Owners: Rowan has the core, the
+  contract, the bridge and the Mac; Ember has the winit host for Windows and Linux; Fabio reviews on the Mac and Armin on Windows, both without having written any of it.
+  - **One answer:** `command_target.rs` has the rules and the words, `app_core_impl/command_target.rs` the facts of the moment. `AppCore::file_commands()` is what every menu shows.
+    `list_has_the_keys()` is the one test for whose keys they are. It includes that the list is on screen: before, keys went on to a list that Tab had hidden.
+  - **First failing tests:** R1, R2 and R4 failed on the baseline, and R3 with a filter on the same folder. They're in `command_target_tests.rs`, with R5, R7 and R9 and a run of
+    made-up sequences in which only the number of checks differs.
+  - **Captured once:** whether a command is about exactly its files travels with `file_stamp::Asked`, so with every question, field and retry. Copy keeps it for the Paste, and the
+    renaming window for as long as it's about the same files. Advanced Rename by the photo read the list's setting before (row 91 above suspected it), and doesn't any more.
+  - **Decided differently from the proposals above:**
+    1. *Remapped keys for the checked commands work in the list, too.* The guard there has never been in a release, a command that names its files means the same ones everywhere, and
+       it asks about several. "A combination works everywhere" is the owner's own rule. Letters without Command or Ctrl belong to type-ahead before that.
+    2. *One row that a filter took away is selected again when it's listed again* (#400). It's the same file by its identity, and it's where somebody was in the list. Of several rows
+       none comes back. It was one of them.
+    3. *A checked file is in sight* when it's the one on screen or has a row in the list, and with the list closed when the viewer has it. Only such a one goes to the Trash without a
+       question. That's stricter than "the current viewing folder" while the list shows another one.
+    4. *In an archive, a PDF or a library with something checked inside*, the menu's commands for checked files are about that and never about files on a disk. With nothing checked in
+       there they're about the files on disk, as Shift-V is.
+  - **Still to do:** the winit host, then R6, R8 and R10 on real screens, and everything in the table below.
+
 | Host | Revision and fixture | R1–R10 results | Performance and privacy | Outstanding and owner |
 |---|---|---|---|---|
 | macOS | Pending | Untested | Pending | Mac owner |

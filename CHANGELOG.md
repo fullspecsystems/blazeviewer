@@ -59,8 +59,8 @@ with any pre-release suffix carried only by the tag.
   A long renaming shows how far it is, and Esc stops it.
 - That list has a window of its own, beside the viewer. You can go on looking at photos or playing a song while it's open. Click a row to see
   that file, click a heading to sort, and copy rows as text.
-- Rename is in the File menu, too, and on F2. It works without Browse: for the photo on screen, or for all the photos you've checked.
-  If you leave out the ending of a name, the file keeps the one it had.
+- Rename is in the File menu, too, and on F2. It works without Browse, for the photo on screen. For all the files you've checked, there's Rename Checked
+  Files. If you leave out the ending of a name, the file keeps the one it had.
 - Patterns for names can be typed or pasted as text, too, such as `%artist%/[%album%/]%title%`, and Find takes regular expressions.
 - What Find has found is highlighted in the current and in the new name. In a regular expression each ( ) has its own color, and so do the `$1` or `\1` that
   puts it back and the letters it stands for. The ? beside Regular expression lists the most common signs.
@@ -82,8 +82,11 @@ with any pre-release suffix carried only by the tag.
   in System Settings, and Mute in Blaze.
 - Photos with a checkmark are called checked now, and selected are the highlighted rows in Browse. The menus say so, too: Check, Show Checked and Uncheck
   All. The keys are the same.
-- Rename, Move and Delete beside the photo are about all checked files now, whichever folders they're in. The menus and the Thumbnails panel say how many there are.
-  Before files in other folders go to the Trash, Blaze asks and says how many folders they're in.
+- Rename, Advanced Rename and Delete are always about what you're looking at: the photo while you view it, or the highlighted rows while you use the list. What
+  you've checked never changes that. Commands for checked files say so and count them, such as Rename 12 Checked Files and Move 12 Checked Files to Trash, and
+  they include checked files in other folders.
+- Moving checked files to the Trash asks first when there are several, or when the one you've checked isn't in sight.
+- Command-A or Ctrl+A while you view a photo checks everything you're viewing, even while the list is filtered. In the list, it highlights the rows that are there.
 - Shift-V shows the checked files in Browse instead of the Thumbnails panel, which still has its switch. In archives, PDFs and your Photos library it shows
   them in the panel, as before.
 - The screen with nothing open has a button that shows and hides Browse instead of Open Folder, which is still in the File menu with the same key. You

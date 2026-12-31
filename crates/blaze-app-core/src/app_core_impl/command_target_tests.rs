@@ -567,3 +567,45 @@ fn a_command_never_grows_after_it_was_given() {
     assert_eq!(on_disk(&root), before);
     assert_eq!(core.browse_checked().count, 6, "and they're checked again");
 }
+
+/// What the menus cost that ask with every frame, with 10,000 rows and as many checks. By hand: `cargo test --release … what_the_menus_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn what_the_menus_cost() {
+    let names: Vec<String> = (0..10_000).map(|n| format!("trip/{n:05}.jpg")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (_dir, root) = tree(&names);
+    let mut core = viewing(&root, "trip", 0);
+    let mut measure = |what: &str, core: &mut AppCore, change: &mut dyn FnMut(&mut AppCore)| {
+        let mut took: Vec<_> = (0..2000)
+            .map(|_| {
+                change(core);
+                let begun = std::time::Instant::now();
+                std::hint::black_box(core.file_commands());
+                begun.elapsed()
+            })
+            .collect();
+        took.sort();
+        println!(
+            "{what}: p50 {:?}, p95 {:?}, p99 {:?}",
+            took[1000], took[1900], took[1980]
+        );
+    };
+    let same: &mut dyn FnMut(&mut AppCore) = &mut |_| {};
+    measure("nothing checked, one row", &mut core, same);
+    core.select_all();
+    measure("10,000 checked", &mut core, same);
+    core.browse_take_keys(true);
+    core.browse_pick_all();
+    measure("and 10,000 rows selected", &mut core, same);
+    core.show_browse(false);
+    measure("with Browse closed", &mut core, same);
+    core.show_browse(true);
+    settle(&mut core);
+    let mut row = 0;
+    measure("another check each time", &mut core, &mut |core| {
+        row = (row + 1) % 10_000;
+        let version = core.browse_view().version;
+        core.browse_check(crate::browse::At { version, row }, false);
+    });
+}
