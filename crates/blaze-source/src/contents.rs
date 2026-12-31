@@ -12,6 +12,20 @@ use crate::{ArchiveKind, OpenError, OpenProgress};
 /// A card has room for a few names. An archive with more files than this has other things to say than their number.
 const MOST: u64 = 300_000;
 
+/// Why there's no list of a ZIP. Only one whose table of contents makes no sense is damaged, and not one that can't be opened just now, or that has too many files.
+fn why_no_list(path: &Path) -> OpenError {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) => return OpenError::Io(e),
+    };
+    match crate::zip_directory(&mut BufReader::new(file)) {
+        Some(table) if table.entries > MOST => {
+            OpenError::Io(std::io::Error::other("it has too many files for a card"))
+        }
+        _ => OpenError::Corrupt("its table of contents can't be read".into()),
+    }
+}
+
 impl ArchiveKind {
     /// Whether what's in one can be said without unpacking it.
     pub fn has_contents(self) -> bool {
@@ -37,8 +51,7 @@ pub fn contents(
     };
     let nothing = |_: &str| false;
     let files: Vec<Listed> = match kind {
-        ArchiveKind::Zip => crate::zip_list(path, MOST)
-            .ok_or_else(|| OpenError::Corrupt("its table of contents can't be read".into()))?,
+        ArchiveKind::Zip => crate::zip_list(path, MOST).ok_or_else(|| why_no_list(path))?,
         ArchiveKind::SevenZ => crate::seven_z_list(path)?.into_iter().map(plain).collect(),
         ArchiveKind::Tar => {
             let tar = crate::TarSource::open_tar(path, nothing, Some(progress))?;

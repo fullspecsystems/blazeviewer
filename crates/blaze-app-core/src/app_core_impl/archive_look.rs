@@ -22,6 +22,28 @@ pub enum Contents {
     Known(Arc<Inside>),
     /// Even the names are encrypted.
     Encrypted,
+    /// Its table of contents can't be made out.
+    Damaged,
+}
+
+impl Contents {
+    /// What the card says in place of the names.
+    pub fn note(&self) -> Option<&'static str> {
+        match self {
+            Contents::Encrypted => {
+                Some("The names in here are encrypted. Opening it asks for the password.")
+            }
+            Contents::Damaged => {
+                Some("What's in here can't be read. It may be damaged, or still being copied.")
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the card has an Open button. An archive with nothing that Blaze can show has nothing to open.
+    pub fn can_be_opened(&self) -> bool {
+        !matches!(self, Contents::Known(inside) if !inside.opens)
+    }
 }
 
 /// An archive as it was in the listing: another file with its name has another size, nearly always.
@@ -83,6 +105,7 @@ fn look(path: &Path, kind: ArchiveKind, progress: &OpenProgress) -> Contents {
     match blaze_source::contents(path, kind, progress) {
         Ok(files) => Contents::Known(Arc::new(Inside::of(&files))),
         Err(OpenError::PasswordRequired) => Contents::Encrypted,
+        Err(OpenError::Corrupt(_)) => Contents::Damaged,
         Err(_) => Contents::Unknown,
     }
 }

@@ -20,7 +20,8 @@ import SwiftUI
 
 /// What's in the archive on screen, as far as the core knows (task #419).
 struct DoorContents: Equatable {
-    enum State: String { case coming, known, encrypted }
+    /// With `nothing` it's known as well, and there's nothing in it to open. `note` has a sentence in place of the names.
+    enum State: String { case coming, known, nothing, note }
     /// The names are the core's, `archive_card::Sign`.
     enum Sign: String {
         case folder = "Folder"
@@ -56,13 +57,15 @@ struct DoorContents: Equatable {
     /// How many names there are at the top of it. `rows` has the first ones.
     let count: Int
     let rows: [Row]
+    let note: String?
 
     /// From the core's `door_contents`: four words, and then three for each row.
     init?(_ words: [String]) {
         guard words.count >= 4, let state = State(rawValue: words[0]), let count = Int(words[3])
         else { return nil }
         (self.state, size, what, self.count) = (state, words[1], words[2], count)
-        rows = stride(from: 4, to: words.count - 2, by: 3).map { at in
+        note = state == .note && words.count > 4 ? words[4] : nil
+        rows = state == .note ? [] : stride(from: 4, to: words.count - 2, by: 3).map { at in
             Row(sign: Sign(rawValue: words[at]) ?? .other, name: words[at + 1], detail: words[at + 2])
         }
     }
@@ -174,7 +177,7 @@ struct DoorCardView: View {
 
     private func withContents(_ contents: DoorContents) -> some View {
         let around: CGFloat = 7
-        let button = Self.buttonHeight + 24
+        let button = contents.state == .nothing ? 0 : Self.buttonHeight + 24
         let fixed = PanelMetrics.headerHeight + 1 + Self.head + button
         let lines = Int(max(0, (available.height - fixed - 1 - 2 * around) / Self.line))
         let (rows, more) = lines > 0 ? contents.fit(lines: lines) : ([], "")
@@ -222,16 +225,18 @@ struct DoorCardView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, around)
             }
-            if contents.state == .encrypted, lines > 1 {
+            if let note = contents.note, lines > 1 {
                 PanelDivider()
-                Text("The names in here are encrypted. Opening it asks for the password.")
+                Text(note)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 11)
             }
-            openButton.frame(height: button)
+            if button > 0 {
+                openButton.frame(height: button)
+            }
         }
         .frame(width: min(Self.contentsWidth, max(200, available.width)))
         .panelBackground(opacity: opacity)
@@ -396,7 +401,7 @@ enum DoorShot {
     @MainActor private static func encrypted(_ room: CGSize, _ art: NSImage?) -> DoorCardView {
         DoorCardView(
             name: "Private.7z", format: "7z Archive", shortcut: "P", artwork: art, available: room,
-            contents: DoorContents(["encrypted", "2.4 GB", "", "0"]), onOpen: {})
+            contents: DoorContents(["note", "2.4 GB", "", "0", "The names in here are encrypted. Opening it asks for the password."]), onOpen: {})
     }
 
     @MainActor static func runIfRequested(artwork: NSImage?) {

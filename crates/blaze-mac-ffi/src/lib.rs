@@ -3904,8 +3904,9 @@ impl AppCoreHandle {
         }
     }
 
-    /// What's in the archive on screen (task #419): "coming", "known" or "encrypted", the size of the file, what's in it in words, how many names there are at the top of it, and then
-    /// for each of the first ones its sign, its name and its size. Empty when the card has only the picture.
+    /// What's in the archive on screen (task #419): "coming", "known", "nothing" (known as well, and there's nothing to open) or "note", the size of the file, what's in it in words, how
+    /// many names there are at the top of it, and then for each of the first ones its sign, its name and its size. For a note it's the sentence that stands in place of the names.
+    /// Empty when the card has only the picture.
     fn door_contents(&self) -> Vec<String> {
         use blaze_app_core::app_core_impl::archive_look::Contents;
         let Some(card) = self.core.door_card() else {
@@ -3919,9 +3920,14 @@ impl AppCoreHandle {
         match &card.contents {
             Contents::Unknown => Vec::new(),
             Contents::Coming => head("coming", "", 0),
-            Contents::Encrypted => head("encrypted", "", 0),
+            Contents::Encrypted | Contents::Damaged => {
+                let mut all = head("note", "", 0);
+                all.extend(card.contents.note().map(String::from));
+                all
+            }
             Contents::Known(inside) => {
-                let mut all = head("known", &inside.what, inside.count);
+                let state = if inside.opens { "known" } else { "nothing" };
+                let mut all = head(state, &inside.what, inside.count);
                 for row in &inside.rows {
                     let sign = format!("{:?}", row.sign);
                     all.extend([sign, row.name.clone(), row.detail.clone()]);

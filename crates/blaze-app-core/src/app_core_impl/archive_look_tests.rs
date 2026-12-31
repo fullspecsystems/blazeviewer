@@ -49,6 +49,7 @@ fn the_card_says_whats_inside() {
         ),
         ("broken.zip", &[]),
         ("all.tar.gz", &[]),
+        ("texts.zip", &[("a.txt", b"a")]),
     ]);
     let card = core.door_card().unwrap();
     assert_eq!(card.contents, Contents::Coming);
@@ -61,9 +62,16 @@ fn the_card_says_whats_inside() {
     assert_eq!(inside.rows[0].name, "Rome");
     let told = |e: &&contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
     assert_eq!(core.effects.iter().filter(told).count(), 1);
-    // One that can't be read, or that has no table of contents, keeps the plain card.
+    // One that can't be read says so, and can be tried all the same.
     show(&mut core, 1);
-    assert_eq!(settled(&mut core), Contents::Unknown);
+    let damaged = settled(&mut core);
+    assert_eq!(damaged, Contents::Damaged);
+    assert!(damaged.note().unwrap().contains("damaged") && damaged.can_be_opened());
+    // There's nothing to open one for that has nothing to show.
+    show(&mut core, 3);
+    let texts = settled(&mut core);
+    assert!(texts.note().is_none() && !texts.can_be_opened());
+    // One without a table of contents keeps the plain card.
     show(&mut core, 2);
     assert_eq!(core.door_card().unwrap().contents, Contents::Unknown);
     assert_eq!(core.tick_archive_look(core.now), None);

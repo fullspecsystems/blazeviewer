@@ -2508,21 +2508,21 @@ fn door_card_with_contents(
     const LINE: f32 = 24.0;
     /// Above the names and below them.
     const AROUND: f32 = 7.0;
-    const NOTE: &str = "The names in here are encrypted. Opening it asks for the password.";
     let name_font = FontId::new(15.0, FontFamily::Proportional);
     let row_font = FontId::new(13.0, FontFamily::Proportional);
     let small_font = FontId::new(12.0, FontFamily::Proportional);
     let room = content.shrink(EDGE);
     let width = WIDTH.min(room.width()).max(200.0);
-    let button = OPEN_BTN_H + 2.0 * 12.0;
+    let opens = card.contents.can_be_opened();
+    let button = if opens { OPEN_BTN_H + 2.0 * 12.0 } else { 0.0 };
     let fixed = HEADER_H + 1.0 + HEAD + button;
     let lines = ((room.height() - fixed - 1.0 - 2.0 * AROUND) / LINE).max(0.0) as usize;
     let (rows, more) = match &card.contents {
         Contents::Known(inside) if lines > 0 => inside.fit(lines),
         _ => (&[][..], String::new()),
     };
-    let note = card.contents == Contents::Encrypted && lines > 1;
-    let count = rows.len() + usize::from(!more.is_empty()) + if note { 2 } else { 0 };
+    let note = card.contents.note().filter(|_| lines > 1);
+    let count = rows.len() + usize::from(!more.is_empty()) + if note.is_some() { 2 } else { 0 };
     let list = match count {
         0 => 0.0,
         n => 1.0 + 2.0 * AROUND + n as f32 * LINE,
@@ -2625,12 +2625,19 @@ fn door_card_with_contents(
                     );
                     paint_vtext(ui, left + 22.0, line(rows.len()), &g);
                 }
-                if note {
-                    let g = galley(ui, NOTE, row_font.clone(), p.text_secondary, right - left);
-                    paint_vtext(ui, left, body.center().y, &g);
+                if let Some(note) = note {
+                    // In two lines. `galley` is for names, and cuts what's too long for one.
+                    let (font, room) = (row_font.clone(), right - left);
+                    let g = ui.fonts(|f| f.layout(note.into(), font, p.text_secondary, room));
+                    let top = body.center().y - g.size().y / 2.0;
+                    ui.painter()
+                        .galley(egui::pos2(left, top), g, p.text_secondary);
                 }
             }
 
+            if !opens {
+                return;
+            }
             let below = area(ui, button);
             let w = open_button_width(ui, "Open", &card.shortcut);
             let rect = egui::Rect::from_center_size(below.center(), egui::vec2(w, OPEN_BTN_H));

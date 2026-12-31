@@ -48,6 +48,8 @@ pub struct Inside {
     pub rows: Vec<Row>,
     /// How many there are.
     pub count: usize,
+    /// There's something to open it for.
+    pub opens: bool,
 }
 
 /// What a file is, by its name, if Blaze can show it.
@@ -146,11 +148,17 @@ impl Inside {
         });
         let count = rows.len();
         rows.truncate(LINES);
+        let opens = counts.iter().any(|c| c.1 > 0);
         let what = match what(&counts) {
             none if none.is_empty() => "Nothing that Blaze can show".into(),
             some => some,
         };
-        Inside { what, rows, count }
+        Inside {
+            what,
+            rows,
+            count,
+            opens,
+        }
     }
 
     /// What there's room for in so many lines: the names, and "and 23 more" if that isn't all. A line that said "and 1 more" could just as well say what it is.
