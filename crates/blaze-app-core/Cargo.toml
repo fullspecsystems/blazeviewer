@@ -48,6 +48,8 @@ blaze-tags = { workspace = true }
 blaze-pattern = { path = "../blaze-pattern" }
 regex = "1"
 blaze-modules = { workspace = true }
+# Karaoke graphics (CD+G, task #418): JD's own crate, MIT, no dependencies and no unsafe code.
+blaze-cdg = { git = "https://github.com/fullspecsystems/blaze-cdg", rev = "d5c4599" }
 # Send a deleted photo to the OS Recycle Bin / Trash on the Delete command (NS0 5.6 — the
 # delete op moved off the shell so it's a core arm). Cross-platform; the delete runs on the
 # host's main thread (STA on Windows for OLE), so `coinit_apartmentthreaded` matches.

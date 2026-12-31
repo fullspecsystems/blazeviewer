@@ -110,6 +110,7 @@ pub use rename::name_trouble;
 pub mod genmeta;
 pub mod image_text;
 mod jpeg_orientation;
+pub mod karaoke;
 pub mod keymap;
 pub mod launch;
 pub mod library_change;

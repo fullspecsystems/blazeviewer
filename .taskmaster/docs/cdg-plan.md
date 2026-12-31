@@ -27,8 +27,15 @@ it, the cover is the karaoke picture, and while the song plays it moves with the
 
 ## Open questions
 
-For Rach: the picture's shape (square pixels or 4:3), how well the first packet meets the first sample, odd pairs in real collections, ZIPs with several songs, the biggest real file, and a
-cheap way to a good first picture.
+**Answered by Rach on 31 December, who counted about 27,800 real files:**
+- *Shape:* square pixels, drawn without smoothing. 300x216 and 4:3 differ by 4 %.
+- *Timing:* packet 0 at 0:00, 300 packets a second, all of it by the song's clock and its length. The graphics of half the songs end within 0.05 s of the audio. About 5 % end 7 s or
+  more before it, up to 30 s, so the last picture stays. Whether the starts line up hasn't been measured.
+- *The pair:* the same folder and the same name in 27,758 of 27,803. 12 differ only in spaces or punctuation. 33 have no audio that fits: those play without sound, and Blaze doesn't guess.
+- *ZIPs:* one pair each is the custom, with endings in any capitals. Several in one work by the same rule.
+- *Size:* 107 KB to 4.2 MB. A CD of 80 minutes would have 35 MB, so 40 MB is the limit.
+- *First picture:* the fullest one before most of it is wiped for the words, within the first minute. The crate will have it, and a slower repair for worse damage, to be swapped in while
+  the song plays. Until then `d5c4599` stays pinned.
 
 For JD, with pictures: whether the bar with the controls behaves as for a film, whether a song from a ZIP with only that song in it begins by itself, and whether Delete takes both files,
 as it does with a Live Photo.
@@ -43,4 +50,6 @@ as it does with a Live Photo.
 
 ## Handoff
 
-- **31 December 2026 · Rowan.** Plan written after reading the crate at `d5c4599`. Rach has been asked. Nothing is built yet.
+- **31 December 2026 · Rowan.** Plan written after reading the crate at `d5c4599`. Rach has been asked. 
+- **31 December · Rowan.** `karaoke.rs`: the pair in a folder and in an archive, read with a limit, and the first picture by Rach's rule. In 100 real songs all pairs were found, and 34
+  had damage that the parity put right. Reading one from the file server took 130 ms, and the rest a few.
