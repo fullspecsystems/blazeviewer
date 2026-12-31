@@ -255,6 +255,8 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **One Swift test about a song is skipped, or the Mac's tests "can't play anything":** `swift test` uses the core as `build-swift-host.sh` built it
   last. After `--no-ffvideo` that core knows no songs and no MKV, and a test that waits for a song used to fail after thirty seconds with "never: the
   song". Build with `--ffvideo` before running the Mac's tests, and read the number of skipped tests in the last line. (Hit 2026-12-31.)
+- **"Failed to open test bundle", and not one Swift test ran:** a Rust test or clippy run with other features has put another core library in the place the tests load
+  theirs from. Build the host once more, then test. And look for the line "Executed … tests": without it nothing has been tested, whatever else is printed. (Hit 2026-12-31.)
 - **Tests that wait give up on the CI's machine, now and then, and never on your own:** it looks like a busy computer. Before believing that, compare the same test over several runs, the green
   ones too: `gh api …/jobs/ID/logs` has a time on each line. One that needs 29 of its 30 seconds every time isn't unlucky. Here the account's temporary folder was the suspect, as it's
   never emptied and tests of the file browser read the folder around their own. Give the tests a fresh one for each run. (Hit 2026-12-31, and on a developer's Mac two days before.)

@@ -3377,6 +3377,15 @@
         "status": "pending",
         "priority": "low",
         "dependencies": []
+      },
+      {
+        "id": 434,
+        "title": "Rename window: the New name column takes the room it needs",
+        "description": "Dom, 2026-12-31, while taking the pictures: with folders in the new names, every row was cut in the middle although Note beside it was empty. Dragging the line helps, but then a scroll bar shows. New name should grow by itself, with Current name and Note giving way. Check Windows and Linux as well. After 0.12.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
