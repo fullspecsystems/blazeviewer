@@ -665,3 +665,48 @@ fn refresh_opens_an_archive_that_was_replaced() {
     assert!(o.core.toast_native.is_none());
     assert_eq!(rows(&o.core), ["Other", "cover.jpg"]);
 }
+
+/// The message says to open it again, and View Folder is the button that's there for it. It went to the folder's old place in the new file, and showed an error (Fabio,
+/// 2026-12-31).
+#[test]
+fn view_folder_opens_an_archive_that_was_replaced() {
+    let mut o = open(&TRIP);
+    until(&mut o.core, "looked", |c| c.still_there.archive.is_known());
+    replaced(&o);
+    o.core.toast_native = None;
+    o.core.came_to_front();
+    until(&mut o.core, "said", |c| c.toast_native.is_some());
+    o.core.effects.clear();
+    assert!(o.core.browse_view_folder(None));
+    opened_anew(&mut o);
+    assert_eq!(rows(&o.core), ["Other", "cover.jpg"], "Browse is in it");
+}
+
+/// Without Browse as well. Somebody holds Space from the start, another program replaces the archive, and a photo isn't there any more: that's when it's looked at. Refresh
+/// opens the new one, and says so when there's none.
+#[test]
+fn the_viewer_notices_an_archive_that_was_replaced() {
+    let mut o = open(&TRIP);
+    o.core.show_browse(false);
+    o.core.pointer_nav = Some(Action::Next);
+    until(&mut o.core, "looked", |c| c.still_there.archive.is_known());
+    o.core.pointer_nav = None;
+    o.core.toast_native = None;
+    let refresh = |o: &mut Open| o.core.dispatch_action(Action::Refresh);
+    refresh(&mut o);
+    until(&mut o.core, "the same", |c| c.toast_native.is_some());
+    let said = o.core.toast_native.take().unwrap().message;
+    assert_eq!(said, "trip.zip hasn't changed");
+    replaced(&o);
+    o.core.present_failed(0);
+    until(&mut o.core, "said", |c| c.toast_native.is_some());
+    let said = o.core.toast_native.take().unwrap().message;
+    assert!(said.starts_with("trip.zip has changed."), "{said}");
+    o.core.effects.clear();
+    refresh(&mut o);
+    opened_anew(&mut o);
+    assert!(o.core.toast_native.is_none());
+    let name = |i| crate::engine::file_name_of(o.core.source.name(i));
+    let there: Vec<String> = (0..o.core.source.len()).map(name).collect();
+    assert_eq!(there, ["cover.jpg", "r.jpg"]);
+}

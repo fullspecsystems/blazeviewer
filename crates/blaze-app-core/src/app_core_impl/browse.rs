@@ -617,6 +617,10 @@ impl AppCore {
         if self.browse.packed().is_none() {
             return self.open_paths(vec![folder], None);
         }
+        // Another archive is there now, and the places of this one lead nowhere in it. The message says to open it again, and this is the button for it.
+        if self.go_into_changed_archive() {
+            return;
+        }
         // A made-up path is never looked for on a disk.
         let archive = self.open_archive_names();
         if let Some(name) = archive.and_then(|archive| archive.name_of(&folder)) {

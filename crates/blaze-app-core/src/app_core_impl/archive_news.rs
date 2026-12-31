@@ -1,8 +1,8 @@
 //! **Whether the archive that's open is still the one on the disk** (Fabio, 2026-12-31). Its photos are in memory, and they stay. But when another program has put another archive in its
 //! place, Browse read the new one's table of contents beside the old one's photos, and listed a mixture of both.
 //!
-//! The file is looked at when it has been opened, when Blaze's window comes to the front, and when somebody goes into it in Browse: its size and its date, on one of the readers' threads.
-//! Then a message says so once, and going into it again, or Refresh, opens it anew.
+//! The file is looked at when it has been opened, when Blaze's window comes to the front, when somebody goes into it in Browse, and when a photo in it can't be shown: its size and its
+//! date, on one of the readers' threads. Then a message says so once, and going into it again, View Folder or Refresh opens it anew.
 
 use super::*;
 use crate::file_stamp::FileStamp;
@@ -25,6 +25,8 @@ pub struct ArchiveNews {
     changed: bool,
     /// Somebody has pressed Refresh, so they've asked for the new one already and it's opened at once.
     refreshes: bool,
+    /// And in the viewer, where nothing is to be seen of it when there's no new one.
+    tells: bool,
 }
 
 impl ArchiveNews {
@@ -36,6 +38,12 @@ impl ArchiveNews {
     pub(super) fn refresh(&mut self) {
         self.refreshes = true;
         self.look_again();
+    }
+
+    /// The same in the viewer.
+    pub(super) fn refresh_and_tell(&mut self) {
+        self.refresh();
+        self.tells = true;
     }
 
     #[cfg(test)]
@@ -104,6 +112,11 @@ impl AppCore {
             let before = news.another.take();
             if was.looks_like(stamp) {
                 news.refreshes = false;
+                if std::mem::take(&mut news.tells) {
+                    let name = crate::engine::file_name_of(&path.to_string_lossy());
+                    let name = crate::browse_picks::short(&name);
+                    self.show_toast(&format!("{name} hasn't changed"));
+                }
                 return None;
             }
             if !before.is_some_and(|(before, _)| before.looks_like(stamp)) {
@@ -129,8 +142,8 @@ impl AppCore {
         if !(news.look || due.is_some_and(|due| now >= due)) || news.changed {
             return due;
         }
-        // While photos go by, the drive is theirs.
-        if self.held_nav().is_some() {
+        // While photos go by, the drive is theirs. But what it was at first has to be known, or nobody can tell a new one from it.
+        if self.held_nav().is_some() && self.still_there.archive.was.is_some() {
             return None;
         }
         let news = &mut self.still_there.archive;

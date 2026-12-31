@@ -20,7 +20,8 @@ the published manual. Use the Git history of this file for earlier releases.
   words can't be read. JD's demo song is one of those, as its font isn't from a karaoke disc, so take pictures of the lyrics on a Mac.
 - **Folders inside archives:** Browse shows an open archive like a folder. No file commands in there. A compressed tar shows only what Blaze can open.
 - **Disc images:** .iso, and .bin with a disc's raw sectors. Long names (Joliet, Rock Ridge) are used. UDF-only and Mac (HFS) images say that they can't be opened. Music tracks
-  on a disc image don't play yet.
+  on a disc image don't play yet. An image that was only copied in part lists all its files, and a missing one says that it's cut off.
+  When another program has replaced an open archive, View Folder and Refresh open the new one, also with Browse closed.
 - **Screen readers on Windows** read the questions, Settings, the panels, the playback controls and the lines of a transcript or of lyrics. Not claimed for Linux yet: nobody has listened with Orca.
 - **Folder sizes in Browse:** the Size column has them for folders on the computer's own drives, and for folders in an archive. "--" (empty on Windows and Linux) where Blaze doesn't
   look by itself: network drives, discs, folders the Mac guards (Desktop, Documents, Downloads and the like), photo libraries, folders that are only in the cloud, and those that take

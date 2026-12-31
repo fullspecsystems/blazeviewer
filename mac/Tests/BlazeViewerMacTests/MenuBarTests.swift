@@ -49,8 +49,16 @@ final class MenuBarTests: XCTestCase {
         XCTAssertTrue(before[3] && before[4], "\(before)")
         bar.holdBack()
         XCTAssertEqual(try enabled(), [true, true, true, false, false, false, false, false])
+        // Each menu says anew what can be done as it opens, and stays gray (Fabio).
+        let file = try XCTUnwrap(item("delete", in: menu)?.menu)
+        let isOn = { try XCTUnwrap(self.item("open_folder", in: menu)) }
+        try isOn().isEnabled = true
+        file.delegate?.menuNeedsUpdate?(file)
+        XCTAssertFalse(try isOn().isEnabled)
         bar.letGo()
         XCTAssertEqual(try enabled(), before)
+        file.delegate?.menuNeedsUpdate?(file)
+        XCTAssertTrue(try isOn().isEnabled)
     }
 
     func testQuittingIsAlwaysPossible() {

@@ -4468,6 +4468,8 @@ impl AppCore {
             self.slideshow.stumble(self.now);
         }
         self.look_for_the_file(item);
+        // It may be another archive by now.
+        self.still_there.archive.look_again();
         // Terminal at this epoch: a corrupt target counts as "resolved" so readiness
         // (`target_caught_up`) doesn't leave the loading pie spinning forever on it.
         self.mark_resolved(item);

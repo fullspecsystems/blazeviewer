@@ -148,15 +148,20 @@ impl AppCore {
     }
 
     /// View > Refresh: what has come, gone or changed since the folder or album was read. Nothing
-    /// watches a folder, and a library only says what has left. The photo on screen stays.
+    /// watches a folder, and a library only says what has left. The photo on screen stays. An archive
+    /// is opened again if another program has replaced it.
     pub(super) fn refresh_cmd(&mut self) {
         if !self.can_read_again().is_empty() {
             self.rescan_current_folder();
+        } else if self.archive_on_disk().is_some() {
+            if !self.open_changed_archive() {
+                self.still_there.archive.refresh_and_tell();
+            }
         } else if !self.refresh_library() && !self.source.is_empty() {
             // Only the Mac opens a photo library.
             self.show_toast(match cfg!(target_os = "macos") {
-                true => "Only folders and photo libraries can be refreshed",
-                false => "Only folders can be refreshed",
+                true => "Only folders, archives and photo libraries can be refreshed",
+                false => "Only folders and archives can be refreshed",
             });
         }
     }
