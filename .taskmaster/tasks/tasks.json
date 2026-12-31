@@ -3335,6 +3335,40 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 432,
+        "title": "Browse: get to a network drive that isn't connected yet",
+        "description": "The owner's idea of 2026-12-31, for after 0.12. A share that's connected is in the sidebar among the drives already, with its own symbol. There's no way to connect one from Blaze. Passwords stay the system's business: Blaze never asks for one, sees one or keeps one, and there's no list of servers used (privacy). A share can be pinned like any folder.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Mac: Connect to Server",
+            "description": "A row at the end of the sidebar's drives and a command in the Go menu. Finder's own dialog can't be opened by another app, so a small sheet takes the address and hands it to macOS (NetFSMountURLAsync, or opening the smb:// address), which asks for the name and password itself. Command-K is Check in Blaze, so the command gets no key or another one. Mock-up first.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "smb:// typed into the address bar",
+            "description": "Go to Folder takes smb://server/share as well and connects it. On Windows \\\\server\\share works as a path; try it.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Windows and Linux",
+            "description": "Windows has its own dialog for it (WNetConnectionDialog1, Map Network Drive). On Linux the desktop's file manager connects, so look at what gio offers.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Servers nearby",
+            "description": "Finder's Network folder lists them by Bonjour. macOS asks for permission to use the local network for that, so only when somebody opens it, and only if 1 and 2 aren't enough.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
