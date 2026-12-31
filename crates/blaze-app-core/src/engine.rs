@@ -2826,6 +2826,7 @@ mod tests {
         let hide = crate::scan::Shown {
             archives: true,
             audio: false,
+            others: false,
         };
         assert!(!crate::scan::admits_library_file(&song, hide));
         assert!(crate::scan::admits_library_file(&film, hide));

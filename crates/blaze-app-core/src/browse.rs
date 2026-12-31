@@ -206,6 +206,13 @@ pub struct View {
     pub folders: usize,
     /// How many rows there would be without the filter.
     pub of: usize,
+    /// All files are listed, also those that Blaze can't show ([`browse_set_all_files`](crate::AppCore::browse_set_all_files)). `None`: what's listed is only what the
+    /// viewer has, so there are no others.
+    pub all_files: Option<bool>,
+    /// What to say in place of the rows when there are none, or "".
+    pub empty: String,
+    /// And with it a button that lists all files: there are some.
+    pub offers_all_files: bool,
     /// The folder on disk that's listed. `None`: everything the viewer has open.
     pub folder: Option<PathBuf>,
     /// What that's called, for a heading: the folder, the archive, or the album.
@@ -264,6 +271,8 @@ pub struct Row {
     pub is_open: bool,
     /// A file that others are packed in. It has no picture of its own, only an icon.
     pub is_archive: bool,
+    /// A file that Blaze can't show. It has the system's icon, and the viewer leaves it out.
+    pub is_other: bool,
 }
 
 /// What's listed. Another folder, archive or album starts without a filter: one that nobody remembers would hide most
@@ -329,6 +338,8 @@ pub(crate) struct Rows {
     pub entries: Arc<[usize]>,
     /// How many of them are folders.
     pub folders: usize,
+    /// How many are files that Blaze can't show.
+    pub others: usize,
     /// The first one that the filter is about, and that isn't only there for what's in it.
     first: Option<usize>,
     /// The row of each entry, or [`NO_ROW`]. Somebody who holds an arrow asks with every photo.
@@ -1111,7 +1122,10 @@ impl Names {
         self.counts = Counts::default();
         for entry in 0..listing.len() {
             let item = listing.item(entry);
-            let media = item.map(|i| Media::of(listing.files.as_ref(), i));
+            let media = item.map(|i| match listing.is_other(entry) {
+                true => Media::Other,
+                false => Media::of(listing.files.as_ref(), i),
+            });
             if let Some(media) = media {
                 self.counts[media as usize] += 1;
             }
@@ -1236,6 +1250,9 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
     let rows = Rows {
         first,
         places: places.into(),
+        others: (entries.iter())
+            .filter(|&&e| names.media[e] == Some(Media::Other))
+            .count(),
         entries: entries.into(),
         folders,
         has: has.into(),

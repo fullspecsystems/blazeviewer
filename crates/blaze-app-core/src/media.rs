@@ -22,11 +22,13 @@ pub enum Media {
     Model,
     /// Archives and discs, which open like folders.
     Archive,
+    /// What Blaze can't show. Only Browse lists those, when somebody wants all files (the owner, 2026-12-30).
+    Other,
 }
 
 impl Media {
     /// In the order a menu lists them.
-    pub const ALL: [Media; 7] = [
+    pub const ALL: [Media; 8] = [
         Media::Photo,
         Media::Video,
         Media::Audio,
@@ -34,6 +36,7 @@ impl Media {
         Media::Drawing,
         Media::Model,
         Media::Archive,
+        Media::Other,
     ];
 
     pub fn of(source: &dyn ItemSource, item: usize) -> Self {
@@ -66,6 +69,7 @@ impl Media {
             Media::Drawing => "Drawings",
             Media::Model => "3D Models",
             Media::Archive => "Archives",
+            Media::Other => "Other Files",
         }
     }
 }

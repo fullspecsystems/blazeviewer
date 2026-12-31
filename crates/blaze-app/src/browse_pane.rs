@@ -248,6 +248,8 @@ pub enum Event {
     ViewFolder(Option<At>),
     /// To the photo in the viewer: its folder and its row.
     ShowCurrent,
+    /// All files are listed, or only those that Blaze can show.
+    AllFiles(bool),
     /// Only these types of media, as bits of `Media`, or all of them for 0.
     Types(u32),
     Layout(Layout),
@@ -529,6 +531,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
             core.browse_take_keys(true);
             core.browse_show_current();
         }
+        Event::AllFiles(all) => core.browse_set_all_files(all),
         Event::Types(bits) => core.browse_set_types(Types::from_bits(bits)),
         Event::Layout(layout) => {
             core.browse_take_keys(true);

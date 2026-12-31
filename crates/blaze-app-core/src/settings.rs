@@ -508,6 +508,8 @@ pub struct Settings {
     /// Whether Browse was open when somebody last opened or closed it. Then it comes back with the first folder that's opened after a
     /// start, and never for a single photo (the owner, 2026-12-29).
     pub browse_open: bool,
+    /// Browse lists all files, and not only those that Blaze can show (the owner, 2026-12-30).
+    pub browse_all_files: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub browse_sort: String,
     pub browse_sort_reversed: bool,
@@ -610,6 +612,7 @@ impl Default for Settings {
             browse_columns: None,
             browse_grid: false,
             browse_open: false,
+            browse_all_files: false,
             browse_sort: String::new(),
             browse_sort_reversed: false,
             export: crate::export_panel::ExportPrefs::default(),
@@ -663,6 +666,18 @@ impl Settings {
         crate::scan::Shown {
             archives: self.show_archives,
             audio: self.show_audio,
+            others: false,
+        }
+    }
+
+    /// What Browse lists in a folder. All files means all of them, also archives and songs that are hidden elsewhere.
+    pub(crate) fn browse_shown(&self) -> crate::scan::Shown {
+        match self.browse_all_files {
+            true => crate::scan::Shown {
+                others: true,
+                ..crate::scan::Shown::ALL
+            },
+            false => self.shown(),
         }
     }
 

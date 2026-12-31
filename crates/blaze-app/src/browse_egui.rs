@@ -1686,7 +1686,7 @@ fn foot(
 /// The empty part below the rows. A click there is about the folder that's listed, as in Explorer, so nothing is selected any more, and a right-click has what can be
 /// done in it.
 fn beside_the_rows(
-    ui: &egui::Ui,
+    ui: &mut egui::Ui,
     core: &AppCore,
     view: &blaze_app_core::browse::View,
     list: &Rect,
@@ -1710,6 +1710,25 @@ fn beside_the_rows(
                 ui.close_menu();
             }
             put_items(ui, core, None, events);
+            if let Some(mut all) = view.all_files {
+                ui.separator();
+                if ui.checkbox(&mut all, "Show all files").changed() {
+                    events.push(Event::AllFiles(all));
+                    ui.close_menu();
+                }
+            }
+        });
+    }
+    if !view.empty.is_empty() {
+        let words = beside.shrink2(egui::vec2(16.0, 24.0));
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(words), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.weak(&view.empty);
+                ui.add_space(8.0);
+                if view.offers_all_files && ui.button("Show all files").clicked() {
+                    events.push(Event::AllFiles(true));
+                }
+            });
         });
     }
 }

@@ -36,6 +36,11 @@ pub(crate) struct Listing {
     /// The folder each entry is in, as an entry of this listing, when folders are open in it ([`weave`]). `None` for the
     /// whole of it: there's one level.
     pub above: Option<Arc<[Option<usize>]>>,
+    /// There can be files among them that Blaze can't show ([`is_other`](Self::is_other)).
+    pub others: bool,
+    /// How many files are in there that aren't listed, because Blaze can't show them, or because somebody has hidden songs or archives. What the system hides doesn't
+    /// count.
+    pub left_out: usize,
     /// Whether that's all there is. Not for a folder that couldn't be read: nobody knows what's in there then.
     pub whole: bool,
 }
@@ -50,6 +55,8 @@ impl Listing {
             folders: Vec::new().into(),
             facts: Some(Vec::new().into()),
             above: None,
+            others: false,
+            left_out: 0,
             whole: false,
         }
     }
@@ -60,6 +67,8 @@ impl Listing {
             folders: Vec::new().into(),
             facts: None,
             above: None,
+            others: false,
+            left_out: 0,
             whole: true,
         }
     }
@@ -68,7 +77,19 @@ impl Listing {
     pub fn of_files(files: Vec<std::path::PathBuf>) -> Listing {
         let files: std::sync::Arc<dyn ItemSource> =
             std::sync::Arc::new(blaze_source::FsSource::new(files));
-        Listing::of_deck(&files)
+        Listing {
+            others: true,
+            ..Listing::of_deck(&files)
+        }
+    }
+
+    /// Whether it's a file that Blaze can't show. By its name, as for all others.
+    pub fn is_other(&self, entry: usize) -> bool {
+        self.others
+            && self.item(entry).is_some_and(|i| {
+                let path = self.files.path(i);
+                path.is_some_and(|p| crate::video::classify_library_file(p).is_none())
+            })
     }
 
     /// Whether it's the same as this one: the same names in the same folders, and as large and as old as they were. `None`: the names are, and nobody knows
@@ -78,6 +99,7 @@ impl Listing {
         let same = self.len() == other.len()
             && self.folders.len() == other.folders.len()
             && self.whole == other.whole
+            && self.left_out == other.left_out
             && self.above == other.above
             && names();
         match (same, &self.facts, &other.facts) {
@@ -149,7 +171,7 @@ impl Listing {
                 LibraryItemKind::Archive(_) | LibraryItemKind::PhotoLibrary
             )
         };
-        kind.is_some_and(|k| !sign(k))
+        kind.is_some_and(|k| !sign(k)) && !self.is_other(entry)
     }
 
     /// The same for its small picture, which is kept from one listing to the next. What's in an archive is only called by
@@ -255,6 +277,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
     let entries =
         crate::folder_list::list(folder, off).map_err(|e| why(&e, cfg!(target_os = "windows")))?;
     let (mut folders, mut files, mut songs) = (Vec::new(), Vec::new(), Vec::new());
+    let mut left_out = 0;
     for (entry, facts) in entries {
         if entry.is_folder() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -266,7 +289,13 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
             if crate::scan::admits_library_file(entry.path(), shown) {
                 files.push((entry.into_path(), facts));
             } else if crate::scan::admits_library_file(entry.path(), Shown::ALL) {
+                left_out += usize::from(!entry.is_hidden());
                 songs.push((entry.into_path(), facts));
+            } else if entry.is_file() && !entry.is_hidden() {
+                match shown.others {
+                    true => files.push((entry.into_path(), facts)),
+                    false => left_out += 1,
+                }
             }
         }
     }
@@ -281,6 +310,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
                 },
             )
         });
+        left_out = left_out.saturating_sub(songs.len());
         files = songs;
     }
     // Each name is looked at some twenty times, so nothing is copied for it.
@@ -291,9 +321,12 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
     folders.sort_unstable_by(|a, b| order(&a.0.path, &b.0.path));
     files.sort_unstable_by(|a, b| order(&a.0, &b.0));
     let (paths, facts): (Vec<_>, Vec<_>) = files.into_iter().unzip();
-    // The films of Live Photos go. What's left is in the same order, and keeps what's known about it.
+    // The films of Live Photos go, unless somebody wants all files. What's left is in the same order, and keeps what's known about it.
     let all = paths.clone();
-    let paths = crate::scan::dedup_companions(paths, None);
+    let paths = match shown.others {
+        true => paths,
+        false => crate::scan::dedup_companions(paths, None),
+    };
     let mut left = paths.iter().peekable();
     let stays = |(path, facts)| left.next_if(|p| **p == path).map(|_| facts);
     let of_files: Vec<_> = all.into_iter().zip(facts).filter_map(stays).collect();
@@ -304,6 +337,8 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
         folders: folders.into(),
         facts: facts.map(Into::into),
         above: None,
+        others: shown.others,
+        left_out,
         whole: true,
     })
 }
@@ -360,6 +395,8 @@ pub(crate) fn read_together(together: &[PathBuf]) -> Read {
         folders: folders.into(),
         facts: Some(facts.into()),
         above: None,
+        others: false,
+        left_out: 0,
         whole: true,
     })
 }
@@ -436,6 +473,8 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
         folders: folders.into(),
         facts,
         above: Some(above.into()),
+        others: parts.iter().any(|p| p.others),
+        left_out: parts.first().map_or(0, |p| p.left_out),
         whole: true,
     }
 }

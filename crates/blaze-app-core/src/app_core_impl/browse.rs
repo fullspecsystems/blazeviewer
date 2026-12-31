@@ -154,6 +154,53 @@ impl AppCore {
         }
     }
 
+    /// List all files, or only those that Blaze can show. It's kept, as the order is. The folder is read again: the others are nowhere yet.
+    pub fn browse_set_all_files(&mut self, all: bool) {
+        if self.settings.browse_all_files != all {
+            self.settings.browse_all_files = all;
+            self.save_settings_soon();
+            self.browse.counts.look_again();
+            self.read_for_browse();
+            self.emit_panels_changed();
+        }
+    }
+
+    /// What's said when there are no rows, and whether there are files to list that Blaze can't show.
+    fn browse_empty_words(&self, rows: usize) -> (String, bool) {
+        let b = &self.browse;
+        if rows > 0 || b.pending() || b.trouble.is_some() || b.place == Place::Checked {
+            return Default::default();
+        }
+        let filter = b.filter.trim();
+        if !filter.is_empty() {
+            return (format!("Nothing here matches “{filter}”"), false);
+        }
+        let mut types = crate::media::Media::ALL
+            .into_iter()
+            .filter(|&m| b.types.has(m));
+        match (types.next(), types.next()) {
+            (Some(crate::media::Media::Model), None) => return ("No 3D models here".into(), false),
+            (Some(one), None) => return (format!("No {} here", one.words().to_lowercase()), false),
+            (Some(_), Some(_)) => return ("Nothing of these types here".into(), false),
+            (None, _) => {}
+        }
+        match b.listing.as_ref().map_or(0, |l| l.left_out) {
+            _ if b.place == Place::Deck => ("Nothing here".into(), false),
+            0 => ("This folder is empty".into(), false),
+            1 => (
+                "No viewable files. There’s one other file in here.".into(),
+                true,
+            ),
+            n => {
+                let n = crate::words::number(n);
+                (
+                    format!("No viewable files. There are {n} other files in here."),
+                    true,
+                )
+            }
+        }
+    }
+
     /// The order is how somebody likes the rows, in every folder, so it's kept for the next start.
     pub fn browse_set_sort(&mut self, sort: Sort) {
         if self.browse.sort != sort {
@@ -661,7 +708,7 @@ impl AppCore {
             return;
         };
         let together = b.is_nested().then(|| b.together.clone());
-        let shown = self.settings.shown();
+        let shown = self.settings.browse_shown();
         let anew = b.stale || b.shown != Some(shown);
         let old = anew || b.opened;
         // While the viewer reads a folder, only what isn't there at all is worth asking for.
@@ -876,7 +923,12 @@ impl AppCore {
         let row = |spot: &Option<Spot>| rows?.row_of(spot.as_ref()?.entry);
         let checked = rows.map_or(Checked::default(), |r| self.checked_in_browse(r));
         let (opens, can_view) = self.browse_opens_words();
+        let (empty, offers_all_files) =
+            self.browse_empty_words(rows.map_or(0, |r| r.entries.len()));
         View {
+            all_files: (b.place != Place::Deck).then_some(self.settings.browse_all_files),
+            empty,
+            offers_all_files,
             version: b.version,
             filter: b.filter.clone(),
             types: b.types,
@@ -1040,6 +1092,7 @@ impl AppCore {
                 is_open: self.browse.layout == Layout::List
                     && listing.folder(entry).is_some_and(open),
                 is_archive: false,
+                is_other: false,
             });
         };
         let deck = &listing.files;
@@ -1056,6 +1109,7 @@ impl AppCore {
                 depth,
                 is_open: false,
                 is_archive: listing.is_archive(entry),
+                is_other: listing.is_other(entry),
             });
         }
         let folder = match deck.path(item) {
@@ -1080,6 +1134,7 @@ impl AppCore {
             depth,
             is_open: false,
             is_archive: listing.is_archive(entry),
+            is_other: false,
         })
     }
 
@@ -1356,7 +1411,8 @@ impl AppCore {
         // The one on screen has to be shown, too, when another one is on its way: the last click counts.
         let left = self.target_item.is_some() && self.target_item != self.displayed_item;
         let left = left || self.something_opens() || self.reads_here_again().is_some();
-        let shows = (self.browse_row(row)).is_some_and(|row| !row.is_folder && (!row.here || left));
+        let shows = |row: Row| !row.is_folder && !row.is_other && (!row.here || left);
+        let shows = self.browse_row(row).is_some_and(shows);
         if shows {
             let version = view.version;
             self.show_row(At { version, row });
@@ -1373,7 +1429,14 @@ impl AppCore {
             return true;
         }
         let id = self.browse_spot(at).map(|s| s.id);
-        let here = self.browse_row(at.row).is_some_and(|r| r.here);
+        let row = self.browse_row(at.row).filter(|_| id.is_some());
+        if let Some(row) = row.as_ref().filter(|r| r.is_other) {
+            let name = crate::browse_picks::short(&row.name);
+            self.browse_focus(at);
+            self.show_toast(&format!("Blaze can't show “{name}”"));
+            return true;
+        }
+        let here = row.is_some_and(|r| r.here);
         // What's on already goes on.
         if !(here && self.space_toggles_video()) && !self.show_row(at) {
             return false;
@@ -1412,6 +1475,9 @@ impl AppCore {
         let Some(spot) = self.browse_spot(at) else {
             return false;
         };
+        if self.browse_row(at.row).is_some_and(|r| r.is_other) {
+            return false; // the viewer can't show it, and what's on screen stays
+        }
         // One that was deleted a moment ago leaves the deck first, and then the others have moved up.
         self.flush_pending_delete();
         let item = self.browse_item(&spot);

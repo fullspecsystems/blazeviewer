@@ -165,12 +165,16 @@ pub fn is_supported_library_file(p: &Path) -> bool {
 pub struct Shown {
     pub archives: bool,
     pub audio: bool,
+    /// Every file, also those that Blaze can't show. **Only Browse lists them** ([`crate::browse_folder::read`]); the viewer never has one.
+    pub others: bool,
 }
 
 impl Shown {
+    /// All that Blaze can show.
     pub const ALL: Shown = Shown {
         archives: true,
         audio: true,
+        others: false,
     };
 
     fn with_audio(self) -> Shown {
@@ -193,6 +197,7 @@ impl Shown {
 pub(crate) const NO_ARCHIVES: Shown = Shown {
     archives: false,
     audio: true,
+    others: false,
 };
 
 fn is_audio(p: &Path) -> bool {
@@ -1608,6 +1613,7 @@ pub(crate) mod archive_video_tests {
         let hidden = Shown {
             archives: true,
             audio: false,
+            others: false,
         };
         let album = root.join("Album");
         let at = |name: &str| open::Cursor::At(root.join(name));

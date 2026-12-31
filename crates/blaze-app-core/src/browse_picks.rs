@@ -42,13 +42,21 @@ pub(crate) struct Many {
     pub set: BTreeSet<usize>,
     /// How many of them are folders.
     pub folders: usize,
+    /// How many are files that Blaze can't show.
+    pub others: usize,
 }
 
 impl Many {
     pub fn of(set: BTreeSet<usize>, rows: &Rows) -> Self {
         let first_file = rows.listing().map_or(0, |l| l.folders.len());
         let folders = set.range(..first_file).count();
-        Many { set, folders }
+        let other = |e: &&usize| rows.listing().is_some_and(|l| l.is_other(**e));
+        let others = set.iter().filter(other).count();
+        Many {
+            set,
+            folders,
+            others,
+        }
     }
 
     pub fn files(&self) -> usize {

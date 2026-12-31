@@ -209,6 +209,13 @@ impl AppCoreHandle {
             checked: view.checked,
             checked_hidden: view.checked_hidden,
             away: view.viewer_is_elsewhere,
+            lists: match view.all_files {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            },
+            empty: view.empty,
+            offers_all_files: view.offers_all_files,
         }
     }
 
@@ -302,6 +309,11 @@ impl AppCoreHandle {
     pub(crate) fn browse_set_types(&mut self, bits: u32) {
         self.core.now = Instant::now();
         self.core.browse_set_types(Types::from_bits(bits));
+    }
+
+    pub(crate) fn browse_set_all_files(&mut self, all: bool) {
+        self.core.now = Instant::now();
+        self.core.browse_set_all_files(all);
     }
 
     pub(crate) fn browse_set_sort(&mut self, by: u8, reversed: bool) {

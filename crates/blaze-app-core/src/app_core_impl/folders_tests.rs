@@ -845,3 +845,161 @@ fn delete_in_a_menu_is_about_the_row_it_was_opened_on() {
         said(&core)
     );
 }
+
+// ── All files (task #411) ──
+
+/// A folder with documents, with and without photos, and what the system hides.
+fn with_others(folder: &str) -> (tempfile::TempDir, PathBuf, AppCore) {
+    let (dir, root) = tree(&[
+        "trip/a.jpg",
+        "trip/live.heic",
+        "trip/live.mov",
+        "trip/notes.txt",
+        "trip/plan.docx",
+        "trip/.hidden",
+        "papers/one.txt",
+        "papers/two.xlsx",
+        "papers/.hidden",
+        "one/only.txt",
+        "none/.hidden",
+    ]);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_to(root.join(folder));
+    settle(&mut core);
+    (dir, root, core)
+}
+
+fn names(core: &AppCore) -> Vec<String> {
+    let rows = 0..core.browse_view().rows;
+    rows.filter_map(|r| core.browse_row(r))
+        .map(|r| r.name)
+        .collect()
+}
+
+/// Only what Blaze can show is listed until somebody wants all of it. A folder without any of that says so, and what else is in there.
+#[test]
+fn all_files_are_listed_when_somebody_wants_them() {
+    let (_dir, _root, mut core) = with_others("trip");
+    assert_eq!(names(&core), ["a.jpg", "live.heic"]);
+    assert_eq!(core.browse_view().all_files, Some(false));
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    let all = ["a.jpg", "live.heic", "live.mov", "notes.txt", "plan.docx"];
+    assert_eq!(names(&core), all);
+    let other =
+        |core: &AppCore, name: &str| core.browse_row(at(core, name, 0).row).unwrap().is_other;
+    assert!(other(&core, "notes.txt") && !other(&core, "a.jpg") && !other(&core, "live.mov"));
+    let view = core.browse_view();
+    let count = |m: crate::media::Media| view.counts[m as usize];
+    assert_eq!(
+        (
+            count(crate::media::Media::Other),
+            count(crate::media::Media::Photo)
+        ),
+        (2, 2)
+    );
+    // Only those of a kind.
+    core.browse_set_types(crate::media::Types::default().with(crate::media::Media::Other, true));
+    settle(&mut core);
+    assert_eq!(names(&core), ["notes.txt", "plan.docx"]);
+    core.browse_set_types(Default::default());
+    core.browse_set_all_files(false);
+    settle(&mut core);
+    assert_eq!(names(&core), ["a.jpg", "live.heic"]);
+}
+
+#[test]
+fn a_folder_without_anything_to_show_says_what_else_is_in_it() {
+    let says = [
+        (
+            "papers",
+            "No viewable files. There are 2 other files in here.",
+            true,
+        ),
+        (
+            "one",
+            "No viewable files. There’s one other file in here.",
+            true,
+        ),
+        ("none", "This folder is empty", false),
+    ];
+    for (folder, words, button) in says {
+        let (_dir, _root, mut core) = with_others(folder);
+        let view = core.browse_view();
+        assert_eq!(
+            (view.empty.as_str(), view.offers_all_files),
+            (words, button)
+        );
+        core.browse_set_all_files(true);
+        settle(&mut core);
+        let view = core.browse_view();
+        assert_eq!(view.empty.is_empty(), button, "{folder}: {}", view.empty);
+        assert!(!view.offers_all_files);
+    }
+}
+
+/// The viewer leaves them out: a click or an arrow only selects one, and the photo stays. View has only the others in it.
+#[test]
+fn the_viewer_leaves_other_files_out() {
+    let (_dir, root, mut core) = with_others("trip");
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    let on_screen = |core: &AppCore| {
+        core.source
+            .name(core.playlist.current().unwrap())
+            .to_string()
+    };
+    let before = on_screen(&core);
+    let notes = at(&core, "notes.txt", 0);
+    assert!(core.browse_click(notes));
+    settle(&mut core);
+    assert_eq!(on_screen(&core), before);
+    let view = core.browse_view();
+    assert_eq!(view.focus, Some(notes.row));
+    let txt = |i| core.source.name(i).ends_with(".txt");
+    assert!(!(0..core.source.len()).any(txt));
+    core.browse_open(notes);
+    assert_eq!(said(&core), "Blaze can't show “notes.txt”");
+    // Several of them, and one that can be shown.
+    core.browse_pick(at(&core, "plan.docx", 0), crate::browse_picks::Pick::Toggle);
+    assert!(!core.browse_view().can_view, "{}", core.browse_view().opens);
+    core.browse_pick(at(&core, "a.jpg", 0), crate::browse_picks::Pick::Toggle);
+    assert_eq!(core.browse_view().opens, "View 1 File");
+    core.browse_view_picked();
+    settle(&mut core);
+    assert!(on_screen(&core).ends_with("a.jpg"));
+    let txt = |i| core.source.name(i).ends_with(".txt");
+    assert!(!(0..core.source.len()).any(txt));
+    assert!(root.join("trip/notes.txt").is_file());
+}
+
+/// They're files like the others for everything that's done with files.
+#[test]
+fn other_files_can_be_checked_and_deleted() {
+    let (_dir, root, mut core) = with_others("trip");
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    assert!(core.browse_check(at(&core, "notes.txt", 0), false));
+    assert!(
+        core.browse_row(at(&core, "notes.txt", 0).row)
+            .unwrap()
+            .checked
+    );
+    core.browse_check(at(&core, "notes.txt", 0), false);
+    core.browse_focus(at(&core, "plan.docx", 0));
+    core.browse_trash_picked();
+    done(&mut core);
+    settle(&mut core);
+    assert!(!root.join("trip/plan.docx").exists(), "{}", said(&core));
+    // A Live Photo with its film, both selected: the photo takes the film along, and nothing failed.
+    core.browse_focus(at(&core, "live.heic", 0));
+    core.browse_pick(at(&core, "live.mov", 0), crate::browse_picks::Pick::Toggle);
+    core.browse_trash_picked();
+    if core.dialog_open {
+        yes(&mut core);
+    }
+    done(&mut core);
+    settle(&mut core);
+    assert_eq!(names(&core), ["a.jpg", "notes.txt"], "{}", said(&core));
+    assert!(!said(&core).contains("ouldn"), "{}", said(&core));
+}

@@ -24,6 +24,7 @@ pub struct Entry {
     path: PathBuf,
     depth: usize,
     kind: Kind,
+    hidden: bool,
 }
 
 impl Entry {
@@ -41,7 +42,31 @@ impl Entry {
         } else {
             Kind::Folder
         };
-        Entry { path, depth, kind }
+        let name = path.file_name().unwrap_or_default().as_encoded_bytes();
+        let hidden = name.starts_with(b".") || name == b"Icon\r";
+        Entry {
+            path,
+            depth,
+            kind,
+            hidden,
+        }
+    }
+
+    /// The system calls it hidden, or says that it's its own.
+    #[cfg(windows)]
+    pub(crate) fn hide(mut self, hidden: bool) -> Self {
+        self.hidden |= hidden;
+        self
+    }
+
+    /// Whether nobody expects to see it: its name begins with a dot, or the system says so. The Mac keeps a folder's own icon in a file.
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// A file, whatever is in it.
+    pub fn is_file(&self) -> bool {
+        self.kind == Kind::File
     }
 
     pub fn path(&self) -> &Path {

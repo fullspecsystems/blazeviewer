@@ -87,7 +87,7 @@ impl AppCore {
         };
         let (tell, answers) = std::sync::mpsc::channel();
         let off = Arc::<AtomicBool>::default();
-        let (stop, shown) = (off.clone(), self.settings.shown());
+        let (stop, shown) = (off.clone(), self.settings.browse_shown());
         #[cfg(test)]
         let test_read = b.read.clone();
         b.counts.asking = Some(Asking {

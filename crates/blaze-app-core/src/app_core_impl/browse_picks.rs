@@ -362,6 +362,14 @@ impl AppCore {
         !self.picked_paths().1.is_empty()
     }
 
+    /// What's selected and can be viewed: the folders, and the files that aren't of a kind Blaze can't show.
+    fn picked_to_view(&self) -> Vec<PathBuf> {
+        let other = |p: &PathBuf| crate::video::classify_library_file(p).is_none();
+        let others: HashSet<PathBuf> = self.picked_files().into_iter().filter(other).collect();
+        let all = self.browse_picked().into_iter();
+        all.filter(|p| !others.contains(p)).collect()
+    }
+
     pub(super) fn picked_paths(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let files = self.picked_files();
         let folders = self.browse_picked();
@@ -496,6 +504,7 @@ impl AppCore {
         };
         let on_disk = |e: usize| listing.folder(e).is_some() || listing.path(e).is_some();
         match (&self.browse.picks.many, &self.browse.focus) {
+            (Some(many), _) if many.set.len() == many.others => Opens::Nothing,
             (Some(many), _) if many.set.first().is_some_and(|&e| on_disk(e)) => Opens::Picked,
             (Some(_), _) => Opens::Nothing,
             // A photo that's selected is on screen already. Its folder is what else there is to open.
@@ -509,11 +518,11 @@ impl AppCore {
     /// How many files on disk a filter has found. Asked with every look at Browse, so it doesn't go through them.
     fn count_found(&self) -> usize {
         let on_disk = self.found_files().next().is_some();
-        let files = |r: &Rows| r.entries.len() - r.folders;
+        let files = |r: &Rows| r.entries.len() - r.folders - r.others;
         self.browse_rows().filter(|_| on_disk).map_or(0, files)
     }
 
-    /// The files on disk that are listed with a filter. None without one: then it's the folder. The checked ones aren't one.
+    /// The files on disk that are listed with a filter, and that the viewer can show. None without one: then it's the folder. The checked ones aren't one.
     fn found_files(&self) -> impl Iterator<Item = &Path> {
         let some = self.browse_filters() || self.browse.place == Place::Checked;
         let rows = self.browse_rows().filter(|_| some);
@@ -522,7 +531,7 @@ impl AppCore {
             let files = rows
                 .entries
                 .iter()
-                .filter(|&&e| listing.folder(e).is_none());
+                .filter(|&&e| listing.folder(e).is_none() && !listing.is_other(e));
             files.filter_map(|&e| listing.path(e))
         });
         files
@@ -543,7 +552,10 @@ impl AppCore {
             (Opens::Found(1), _) => "View 1 File".into(),
             (Opens::Found(n), _) => format!("View {} Files", number(n)),
             (Opens::Picked, Some(many)) => {
-                let (n, what) = match (many.files(), many.folders) {
+                let (n, what) = match (many.files() - many.others, many.folders) {
+                    // The others that are selected can't be viewed, so one can be left.
+                    (1, 0) => (1, "File"),
+                    (0, 1) => (1, "Folder"),
                     (n, 0) => (n, "Files"),
                     (0, n) => (n, "Folders"),
                     (a, b) => (a + b, "Items"),
@@ -595,7 +607,7 @@ impl AppCore {
                 true
             }
             Opens::Picked => {
-                let picked = self.browse_picked();
+                let picked = self.picked_to_view();
                 let some = !picked.is_empty();
                 match self.browse.picks.many.is_some() {
                     true => self.view_together(picked),

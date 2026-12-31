@@ -124,7 +124,13 @@ struct BrowsePane: View {
         } else if state.reading {
             ProgressView().controlSize(.small)
         } else if state.rows == 0, !state.pending {
-            words(Self.empty(state.filter, browse.types.filter(\.on)))
+            VStack(spacing: 0) {
+                words(state.empty)
+                if state.offersAllFiles {
+                    Button("Show All Files") { browse.setAllFiles(true) }
+                        .help("List the files that Blaze can’t show as well")
+                }
+            }
         }
     }
 
@@ -157,14 +163,6 @@ struct BrowsePane: View {
         .font(.caption)
         .padding(.horizontal, 10)
         .frame(height: 24)
-    }
-
-    static func empty(_ filter: String, _ types: [BrowseType]) -> String {
-        if !filter.isEmpty { return "Nothing here matches “\(filter)”" }
-        guard let one = types.first else { return "No photos, videos or folders here" }
-        // "3D Models" keeps its capital.
-        let name = one.name.hasPrefix("3D") ? "3D models" : one.name.lowercased()
-        return types.count == 1 ? "No \(name) here" : "Nothing of these types here"
     }
 
     /// Among the files that are viewed together the core has the words: "6 files from 2 folders".
@@ -388,8 +386,12 @@ private struct BrowseTypes: View {
         let types = browse.types
         let on = types.filter(\.on)
         Menu {
-            Toggle("All Files", isOn: Binding(get: { on.isEmpty }, set: { _ in browse.setTypes([]) }))
-            Divider()
+            if let all = browse.state.allFiles {
+                Toggle("Viewable Files", isOn: Binding(get: { !all }, set: { _ in browse.setAllFiles(false) }))
+                Toggle("All Files", isOn: Binding(get: { all }, set: { _ in browse.setAllFiles(true) }))
+                Divider()
+            }
+            Toggle("All Types", isOn: Binding(get: { on.isEmpty }, set: { _ in browse.setTypes([]) }))
             ForEach(types.filter { $0.count > 0 || $0.on }) { type in
                 Toggle(
                     isOn: Binding(
@@ -406,9 +408,9 @@ private struct BrowseTypes: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help(on.isEmpty ? "Show only some types of files" : "Only \(on.map(\.name).joined(separator: ", ")) are listed")
+        .help(on.isEmpty ? "Choose which files are listed" : "Only \(on.map(\.name).joined(separator: ", ")) are listed")
         .accessibilityLabel("Types of files")
-        .accessibilityValue(on.isEmpty ? "All Files" : on.map(\.name).joined(separator: ", "))
+        .accessibilityValue(on.isEmpty ? "All Types" : on.map(\.name).joined(separator: ", "))
     }
 
     /// "Videos", or "2 Types" when there'd be no room for all of them.

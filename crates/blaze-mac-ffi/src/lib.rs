@@ -6992,6 +6992,11 @@ mod ffi {
         checked_hidden: usize,
         // What's on screen isn't among the rows.
         away: bool,
+        // 0: only what the viewer has, so there are no others. 1: the files Blaze can show. 2: all files.
+        lists: u8,
+        // What to say in place of the rows when there are none, and whether a button there lists all files.
+        empty: String,
+        offers_all_files: bool,
     }
 
     #[swift_bridge(swift_repr = "struct")]
@@ -7864,6 +7869,7 @@ mod ffi {
         fn browse_type_name(&self, number: usize) -> String;
         fn browse_type_files(&self, number: usize) -> usize;
         fn browse_set_types(&mut self, bits: u32);
+        fn browse_set_all_files(&mut self, all: bool);
         fn browse_set_sort(&mut self, by: u8, reversed: bool);
         fn browse_set_grid(&mut self, grid: bool, columns: usize);
         fn browse_set_size(&mut self, size: f32);

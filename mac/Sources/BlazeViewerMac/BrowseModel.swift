@@ -141,6 +141,11 @@ struct BrowseState: Equatable {
     var checked = 0
     /// The photo in the viewer isn't in this list.
     var away = false
+    /// All files are listed, also those that Blaze can't show. `nil`: it's only what the viewer has, so there are no others.
+    var allFiles: Bool?
+    /// What's said in place of the rows when there are none, and whether a button there lists all files.
+    var empty = ""
+    var offersAllFiles = false
 }
 
 @MainActor @Observable
@@ -258,7 +263,8 @@ final class BrowseModel {
             notAllowed: v.not_allowed,
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
-            checked: Int(v.checked), away: v.away)
+            checked: Int(v.checked), away: v.away, allFiles: v.lists == 0 ? nil : v.lists == 2,
+            empty: v.empty.toString(), offersAllFiles: v.offers_all_files)
         if new.visible != state.visible { willShow?(new.visible) }
         if !new.visible { pictures.removeAll() }
         // The Mac's favorites and drives are only asked for while the sidebar that lists them is there.
@@ -426,6 +432,8 @@ final class BrowseModel {
     func has(_ at: BrowseAt) -> Bool { core.browse_has(at.version) }
     /// The row as it was drawn, or `nil` when the rows are others by now.
     func row(_ at: BrowseAt) -> BrowseRow? { has(at) ? row(at.row) : nil }
+    /// All files, or only those that Blaze can show.
+    func setAllFiles(_ all: Bool) { atWork { core.browse_set_all_files(all) } }
     /// Only these types, or everything for none.
     func setTypes(_ types: [BrowseType]) {
         atWork { core.browse_set_types(types.reduce(0) { $0 | 1 << UInt32($1.id) }) }

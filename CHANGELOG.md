@@ -23,6 +23,8 @@ with any pre-release suffix carried only by the tag.
 - On Windows, the drives are under This PC in the sidebar with their names, and one you plug in or unplug shows up or goes at once.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
   photos, videos, music and other types.
+- The browser lists what Blaze can show, or all files if you choose All Files in the menu of file types. The others have their usual icons and can be
+  copied, moved, renamed and deleted. The viewer leaves them out. A folder without anything to show says how many other files are in it.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud
   folders that aren't downloaded, the number appears once you've opened them.
 - Select several files or folders in Browse to view just those together. A row called Viewing then stays in sight above the sidebar. Click it to list

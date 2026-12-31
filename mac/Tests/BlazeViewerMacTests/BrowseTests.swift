@@ -200,10 +200,34 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(browse.types.filter(\.on).map(\.name), ["Photos", "Videos"])
         browse.setTypes([])
         wait("all") { !browse.state.pending && browse.types.allSatisfy { !$0.on } }
-        XCTAssertEqual(BrowsePane.empty("", [videos]), "No videos here")
-        XCTAssertEqual(BrowsePane.empty("", [videos, photos]), "Nothing of these types here")
-        XCTAssertEqual(BrowsePane.empty("lake", [videos]), "Nothing here matches “lake”")
-        XCTAssertEqual(BrowsePane.empty("", []), "No photos, videos or folders here")
+    }
+
+    /// Files that Blaze can't show are listed when somebody wants all of them, and a folder with nothing else says that they're there.
+    func testAllFiles() throws {
+        let papers = root.appending(path: "Rome/Papers")
+        try FileManager.default.createDirectory(at: papers, withIntermediateDirectories: true)
+        for name in ["one.txt", "two.docx", ".hidden"] {
+            try Data("words".utf8).write(to: papers.appending(path: name))
+        }
+        try Data("words".utf8).write(to: root.appending(path: "Rome/notes.txt"))
+        open("Rome")
+        let browse = try XCTUnwrap(browse)
+        let names = { (0..<browse.state.rows).map { browse.row($0).name } }
+        wait("the folder") { names() == ["Papers", "Fountain.jpg"] }
+        XCTAssertEqual(browse.state.allFiles, false)
+        browse.goTo(papers.path)
+        wait("the papers") { browse.state.offersAllFiles }
+        XCTAssertEqual(browse.state.empty, "No viewable files. There are 2 other files in here.")
+        browse.setAllFiles(true)
+        wait("all of it") { names() == ["one.txt", "two.docx"] }
+        XCTAssertEqual(browse.state.allFiles, true)
+        XCTAssertEqual(browse.state.empty, "")
+        XCTAssertEqual(browse.types.last?.name, "Other Files")
+        XCTAssertEqual(browse.types.last?.count, 2)
+        browse.back()
+        wait("back") { names() == ["Papers", "Fountain.jpg", "notes.txt"] }
+        browse.setAllFiles(false)
+        wait("as before") { names() == ["Papers", "Fountain.jpg"] }
     }
 
     /// The Mac doesn't let Blaze look into a folder. The pane knows that it's this, and not a folder that's gone.
@@ -4414,9 +4438,27 @@ final class BrowseTests: XCTestCase {
                 self.wait("none") { self.browse.checkedFiles.count == 0 }
             }),
             ("nothing", 560, { self.open("Iceland"); self.browse.setGrid(false); self.browse.listWidth = 340; self.browse.setFilter("xyz") }),
+            ("nothingtoshow", 560, { self.browse.setFilter(""); self.browse.setAllFiles(false); self.open("Tax 2026") }),
+            ("allfiles", 700, {
+                self.browse.setAllFiles(true)
+                self.browse.listWidth = 480
+                self.open("Rome")
+                self.browse.click(3)
+            }),
+            ("allfilesgrid", 560, { self.browse.setGrid(true) }),
         ]
+        for name in ["Receipts.xlsx", "Notes.txt", "Letter.docx"] {
+            for folder in ["Rome", "Tax 2026"] {
+                let folder = root.appending(path: folder)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data(repeating: 65, count: 12_345).write(to: folder.appending(path: name))
+            }
+        }
         for dark in [true, false] {
             browse.setFilter("")
+            browse.setAllFiles(false)
+            browse.setGrid(false)
+            open("Iceland")
             for (name, room, prepare) in views {
                 prepare()
                 wait(name) { true }

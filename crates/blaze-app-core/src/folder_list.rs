@@ -36,8 +36,18 @@ fn one_by_one(folder: &Path, off: &AtomicBool) -> io::Result<Vec<Listed>> {
             continue;
         };
         // On Windows that's what the listing itself has said, and nobody is asked again.
-        let facts = cfg!(windows).then(|| entry.metadata().ok().map(|m| Facts::from(&m)));
-        all.push((Entry::new(entry.path(), 1, kind), facts.flatten()));
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+            let about = entry.metadata().ok();
+            let hidden = |m: &std::fs::Metadata| m.file_attributes() & HIDDEN_OR_SYSTEM != 0;
+            let hidden = about.as_ref().is_some_and(hidden);
+            let facts = about.as_ref().map(Facts::from);
+            all.push((Entry::new(entry.path(), 1, kind).hide(hidden), facts));
+        }
+        #[cfg(not(windows))]
+        all.push((Entry::new(entry.path(), 1, kind), None));
     }
     Ok(all)
 }
