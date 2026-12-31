@@ -25,6 +25,9 @@ pub struct Entry {
     depth: usize,
     kind: Kind,
     hidden: bool,
+    /// A folder that's there, but whose contents aren't, or aren't the drive's to say: a OneDrive folder that isn't on
+    /// this computer, or one behind a filter nobody knows. Listed as a folder; a walk doesn't go into it.
+    closed: bool,
 }
 
 impl Entry {
@@ -49,7 +52,20 @@ impl Entry {
             depth,
             kind,
             hidden,
+            closed: false,
         }
+    }
+
+    /// The listing says its contents aren't on this computer, or aren't the drive's to say (task #365).
+    #[cfg(windows)]
+    pub(crate) fn close(mut self, closed: bool) -> Self {
+        self.closed = closed && self.kind == Kind::Folder;
+        self
+    }
+
+    /// A folder whose contents aren't here: going into it could fetch them from the cloud.
+    pub fn is_closed(&self) -> bool {
+        self.closed
     }
 
     /// The system calls it hidden, or says that it's its own.

@@ -97,7 +97,8 @@ pub(crate) fn add_up(folder: &Path, how: How, reins: &Reins) -> Added {
             return Added::OutOfTime;
         }
         let began = Instant::now();
-        if !add_one(&at, drive(&own), how, reins, &mut sum, &mut left) {
+        let first = at == folder;
+        if !add_one(&at, first, drive(&own), how, reins, &mut sum, &mut left) {
             match how.by {
                 By::Itself => return Added::Unknown,
                 By::Somebody => sum.more = true,
@@ -113,23 +114,29 @@ pub(crate) fn add_up(folder: &Path, how: How, reins: &Reins) -> Added {
     }
 }
 
-/// The files right in `at`, and its folders for later. `false`: not all of that could be looked at.
+/// The files right in `at`, and its folders for later. `false`: not all of that could be looked at. `first`: it's the
+/// folder that was asked about, which no listing has said anything of yet.
+#[allow(clippy::too_many_arguments)]
 fn add_one(
     at: &Path,
+    first: bool,
     own: u64,
     how: How,
     reins: &Reins,
     sum: &mut Sum,
     left: &mut Vec<PathBuf>,
 ) -> bool {
-    let Ok(about) = std::fs::symlink_metadata(at) else {
-        return false;
-    };
-    if !about.is_dir() || drive(&about) != own {
-        return true;
-    }
-    if in_the_cloud(&about) {
-        return false;
+    // On Windows the listing has said what each folder in it is (`Entry::is_closed`), so only the first is asked.
+    if first || !cfg!(windows) {
+        let Ok(about) = std::fs::symlink_metadata(at) else {
+            return false;
+        };
+        if !about.is_dir() || drive(&about) != own {
+            return true;
+        }
+        if in_the_cloud(&about) {
+            return false;
+        }
     }
     let Ok(all) = crate::folder_list::list(at, &reins.off) else {
         return false;
@@ -145,6 +152,9 @@ fn add_one(
                 None => complete = false,
             }
             sum.files += 1;
+        } else if entry.is_closed() {
+            // Its contents aren't here, or aren't the drive's to say: it isn't gone into, so it's more than this.
+            complete = false;
         } else if entry.is_folder() || entry.is_item() {
             let asks = how.by == By::Itself && how.mac_asks;
             if asks && is_a_library(&entry.file_name().to_string_lossy()) {
