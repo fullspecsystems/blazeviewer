@@ -3369,6 +3369,14 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 433,
+        "title": "Windows Browse, light theme: the sidebar's and the grid's scroll bars stand on a gray strip",
+        "description": "Armin, 2026-12-31, ARM64 VM, 200 %, rehearsing the 0.12 pictures: in the light theme the scroll bars of the sidebar (a tree control with Explorer's style) and of the grid (the list control in icon view, ItemsView's style) stand on a gray strip from top to bottom; in the dark theme (DarkMode_Explorer) no strip shows, and the list in rows looks right. Not looked into yet: Gremlin's session was disconnected, so no window could be captured to compare styles. Ideas: the classic scroll bar's track (COLOR_SCROLLBAR, F0F0F0) where Explorer's own panes have thin overlay bars; whether ItemsView in icon view or the tree's style gives the classic track; WM_CTLCOLORSCROLLBAR. After 0.12; the pictures are taken with it (Rowan).",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": []
       }
     ],
     "metadata": {
