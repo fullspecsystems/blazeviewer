@@ -2973,6 +2973,16 @@
         "priority": "high",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 413,
+        "title": "Windows: every start waits about 0.6 s in the Vulkan loader on the window's thread",
+        "description": "Found with the stall watch (PB_STALL_DIAG=1, #403) on Gremlin, 2026-12-30: at every start the window stands still for 0.55 to 0.7 s in resumed → blaze_render::gpu::WgpuRenderer::new → wgpu::Instance::new → wgpu_hal::vulkan::Instance::desired_extensions → vkEnumerateInstanceExtensionProperties → vulkan-1 loader_icd_scan → windows_read_data_files_in_registry → dxgi CreateDXGIFactory1 → directxdatabasehelper. The Vulkan loader looks for drivers in the registry before the first frame, even when Blaze ends up on DX12. Look at whether the instance can leave Vulkan out when it will use DX12, or be made on a thread before the window needs it, without changing which adapter or backend is chosen.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Ember's, after the side buttons and #412 (Rowan, 2026-12-30). Measure first with the stall watch and --metrics on Gremlin (x64, NVIDIA) and ask Armin for the ARM64 VM: the cost and the backend chosen there may differ. Keep a way back to all backends, for comparison."
       }
     ],
     "metadata": {
