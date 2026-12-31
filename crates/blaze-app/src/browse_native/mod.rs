@@ -3933,10 +3933,32 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 return LRESULT(tree::label_edit(code, lp));
             }
         }
+        // The mouse's side buttons over Browse, and a keyboard's Back and Forward keys: Windows makes them an app command,
+        // which comes up to here from whichever control is under the pointer. Back and Forward, once per press, as in
+        // File Explorer.
+        WM_APPCOMMAND => {
+            const BROWSER_BACKWARD: u32 = 1;
+            const BROWSER_FORWARD: u32 = 2;
+            match hiword(lp.0 as usize) & !0xF000 {
+                BROWSER_BACKWARD => {
+                    push(Event::Back);
+                    return LRESULT(1);
+                }
+                BROWSER_FORWARD => {
+                    push(Event::Forward);
+                    return LRESULT(1);
+                }
+                _ => {}
+            }
+        }
         WM_COMMAND => {
             let id = loword(wp.0);
             let code = hiword(wp.0);
-            if code == BN_CLICKED {
+            // An owner-drawn button says a quick second click is a double click, and not a click: Back clicked twice
+            // went back once (JD). Back, Forward and Up go as far as they're clicked, as in Explorer; the others, which
+            // open or switch something, take one click.
+            let again = code == BN_DOUBLECLICKED && matches!(id, ID_BACK | ID_FORWARD | ID_UP);
+            if code == BN_CLICKED || again {
                 button_clicked(h, id);
                 return LRESULT(0);
             }

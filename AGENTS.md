@@ -62,7 +62,8 @@ Check the feature gates and the actual producer chosen on each platform.
 - Compare alternatives behind a swappable boundary. Report interaction, sample count,
   hardware, fit, cold/prepared state and p50/p95/p99. Separate draw submission, presentation
   and physical display latency. Use `--metrics` for stages, `PB_PERF=1` for interactions,
-  `PB_VIDEO_DIAG=1` for playback and `ab_report` in `blaze-render` for resampling comparisons.
+  `PB_VIDEO_DIAG=1` for playback, `PB_STALL_DIAG=1` (Windows) for each time the window's thread stood still, with its
+  stack, and `ab_report` in `blaze-render` for resampling comparisons.
 
 ## Privacy
 

@@ -2,6 +2,7 @@
 //! the next, and these are passed through `SendMessageW` as plain integers anyway.
 
 pub const WM_SETFOCUS: u32 = 0x0007;
+pub const WM_APPCOMMAND: u32 = 0x0319;
 pub const WM_KILLFOCUS: u32 = 0x0008;
 pub const WM_SETREDRAW: u32 = 0x000B;
 pub const WM_PAINT: u32 = 0x000F;
@@ -41,6 +42,7 @@ pub const VK_ESCAPE: usize = 0x1B;
 pub const VK_DOWN: usize = 0x28;
 
 pub const BN_CLICKED: u32 = 0;
+pub const BN_DOUBLECLICKED: u32 = 5;
 pub const EN_CHANGE: u32 = 0x0300;
 pub const BS_OWNERDRAW: u32 = 0x000B;
 pub const ES_AUTOHSCROLL: u32 = 0x0080;

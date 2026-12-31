@@ -21,6 +21,8 @@ with any pre-release suffix carried only by the tag.
 - Moving, copying or deleting many files, or large ones, says how far it is, and Esc stops it. What has arrived stays and can be undone, and the rest
   stays where it was.
 - On Windows, the drives are under This PC in the sidebar with their names, and one you plug in or unplug shows up or goes at once.
+- On Windows and Linux, a mouse's back and forward side buttons go back and forward in Browse, as in Explorer, and to the previous and the next photo
+  over the picture.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
   photos, videos, music and other types.
 - The browser lists what Blaze can show, or all files if you choose All Files in the menu of file types. The others have their usual icons and can be
