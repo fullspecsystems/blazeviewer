@@ -3031,7 +3031,7 @@
           {
             "id": 4,
             "title": "Apply the same command rules on Windows and Linux",
-            "description": "Verify Windows native Browse and menu routing, egui paths and Linux desktop input separately. Preserve remaps and prevent double dispatch. 31 December 2026: built for Windows (native and egui menus) and Linux, tried on both. Armin's independent round on Windows is still out.",
+            "description": "Verify Windows native Browse and menu routing, egui paths and Linux desktop input separately. Preserve remaps and prevent double dispatch. 31 December 2026: built for Windows (native and egui menus) and Linux, tried on both. Armin's independent round on Windows is still out. On main as e9290352 with everything that Armin's first round found. A last round on that build is out.",
             "status": "in-progress"
           },
           {
