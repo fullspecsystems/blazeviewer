@@ -24,6 +24,9 @@ struct Inbox {
     /// A screen reader is connected and wants the tree.
     wanted: AtomicBool,
     actions: Mutex<Vec<ActionRequest>>,
+    /// A screen reader asked or acted since the last frame, which has to be drawn even if nothing else changed: the main
+    /// window's panels draw only when something did, and a panel wasn't there for Narrator until the mouse moved (Armin).
+    owed: AtomicBool,
 }
 
 /// The screen readers' view of one window drawn with egui.
@@ -51,6 +54,7 @@ impl ActivationHandler for Activation {
     /// The tree comes with the next frame, which this asks for.
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
         self.0.wanted.store(true, Ordering::Release);
+        self.0.owed.store(true, Ordering::Release);
         self.1.now();
         None
     }
@@ -61,6 +65,7 @@ impl ActionHandler for Actions {
         if let Ok(mut actions) = self.0.actions.lock() {
             actions.push(request);
         }
+        self.0.owed.store(true, Ordering::Release);
         self.1.now();
     }
 }
@@ -86,6 +91,12 @@ impl Access {
             inbox,
             building: false,
         }
+    }
+
+    /// A screen reader asked for the tree or for something to be done since the last time: a frame is owed, whatever else
+    /// says nothing changed. Taken once.
+    pub fn owes_frame(&self) -> bool {
+        self.inbox.owed.swap(false, Ordering::AcqRel)
     }
 
     /// Each of the window's events, as egui-winit's adapter would have it: focus and size matter to the system.

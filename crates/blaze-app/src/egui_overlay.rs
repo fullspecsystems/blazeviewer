@@ -203,6 +203,11 @@ impl EguiOverlay {
     }
 
     /// The pending timed-repaint deadline (an in-flight egui animation), for the wake calc.
+    /// A screen reader asked for the panels or for something to be done in them: they're drawn at the next turn.
+    pub fn screen_reader_waits(&self) -> bool {
+        self.access.as_ref().is_some_and(|a| a.owes_frame())
+    }
+
     pub fn repaint_at(&self) -> Option<Instant> {
         self.next_repaint
     }

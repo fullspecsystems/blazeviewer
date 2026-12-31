@@ -17,6 +17,7 @@ use blaze_app_core::app_core_impl::transcript_tab::{TextFrom, TranscriptPlace};
 use blaze_app_core::panels::{TranscriptPanel, TranscriptState};
 use blaze_app_core::transcription::text::Page;
 use blaze_decode::TrackId;
+use egui::accesskit::Role;
 
 /// The footer's height.
 pub const FOOTER_H: f32 = 30.0;
@@ -192,6 +193,7 @@ fn field(
         });
     }
     let r = ui.add(edit);
+    named(&ui, r.id, None, "Search the text", None);
     if !search.text.is_empty() {
         let at = egui::pos2(r.rect.right() - CLEAR_W / 2.0 - 4.0, r.rect.center().y);
         let hit = egui::Rect::from_center_size(at, egui::vec2(CLEAR_W, r.rect.height()));
@@ -209,6 +211,7 @@ fn field(
             ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
         }
         blaze_ui::icon::paint_tinted(&ui, sq(at.x, at.y, 10.0), Icon::Xmark, tint);
+        named(&ui, clear.id, Some(Role::Button), "Clear", None);
         if clear.on_hover_text("Clear").clicked() {
             actions.push(PanelAction::TranscriptSearch(String::new()));
         }
@@ -257,6 +260,7 @@ fn field(
             ),
         ] {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+            named(&ui, resp.id, Some(Role::Button), label, None);
             let tint = if resp.hovered() {
                 p.text
             } else {
@@ -358,6 +362,14 @@ fn list(
                 }
                 ui.painter()
                     .galley(egui::pos2(r.left() + SIDE, r.top() + 5.0), g, p.text);
+                let words = format!("{}{}{}", e.before, e.hit, e.after);
+                named(
+                    ui,
+                    resp.id,
+                    Some(Role::Button),
+                    words.trim(),
+                    Some(&place.time),
+                );
                 if resp.clicked() {
                     actions.push(PanelAction::TranscriptPlace(i));
                 }
@@ -466,6 +478,8 @@ fn text(
             let time_rect = egui::Rect::from_min_size(egui::pos2(left, y), g.size());
             ui.painter().galley(time_rect.min, g, p.text_secondary);
             let r = ui.interact(time_rect, ui.id().with(("t", i)), egui::Sense::click());
+            // The line says its time itself; this is only the mouse's.
+            ui.ctx().accesskit_node_builder(r.id, |b| b.set_hidden());
             if r.clicked() {
                 actions.push(PanelAction::TranscriptGo {
                     paragraph: i,
@@ -483,6 +497,13 @@ fn text(
             let g = ui.fonts(|f| f.layout_job(job));
             let rect = egui::Rect::from_min_size(egui::pos2(left, y), g.size());
             let r = ui.interact(rect, ui.id().with(("p", i)), egui::Sense::click());
+            // For a screen reader, only the lines in view, as they're drawn (a transcript can be a book): its words, its
+            // time, and "now" while it's the one heard. Its action goes there (task #427).
+            let when = match here {
+                Some(_) => format!("{time}, now"),
+                None => time.clone(),
+            };
+            named(ui, r.id, Some(Role::Button), text.trim(), Some(&when));
             if r.clicked() {
                 if let Some(pos) = r.interact_pointer_pos() {
                     let char_at = g.cursor_from_pos(pos - rect.min).ccursor.index;
@@ -551,6 +572,19 @@ fn paragraph_job(
 }
 
 /// "Back to 12:04", over the foot of the text, after someone scrolled away from what's heard.
+/// Its name for a screen reader, with a role and words that follow it. Nothing is built without a screen reader.
+fn named(ui: &egui::Ui, id: egui::Id, role: Option<Role>, name: &str, description: Option<&str>) {
+    ui.ctx().accesskit_node_builder(id, |b| {
+        if let Some(role) = role {
+            b.set_role(role);
+        }
+        b.set_name(name);
+        if let Some(d) = description.filter(|d| !d.is_empty()) {
+            b.set_description(d);
+        }
+    });
+}
+
 fn back(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -572,6 +606,13 @@ fn back(
         size,
     );
     let r = ui.interact(rect, ui.id().with("transcript_back"), egui::Sense::click());
+    named(
+        ui,
+        r.id,
+        Some(Role::Button),
+        &format!("Back to {time}"),
+        None,
+    );
     let fill = if r.hovered() {
         p.accent.gamma_multiply(0.85)
     } else {
@@ -652,6 +693,14 @@ fn footer(
         src_rect.expand(4.0),
         ui.id().with("transcript_source"),
         egui::Sense::click(),
+    );
+    let role = (!view.tracks.is_empty()).then_some(Role::Button);
+    named(
+        ui,
+        r.id,
+        role,
+        &format!("Text from {source}"),
+        Some(&status),
     );
     ui.painter().galley(
         src_rect.min,
@@ -751,6 +800,98 @@ mod tests {
             headings: Arc::new(headings),
             search: Search::default(),
         }
+    }
+
+    /// What a screen reader finds (task #427): each line in view by its words, with its time and "now" for the one heard,
+    /// and not the whole book; the search field by name.
+    #[test]
+    fn a_screen_reader_hears_the_lines_in_view() {
+        // A silence after each sentence: a paragraph each, far more than fit.
+        let words: Vec<Word> = (0..400u64)
+            .map(|i| {
+                let start = Duration::from_millis(i * 400) + Duration::from_secs(5 * (i / 12));
+                Word {
+                    start,
+                    end: start + Duration::from_millis(300),
+                    text: if i % 12 == 11 {
+                        " word.".into()
+                    } else {
+                        " word".into()
+                    },
+                }
+            })
+            .collect();
+        let mut done = Spans::default();
+        done.add(Duration::ZERO, Duration::from_secs(400));
+        let page = Page::of_words(&words, &done, &[]);
+        let headings = page
+            .paragraphs
+            .iter()
+            .map(|p| {
+                (
+                    None,
+                    format!(
+                        "{}:{:02}",
+                        p.start().as_secs() / 60,
+                        p.start().as_secs() % 60
+                    ),
+                )
+            })
+            .collect();
+        let view = TranscriptView {
+            page: Arc::new(page),
+            headings: Arc::new(headings),
+            ..view(true)
+        };
+        assert!(
+            view.page.paragraphs.len() > 20,
+            "{}",
+            view.page.paragraphs.len()
+        );
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        ctx.enable_accesskit();
+        let p = Palette::new(true);
+        let mut update = None;
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(360.0, 500.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::none())
+                    .show(ctx, |ui| body(ui, &p, &view, 360.0, 500.0, &mut Vec::new()));
+            });
+            update = out.platform_output.accesskit_update.or(update);
+        }
+        let nodes = update.expect("a tree").nodes;
+        let lines: Vec<_> = nodes
+            .iter()
+            .filter(|(_, n)| {
+                n.role() == Role::Button && n.name().is_some_and(|w| w.starts_with("word"))
+            })
+            .collect();
+        assert!(!lines.is_empty(), "the lines are there");
+        assert!(
+            lines.len() < view.page.paragraphs.len(),
+            "only those in view: {} of {}",
+            lines.len(),
+            view.page.paragraphs.len()
+        );
+        // The tree's nodes come in no order: the one heard is the first paragraph, and it's the only one said so.
+        let now: Vec<_> = lines
+            .iter()
+            .filter_map(|(_, n)| n.description())
+            .filter(|d| d.ends_with("now"))
+            .collect();
+        assert_eq!(now, ["0:00, now"], "the one heard");
+        assert!(nodes
+            .iter()
+            .any(|(_, n)| n.name() == Some("Search the text")));
     }
 
     /// Run the tab in a 360 × 500 room for two frames with `events` in the second; what it asked for.

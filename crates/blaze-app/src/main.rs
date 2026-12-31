@@ -2919,6 +2919,12 @@ impl App {
             .as_ref()
             .and_then(|o| o.repaint_at())
             .is_some_and(|at| now >= at);
+        // A screen reader asked: the tree comes with a frame, which nothing else may have asked for (task #427).
+        let reader = self
+            .egui_overlay
+            .as_ref()
+            .is_some_and(|o| o.screen_reader_waits());
+        self.overlay_dirty |= reader;
         let want = self.overlay_dirty || repaint_due;
         if !self.overlay_active || (want && !throttled) {
             // `--metrics` reports what a render of the panels costs, as "overlay".
