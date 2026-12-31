@@ -1241,3 +1241,34 @@ fn after_a_click_in_another_folder_the_list_goes_along_again() {
     settle(&mut core);
     assert_eq!(core.browse_view().folder, Some(trip.join("c")));
 }
+
+/// One click on an archive that has come since the folder was read, or that's in another folder, opened it. It shows its card, and opens with Return or a double-click.
+#[test]
+fn a_click_on_a_new_archive_doesnt_open_it() {
+    use contract::CoreEffect::{BeginArchiveOpen, BeginDirScan};
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "other/old.zip", "other/x.jpg"]);
+    for (folder, name) in [("trip", "new.zip"), ("other", "old.zip")] {
+        let mut core = viewing(&root, "trip", 0);
+        std::fs::write(root.join("trip/new.zip"), b"x").unwrap();
+        core.browse_to(root.join(folder));
+        core.browse_refresh();
+        settle(&mut core);
+        core.effects.clear();
+        let row = at(&core, name, 0);
+        assert!(core.browse_click(row), "{name}");
+        let file = root.join(folder).join(name);
+        let shows = |e: &contract::CoreEffect| match e {
+            BeginDirScan { source, cursor, .. } => {
+                let blaze_core::open::Source::Scan { roots, .. } = source else {
+                    return false;
+                };
+                assert_eq!(*cursor, blaze_core::open::Cursor::At(file.clone()));
+                roots[..] == [root.join(folder)]
+            }
+            _ => false,
+        };
+        assert!(core.effects.iter().any(shows), "{name}: {:?}", core.effects);
+        let opens = |e: &contract::CoreEffect| matches!(e, BeginArchiveOpen { .. });
+        assert!(!core.effects.iter().any(opens), "{name}");
+    }
+}

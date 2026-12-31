@@ -1709,9 +1709,25 @@ impl AppCore {
                 let folder = crate::folder_tree::folder_of(&spot.id).to_string();
                 self.rescope_archive_on(folder, Some(&spot.id));
             }
+            (None, Some(file)) if blaze_source::archive_kind(&file).is_some() => {
+                self.show_its_card(file)
+            }
             (None, file) => self.open_to_look(file.into_iter().collect()),
         }
         true
+    }
+
+    /// An archive that the viewer doesn't have, because it has only just come or been renamed, or it's in another folder. A click shows its card, as with one that the viewer has, and
+    /// doesn't open it: somebody who only goes through the list isn't asking for that, and one that's still being copied can't be opened yet (Armin, 2026-12-31).
+    fn show_its_card(&mut self, archive: PathBuf) {
+        let Some(folder) = archive.parent().map(Path::to_path_buf) else {
+            return;
+        };
+        let source = blaze_core::open::Source::Scan {
+            roots: vec![folder],
+            recursive: self.settings.recursive,
+        };
+        self.open_and(source, blaze_core::open::Cursor::At(archive), false);
     }
 
     /// A photo in one of the folders that are viewed together, which the viewer doesn't have: it has come since, or it's in a folder further down that somebody has opened
