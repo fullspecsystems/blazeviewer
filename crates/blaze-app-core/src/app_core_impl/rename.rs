@@ -15,15 +15,16 @@ impl AppCore {
     /// Give a file another name, whether the viewer has it or not. `Err`: why it can't have that one, in words for the person.
     /// Whether the name is taken turns out on the way, and is said then: this asks no drive.
     pub fn rename_file(&mut self, path: &Path, name: &str) -> Result<(), String> {
-        self.rename_the_file(path, name, None)
+        self.rename_the_file(path, name, None, false)
     }
 
-    /// `asked`: what it was when somebody began to type.
+    /// `asked`: what it was when somebody began to type. `alone`: nothing else gets that name along with it.
     pub(super) fn rename_the_file(
         &mut self,
         path: &Path,
         name: &str,
         asked: Option<Asked>,
+        alone: bool,
     ) -> Result<(), String> {
         let old = path.file_name().map(|n| n.to_string_lossy().into_owned());
         let name = match name.trim().is_empty() {
@@ -61,7 +62,7 @@ impl AppCore {
         let id = self.next_batch();
         self.open_batch(id, What::Rename, 1, is_picture(path));
         let job = SortJob {
-            alone: false,
+            alone,
             index,
             src: path.to_path_buf(),
             dest_dir: folder,

@@ -165,6 +165,18 @@ impl AppCore {
         }
     }
 
+    /// Whether all files are listed. `None`: there's no choosing.
+    fn all_files(&self) -> Option<bool> {
+        (self.browse.place != Place::Deck).then_some(self.settings.browse_all_files)
+    }
+
+    /// Somebody sees every file there is, so a command takes exactly what's selected (the owner, 2026-12-31). Otherwise a photo takes along what belongs to it and isn't
+    /// in the list, such as its `.xmp` or a Live Photo's movie. **The rule: nothing goes along that has a row of its own.** So a type that Blaze learns to show has to
+    /// stop being a companion.
+    pub(super) fn sees_all_files(&self) -> bool {
+        self.browse_visible() && self.all_files() == Some(true)
+    }
+
     /// What's said when there are no rows, and whether there are files to list that Blaze can't show.
     fn browse_empty_words(&self, rows: usize) -> (String, bool) {
         let b = &self.browse;
@@ -933,7 +945,7 @@ impl AppCore {
         let (empty, offers_all_files) =
             self.browse_empty_words(rows.map_or(0, |r| r.entries.len()));
         View {
-            all_files: (b.place != Place::Deck).then_some(self.settings.browse_all_files),
+            all_files: self.all_files(),
             empty,
             offers_all_files,
             version: b.version,

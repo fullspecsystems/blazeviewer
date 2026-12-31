@@ -60,25 +60,28 @@ impl Desk {
     pub fn open(
         files: Vec<PathBuf>,
         folders: Vec<PathBuf>,
+        alone: bool,
         offset: Offset,
         wake: Wake,
     ) -> std::io::Result<Desk> {
-        Self::start(files, folders, offset, wake, None)
+        Self::start(files, folders, alone, offset, wake, None)
     }
 
     /// The same once more, after something has happened to them: what isn't there any more is left out. Its plans count on from this number.
     pub fn again(
         files: Vec<PathBuf>,
         folders: Vec<PathBuf>,
+        alone: bool,
         offset: Offset,
         after: u64,
     ) -> std::io::Result<Desk> {
-        Self::start(files, folders, offset, Arc::new(|| {}), Some(after))
+        Self::start(files, folders, alone, offset, Arc::new(|| {}), Some(after))
     }
 
     fn start(
         files: Vec<PathBuf>,
         folders: Vec<PathBuf>,
+        alone: bool,
         offset: Offset,
         wake: Wake,
         after: Option<u64>,
@@ -86,6 +89,7 @@ impl Desk {
         let (tell, hear) = channel();
         // Which files they are is known at once: the title, and what somebody can choose for them.
         let mut known = Known::new(files, folders);
+        known.alone = alone;
         let plan = Arc::new(Mutex::new((after.unwrap_or(0) + 1, known.plan())));
         let shared = plan.clone();
         let work = move || {
@@ -143,6 +147,8 @@ struct Known {
     files: Vec<File>,
     kinds: Kinds,
     folders: bool,
+    /// Only these, and nothing that belongs to them: somebody sees that as well, and hasn't selected it.
+    alone: bool,
 }
 
 impl Known {
@@ -173,6 +179,7 @@ impl Known {
             paths,
             kinds,
             folders: has_folders,
+            alone: false,
         }
     }
 
@@ -233,7 +240,7 @@ fn list(folder: &Path) -> Names {
 
 impl Planner {
     fn new(known: Known, offset: Offset) -> Planner {
-        let plan = known.plan();
+        let (plan, alone) = (known.plan(), known.alone);
         let mut planner = Planner {
             along: vec![Vec::new(); known.paths.len()],
             paths: known.paths,
@@ -247,13 +254,13 @@ impl Planner {
             extras: Extras::default(),
             plan,
         };
-        planner.look_around();
+        planner.look_around(alone);
         planner.compute(0);
         planner
     }
 
     /// What else is in their folders, and what of it belongs to them.
-    fn look_around(&mut self) {
+    fn look_around(&mut self, alone: bool) {
         let mut of_folder: HashMap<&Path, Vec<usize>> = HashMap::new();
         for (n, path) in self.paths.iter().enumerate() {
             of_folder
@@ -279,7 +286,10 @@ impl Planner {
                 alike.entry(begins(name)).or_default().push(name.clone());
             }
             let mut goes: HashSet<String> = HashSet::new();
-            for &n in files.iter().filter(|&&n| !self.files[n].is_folder) {
+            for &n in files
+                .iter()
+                .filter(|&&n| !alone && !self.files[n].is_folder)
+            {
                 let Some(name) = self.paths[n].file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };

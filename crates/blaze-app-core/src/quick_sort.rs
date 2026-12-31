@@ -1197,6 +1197,8 @@ pub(crate) struct TrashJob {
     /// Its Live Photo's movie. For good, it's the one from when the question was asked. Otherwise
     /// it's found on the way.
     pub movie: Option<(PathBuf, Option<FileStamp>)>,
+    /// Its Live Photo's movie stays: somebody sees that one as well, and hasn't selected it.
+    pub alone: bool,
     /// What it was when somebody was asked about it.
     pub asked: Option<Asked>,
     pub batch: u64,
@@ -1623,7 +1625,10 @@ fn trash_photo(
     trash: impl Fn(&Path) -> Result<Binned, NotTrashed>,
 ) -> Result<Trashed, String> {
     not_in_a_photo_library(&job.path)?;
-    let movie = crate::live_pair::live_photo_movie(&job.path);
+    let movie = match job.alone {
+        true => None,
+        false => crate::live_pair::live_photo_movie(&job.path),
+    };
     if job.permanent {
         // Only the one that was there when the question was asked, while it still belongs to it.
         let now = movie.map(|(path, _)| path);
@@ -3210,6 +3215,19 @@ mod tests {
             });
             run(&["detach", "-quiet", "-force", at]);
             done.unwrap();
+        }
+    }
+
+    /// Nothing goes along that has a row of its own in the list (the owner, 2026-12-31). So once Blaze can show one of these, it's a file like any other, and has to leave
+    /// these lists. A Live Photo's movie is the only one that the list leaves out by itself, beside its photo.
+    #[test]
+    fn what_goes_along_has_no_row_of_its_own() {
+        for ending in SIDECAR_EXTS.iter().chain(SONG_EXTS) {
+            let shown = crate::video::classify_library_file(Path::new(&format!("a.{ending}")));
+            assert!(
+                shown.is_none(),
+                ".{ending} is shown, so nothing may take it along"
+            );
         }
     }
 

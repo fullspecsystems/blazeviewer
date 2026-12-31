@@ -120,6 +120,12 @@ Folder, Undo, deleting or moving files.
 - **Rename, one file:** the small dialog has the name selected and not its ending. Without an ending the file keeps its old one; typing another one that Blaze knows
   changes it (`.jpeg` to `.jpg`).
 
+**Unreleased · Rowan · What goes along with a file (task #411)**
+
+- The rule in one sentence: **Blaze only takes along what you can't see.** In the usual list, moving a photo also moves its `.xmp` file or a Live Photo's video, because those aren't
+  listed. With All Files on, everything has its own row, so only what's selected is moved, copied, renamed or deleted.
+- Worth a tip in the guide: for a RAW file with edits in an `.xmp`, or for a Live Photo, use the usual list, or select both.
+
 **Unreleased · Rowan, Ember · Opening other files from the browser (task #411)**
 
 - With All Files on, a double-click or Return on a file that Blaze can't show asks first: "Open “plan.docx” in Pages?", with Open in Pages, Show in Finder and Cancel. It asks because

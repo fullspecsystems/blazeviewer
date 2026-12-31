@@ -218,7 +218,8 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
     (Ember, `FileIdBothDirectoryInfo`). Linux only says it with the sizes and dates, so before those are read a
     file that's replaced within the first look goes to the Trash there, and Undo brings it back.
   - A folder that can't be listed is an unknown for the photo library check, so its parent stays as it is.
-  - **Open, for the owner:** whether All Files means exactly what's selected. Today a film takes a text file of its name along, as in the usual list.
+  - **The owner's decision:** with All Files on, a command takes exactly what's selected. The rule behind it: **nothing goes along that has a row of its own**
+    (`sees_all_files`). So whoever teaches Blaze to show a new type has to look at the lists of companions: a type with a row isn't one any more.
 - **2026-12-30 · Rowan · #412, the shared part and the Mac.** The command for the whole Trash is gone, with its script, alert, bridge call and its clean-up of Undo.
   - `trashed.rs` has the list (in memory only), its words and what a look finds. `app_core_impl/trashed.rs` has the command: a thread looks at all of them, then comes the
     question about exactly those, and after Yes the file queue takes one after the other. Esc stops between two. `delete.rs` has the four functions that a system fills in

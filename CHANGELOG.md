@@ -27,6 +27,8 @@ with any pre-release suffix carried only by the tag.
   photos, videos, music and other types.
 - The browser lists what Blaze can show, or all files if you choose All Files in the menu of file types. The others have their usual icons and can be
   copied, moved, renamed and deleted. The viewer leaves them out. A folder without anything to show says how many other files are in it.
+- With All Files on, Blaze moves, copies, renames and deletes exactly what you've selected. Otherwise, a photo takes along the files that belong to
+  it and aren't in the list, such as the video of a Live Photo or an .xmp file.
 - Opening one of those other files asks first whether another app may have it, and names the app. Blaze never starts programs or scripts. On
   Linux it offers to show the file in the file manager.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud
