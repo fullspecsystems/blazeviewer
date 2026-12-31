@@ -312,6 +312,15 @@ final class MenuBar: NSObject {
         }
     }
 
+    /// The command of a key press whose menu item is gray right now. AppKit swallows such a press without a word, so the core is asked all the same, and says why nothing
+    /// happens: "Nothing is selected in the file list" (Fabio, 2026-12-31).
+    func grayCommand(for event: NSEvent) -> String? {
+        guard event.type == .keyDown, !event.isARepeat else { return nil }
+        syncFileCommands()
+        let commands = (model?.fileCommands ?? []).filter { !$0.enabled }
+        return commands.first { command in items[command.id].map { MenuChord.isFor($0, event) } ?? false }?.id
+    }
+
     static func allTitle(rows: Bool, text: Bool) -> String { rows || text ? "Select All" : "Check All" }
 
 
@@ -365,8 +374,6 @@ final class MenuBar: NSObject {
         canQuickSort = s.file_actions_enabled
         items["cancel_scan"]?.isEnabled = s.cancel_scan_enabled
         // Selecting (task #259).
-        items["toggle_selected"]?.title = s.selected_here ? "Uncheck" : "Check"
-        items["toggle_selected"]?.isEnabled = s.compare_pin_enabled
         check("show_selected", s.selected_only)
         canSortSelected = s.selected_files
         syncFileCommands()

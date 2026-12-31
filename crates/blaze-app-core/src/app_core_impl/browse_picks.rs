@@ -204,7 +204,7 @@ impl AppCore {
     }
 
     /// `focus`: where the arrows go on from, whether it's one of them or not.
-    fn select_entries(&mut self, set: BTreeSet<usize>, focus: Option<Spot>) {
+    pub(super) fn select_entries(&mut self, set: BTreeSet<usize>, focus: Option<Spot>) {
         let Some(rows) = self.browse_rows() else {
             return;
         };

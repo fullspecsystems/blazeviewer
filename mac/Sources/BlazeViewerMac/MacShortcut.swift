@@ -96,5 +96,13 @@ enum MenuChord {
         }
     }
 
+    /// Whether a press is this item's shortcut.
+    static func isFor(_ item: NSMenuItem, _ event: NSEvent) -> Bool {
+        // The key above Return sends another character than the one a menu draws it with, and with Shift a letter is a capital one.
+        let same = { (key: String) in key == "\u{7f}" ? "\u{8}" : key.lowercased() }
+        guard let typed = event.charactersIgnoringModifiers, !typed.isEmpty, same(item.keyEquivalent) == same(typed) else { return false }
+        return item.keyEquivalentModifierMask.intersection(counted) == event.modifierFlags.intersection(counted)
+    }
+
     private static let counted: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
 }

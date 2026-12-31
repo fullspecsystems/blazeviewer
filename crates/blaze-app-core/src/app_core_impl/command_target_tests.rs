@@ -5,6 +5,7 @@ use super::super::browse::tests::{at, filter, settle, shown};
 use super::super::browse_keys::tests::press;
 use super::*;
 use crate::app_core_impl::test_support::FakeArchive;
+use crate::browse::At;
 use crate::browse_picks::Pick;
 use contract::{CoreEffect, CoreEvent};
 
@@ -261,7 +262,12 @@ fn every_way_to_trash_the_checked_ones_asks_the_same() {
         &'static [(&'static str, &'static str)],
         Option<&'static str>,
     );
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
+        (
+            "one far down the list",
+            &[("trip", "a5.jpg")],
+            Some("a5.jpg in “trip”"),
+        ),
         ("one in sight", &[("trip", "a1.jpg")], None),
         (
             "one in another folder",
@@ -298,6 +304,12 @@ fn every_way_to_trash_the_checked_ones_asks_the_same() {
             if what.contains("filtered") {
                 filter(&mut core, "a1");
             }
+            // The first three rows are in view, as the host says.
+            let row = |row| At {
+                version: core.browse_view().version,
+                row,
+            };
+            core.browse_in_view(row(0), row(2), 100);
             core.browse_take_keys(false);
             core.effects.clear();
             does(&mut core);
@@ -616,6 +628,73 @@ fn checked_files_are_there_with_an_archive_open_too() {
     assert_eq!(core.browse_checked().count, 4);
 }
 
+/// R5. A folder that's open in the list, with a file in it selected. When somebody closes it, nothing is selected: Delete was about the whole folder then (Fabio,
+/// 2026-12-31). When it's opened again, that very file is blue again. And with the left arrow somebody goes to the folder on purpose.
+#[test]
+fn closing_a_folder_never_selects_it() {
+    let (_dir, root) = tree(&[
+        "trip/a.jpg",
+        "trip/sub/in1.jpg",
+        "trip/sub/in2.jpg",
+        "trip/sub/in3.jpg",
+    ]);
+    let before = on_disk(&root);
+    for several in [false, true] {
+        let mut core = viewing(&root, "trip", 0);
+        core.native_toast = true;
+        core.browse_take_keys(true);
+        assert!(core.browse_set_open(at(&core, "sub", 0), true));
+        settle(&mut core);
+        core.browse_focus(at(&core, "in1.jpg", 0));
+        if several {
+            core.browse_pick(at(&core, "in2.jpg", 0), Pick::Toggle);
+        }
+        assert!(core.browse_set_open(at(&core, "sub", 0), false));
+        assert_eq!(
+            core.browse_view().selected,
+            0,
+            "at once, several: {several}"
+        );
+        settle(&mut core);
+        assert_eq!(core.browse_view().selected, 0, "several: {several}");
+        assert!(core.browse_picked().is_empty());
+        for action in [Action::Delete, Action::Rename] {
+            core.handle(CoreEvent::MenuAction(action));
+        }
+        assert_eq!((asks(&mut core), offered(&mut core)), (None, vec![]));
+        assert_eq!(on_disk(&root), before);
+        assert!(core.browse_set_open(at(&core, "sub", 0), true));
+        settle(&mut core);
+        let now: Vec<_> = core.browse_picked();
+        let one = [root.join("trip/sub/in1.jpg")];
+        assert_eq!(
+            now,
+            if several { &[][..] } else { &one[..] },
+            "several: {several}"
+        );
+        // One inside and one outside: that one stays.
+        core.browse_focus(at(&core, "in1.jpg", 0));
+        core.browse_pick(at(&core, "a.jpg", 0), Pick::Toggle);
+        core.browse_set_open(at(&core, "sub", 0), false);
+        assert_eq!(core.browse_picked(), [root.join("trip/a.jpg")]);
+        settle(&mut core);
+        assert_eq!(core.browse_picked(), [root.join("trip/a.jpg")]);
+        core.browse_set_open(at(&core, "sub", 0), true);
+        settle(&mut core);
+        // From inside, the left arrow goes to the folder, and a second one closes it. It stays selected.
+        core.browse_focus(at(&core, "in3.jpg", 0));
+        for open in [true, false] {
+            press(&mut core, "Left");
+            settle(&mut core);
+            assert_eq!(
+                core.browse_picked(),
+                [root.join("trip/sub")],
+                "open: {open}"
+            );
+        }
+    }
+}
+
 /// R9. A checked photo that's deleted or filed by the photo, and comes back with Undo, is still checked. Armin, 2026-12-31: it wasn't when Undo came at once, before the next
 /// photo was there, with the list open. Also when another folder is open by then. And one that wasn't checked isn't.
 #[test]
@@ -777,6 +856,6 @@ fn what_the_menus_cost() {
     measure("another check each time", &mut core, &mut |core| {
         row = (row + 1) % 10_000;
         let version = core.browse_view().version;
-        core.browse_check(crate::browse::At { version, row }, false);
+        core.browse_check(At { version, row }, false);
     });
 }

@@ -1409,7 +1409,18 @@ struct BrowseList: NSViewRepresentable {
 
         // MARK: Clicks
 
-        @objc private func clicked() { click(row: table.clickedRow, with: NSApp.currentEvent?.modifierFlags ?? []) }
+        @objc private func clicked() {
+            // A click on a heading sorts and comes here as well, as one beside the rows. What's selected stays then (Fabio, 2026-12-31).
+            if let event = NSApp.currentEvent, isOnHeading(event) { return }
+            click(row: table.clickedRow, with: NSApp.currentEvent?.modifierFlags ?? [])
+        }
+
+        func isOnHeading(_ event: NSEvent) -> Bool {
+            guard let header = table.headerView, header.window != nil, event.window === header.window,
+                [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(event.type)
+            else { return false }
+            return header.bounds.contains(header.convert(event.locationInWindow, from: nil))
+        }
         @objc private func doubleClicked() { open(row: table.clickedRow) }
 
         /// A row of the table as it's drawn: with the version of the rows that were shown, not of those the model has by now.

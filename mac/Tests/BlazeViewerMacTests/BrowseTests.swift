@@ -122,6 +122,32 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual((0..<2).map { browse.row($0) }.filter(\.here).map(\.name), ["Glacier walk.jpg"])
     }
 
+    /// A click on a heading sorts, and AppKit reports it like one beside the rows, which selects nothing. What's selected stays (Fabio, 2026-12-31).
+    func testAClickOnAHeadingKeepsTheSelection() throws {
+        open("Iceland")
+        let (list, table, show) = try aList()
+        show()
+        let window = try XCTUnwrap(table.window)
+        let header = try XCTUnwrap(table.headerView)
+        func click(_ view: NSView, _ at: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: .leftMouseUp, location: view.convert(at, to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 0))
+        }
+        let name = header.headerRect(ofColumn: 0)
+        XCTAssertTrue(list.isOnHeading(try click(header, NSPoint(x: name.midX, y: name.midY))))
+        XCTAssertFalse(list.isOnHeading(try click(table, NSPoint(x: 20, y: table.rect(ofRow: 1).midY))))
+        XCTAssertFalse(list.isOnHeading(try click(table, NSPoint(x: 20, y: table.visibleRect.maxY - 2))), "below the rows")
+        // And the core keeps what's selected through a sort.
+        browse.pickRows(browse.state.version, [1, 2], keep: false)
+        let picked = browse.picked.map(\.path).sorted()
+        XCTAssertEqual(picked.count, 2)
+        browse.setSort(2, reversed: true)
+        wait("sorted") { !browse.state.pending }
+        XCTAssertEqual(browse.picked.map(\.path).sorted(), picked)
+    }
+
     /// What the tables do with it: the row the core is at is selected, a click on a header sorts, a narrow list has fewer
     /// columns, and rows are dragged as files.
     func testTheListFollowsTheCore() throws {

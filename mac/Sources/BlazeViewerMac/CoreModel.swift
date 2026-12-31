@@ -963,7 +963,12 @@ final class CoreModel {
             name, f.contains(.control), f.contains(.shift), f.contains(.option), true)
         // The Go menu has ⌘↑ for the viewer, and Browse has just used it. And a held key is the menu's command once.
         let used = core.browse_took_key()
-        return MenuChord.passesOn(event, bound: mine, usedByBrowse: used, menu: NSApp.mainMenu) ? event : nil
+        guard MenuChord.passesOn(event, bound: mine, usedByBrowse: used, menu: NSApp.mainMenu) else { return nil }
+        if let gray = menuBar?.grayCommand(for: event) {
+            dispatchMenuAction(gray)
+            return nil
+        }
+        return event
     }
 
     private func installInputForwarding() {

@@ -100,6 +100,8 @@ pub(crate) struct InView {
     pub first: usize,
     pub last: usize,
     pub edge: u32,
+    /// Which rows the host was talking about.
+    pub rows: u64,
 }
 
 impl InView {

@@ -426,6 +426,8 @@ final class RenameTests: XCTestCase {
             XCTAssertEqual(says("rename_checked"), "Rename 4 Checked Files…")
             XCTAssertEqual(says("delete_selected"), "Move 4 Checked Files to Trash…")
             XCTAssertEqual(says("deselect_all"), selected > 0 ? "Deselect All" : "Deselect All (gray)")
+            // The first four are checked, and the other two aren't.
+            XCTAssertEqual(says("toggle_selected"), ["Check (gray)", "Uncheck", "Check 6 Files"][min(selected, 2)])
         }
         core.browse_take_keys(false)
         XCTAssertEqual(says("rename"), "Rename… (gray)", "the viewer has no photo")

@@ -536,7 +536,7 @@ pub struct Browse {
     /// The last check that was clicked, for Shift.
     pub(crate) check_from: Option<Spot>,
     /// How many files and folders are selected, for the menus, and what that was counted for.
-    pub(crate) picked_rows: std::cell::Cell<Option<((u64, u64), crate::command_target::Rows)>>,
+    pub(crate) picked_rows: std::cell::Cell<Option<PickedRows>>,
     /// How many files are checked, and what that was counted for.
     pub(crate) counted: std::cell::Cell<Option<((u64, u64), Checked)>>,
     desk: Option<Desk>,
@@ -1068,6 +1068,9 @@ pub(crate) struct Ours {
     pub id: String,
     pub all: bool,
 }
+
+/// What's selected, and for which rows, selection and checks.
+type PickedRows = ((u64, u64, u64), crate::command_target::Rows);
 
 /// A selected row that has gone.
 #[derive(Clone, PartialEq, Eq, Debug)]

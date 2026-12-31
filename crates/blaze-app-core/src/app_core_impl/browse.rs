@@ -268,10 +268,36 @@ impl AppCore {
         if !changes {
             return false;
         }
-        // Somebody who was in there is at the folder now.
-        let inside = |s: &Spot| Path::new(&s.id).starts_with(&folder);
-        if !open && self.browse.focus.as_ref().is_some_and(inside) {
-            self.browse_focus(at);
+        // What was selected in there isn't listed any more, and isn't selected any more either. It used to be the folder then, and Delete was about all that's in it (Fabio,
+        // 2026-12-31). The arrows go on from the folder, and when that's opened again, the row is back as it was.
+        if let Some(near) = self.browse_spot(at).filter(|_| !open) {
+            let within = Path::new(&near.id);
+            let inside = |s: &&Spot| s.id != near.id && Path::new(&s.id).starts_with(within);
+            let one = self.browse.focus.as_ref().filter(inside);
+            if let Some(was) = one.filter(|_| self.browse.picks.many.is_none()).cloned() {
+                let listing = self.browse_rows().and_then(|r| r.listing());
+                let folder = listing.map(|l| l.folder(was.entry).is_some());
+                self.browse_pick_none();
+                self.browse.left = Some(crate::browse::Left { was, folder, near });
+            } else if let Some(many) = self.browse.picks.many.clone() {
+                // Of several, those that are still listed stay selected, from this moment on.
+                let listing = self.browse_rows().and_then(|r| r.listing().cloned());
+                let listed = |e: &usize| {
+                    let id = listing.as_ref().map(|l| l.id(*e)).unwrap_or_default();
+                    id == near.id || !Path::new(&id).starts_with(within)
+                };
+                let set: std::collections::BTreeSet<usize> =
+                    many.set.iter().copied().filter(listed).collect();
+                if set.is_empty() {
+                    self.browse_pick_none();
+                } else if set.len() < many.set.len() {
+                    let focus = self.browse.focus.clone();
+                    let entry = focus.filter(|f| set.contains(&f.entry)).map(|f| f.entry);
+                    let entry = entry.or(set.first().copied()).unwrap_or(near.entry);
+                    let id = listing.map(|l| l.id(entry)).unwrap_or_default();
+                    self.select_entries(set, Some(Spot { entry, id }));
+                }
+            }
         }
         self.browse.opened = true;
         self.read_for_browse();

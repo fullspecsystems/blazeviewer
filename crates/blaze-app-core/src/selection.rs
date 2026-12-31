@@ -126,6 +126,8 @@ pub struct Selection {
     pub(crate) exact: Option<bool>,
     /// Single files that a command or an Undo is about right now, and that were checked: they are again when they're where they were.
     pub(crate) check_again: HashSet<std::path::PathBuf>,
+    /// With one file checked: its row in the list, and for which rows and checks that is.
+    pub(crate) one_row: std::cell::Cell<Option<OneRow>>,
     /// The checked files on disk, until a check changes.
     pub(crate) checked_on_disk:
         std::cell::RefCell<Option<crate::app_core_impl::command_target::CheckedOnDisk>>,
@@ -137,6 +139,8 @@ pub struct Selection {
         )>,
     >,
 }
+
+type OneRow = ((u64, u64), Option<usize>);
 
 type BarFor = (
     (u64, Option<PathBuf>),

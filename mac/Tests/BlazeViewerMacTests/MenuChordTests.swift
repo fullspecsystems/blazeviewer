@@ -68,6 +68,19 @@ final class MenuChordTests: XCTestCase {
     }
     private let (left, right, up): (CGKeyCode, CGKeyCode, CGKeyCode) = (123, 124, 126)
 
+    /// Which item a press belongs to, so that the command of a gray one can say why nothing happens.
+    func testAPressBelongsToOneItem() {
+        let trash = NSMenuItem(title: "Move to Trash", action: nil, keyEquivalent: "\u{8}")
+        let now = NSMenuItem(title: "Delete Immediately…", action: nil, keyEquivalent: "\u{8}")
+        now.keyEquivalentModifierMask = [.command, .option]
+        let press = backspace()
+        XCTAssertNotEqual(press.charactersIgnoringModifiers, trash.keyEquivalent, "the keyboard says it differently")
+        XCTAssertTrue(MenuChord.isFor(trash, press))
+        XCTAssertFalse(MenuChord.isFor(now, press))
+        XCTAssertTrue(MenuChord.isFor(now, backspace([.maskCommand, .maskAlternate])))
+        XCTAssertFalse(MenuChord.isFor(NSMenuItem(title: "No key", action: nil, keyEquivalent: ""), press))
+    }
+
     /// What the key monitor does with a ⌘ chord that isn't in the keymap: AppKit gets it, or doesn't.
     private func send(_ event: NSEvent, to main: NSMenu) {
         if MenuChord.passesOn(event, bound: false, usedByBrowse: false, menu: main) { _ = main.performKeyEquivalent(with: event) }

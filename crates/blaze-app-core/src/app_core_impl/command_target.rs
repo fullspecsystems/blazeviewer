@@ -1,5 +1,6 @@
 //! Which files a command is about right now (task #414): the `AppCore` half of [`crate::command_target`], where the rules are.
 
+use super::compare::path_id;
 use super::*;
 use crate::batch::Placed;
 use crate::command_target::{file_commands, Facts, FileCommands, Rows, NOTHING_CHECKED};
@@ -35,6 +36,7 @@ impl AppCore {
             file: self.can_modify_file(),
             checked: self.checked_on_disk().count,
             asks: self.trash_checked_asks(),
+            photo: self.displayed_item.map(|_| self.selected_here()),
             // As `deselect_all` does it: all files on a disk when some are in other folders, and otherwise what's checked in what's open.
             unchecks: match self.unchecks_the_disk() {
                 true => (self.browse_checked().count, true),
@@ -50,25 +52,37 @@ impl AppCore {
     }
 
     fn rows_picked(&self) -> Rows {
-        let now = (self.browse.version, self.browse.picks.changes);
         let selected = self.browse_view().selected;
-        if selected < 2 {
-            return Rows {
-                selected,
-                items: selected,
-                folders: false,
-            };
+        if selected == 0 {
+            return Rows::default();
         }
         // Thousands of rows can be selected, and this is asked with every frame.
+        let picks = self.browse.picks.changes;
+        let now = (self.browse.version, picks, self.selection.changes());
         let known = self.browse.picked_rows.get();
         if let Some((_, rows)) = known.filter(|(at, rows)| *at == now && rows.selected == selected)
         {
             return rows;
         }
+        let several = selected > 1;
+        // One row is another with every step of an arrow that's held.
+        let (files, checked) = match self.browse_view().focus.filter(|_| !several) {
+            Some(row) => {
+                let file = self.browse_row(row).filter(|r| !r.is_folder);
+                (usize::from(file.is_some()), file.is_some_and(|r| r.checked))
+            }
+            None => self.browse_check_count(),
+        };
         let rows = Rows {
             selected,
-            items: self.browse_trash_count(),
-            folders: self.browse_picks_folders(),
+            items: if several {
+                self.browse_trash_count()
+            } else {
+                1
+            },
+            folders: several && self.browse_picks_folders(),
+            files,
+            checked,
         };
         self.browse.picked_rows.set(Some((now, rows)));
         rows
@@ -180,19 +194,35 @@ impl AppCore {
         }
     }
 
-    /// Whether somebody can see that file right now: it's the one on screen, or it has a row in the list. With the list closed it's one of those that the viewer has.
+    /// Whether somebody can really see that file right now: it's the one on screen, or its row is in the part of the list that's in view. In the viewer's folder there can
+    /// be thousands, and a long list has rows far below (Fabio, 2026-12-31).
     fn is_in_sight(&self, (index, path): &Placed) -> bool {
         let shown = self.displayed_item.and_then(|item| self.source.path(item));
         if shown == Some(path) {
             return true;
         }
-        if !self.browse_on_screen() {
-            return index.is_some();
-        }
-        let listed = self.browse_rows().filter(|_| self.browse.rows_match());
-        // It's the only one that's checked, so a checked row is its row. What's open in the viewer can be an archive, with checked pages of its own.
+        let listed = self
+            .browse_rows()
+            .filter(|_| self.browse_on_screen() && self.browse.rows_match());
+        // What's open in the viewer can be an archive, with checked pages of its own.
         let its_own = self.browse.place != crate::browse::Place::Deck || index.is_some();
-        its_own && listed.is_some_and(|rows| self.checked_in_browse(rows).rows > 0)
+        // It's the only one that's checked, so the checked row is its row.
+        let there = |rows: &&crate::browse::Rows| its_own && self.checked_in_browse(rows).rows > 0;
+        let Some(rows) = listed.filter(there) else {
+            return false;
+        };
+        let now = (self.browse.version, self.selection.changes());
+        let known = self.selection.one_row.get().filter(|(at, _)| *at == now);
+        let row = known.map(|(_, row)| row).unwrap_or_else(|| {
+            let id = path_id(path);
+            let spot = rows.find(&crate::browse::Spot { entry: 0, id });
+            let row = spot.and_then(|s| rows.row_of(s.entry));
+            self.selection.one_row.set(Some((now, row)));
+            row
+        });
+        let view = self.browse.tiles.in_view.filter(|v| v.rows == now.0);
+        view.zip(row)
+            .is_some_and(|(v, row)| (v.first..=v.last).contains(&row))
     }
 }
 

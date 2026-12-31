@@ -953,12 +953,14 @@ fn a_folder_opens_in_the_list_with_the_arrows() {
     settle(&mut core);
     assert_eq!(outline(&core), open);
     looks_undisturbed(&core, &before, film, "and back");
-    // Closed with the pointer while somebody is at a photo in there: they're at the folder then.
+    // Closed with the pointer while somebody is at a photo in there: nothing is selected then, and Down goes on at the folder (task #414).
     let row = rows(&core).iter().position(|n| n == "y.jpg").unwrap();
     let version = core.browse_view().version;
     core.browse_focus(At { version, row });
     core.browse_set_open(At { version, row: 0 }, false);
     settle(&mut core);
+    assert_eq!(focused(&core), None);
+    press(&mut core, "Down");
     assert_eq!(focused(&core).as_deref(), Some("in"));
 }
 

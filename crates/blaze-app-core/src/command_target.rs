@@ -20,6 +20,9 @@ pub struct Rows {
     /// How many files and folders that is for a command: what's in a selected folder goes along with it.
     pub items: usize,
     pub folders: bool,
+    /// How many of them are files, which can be checked, and whether all of those are.
+    pub files: usize,
+    pub checked: bool,
 }
 
 /// All that it depends on. Two moments with the same facts have the same menus.
@@ -33,6 +36,8 @@ pub struct Facts {
     pub checked: usize,
     /// Moving those to the Trash asks first.
     pub asks: bool,
+    /// There's a photo on screen, which can be checked, and whether it is.
+    pub photo: Option<bool>,
     /// Uncheck All by the photo: how many that is, and whether some are in folders that the viewer isn't in.
     pub unchecks: (usize, bool),
     /// The viewer has a photo library that can be changed: what Delete, Delete Immediately and Delete Checked are called there ("" where there's none), and how many of its
@@ -60,6 +65,8 @@ pub struct FileCommands {
     pub trash_checked: FileCommand,
     /// In the Edit menu: Deselect All for the blue rows, and Uncheck All by the photo.
     pub none: FileCommand,
+    /// Check or Uncheck, whichever it would do: the photo, or the files among the blue rows.
+    pub check: FileCommand,
 }
 
 struct Words {
@@ -118,7 +125,23 @@ pub fn file_commands(facts: &Facts) -> FileCommands {
         (None, (n, true)) => command(&format!("Uncheck All {} Files", number(n)), true),
         (None, (n, false)) => command("Uncheck All", n > 0),
     };
+    let check = match facts.rows {
+        Some(rows) => {
+            let verb = if rows.checked { "Uncheck" } else { "Check" };
+            let several = format!("{verb} {} Files", number(rows.files));
+            command(if rows.files > 1 { &several } else { verb }, rows.files > 0)
+        }
+        None => {
+            let verb = if facts.photo == Some(true) {
+                "Uncheck"
+            } else {
+                "Check"
+            };
+            command(verb, facts.photo.is_some())
+        }
+    };
     let mut all = FileCommands {
+        check,
         advanced_rename: command(advanced, rename.enabled),
         rename,
         rename_checked: command(&names_checked, checked),
@@ -168,6 +191,7 @@ mod tests {
                 selected,
                 items,
                 folders,
+                ..Default::default()
             })
         };
         for rows in [None, rows(0, 0, false), rows(1, 1, false), rows(3, 2, true)] {
@@ -237,6 +261,7 @@ mod tests {
             selected: 3,
             items: 3,
             folders: false,
+            ..Default::default()
         };
         let several = file_commands(&Facts {
             rows: Some(several),
@@ -246,6 +271,34 @@ mod tests {
         assert_eq!(several.advanced_rename, FileCommand::default());
         assert!(several.trash.enabled && !several.delete.enabled);
         assert_eq!(several.none.title, "Deselect All");
+        let check = |rows, photo| {
+            let check = file_commands(&Facts {
+                rows,
+                photo,
+                ..facts
+            })
+            .check;
+            (check.title, check.enabled)
+        };
+        let rows = |files, checked| {
+            Some(Rows {
+                selected: 8,
+                items: 8,
+                files,
+                checked,
+                ..Default::default()
+            })
+        };
+        assert_eq!(check(rows(8, false), None), ("Check 8 Files".into(), true));
+        assert_eq!(check(rows(8, true), None), ("Uncheck 8 Files".into(), true));
+        assert_eq!(check(rows(1, true), None), ("Uncheck".into(), true));
+        assert_eq!(
+            check(rows(0, false), Some(true)),
+            ("Check".into(), false),
+            "only folders"
+        );
+        assert_eq!(check(None, Some(true)), ("Uncheck".into(), true));
+        assert_eq!(check(None, None), ("Check".into(), false));
         let none = |unchecks| {
             let none = file_commands(&Facts { unchecks, ..facts }).none;
             (none.title, none.enabled)
@@ -279,6 +332,7 @@ mod tests {
             selected: 1,
             items: 1,
             folders: false,
+            ..Default::default()
         });
         let says = file_commands(&Facts {
             library,

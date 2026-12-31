@@ -30,6 +30,7 @@ impl AppCore {
             first: first.row.min(last.row),
             last: first.row.max(last.row),
             edge,
+            rows: version,
         });
     }
 
