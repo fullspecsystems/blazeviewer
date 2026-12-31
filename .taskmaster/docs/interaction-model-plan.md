@@ -206,11 +206,11 @@ Use distinct synthetic file identities and record the exact affected set, confir
     selected alone. A checked photo that was deleted by the photo and brought back at once, with the list open, had lost its check (Armin's random test).
   - **Privacy:** checks, targets and what Undo knows are in memory only. `checking_files_writes_nothing_to_disk` holds it: no file and no setting changes by checking, listing or asking.
   - **31 December · Ember · the winit host is on it** (`e2512051`, merged as `111f8378`): native and egui menus from `file_commands()`, 9 of 9 cases with real key and menu events.
-  - **Still to do:** R6, R8 and R10 on real screens, Linux on a screen, and everything in the table below.
+  - **Still to do:** R6, R8 and R10 on real screens, and the open rows in the table below.
 
 | Host | Revision and fixture | R1–R10 results | Performance and privacy | Outstanding and owner |
 |---|---|---|---|---|
 | macOS | Pending | Untested | Pending | Mac owner |
 | Windows x64 | Pending | Untested | Pending | Windows owner |
 | Windows ARM64 VM | Pending | Untested | Pending | VM owner |
-| Linux | Pending | Untested | Pending | Linux owner |
+| Linux | `de1be1b6`, debug build in a container (ARM64, X11 under Xvfb, software drawing), eight made-up photos in three folders | **Passed on screen** with real keys and clicks: R1 (F2 and both menus with two checks in two folders), R2 in the list (no blue row: F2 and Delete), R3 (field, list, viewer), R4 from the menu (several, one hidden by the filter, Delete held over the question, Esc, Yes), R9 for one Delete and its Undo, #412's dialog. **Core tests only:** R5, R6, R7, the rest of R9. **Not tried:** the bar and row menus for R2 and R4, R8 with Space, R10, Wayland, remapped keys, a drive without a Trash. No grid on Linux | 3,372 tests and clippy pass. Drawing in software says nothing about speed | Slideshow behind an open menu, and the destination in Move Checked Files to “X” (Ember) |
