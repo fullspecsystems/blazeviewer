@@ -831,7 +831,15 @@ mod elsewhere {
             },
             Refused::Changed | Refused::NotThisDrive => Stays::Another,
             Refused::Stopped => Stays::Stopped,
-            Refused::Partly(why) | Refused::Failed(why) => {
+            Refused::Locked => Stays::Locked,
+            Refused::Partly(why) => {
+                eprintln!(
+                    "a folder in the Recycle Bin was partly deleted: {}",
+                    crate::console::reason(&why)
+                );
+                Stays::Partly
+            }
+            Refused::Failed(why) => {
                 eprintln!(
                     "an item stays in the Recycle Bin: {}",
                     crate::console::reason(&why)

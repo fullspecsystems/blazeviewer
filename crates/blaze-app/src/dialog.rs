@@ -551,6 +551,8 @@ pub struct DialogWindow {
     /// [`Message`]: DialogKind::Message
     /// [`Password`]: DialogKind::Password
     confirm_msg: String,
+    /// The list in a [`DialogKind::DeleteTrashed`] question, read once from the message when it opens.
+    rows: Vec<TrashedRow>,
     /// Set when the user answers a Confirm dialog: `Some(true)` = confirmed,
     /// `Some(false)` = cancelled. Polled + cleared by [`take_confirm_result`].
     ///
@@ -685,8 +687,118 @@ pub(crate) fn dialog_shot(tab: &str) -> Option<(f64, f64, DialogKind)> {
         "rename-interrupted" => DialogKind::RenameInterrupted,
         _ => return None,
     };
-    let (w, h, ..) = geometry(kind);
+    let (w, mut h, ..) = geometry(kind);
+    if kind == DialogKind::DeleteTrashed {
+        h += list_height(SAMPLE_ROWS) + LIST_GAP;
+    }
     Some((w, h, kind))
+}
+
+/// One line of the list in a [`DialogKind::DeleteTrashed`] question (task #412): what was thrown away, where it was, when and
+/// how large.
+pub(crate) struct TrashedRow {
+    name: String,
+    folder: String,
+    when: String,
+    size: String,
+}
+
+/// The lines after the question's words, each after a record separator (`\u{1e}`), their four parts after unit separators
+/// (`\u{1f}`): name, folder, when, size.
+fn split_rows(message: &str) -> (String, Vec<TrashedRow>) {
+    let mut parts = message.split('\u{1e}');
+    let head = parts.next().unwrap_or_default().to_string();
+    let rows = parts
+        .filter_map(|row| {
+            let mut f = row.split('\u{1f}').map(str::to_string);
+            Some(TrashedRow {
+                name: f.next()?,
+                folder: f.next()?,
+                when: f.next()?,
+                size: f.next()?,
+            })
+        })
+        .collect();
+    (head, rows)
+}
+
+/// Two lines of text each.
+const ROW_H: f32 = 42.0;
+const LIST_GAP: f64 = 14.0;
+/// How many of the rows are in sight: six and a half, so that half of one says there are more.
+const IN_SIGHT: f32 = 6.5;
+/// Rows in the headless shot of the question.
+const SAMPLE_ROWS: usize = 40;
+
+fn list_height(rows: usize) -> f64 {
+    f64::from((rows as f32).min(IN_SIGHT) * ROW_H) + 2.0
+}
+
+/// The list itself: only the rows in sight are laid out, as there can be thousands.
+fn trashed_list(ui: &mut egui::Ui, p: &pbui::Palette, rows: &[TrashedRow]) {
+    use egui::text::{LayoutJob, TextFormat, TextWrapping};
+    let height = list_height(rows.len()) as f32;
+    let frame = egui::Frame::none()
+        .stroke(egui::Stroke::new(1.0_f32, p.card_stroke))
+        .rounding(6.0);
+    frame.show(ui, |ui| {
+        // Nothing of a row shows outside the frame: the list's clip is its own edge.
+        ui.visuals_mut().clip_rect_margin = 0.0;
+        egui::ScrollArea::vertical()
+            .id_salt("trashed_list")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show_rows(ui, ROW_H, rows.len(), |ui, range| {
+                for at in range {
+                    let row = &rows[at];
+                    let (cell, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), ROW_H),
+                        egui::Sense::hover(),
+                    );
+                    let painter = ui.painter_at(cell);
+                    let line = |text: &str, size: f32, color: egui::Color32, width: f32| {
+                        let mut job = LayoutJob::single_section(
+                            text.to_string(),
+                            TextFormat::simple(egui::FontId::proportional(size), color),
+                        );
+                        job.wrap = TextWrapping::truncate_at_width(width.max(10.0));
+                        ui.fonts(|f| f.layout_job(job))
+                    };
+                    let (pad, gap) = (10.0, 4.0);
+                    let when = line(&row.when, 13.0, p.text_secondary, cell.width() * 0.45);
+                    let size = line(&row.size, 12.0, p.text_secondary, cell.width() * 0.45);
+                    let right = when.size().x.max(size.size().x);
+                    let room = cell.width() - right - 3.0 * pad;
+                    let name = line(&row.name, 14.0, p.text, room);
+                    let folder = line(&row.folder, 12.0, p.text_secondary, room);
+                    let top = cell.top() + 4.0;
+                    let second = top + name.size().y + gap / 2.0;
+                    painter.galley(egui::pos2(cell.left() + pad, top), name, p.text);
+                    painter.galley(
+                        egui::pos2(cell.left() + pad, second),
+                        folder,
+                        p.text_secondary,
+                    );
+                    let x = |w: f32| cell.right() - pad - w;
+                    painter.galley(
+                        egui::pos2(x(when.size().x), top + 1.0),
+                        when,
+                        p.text_secondary,
+                    );
+                    painter.galley(egui::pos2(x(size.size().x), second), size, p.text_secondary);
+                    if at + 1 < rows.len() {
+                        let y = cell.bottom() - 0.5;
+                        painter.line_segment(
+                            [
+                                egui::pos2(cell.left() + pad, y),
+                                egui::pos2(cell.right() - pad, y),
+                            ],
+                            egui::Stroke::new(1.0_f32, p.card_stroke.gamma_multiply(0.6)),
+                        );
+                    }
+                }
+            });
+    });
 }
 
 /// Draws what [`dialog_shot`] chose.
@@ -723,7 +835,27 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
             let longest = "Permanently delete 1,234 items?\nYou moved these items to the Recycle Bin in Blaze Viewer during \
                            this session. They total 123.4 GB. Other items in the Recycle Bin will be left alone. You \
                            can\u{2019}t undo this action.";
-            delete_trashed_dialog(ctx, &sample(longest));
+            let names = [
+                "Canoe at dawn.jpg",
+                "IMG_4021.HEIC",
+                "Old exports",
+                "Scan 0042 (back side, very faded).tif",
+            ];
+            let rows: Vec<TrashedRow> = (0..SAMPLE_ROWS)
+                .map(|n| TrashedRow {
+                    name: names[n % names.len()].to_string(),
+                    folder: r"D:\Photos\2024\Summer trip to the lake, week two".to_string(),
+                    when: [
+                        "7:47 PM",
+                        "Yesterday, 6:59 PM",
+                        "Monday, 5:59 PM",
+                        "Dec 21, 6:59 PM",
+                    ][n % 4]
+                        .to_string(),
+                    size: ["2.4 MB", "14.9 MB", "1.2 GB", "880 KB"][n % 4].to_string(),
+                })
+                .collect();
+            delete_trashed_dialog(ctx, &sample(longest), &rows);
         }
         DialogKind::OpenElsewhere => {
             let sample_words = "Open \u{201c}Quarterly figures (final, really final).xlsx\u{201d} in Microsoft Excel?\n\
@@ -764,7 +896,11 @@ impl DialogWindow {
     ) -> Option<DialogWindow> {
         // Titles are owned: the ones carrying the product name are built from
         // `blaze_app_core::APP_NAME` rather than baked in (task #101).
-        let (w, h, resizable, title) = geometry(kind);
+        let (w, mut h, resizable, title) = geometry(kind);
+        let (head, rows) = split_rows(message);
+        if kind == DialogKind::DeleteTrashed && !rows.is_empty() {
+            h += list_height(rows.len()) + LIST_GAP;
+        }
         // Created HIDDEN: we render the first (themed) frame before revealing, so the
         // OS never flashes the default white window before our dark frame lands.
         let mut attrs = Window::default_attributes()
@@ -943,7 +1079,8 @@ impl DialogWindow {
             speech_actions: Vec::new(),
             subtitle_preview: None,
             pending_keymap_edit: None,
-            confirm_msg: message.to_string(),
+            confirm_msg: head,
+            rows,
             confirm_result: None,
             password_input: String::new(),
             ask_input: String::new(),
@@ -1276,6 +1413,7 @@ impl DialogWindow {
         let dark_ui = self.dark_ui;
         let about_logo = &mut self.about_logo;
         let msg = self.confirm_msg.clone();
+        let rows = &self.rows;
         let pw_error = self.password_error.clone();
         let checking = self.checking;
         let take_focus = self.focus_password;
@@ -1350,7 +1488,7 @@ impl DialogWindow {
                 confirm_click = confirm_dialog(ctx, &msg, true);
             }
             DialogKind::DeleteTrashed => {
-                confirm_click = delete_trashed_dialog(ctx, &msg);
+                confirm_click = delete_trashed_dialog(ctx, &msg, rows);
             }
             DialogKind::OpenElsewhere => {
                 choice = elsewhere_dialog(ctx, &msg);
@@ -1913,7 +2051,7 @@ fn confirm_dialog(ctx: &egui::Context, message: &str, undoable: bool) -> Option<
 /// What was thrown away in this session, deleted for good (task #412). `message`: the question, a newline, and the rest.
 /// Cancel has the focus, Return cancels too, and Delete Permanently goes only with a click of the mouse: nothing on the
 /// keyboard deletes.
-fn delete_trashed_dialog(ctx: &egui::Context, message: &str) -> Option<bool> {
+fn delete_trashed_dialog(ctx: &egui::Context, message: &str, rows: &[TrashedRow]) -> Option<bool> {
     let mut result = None;
     let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
     let (title, text) = message.split_once('\n').unwrap_or((message, ""));
@@ -1950,6 +2088,10 @@ fn delete_trashed_dialog(ctx: &egui::Context, message: &str) -> Option<bool> {
                     );
                 },
             );
+            if !rows.is_empty() {
+                ui.add_space(LIST_GAP as f32 - 4.0);
+                trashed_list(ui, &p, rows);
+            }
         });
     result
 }
@@ -5235,5 +5377,196 @@ impl PagePrompt {
                 }
             });
         result
+    }
+}
+
+/// When something was thrown away, for the list of a [`DialogKind::DeleteTrashed`] question (task #412), as the Mac says it:
+/// the time today, "Yesterday, 6:59 PM", the weekday within the week, then the month and the day, and in another year the
+/// whole short date. Windows writes the parts in the user's own formats.
+pub(crate) fn when_words(when: std::time::SystemTime, now: std::time::SystemTime) -> String {
+    let secs = |t: std::time::SystemTime| {
+        t.duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+    };
+    let local = |utc: i64| utc + blaze_app_core::dates::local_offset(utc);
+    let (then, today) = (local(secs(when)), local(secs(now)));
+    let day = |s: i64| s.div_euclid(86_400);
+    let (y, m, d) = civil(day(then));
+    let (this_year, ..) = civil(day(today));
+    let back = day(today) - day(then);
+    let clock = then.rem_euclid(86_400);
+    let parts = Parts {
+        year: y,
+        month: m,
+        day: d,
+        weekday: (day(then) + 4).rem_euclid(7), // 1 January 1970 was a Thursday
+        hour: clock / 3600,
+        minute: clock % 3600 / 60,
+    };
+    let time = parts.time();
+    match back {
+        0 => time,
+        1 => format!("Yesterday, {time}"),
+        2..=6 => format!("{}, {time}", parts.weekday_name()),
+        _ if y == this_year => format!("{}, {time}", parts.month_day()),
+        _ => format!("{}, {time}", parts.short_date()),
+    }
+}
+
+/// The year, month and day that many days after 1970 began (Howard Hinnant's `civil_from_days`).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let (era, day) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let d = day - (153 * month + 2) / 5 + 1;
+    let m = if month < 10 { month + 3 } else { month - 9 };
+    (year + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// A local date and time, in parts. Weekday 0 is Sunday.
+struct Parts {
+    year: i64,
+    month: i64,
+    day: i64,
+    weekday: i64,
+    hour: i64,
+    minute: i64,
+}
+
+#[cfg(windows)]
+impl Parts {
+    fn system(&self) -> windows::Win32::Foundation::SYSTEMTIME {
+        windows::Win32::Foundation::SYSTEMTIME {
+            wYear: self.year as u16,
+            wMonth: self.month as u16,
+            wDayOfWeek: self.weekday as u16,
+            wDay: self.day as u16,
+            wHour: self.hour as u16,
+            wMinute: self.minute as u16,
+            ..Default::default()
+        }
+    }
+
+    /// The user's own way of writing a date: `flags`, or a pattern such as `dddd`.
+    fn date(&self, flags: u32, pattern: Option<&str>) -> String {
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::Globalization::{GetDateFormatEx, ENUM_DATE_FORMATS_FLAGS};
+        let pattern = pattern.map(HSTRING::from);
+        let pattern = pattern
+            .as_ref()
+            .map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr()));
+        let mut buf = [0u16; 80];
+        // SAFETY: a filled-in date, an optional pattern ending in a nul, and a buffer of its length.
+        let n = unsafe {
+            GetDateFormatEx(
+                PCWSTR::null(),
+                ENUM_DATE_FORMATS_FLAGS(flags),
+                Some(&self.system()),
+                pattern,
+                Some(&mut buf),
+                PCWSTR::null(),
+            )
+        };
+        String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+    }
+
+    fn time(&self) -> String {
+        use windows::core::PCWSTR;
+        use windows::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
+        let mut buf = [0u16; 64];
+        // SAFETY: a filled-in time and a buffer of its length.
+        let n = unsafe {
+            GetTimeFormatEx(
+                PCWSTR::null(),
+                TIME_NOSECONDS,
+                Some(&self.system()),
+                PCWSTR::null(),
+                Some(&mut buf),
+            )
+        };
+        String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+    }
+
+    fn weekday_name(&self) -> String {
+        self.date(0, Some("dddd"))
+    }
+
+    fn month_day(&self) -> String {
+        const DATE_MONTHDAY: u32 = 0x80;
+        self.date(DATE_MONTHDAY, None)
+    }
+
+    fn short_date(&self) -> String {
+        const DATE_SHORTDATE: u32 = 0x1;
+        self.date(DATE_SHORTDATE, None)
+    }
+}
+
+#[cfg(not(windows))]
+impl Parts {
+    fn time(&self) -> String {
+        let hour = match self.hour % 12 {
+            0 => 12,
+            h => h,
+        };
+        let half = if self.hour < 12 { "AM" } else { "PM" };
+        format!("{hour}:{:02} {half}", self.minute)
+    }
+
+    fn weekday_name(&self) -> String {
+        const DAYS: [&str; 7] = [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+        ];
+        DAYS[self.weekday as usize].to_string()
+    }
+
+    fn month_day(&self) -> String {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        format!("{} {}", MONTHS[(self.month - 1) as usize], self.day)
+    }
+
+    fn short_date(&self) -> String {
+        format!("{}/{}/{}", self.month, self.day, self.year)
+    }
+}
+
+#[cfg(test)]
+mod when_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    /// Today the time alone, then yesterday, a weekday, a month and day, and a whole date in another year.
+    #[test]
+    fn when_says_how_long_ago_as_the_mac_does() {
+        // Noon local time, so that the hours below stay on their days whatever the zone.
+        let utc = 1_767_182_400; // 2025-12-31 12:00 UTC
+        let noon = utc - blaze_app_core::dates::local_offset(utc);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(noon as u64);
+        let ago = |days: u64| now - Duration::from_secs(days * 86_400);
+        let today = when_words(ago(0), now);
+        assert!(!today.contains(','), "{today}");
+        assert!(when_words(ago(1), now).starts_with("Yesterday, "));
+        let weekday = when_words(ago(2), now);
+        assert!(
+            weekday.contains(", ") && !weekday.starts_with("Yesterday"),
+            "{weekday}"
+        );
+        let earlier = when_words(ago(20), now);
+        let older = when_words(ago(400), now);
+        assert!(
+            earlier.contains(", ") && older.contains(", "),
+            "{earlier} / {older}"
+        );
+        assert_ne!(earlier.split(", ").next(), older.split(", ").next());
     }
 }

@@ -47,6 +47,9 @@ pub struct Inside {
     pub below: PathBuf,
     pub identity: Identity,
     pub folder: bool,
+    /// For a file, its size and when it was last written, as for the entry itself: an edit in place keeps the number
+    /// (Flint, on 6cfc8fb4).
+    pub written: Option<(u64, i64)>,
 }
 
 /// The `$I` file beside the entry: its number and what it said.
@@ -90,6 +93,25 @@ pub enum Refused {
     Failed(String),
     /// Somebody stopped it before anything was deleted.
     Stopped,
+    /// Found before anything was deleted: it, or something in it, is held open by another program, or may not be deleted.
+    Locked,
+}
+
+/// A read-only file opens for deleting, and then can't be deleted: found before anything goes (Flint, on 6cfc8fb4).
+fn read_only(file: &File) -> bool {
+    file.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().readonly())
+}
+
+/// Another program holds it, or nobody may delete it.
+fn locked(e: &std::io::Error) -> bool {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    matches!(
+        e.raw_os_error(),
+        Some(ACCESS_DENIED | SHARING_VIOLATION | LOCK_VIOLATION)
+    )
 }
 
 /// The `$I` file that goes with a `$R` entry.
@@ -267,6 +289,7 @@ fn walk(folder: &Path, stop: &AtomicBool) -> std::io::Result<Option<Vec<Inside>>
             let inside = Inside {
                 identity: identity(&file)?,
                 folder: is_folder(&file)?,
+                written: written(&file)?,
                 below,
             };
             if inside.folder {
@@ -404,22 +427,35 @@ pub fn delete(entry: &Entry, stop: &AtomicBool) -> Result<(), Refused> {
     let top = match open_to_delete(&entry.path, false) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Refused::Gone),
+        Err(e) if locked(&e) => return Err(Refused::Locked),
         Err(e) => return Err(Refused::Failed(e.to_string())),
     };
     if !is_it(&top, entry) || is_folder(&top).ok() != Some(entry.folder) {
         return Err(Refused::Changed);
+    }
+    if read_only(&top) {
+        return Err(Refused::Locked);
     }
     // What's in a folder, each held and checked before anything goes.
     let mut held = Vec::with_capacity(entry.contents.len());
     if entry.folder {
         let left = as_it_was(entry, stop)?;
         for inside in entry.contents.iter().chain(&left) {
-            let file = open_to_delete(&entry.path.join(&inside.below), false)
-                .map_err(|_| Refused::Changed)?;
+            let file =
+                open_to_delete(&entry.path.join(&inside.below), false).map_err(
+                    |e| match locked(&e) {
+                        true => Refused::Locked,
+                        false => Refused::Changed,
+                    },
+                )?;
             if identity(&file).ok() != Some(inside.identity)
                 || is_folder(&file).ok() != Some(inside.folder)
+                || written(&file).ok() != Some(inside.written)
             {
                 return Err(Refused::Changed);
+            }
+            if read_only(&file) {
+                return Err(Refused::Locked);
             }
             held.push((inside.clone(), file));
         }
@@ -432,6 +468,7 @@ pub fn delete(entry: &Entry, stop: &AtomicBool) -> Result<(), Refused> {
             let mut file = match open_to_delete(&info.path, true) {
                 Ok(file) => file,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Refused::Gone),
+                Err(e) if locked(&e) => return Err(Refused::Locked),
                 Err(_) => return Err(Refused::Changed),
             };
             if !info_is_it(&mut file, info) {
@@ -492,6 +529,44 @@ mod tests {
 
     fn bin() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
+    }
+
+    #[test]
+    fn flint3_bin_changed_child_keeps_entire_folder() {
+        let d = bin();
+        let p = binned(d.path(), "C09001", true);
+        let n = noted(&p);
+        let a = p.join("inner/b.jpg");
+        std::fs::write(&a, b"new work inside the same file").unwrap();
+        let before = still_there(&n, &GO);
+        let result = delete(&n, &GO);
+        assert!(
+            before.is_err() && result.is_err() && a.exists() && p.join("a.jpg").exists(),
+            "changed child: precheck={before:?}, delete={result:?}, exists={}",
+            a.exists()
+        );
+    }
+
+    #[test]
+    fn flint3_bin_read_only_child_keeps_entire_folder() {
+        let d = bin();
+        let p = binned(d.path(), "C09002", true);
+        let a = p.join("a.jpg");
+        let old = std::fs::metadata(&a).unwrap().permissions();
+        let mut ro = old.clone();
+        ro.set_readonly(true);
+        std::fs::set_permissions(&a, ro).unwrap();
+        let n = noted(&p);
+        let result = delete(&n, &GO);
+        if a.exists() {
+            std::fs::set_permissions(&a, old).unwrap();
+        }
+        assert!(
+            p.join("inner/b.jpg").exists() && a.exists(),
+            "read-only sibling failed after a child was deleted: {result:?}, a={}, b={}",
+            a.exists(),
+            p.join("inner/b.jpg").exists()
+        );
     }
 
     #[test]
@@ -583,6 +658,19 @@ mod tests {
         std::fs::create_dir(other.join("Thumbs.db")).unwrap();
         assert_eq!(delete(&theirs, &GO), Err(Refused::Changed));
         assert!(other.join("a.jpg").exists());
+    }
+
+    /// A file inside, edited in place: the same number, and still another file now (Flint, on 6cfc8fb4).
+    #[test]
+    fn a_folder_with_a_file_edited_in_place_is_left_whole() {
+        let bin = bin();
+        let entry = binned(bin.path(), "F00008", true);
+        let noted = noted(&entry);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(entry.join("inner").join("b.jpg"), b"B").unwrap();
+        assert_eq!(still_there(&noted, &GO), Err(Refused::Changed));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Changed));
+        assert!(entry.join("a.jpg").exists() && entry.join("inner").join("b.jpg").exists());
     }
 
     #[test]
@@ -679,13 +767,27 @@ mod tests {
         assert!(entry.exists());
     }
 
+    /// One file in the folder that another program holds open: found before anything goes, and all of it stays.
+    #[test]
+    fn a_folder_with_a_file_held_open_is_left_whole() {
+        let bin = bin();
+        let entry = binned(bin.path(), "F00007", true);
+        let noted = noted(&entry);
+        let _held = File::options()
+            .write(true)
+            .open(entry.join("inner").join("b.jpg"))
+            .unwrap();
+        assert_eq!(delete(&noted, &GO), Err(Refused::Locked));
+        assert!(entry.join("a.jpg").exists() && info_path(&entry).unwrap().exists());
+    }
+
     #[test]
     fn a_file_held_open_for_writing_is_left() {
         let bin = bin();
         let entry = binned(bin.path(), "ABC123.jpg", false);
         let noted = noted(&entry);
         let _writer = File::options().write(true).open(&entry).unwrap();
-        assert!(matches!(delete(&noted, &GO), Err(Refused::Failed(_))));
+        assert_eq!(delete(&noted, &GO), Err(Refused::Locked));
         assert!(entry.exists());
     }
 }

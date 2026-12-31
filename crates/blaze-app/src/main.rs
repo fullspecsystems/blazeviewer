@@ -5336,9 +5336,20 @@ impl App {
                     // What was thrown away in this session goes for good (task #412). Only asked where
                     // `delete::deletes_from_trash()` says so.
                     contract::CoreEffect::ShowDeleteTrashed { title, text } => {
+                        // And what's on the list, the oldest first, as somebody can have forgotten what they threw away on
+                        // Monday (JD). Empty for a single item, which the question names.
+                        let now = std::time::SystemTime::now();
+                        let plain = |s: &str| s.replace(|c: char| c.is_control(), " ");
+                        let lines: String = (self.core.trashed.lines().into_iter())
+                            .map(|l| {
+                                let when = dialog::when_words(l.when, now);
+                                let (name, folder) = (plain(&l.name), plain(&l.folder));
+                                format!("\u{1e}{name}\u{1f}{folder}\u{1f}{when}\u{1f}{}", l.size)
+                            })
+                            .collect();
                         self.pending_dialog = Some(DialogRequest::Simple {
                             kind: dialog::DialogKind::DeleteTrashed,
-                            message: format!("{title}\n{text}"),
+                            message: format!("{title}\n{text}{lines}"),
                             password_error: String::new(),
                             archive_optout: false,
                             store_url: None,
