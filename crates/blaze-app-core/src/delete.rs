@@ -1349,20 +1349,81 @@ mod win {
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\";
     const POLICIES_EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
 
-    /// A share or a removable drive: Windows has no Recycle Bin on those.
-    pub fn kind_without_a_bin(path: &Path) -> bool {
-        const REMOVABLE: u32 = 2;
-        const REMOTE: u32 = 4;
+    const REMOVABLE: u32 = 2;
+    const REMOTE: u32 = 4;
+
+    /// The kind of drive `path` is on (`GetDriveTypeW`), from its root; `None` if that isn't known.
+    fn drive_kind(path: &Path) -> Option<u32> {
         let wide = wide(path.as_os_str().to_string_lossy().as_ref());
         let mut root = vec![0u16; 260];
         // SAFETY: a path that ends in a nul, and a buffer whose length goes along.
-        let kind = unsafe {
-            if GetVolumePathNameW(PCWSTR(wide.as_ptr()), &mut root).is_err() {
-                return false;
-            }
-            GetDriveTypeW(PCWSTR(root.as_ptr()))
+        unsafe {
+            GetVolumePathNameW(PCWSTR(wide.as_ptr()), &mut root).ok()?;
+            Some(GetDriveTypeW(PCWSTR(root.as_ptr())))
+        }
+    }
+
+    /// A share or a removable drive: Windows has no Recycle Bin on those.
+    pub fn kind_without_a_bin(path: &Path) -> bool {
+        drive_kind(path).is_some_and(|kind| matches!(kind, REMOVABLE | REMOTE))
+    }
+
+    /// Whether a drive of this kind may have a bin after all: a folder of the person's own is on such a drive (Documents
+    /// and the like can be moved to a server or a stick, and then have a bin there, as can a share added as a folder of
+    /// one's own), the kinds of those are unknown, or the policy that gives removable drives a bin is set. Only when none
+    /// of that is so is there certainly no bin (Rowan: never say there's none where there may be one).
+    pub(super) fn bin_may_be_there(
+        kind: u32,
+        policy: bool,
+        own_folders: Option<Vec<Option<u32>>>,
+    ) -> bool {
+        if policy {
+            return true;
+        }
+        match own_folders {
+            None => true,
+            Some(kinds) => kinds.iter().any(|k| k.is_none_or(|k| k == kind)),
+        }
+    }
+
+    /// The kinds of drive the person's own folders are on (`None` for one whose kind isn't known), all of the known folders
+    /// there are, user-defined ones too, as their paths say without asking whether they're there. `None`: they couldn't be
+    /// listed.
+    fn own_folder_kinds() -> Option<Vec<Option<u32>>> {
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED,
         };
-        matches!(kind, REMOVABLE | REMOTE)
+        use windows::Win32::UI::Shell::{
+            IKnownFolderManager, KnownFolderManager, SHGetKnownFolderPath, KF_FLAG_DONT_VERIFY,
+        };
+        // SAFETY: COM on this worker's thread; what the calls hand back is freed once.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let manager: IKnownFolderManager =
+                CoCreateInstance(&KnownFolderManager, None, CLSCTX_INPROC_SERVER).ok()?;
+            let (mut ids, mut n) = (std::ptr::null_mut(), 0u32);
+            manager.GetFolderIds(&mut ids, &mut n).ok()?;
+            let mut kinds = Vec::new();
+            for i in 0..n as usize {
+                let id = *ids.add(i);
+                // A folder with no place on a drive (the Control Panel and such) has no path.
+                let Ok(at) = SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None) else {
+                    continue;
+                };
+                let path = at.to_string().ok();
+                CoTaskMemFree(Some(at.0 as *const _));
+                let Some(path) = path.filter(|p| !p.is_empty()) else {
+                    continue;
+                };
+                kinds.push(match path.starts_with(r"\\") {
+                    true => Some(REMOTE),
+                    false => drive_kind(Path::new(&path)),
+                });
+            }
+            CoTaskMemFree(Some(ids as *const _));
+            Some(kinds)
+        }
     }
 
     /// `Some(true)` if `path`'s volume will recycle, `Some(false)` if it bypasses the bin, `None`
@@ -1373,6 +1434,17 @@ mod win {
         let policy_nuke = read_policy_nuke();
         if policy_nuke == Some(true) {
             return Some(false);
+        }
+        // A share, a stick or a card has no bin, unless one can be there after all; then it's as unknown as before, and the
+        // shell is asked (Armin: two photos on a share got a question about the bin, and then one about deleting for good).
+        if let Some(kind) = drive_kind(path).filter(|k| matches!(*k, REMOVABLE | REMOTE)) {
+            let policy = read_dword(HKEY_CURRENT_USER, POLICIES_EXPLORER, "RecycleBinDrives")
+                .or_else(|| read_dword(HKEY_LOCAL_MACHINE, POLICIES_EXPLORER, "RecycleBinDrives"))
+                .is_some();
+            return match bin_may_be_there(kind, policy, own_folder_kinds()) {
+                true => None,
+                false => Some(false),
+            };
         }
         let guid = volume_guid(path)?;
         let key = format!("{BITBUCKET_VOLUME}{guid}");
@@ -1462,6 +1534,48 @@ mod tests {
     use super::pick_trashed;
     #[cfg(windows)]
     use super::recycle_decision;
+
+    /// A share or a stick certainly has no bin only when nothing could give it one (Rowan): not with a folder of the
+    /// person's own on such a drive or one whose drive is unknown, not with the policy, not when the folders can't be listed.
+    #[cfg(windows)]
+    #[test]
+    fn a_share_has_no_bin_only_when_nothing_could_give_it_one() {
+        use super::win::bin_may_be_there;
+        const FIXED: u32 = 3;
+        const REMOVABLE: u32 = 2;
+        const REMOTE: u32 = 4;
+        let own = |kinds: &[Option<u32>]| Some(kinds.to_vec());
+        assert!(!bin_may_be_there(
+            REMOTE,
+            false,
+            own(&[Some(FIXED), Some(FIXED)])
+        ));
+        assert!(!bin_may_be_there(
+            REMOVABLE,
+            false,
+            own(&[Some(FIXED), Some(REMOTE)])
+        ));
+        assert!(
+            bin_may_be_there(REMOTE, false, own(&[Some(FIXED), Some(REMOTE)])),
+            "Documents on a server"
+        );
+        assert!(
+            bin_may_be_there(REMOVABLE, false, own(&[Some(REMOVABLE)])),
+            "a folder on a stick"
+        );
+        assert!(
+            bin_may_be_there(REMOTE, false, own(&[Some(FIXED), None])),
+            "a folder of unknown kind"
+        );
+        assert!(
+            bin_may_be_there(REMOTE, true, own(&[Some(FIXED)])),
+            "the policy"
+        );
+        assert!(
+            bin_may_be_there(REMOTE, false, None),
+            "the folders couldn't be listed"
+        );
+    }
 
     /// Whatever has the photo's old name stays, even a link that leads nowhere.
     #[cfg(target_os = "macos")]
