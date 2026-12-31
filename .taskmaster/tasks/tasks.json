@@ -3218,7 +3218,7 @@
           {
             "id": 3,
             "title": "See it on Windows and Linux",
-            "description": "The tab with a real disc's lettering, the highlighted line while it plays, a click on a word, Copy. Armin or Ember on Windows. No real song in the repository. Seen on Linux by Rowan and on Windows by Armin, 2026-12-31, with a made-up song: seven lines, the sung one lit, a click on a word, Copy. Whether a screen reader gets the lines is still being checked.",
+            "description": "The tab with a real disc's lettering, the highlighted line while it plays, a click on a word, Copy. Armin or Ember on Windows. No real song in the repository. Seen on Linux by Rowan and on Windows by Armin, 2026-12-31, with a made-up song: seven lines, the sung one lit, a click on a word, Copy. A screen reader doesn't get the lines there: task #427.",
             "status": "done"
           },
           {
@@ -3236,6 +3236,37 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": []
+      },
+      {
+        "id": 427,
+        "title": "Windows: the Transcript tab has no text for a screen reader",
+        "description": "The lines of a transcript or of a karaoke song's lyrics are in the tree without their text, and no panel is in it at all until something makes Blaze draw again, such as the mouse (Armin, ARM64 VM, 2026-12-31). Ember has the details and the cause of the second part. The panel is drawn in crates/blaze-app/src/panels_ui/transcript.rs, without widget_info.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          416,
+          425
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Each line says its text, its time, and whether it's the one being sung or spoken",
+            "description": "With a click on it as its action, as with the mouse.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "The panels are there when a screen reader asks for the first time",
+            "description": "Without the mouse having to move.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Listen to it with VoiceOver on a Mac",
+            "description": "In a test Mac, not on anybody's own.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
