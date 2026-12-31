@@ -459,6 +459,10 @@ impl AppCore {
 
     /// Refresh: somebody wants to see what's there now, and the sizes and counts of folders as well.
     pub fn browse_refresh(&mut self) {
+        // In an archive that isn't the same any more there's nothing to read again but all of it.
+        if self.browse.packed().is_some() && self.open_changed_archive() {
+            return;
+        }
         self.browse.counts.look_again();
         self.browse.sizes.refresh();
         self.browse_reads_again();
@@ -905,11 +909,16 @@ impl AppCore {
             return;
         };
         let archive = self.browse.packed().and(self.open_archive_names());
+        let changed = self.archive_has_changed();
         let b = &mut self.browse;
         // Whoever leaves an archive needs its names no more.
         let had = b.names.as_ref().zip(archive.as_ref());
         if !had.is_some_and(|(names, archive)| names.are_of(archive)) {
-            let archive = archive.as_ref().filter(|_| b.visible);
+            // What's in its place by now has another table of contents.
+            let archive = archive.as_ref().filter(|_| b.visible && !changed);
+            if archive.is_some() {
+                self.still_there.archive.look_again();
+            }
             let (readers, now) = (&self.tree_readers, self.now);
             b.names = archive.map(|a| crate::packed_folder::Names::read(a, readers, now));
         }
@@ -1695,7 +1704,9 @@ impl AppCore {
             let row = self.browse_spot(at).map(|s| s.id);
             if row == Some(path_id(&archive)) {
                 self.browse_focus(at);
-                self.browse_to(archive);
+                if !self.open_changed_archive() {
+                    self.browse_to(archive);
+                }
                 return true;
             }
         }

@@ -50,9 +50,16 @@ impl Names {
         let kind = blaze_source::archive_kind(&archive.at).filter(|k| k.has_contents());
         if let Some(kind) = kind {
             let (at, theirs) = (archive.at.clone(), progress.clone());
+            let whole = archive.whole.clone();
             readers.run(Place::to_list(&archive.at), off.clone(), move || {
                 // Whoever has opened it has seen its names, so there's nothing to say when they can't be read now.
-                _ = tell.send(blaze_source::contents(&at, kind, &theirs).unwrap_or_default());
+                let files = blaze_source::contents(&at, kind, &theirs).unwrap_or_default();
+                // Another program can have put another archive in its place. Then the list would have some of both (Fabio, 2026-12-31).
+                let same = {
+                    let names: HashSet<&str> = files.iter().map(|f| f.name.as_str()).collect();
+                    (0..whole.len()).all(|i| names.contains(whole.name(i)))
+                };
+                _ = tell.send(if same { files } else { Vec::new() });
             });
         }
         Names {

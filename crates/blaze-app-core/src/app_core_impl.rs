@@ -14,6 +14,7 @@
 /// dispatch and the residency engine.
 mod animation;
 pub mod archive_look;
+mod archive_news;
 mod archive_open;
 mod arrows;
 pub mod audio_play;

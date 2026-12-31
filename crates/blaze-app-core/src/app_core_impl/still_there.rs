@@ -17,6 +17,7 @@ pub struct StillThere {
     wont_play: Option<WontPlay>,
     lost: Lost,
     pub(super) news: super::file_news::FileNews,
+    pub(super) archive: super::archive_news::ArchiveNews,
 }
 
 /// Photos that couldn't be read because they aren't there. While the card of one is up, Blaze looks again now and then, and when they're back, they come by
@@ -70,6 +71,7 @@ impl AppCore {
             self.browse_reads_again();
         }
         self.still_there.news.look_again();
+        self.still_there.archive.look_again();
         let Some(path) = self.viewed_on_disk() else {
             return;
         };
@@ -310,6 +312,7 @@ impl AppCore {
             self.tick_wont_play(now),
             self.tick_lost(now),
             self.tick_came_back(now),
+            self.tick_archive_news(now),
         ];
         wakes.into_iter().flatten().min()
     }

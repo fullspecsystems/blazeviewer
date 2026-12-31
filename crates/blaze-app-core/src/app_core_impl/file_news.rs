@@ -70,7 +70,7 @@ impl FileNews {
 }
 
 /// It asks the drive, so only on a reader's thread.
-fn stamp_of(path: &Path) -> Option<FileStamp> {
+pub(super) fn stamp_of(path: &Path) -> Option<FileStamp> {
     FileStamp::of(path)
 }
 

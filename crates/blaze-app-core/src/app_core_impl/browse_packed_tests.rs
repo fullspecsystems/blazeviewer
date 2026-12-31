@@ -579,3 +579,47 @@ fn a_folder_that_really_has_the_sign() {
         assert_eq!(o.core.browse_view().title, folder);
     }
 }
+
+/// Another program has put another archive in its place. What's on screen stays, a message says so once, and going into it again shows the new one, and never some of both (Fabio, 2026-12-31).
+#[test]
+fn an_archive_that_was_replaced_is_opened_anew() {
+    let mut o = open(&TRIP);
+    let wait = |core: &mut AppCore, what: &str, done: &dyn Fn(&AppCore) -> bool| {
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while !done(core) {
+            assert!(std::time::Instant::now() < end, "never: {what}");
+            core.now = std::time::Instant::now();
+            core.tick();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    // Its file has been looked at.
+    wait(&mut o.core, "looked", &|c| c.still_there.archive.is_known());
+    o.core.toast_native = None;
+    let new = ["Other/r.jpg", "cover.jpg", "new.txt"];
+    let files: Vec<(&str, &[u8])> = new.iter().map(|n| (*n, &b"another picture"[..])).collect();
+    std::fs::remove_file(&o.at).unwrap();
+    zip(&o.at, &files);
+    o.core.came_to_front();
+    wait(&mut o.core, "said", &|c| c.toast_native.is_some());
+    let said = o.core.toast_native.take().unwrap().message;
+    assert!(said.starts_with("trip.zip has changed."), "{said}");
+    assert!(o.core.source.len() > 3, "the photos stay");
+    // Told once.
+    o.core.came_to_front();
+    for _ in 0..30 {
+        o.core.now = std::time::Instant::now();
+        o.core.tick();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(o.core.toast_native.is_none());
+    // Out of it and into it again.
+    let folder = o.dir.path().to_path_buf();
+    o.core.browse_to(folder);
+    settle(&mut o.core);
+    o.core.effects.clear();
+    let row = o.row("trip.zip");
+    assert!(o.core.browse_open(row));
+    let name = |e: &contract::CoreEffect| format!("{e:?}").contains("trip.zip");
+    assert!(o.core.effects.iter().any(name), "{:?}", o.core.effects);
+}
