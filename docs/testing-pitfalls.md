@@ -105,6 +105,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   done, then compare. The app's own message on stderr says "Bringing back … failed". (Hit 2026-12-31: 32 of 200 files.)
 - **The Recycle Bin grows by a gigabyte in a few minutes:** Undo of a copy puts the copies there, as it should. Count the bin's items
   and bytes before and after a test, and use a move where many files are needed. (Hit 2026-12-31.)
+- **The Recycle Bin's folder has far more `$I` files than the bin has items:** Windows leaves the `$I` file (old path, size, time of the delete) behind when
+  something is put back, by Undo in Blaze or by the shell's own Restore. The bin neither shows nor counts those. Count the `$R` files, or ask
+  `SHQueryRecycleBin`. (Hit 2026-12-31: 2,246 `$I` for 885 items.)
+- **In a PowerShell script, a condition is never true inside `Wait-Until`, though it is outside:** a function sees the variables of whoever calls it, and
+  `Wait-Until`'s own parameters are `$c` and `$ms`. A block that uses a `$c` of the script gets the helper's instead. Give the script's variables longer names.
+  (Hit 2026-12-31.)
 
 ## Updates (Velopack)
 
