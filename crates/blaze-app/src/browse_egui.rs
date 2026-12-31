@@ -1105,7 +1105,8 @@ fn sidebar(
     // What's viewed together: one row above the part that scrolls, always in sight while it's there (the owner,
     // 2026-12-30: scrolled down, he never saw it come), as the Mac's.
     if let Some(v) = core.browse_viewing() {
-        viewing_row(ui, p, &v, events);
+        // One block with Checked, with one line below both, as on the Mac.
+        viewing_row(ui, p, &v, core.browse_checked().count == 0, events);
     }
     // And Checked below it, while something is checked: one block of pinned rows (JD, 2026-12-31).
     checked_row(ui, p, core, events);
@@ -1550,6 +1551,7 @@ fn viewing_row(
     ui: &mut egui::Ui,
     p: &Palette,
     v: &blaze_app_core::app_core_impl::browse_viewing::Viewing,
+    line: bool,
     events: &mut Vec<Event>,
 ) {
     let (strip, row) =
@@ -1610,11 +1612,13 @@ fn viewing_row(
     } else if row.on_hover_text(&v.says).clicked() {
         events.push(Event::AllOpen);
     }
-    ui.painter().hline(
-        strip.x_range(),
-        strip.bottom() - 0.5,
-        Stroke::new(1.0_f32, p.card_stroke),
-    );
+    if line {
+        ui.painter().hline(
+            strip.x_range(),
+            strip.bottom() - 0.5,
+            Stroke::new(1.0_f32, p.card_stroke),
+        );
+    }
 }
 
 /// The foot, as on Windows: how many there are and a slider for the

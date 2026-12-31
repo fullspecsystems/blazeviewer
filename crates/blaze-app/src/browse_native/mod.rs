@@ -4310,7 +4310,8 @@ fn tip_text(id: usize) -> String {
 
 /// The Viewing row above the sidebar, as the Mac has it: the stack in the accent, "Viewing" in grey, what's viewed in the
 /// text colour, its x always there, a thin line below, and grey behind it while Browse lists them.
-unsafe fn paint_viewing(hdc: HDC, strip: RECT, x: RECT, dark: bool, line: HBRUSH) {
+/// `line`: the line below it, when the Checked row isn't: the two are one block with one line below both, as on the Mac.
+unsafe fn paint_viewing(hdc: HDC, strip: RECT, x: RECT, dark: bool, line: Option<HBRUSH>) {
     let (row, scale, font) = SHARED.with(|s| {
         let s = s.borrow();
         (s.viewing_row.clone(), s.scale, s.font)
@@ -4376,11 +4377,13 @@ unsafe fn paint_viewing(hdc: HDC, strip: RECT, x: RECT, dark: bool, line: HBRUSH
     }
     SelectObject(hdc, old);
     draw_icon(hdc, x, px(9.0), c.dim, blaze_ui::icon::Icon::Xmark);
-    let under = RECT {
-        top: strip.bottom - 1,
-        ..strip
-    };
-    FillRect(hdc, &under, line);
+    if let Some(line) = line {
+        let under = RECT {
+            top: strip.bottom - 1,
+            ..strip
+        };
+        FillRect(hdc, &under, line);
+    }
 }
 
 /// The pinned Checked row (JD, 2026-12-31): a check in a disc of the accent, "Checked", how many, and its x, which
@@ -7032,7 +7035,13 @@ unsafe fn paint_pane(h: HWND) {
         FillRect(hdc, &rect(x, g.content_top, x + 1, g.foot.top), line);
     }
     if let Some((strip, x)) = g.viewing {
-        paint_viewing(hdc, strip, x, dark, line);
+        paint_viewing(
+            hdc,
+            strip,
+            x,
+            dark,
+            g.checked_pinned.is_none().then_some(line),
+        );
     }
     if let Some((strip, x)) = g.checked_pinned {
         paint_checked_pinned(hdc, strip, x, dark, line);
