@@ -35,6 +35,11 @@ impl AppCore {
             file: self.can_modify_file(),
             checked: self.checked_on_disk().count,
             asks: self.trash_checked_asks(),
+            // As `deselect_all` does it: all files on a disk when some are in other folders, and otherwise what's checked in what's open.
+            unchecks: match self.unchecks_the_disk() {
+                true => (self.browse_checked().count, true),
+                false => (self.selection.len(), false),
+            },
             library,
         }
     }
@@ -67,6 +72,12 @@ impl AppCore {
         };
         self.browse.picked_rows.set(Some((now, rows)));
         rows
+    }
+
+    /// Uncheck All by the photo is about every checked file on a disk: some are in other folders, or nothing is checked in what's open, such as an archive.
+    pub(super) fn unchecks_the_disk(&self) -> bool {
+        let others = self.selection.is_empty() && self.browse_checked().count > 0;
+        others || !self.checked_elsewhere().is_empty()
     }
 
     /// The files that a command for the checked ones is about: all that are on a disk, in whichever folders. What's checked in an archive or a library is only known in there,

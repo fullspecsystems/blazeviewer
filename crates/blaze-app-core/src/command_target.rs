@@ -33,6 +33,8 @@ pub struct Facts {
     pub checked: usize,
     /// Moving those to the Trash asks first.
     pub asks: bool,
+    /// Uncheck All by the photo: how many that is, and whether some are in folders that the viewer isn't in.
+    pub unchecks: (usize, bool),
     /// The viewer has a photo library that can be changed: what Delete, Delete Immediately and Delete Checked are called there ("" where there's none), and how many of its
     /// photos are checked.
     pub library: Option<([&'static str; 3], usize)>,
@@ -56,6 +58,8 @@ pub struct FileCommands {
     /// For good. Only for the photo on screen: nobody deletes rows or checked files like that.
     pub delete: FileCommand,
     pub trash_checked: FileCommand,
+    /// In the Edit menu: Deselect All for the blue rows, and Uncheck All by the photo.
+    pub none: FileCommand,
 }
 
 struct Words {
@@ -108,6 +112,12 @@ pub fn file_commands(facts: &Facts) -> FileCommands {
         None => (command("Rename…", facts.file), "Advanced Rename…"),
     };
     let names_checked = format!("Rename {}…", checked_files(facts.checked));
+    let none = match (facts.rows, facts.unchecks) {
+        (Some(rows), _) => command("Deselect All", rows.selected > 0),
+        // It says how far it reaches, as somebody may not think of those in other folders any more.
+        (None, (n, true)) => command(&format!("Uncheck All {} Files", number(n)), true),
+        (None, (n, false)) => command("Uncheck All", n > 0),
+    };
     let mut all = FileCommands {
         advanced_rename: command(advanced, rename.enabled),
         rename,
@@ -118,6 +128,7 @@ pub fn file_commands(facts: &Facts) -> FileCommands {
             &(trash_checked(facts.checked) + if facts.asks { "…" } else { "" }),
             checked,
         ),
+        none,
     };
     match (facts.rows, facts.library) {
         (Some(rows), _) => {
@@ -167,7 +178,7 @@ mod tests {
                         file,
                         checked,
                         asks: checked > 1,
-                        library: None,
+                        ..Default::default()
                     };
                     file_commands(&facts)
                 };
@@ -234,6 +245,14 @@ mod tests {
         assert_eq!(several.rename.title, "Rename 3 Files…");
         assert_eq!(several.advanced_rename, FileCommand::default());
         assert!(several.trash.enabled && !several.delete.enabled);
+        assert_eq!(several.none.title, "Deselect All");
+        let none = |unchecks| {
+            let none = file_commands(&Facts { unchecks, ..facts }).none;
+            (none.title, none.enabled)
+        };
+        assert_eq!(none((0, false)), ("Uncheck All".into(), false));
+        assert_eq!(none((3, false)), ("Uncheck All".into(), true));
+        assert_eq!(none((12, true)), ("Uncheck All 12 Files".into(), true));
     }
 
     /// In the list of a library's place they're about files again, and never about what's checked in the library.

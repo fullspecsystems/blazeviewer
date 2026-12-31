@@ -4,6 +4,7 @@ use super::super::browse::folder_tests::{tree, viewing};
 use super::super::browse::tests::{at, filter, settle, shown};
 use super::super::browse_keys::tests::press;
 use super::*;
+use crate::app_core_impl::test_support::FakeArchive;
 use crate::browse_picks::Pick;
 use contract::{CoreEffect, CoreEvent};
 
@@ -568,6 +569,47 @@ fn a_command_never_grows_after_it_was_given() {
     assert_eq!(core.browse_checked().count, 6, "and they're checked again");
 }
 
+/// An archive is open, or nothing is. What's checked on the disk still is, and the commands that name it work, as Shift-V does. With something checked in the archive it's that.
+#[test]
+fn checked_files_are_there_with_an_archive_open_too() {
+    let (_dir, _root, mut core) = shelf(4);
+    let zip = std::sync::Arc::new(FakeArchive {
+        names: vec!["p1.jpg".into(), "p2.jpg".into()],
+        container: PathBuf::from("x.zip"),
+    });
+    core.rebuild_playlist(zip, PathBuf::from("x.zip"), None, false, 0);
+    settle(&mut core);
+    core.browse_take_keys(false);
+    let says = |core: &AppCore| {
+        let all = core.file_commands();
+        [&all.rename_checked, &all.none].map(|c| (c.title.clone(), c.enabled))
+    };
+    let four = [
+        ("Rename 4 Checked Files…".into(), true),
+        ("Uncheck All 4 Files".into(), true),
+    ];
+    assert_eq!(says(&core), four);
+    core.handle(CoreEvent::MenuAction(Action::RenameChecked));
+    assert_eq!(offered(&mut core).len(), 4);
+    core.click_selected(0, false);
+    let page = [
+        ("Rename Checked Files…".into(), false),
+        ("Uncheck All".into(), true),
+    ];
+    assert_eq!(says(&core), page);
+    core.handle(CoreEvent::MenuAction(Action::DeleteSelected));
+    assert_eq!(
+        (asks(&mut core), said(&core)),
+        (None, "Only files can be moved or deleted".into())
+    );
+    core.handle(CoreEvent::MenuAction(Action::DeselectAll));
+    assert_eq!(says(&core), four, "only the page's check is gone");
+    core.handle(CoreEvent::MenuAction(Action::DeselectAll));
+    assert_eq!(core.browse_checked().count, 0);
+    core.undo();
+    assert_eq!(core.browse_checked().count, 4);
+}
+
 /// What the menus cost that ask with every frame, with 10,000 rows and as many checks. By hand: `cargo test --release … what_the_menus_cost -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement"]
@@ -576,7 +618,7 @@ fn what_the_menus_cost() {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let (_dir, root) = tree(&names);
     let mut core = viewing(&root, "trip", 0);
-    let mut measure = |what: &str, core: &mut AppCore, change: &mut dyn FnMut(&mut AppCore)| {
+    let measure = |what: &str, core: &mut AppCore, change: &mut dyn FnMut(&mut AppCore)| {
         let mut took: Vec<_> = (0..2000)
             .map(|_| {
                 change(core);

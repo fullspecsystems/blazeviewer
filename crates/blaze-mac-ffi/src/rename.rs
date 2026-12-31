@@ -265,6 +265,7 @@ impl AppCoreHandle {
             ("delete", &all.trash),
             ("delete_permanent", &all.delete),
             ("delete_selected", &all.trash_checked),
+            ("deselect_all", &all.none),
         ];
         let line = |(id, c): &(&str, &blaze_app_core::command_target::FileCommand)| {
             format!("{id}\t{}\t{}", flat(&c.title), u8::from(c.enabled))
