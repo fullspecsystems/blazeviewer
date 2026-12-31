@@ -3339,7 +3339,7 @@
       {
         "id": 432,
         "title": "Browse: get to a network drive that isn't connected yet",
-        "description": "The owner's idea, decided on 2026-12-31: a dialog to connect comes after 0.12 is out. A share that's connected is in the sidebar among the drives already, with its own symbol. There's no way to connect one from Blaze. Passwords stay the system's business: Blaze never asks for one, sees one or keeps one, and there's no list of servers used (privacy). A share can be pinned like any folder.",
+        "description": "The owner's idea, decided on 2026-12-31: all four parts below are built after 0.12 is out, the servers nearby included. A share that's connected is in the sidebar among the drives already, with its own symbol. There's no way to connect one from Blaze. Passwords stay the system's business: Blaze never asks for one, sees one or keeps one, and there's no list of servers used (privacy). A share can be pinned like any folder.",
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
@@ -3365,7 +3365,7 @@
           {
             "id": 4,
             "title": "Servers nearby",
-            "description": "Finder's Network folder lists them by Bonjour. macOS asks for permission to use the local network for that, so only when somebody opens it, and only if 1 and 2 aren't enough.",
+            "description": "Finder's Network folder lists them by Bonjour. macOS asks for permission to use the local network for that, so nothing is searched until somebody opens it. Comes last of the four.",
             "status": "pending"
           }
         ]
