@@ -219,6 +219,11 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
   except for the catch (8 points in, still for 17, 8 out), and nothing jumps in windows from 1,400 to 900 points. **Known and left:** in a band of 50 points of window width
   (1,163 to 1,212 there) the edge crosses Browse's own button, as the button has to pass it somewhere, and under 1,050 the list keeps 230 points and the edge is among the
   arrows again. A drag that begins in the gap doesn't catch, and a toolbar without Browse's button, or with it at the end, has no gap.
+  **Later that day, from the owner trying it on a laptop with Giz** (decided: "I'd keep it this way"): a dragged edge gives way as well when the window gets narrower, and
+  comes back to its width, unless it was dragged past the gap (`BrowseModel.listIsPast`, kept). Nothing catches while the toolbar is hidden. Resizing the window showed a black
+  strip beside the edge: the canvas lies above Browse, and a frame from before the window got narrower reached over it. Beside Browse the canvas is clipped now, and while a
+  border of the window is dragged, the old frame is held in the middle (`MetalCanvas.place`). An archive's card dimmed after each resize, as it asked for a frame of today's
+  `epoch`. It asks for one of today's content now (`content_epoch`), on all systems.
 
 - **2026-12-31 · Rowan · Checked is a pinned row (the owner).** Above the scrolling part of the sidebar, below Viewing, only while something is checked. Count and x are always visible, and
   the x asks nothing: it says what it did, and Undo brings the checks and the row back. While the checked files are listed and the last one goes, the list stays, empty, so that Undo brings
