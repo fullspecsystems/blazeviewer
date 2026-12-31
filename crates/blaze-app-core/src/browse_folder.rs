@@ -43,6 +43,8 @@ pub(crate) struct Listing {
     pub left_out: usize,
     /// Whether that's all there is. Not for a folder that couldn't be read: nobody knows what's in there then.
     pub whole: bool,
+    /// `files` once more, for a folder in the archive that's open (task #422).
+    pub packed: Option<Arc<crate::packed_folder::View>>,
 }
 
 /// What a row was when the listing was read, which is what somebody saw.
@@ -84,6 +86,7 @@ impl Listing {
             others: false,
             left_out: 0,
             whole: false,
+            packed: None,
         }
     }
 
@@ -96,6 +99,28 @@ impl Listing {
             others: false,
             left_out: 0,
             whole: true,
+            packed: None,
+        }
+    }
+
+    /// A folder in the archive that's open.
+    pub fn of_packed(
+        view: crate::packed_folder::View,
+        folders: Vec<Folder>,
+        facts: Vec<Facts>,
+        others: bool,
+        left_out: usize,
+    ) -> Listing {
+        let view = Arc::new(view);
+        Listing {
+            files: view.clone(),
+            folders: folders.into(),
+            facts: Some(facts.into()),
+            above: None,
+            others,
+            left_out,
+            whole: true,
+            packed: Some(view),
         }
     }
 
@@ -125,6 +150,9 @@ impl Listing {
 
     /// Whether it's a file that Blaze can't show. By its name, as for all others.
     pub fn is_other(&self, entry: usize) -> bool {
+        if let Some(view) = &self.packed {
+            return self.item(entry).is_some_and(|i| view.is_other(i));
+        }
         self.others
             && self.item(entry).is_some_and(|i| {
                 let path = self.files.path(i);
@@ -390,6 +418,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
         others: shown.others,
         left_out,
         whole: true,
+        packed: None,
     })
 }
 
@@ -448,6 +477,7 @@ pub(crate) fn read_together(together: &[PathBuf]) -> Read {
         others: false,
         left_out: 0,
         whole: true,
+        packed: None,
     })
 }
 
@@ -504,6 +534,9 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
         files.extend(all.map(Path::to_path_buf));
         above.extend(std::iter::repeat_n(of(folder), part.files.len()));
     }
+    // All of them are in the same archive, or none is.
+    let views = parts.iter().filter_map(|p| p.packed.as_deref());
+    let packed = crate::packed_folder::View::woven(views).map(Arc::new);
     let facts: Option<Vec<&[Facts]>> = parts.iter().map(|p| p.facts.as_deref()).collect();
     let facts = facts.map(|facts| {
         let split = || {
@@ -519,13 +552,17 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
             .collect()
     });
     Listing {
-        files: Arc::new(FsSource::new(files)),
+        files: match &packed {
+            Some(view) => view.clone(),
+            None => Arc::new(FsSource::new(files)),
+        },
         folders: folders.into(),
         facts,
         above: Some(above.into()),
         others: parts.iter().any(|p| p.others),
         left_out: parts.first().map_or(0, |p| p.left_out),
         whole: true,
+        packed,
     }
 }
 

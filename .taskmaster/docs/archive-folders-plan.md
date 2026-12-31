@@ -40,4 +40,6 @@ archive that's open, in memory, instead of from the disk.
 
 ## Handoff
 
-- **31 December · Rowan.** Plan written, nothing built yet.
+- **31 December · Rowan.** Plan written.
+- **31 December · Rowan.** Step 1 is built: `packed_folder.rs` (`Packed::list`, `View`), and the weaving of open folders in `browse_folder.rs`. Nothing uses it yet. A property test found that a name such as
+  `a/./b.jpg` makes a folder that's in itself. Such parts of a name are left out now (`packed_folder::parts`). To check in step 2: whether the older tree of an archive in the sidebar can go round the same way.

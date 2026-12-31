@@ -1586,6 +1586,15 @@ pub struct ScopedSource {
 }
 
 impl ScopedSource {
+    /// Only these items of `inner`, in this order.
+    pub fn of(inner: Arc<dyn ItemSource>, index: Vec<usize>) -> Self {
+        ScopedSource {
+            inner,
+            index,
+            beside: Vec::new(),
+        }
+    }
+
     /// Without the items for which `belongs` says that they're part of another one. Whoever asks what's beside that one finds them.
     pub fn without(inner: Arc<dyn ItemSource>, belongs: impl Fn(usize) -> bool) -> Self {
         let (beside, index) = (0..inner.len()).partition(|&i| belongs(i));
