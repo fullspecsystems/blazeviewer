@@ -210,6 +210,17 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-30, evening · Rowan · All Files (#411), and what's on `next` but not on main.** `main` is 5b7782e9 (all three systems green). `next` is 570fca90:
+  Mac (14,260 Rust tests, 41 Swift suites) and Linux green on this code, the full Windows run still to come.
+  - **All Files:** `Shown::others` makes `browse_folder::read` list every file that isn't hidden. `Listing::is_other` goes by the name (`classify_library_file`), as
+    everything else does, and only for listings of Browse's own: the viewer's deck never has one. `View::all_files`, `empty` and `offers_all_files` are for the hosts;
+    the words come from the core. A click, View Folder and Found leave the others out. Return says that Blaze can't show it: **what a double-click does is the
+    owner's to say** (asked on 2026-12-30: the usual program, but never programs or scripts).
+  - **#410:** Blaze comes to the front on Windows without a made-up Alt press. **Before it goes to main, somebody has to try a real drop from Explorer:** the keys
+    must work in Blaze at once (an earlier find of the owner's). Armin, 2026-12-31.
+  - **A second start** hands its photo over before it moves the model folders or looks for updates. The first half is tried on Windows, the second isn't.
+  - Deleting thousands of files says how far the look before the question is.
+
 - **2026-12-29, late · Rowan · Browse opens by itself.** The owner's table: a double-clicked photo shows just the photo, a folder that somebody opens comes with
   Browse, and so does a start with nothing. On a new installation (no settings file) that's so from the first start, later only if Browse was left open, and
   whoever updates finds Blaze as it was. It counts what goes through `open_paths` (the dialog, a drop, Finder, Explorer, a terminal), not Next Folder or the
