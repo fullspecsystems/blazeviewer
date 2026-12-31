@@ -143,7 +143,7 @@ public static string RealDrag(int x0,int y0,int x1,int y1,IntPtr onto,bool stop,
  RealMove(x0,y0);System.Threading.Thread.Sleep(150);uint mark=LastInput();RealButton(true);System.Threading.Thread.Sleep(150);mark=LastInput();
  var net=new System.Threading.Thread(()=>{for(int i=0;i<60&&button;i++)System.Threading.Thread.Sleep(100);if(button)LetGo();});net.IsBackground=true;net.Start();
  for(int s=1;s<=20;s++){if(stop&&LastInput()!=mark){LetGo();return "somebody";}if(hold!=0&&s==6)RealKey(hold,true);RealMove(x0+(x1-x0)*s/20,y0+(y1-y0)*s/20);System.Threading.Thread.Sleep(25);mark=LastInput();}
- System.Threading.Thread.Sleep(250);if(stop&&LastInput()!=mark){LetGo();return "somebody";}if(At(x1,y1)!=onto){LetGo();return "covered";}RealButton(false);if(hold!=0){System.Threading.Thread.Sleep(150);RealKey(hold,false);}return "";}
+ System.Threading.Thread.Sleep(250);if(stop&&LastInput()!=mark){LetGo();return "somebody";}var over=At(x1,y1);if(over!=onto){uint op;GetWindowThreadProcessId(over,out op);var or=new RECT();GetWindowRect(over,out or);LetGo();return "covered by a window of class "+Cls(over)+", process "+op+", at "+or.L+","+or.T+" to "+or.R+","+or.B;}RealButton(false);if(hold!=0){System.Threading.Thread.Sleep(150);RealKey(hold,false);}return "";}
 // Whatever is still held. A drag is called off with Esc before the button goes up, so that nothing is dropped anywhere.
 public static void LetGo(){if(button){RealKey(0x1B,true);RealKey(0x1B,false);System.Threading.Thread.Sleep(120);RealButton(false);}foreach(int k in held.ToArray())RealKey(k,false);}
 // The top window at a point of the screen.
