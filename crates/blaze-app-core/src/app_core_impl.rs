@@ -384,6 +384,7 @@ impl AppCore {
             last_nav: Nav::Forward,
             displayed_item: None,
             presented_epoch: None,
+            content_epoch: 1,
             presented_kind: None,
             bg: crate::background::BackgroundOps::new(),
             dir_scan: None,
@@ -5473,6 +5474,7 @@ impl AppCore {
         self.poster_sel.reset(self.content_gen);
         self.retry.reset();
         self.rebuild_ring(false);
+        self.content_epoch = self.epoch;
         // #119: a content boundary explicitly quiesces the pool (an empty want-set
         // cancels every queued/in-flight job in both validity domains). Content jobs
         // no longer die by the epoch coincidence, and paths that never re-prefetch

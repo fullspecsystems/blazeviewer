@@ -114,13 +114,16 @@ impl AppCore {
     /// Allocation-free, unlike [`door_card`](Self::door_card), which builds Strings: a
     /// per-frame visibility gate must not allocate.
     pub fn door_presented(&self) -> bool {
-        // Gate on the frame being **actually on screen** at the current epoch, not merely named:
+        // Gate on the frame being **actually on screen**, not merely named:
         // `rebuild_playlist` sets `displayed_item` to the new current index with
         // `presented_epoch = None` (nothing presented yet — the renderer still holds the old
         // frame). Without this check the door card would flash over that held photo the instant a
         // door becomes the current item, before its own (transparent) frame is presented — the
         // owner-reported "card on top of a photo" (and the archive-open card-with-no-image).
-        self.presented_epoch == Some(self.epoch)
+        //
+        // In whatever size: a resize makes the frame again, and the empty one that's up stays until then. Asking for today's size, the card went and came after each.
+        self.presented_epoch
+            .is_some_and(|at| at >= self.content_epoch)
             && self
                 .displayed_item
                 .is_some_and(|i| self.item_archive_kind(i).is_some())
@@ -731,6 +734,38 @@ mod tests {
         core.presented_epoch = Some(core.epoch);
         assert!(core.door_presented());
         assert!(core.door_card().is_some());
+    }
+
+    /// A resize makes the same card again in the new size, and until then the old one stays: it dimmed and brightened after every resize, and when Browse came or
+    /// went (the owner, 2026-12-31). New content behind the same number is another matter.
+    #[test]
+    fn a_door_card_stays_through_a_resize() {
+        let dir = std::env::temp_dir().join("blaze_door_card_resize");
+        let mut core = test_core();
+        let doors = || -> Arc<dyn ItemSource> {
+            Arc::new(FsSource::new(vec![
+                dir.join("photo.jpg"),
+                dir.join("album.zip"),
+            ]))
+        };
+        core.rebuild_playlist(doors(), dir.clone(), Some(dir.clone()), false, 1);
+        core.presented_epoch = Some(core.epoch);
+        assert!(core.door_card().is_some());
+        for _ in 0..3 {
+            core.invalidate_geometry();
+            assert_ne!(core.presented_epoch, Some(core.epoch), "it's made again");
+            assert!(core.door_presented() && core.door_card().is_some());
+        }
+        core.invalidate_content();
+        assert!(!core.door_presented() && core.door_card().is_none());
+        core.presented_epoch = Some(core.epoch);
+        assert!(core.door_card().is_some());
+        // Another folder: a photo may still be on screen, whatever was presented before.
+        core.invalidate_geometry();
+        core.rebuild_playlist(doors(), dir.clone(), Some(dir), false, 1);
+        assert!(core.door_card().is_none());
+        core.invalidate_geometry();
+        assert!(core.door_card().is_none(), "nor after a resize");
     }
 
     /// A real folder holding a photo, a photo library with a photo in it, and a sort folder.
