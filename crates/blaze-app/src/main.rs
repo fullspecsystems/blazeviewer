@@ -624,7 +624,7 @@ struct App {
     /// What Edit ▸ Deselect All (or Uncheck All) was last set to: Browse's selected rows while it has the keys.
     deselect_shown: Option<Option<usize>>,
     /// Whether the core knows the fixed drives yet, for the address bar's offers.
-    told_own_drives: bool,
+    told_own_drives: Option<u64>,
     /// The folders Browse lists are watched for new files (task #362).
     browse_watch: Option<browse_watch::Watcher>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
@@ -1491,7 +1491,7 @@ impl App {
             put_menu_shown: std::cell::RefCell::new(None),
             all_label_shown: None,
             deselect_shown: None,
-            told_own_drives: false,
+            told_own_drives: None,
             browse_watch: None,
             browse_menu_shown: None,
             browse_menu_layout: None,
@@ -2171,8 +2171,10 @@ impl App {
         if let Some(watch) = self.browse_watch.as_mut() {
             watch.watch(self.core.browse_watched());
         }
-        // The fixed drives, where the address bar may offer folders, told once (task #380).
-        if !std::mem::replace(&mut self.told_own_drives, true) {
+        // The fixed drives, where the address bar may offer folders (task #380), told again when what's known of the drives
+        // changed: on Windows they're known once the survey's thread has asked (task #403).
+        let drives = browse_places::drives_version();
+        if self.told_own_drives.replace(drives) != Some(drives) {
             self.core.browse_may_offer_in(browse_places::own_drives());
         }
         if self.content_insets_px() != self.core.content_insets {
@@ -8128,6 +8130,13 @@ fn main() {
     let proxy = event_loop.create_proxy();
     app.browse_watch = browse_watch::Watcher::start(move || {
         let _ = proxy.send_event(());
+    });
+    // The drives' kinds and names are asked on a thread (task #403), which wakes the loop when it knows them.
+    let proxy = std::sync::Mutex::new(event_loop.create_proxy());
+    browse_places::wake_with(move || {
+        if let Ok(proxy) = proxy.lock() {
+            let _ = proxy.send_event(());
+        }
     });
     // Hand the deferred open (archive or folder scan) to the app; `resumed` fires it once
     // the window and engine are up.

@@ -1,8 +1,9 @@
 //! Files on the clipboard for Browse's Copy, Cut and Paste (task #360), as Explorer and the file managers have them.
 //!
-//! Windows: `CF_HDROP` with a "Preferred DropEffect" of Move for a cut and Copy otherwise. A paste reads the files
-//! through the shell, which knows a folder without asking the drive, and gives a folder's path a separator at its end
-//! for the core. After files that were cut have been pasted, the clipboard is emptied, as Explorer empties it.
+//! Windows: `CF_HDROP` with a "Preferred DropEffect" of Move for a cut and Copy otherwise. A paste of what Blaze put there
+//! doesn't read the clipboard at all. Explorer's files are read through the shell, which knows a folder without asking the
+//! drive, and a folder's path gets a separator at its end for the core; a plain list is taken as it's written (task #403).
+//! After files that were cut have been pasted, the clipboard is emptied, as Explorer empties it.
 //!
 //! Linux: `text/uri-list` through arboard, which has no word for a cut. So on every system Blaze remembers what it put
 //! there itself. Only Linux infers Cut from this list. Windows uses the current clipboard's preferred effect.
@@ -69,6 +70,15 @@ fn sequence() -> Option<u32> {
 /// The files on the clipboard, a folder ending in a separator, whether they're to be moved, and whether they're what
 /// Blaze put there itself (nobody has written to the clipboard since). `None`: no files.
 pub fn take() -> Option<(Vec<PathBuf>, bool, bool)> {
+    // Nobody has written to the clipboard since Blaze put its files there, as its number says: they're those, as they were,
+    // and the clipboard isn't read. Read, a plain list of files can have the shell ask each one's drive (#403).
+    let then = *OURS_AT.lock().unwrap_or_else(|e| e.into_inner());
+    if let (Some(then), Some(now)) = (then, sequence()) {
+        let ours = OURS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some((files, cut)) = ours.filter(|_| then == now) {
+            return Some((files, cut, true));
+        }
+    }
     #[cfg(test)]
     let (listed, moving) = match TEST_READ.with(|mock| mock.take()) {
         Some(read) => read,
@@ -322,6 +332,30 @@ fn a_later_copy_of_the_same_files_is_not_an_earlier_cut() {
     *OURS_AT.lock().unwrap() = None;
     TEST_SEQUENCE.with(|s| s.set(None));
     assert_eq!(actual, Some((paths, false, false)));
+}
+
+/// While the clipboard is still what Blaze put there, it isn't read at all: its own record says what's on it (#403).
+#[test]
+#[cfg(windows)]
+fn blazes_own_files_are_known_without_reading_the_clipboard() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let ours = vec![
+        PathBuf::from(r"\\192.0.2.1\nobody\a.jpg"),
+        PathBuf::from(r"C:\p\trip\"),
+    ];
+    *OURS.lock().unwrap() = Some((ours.clone(), true));
+    *OURS_AT.lock().unwrap() = Some(5);
+    TEST_SEQUENCE.with(|s| s.set(Some(5)));
+    // What a read would find. It isn't read.
+    let read = vec![PathBuf::from(r"C:\elsewhere\b.jpg")];
+    TEST_READ.with(|mock| mock.set(Some((read, false))));
+    let actual = take();
+    let unread = TEST_READ.with(|mock| mock.take()).is_some();
+    *OURS.lock().unwrap() = None;
+    *OURS_AT.lock().unwrap() = None;
+    TEST_SEQUENCE.with(|s| s.set(None));
+    assert_eq!(actual, Some((ours, true, true)));
+    assert!(unread, "the clipboard was read");
 }
 
 /// What Blaze put there is its own while nobody has written to the clipboard since; the very same files copied by another
