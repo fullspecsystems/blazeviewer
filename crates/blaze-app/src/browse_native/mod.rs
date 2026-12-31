@@ -90,6 +90,8 @@ const ID_AS_LIST: usize = 9;
 const ID_AS_GRID: usize = 10;
 const ID_SHOW_CURRENT: usize = 11;
 const ID_ADDRESS: usize = 12;
+/// Under the words of an empty list, when the folder has files that Blaze can't show (#411).
+const ID_SHOW_ALL: usize = 13;
 /// The tooltip of the Viewing row's x: a part of the pane, not a window.
 const TIP_CLOSE_VIEWING: usize = 1;
 /// The bar for checked files' buttons, as tooltip tools: Move, Copy, the trash, the x.
@@ -590,6 +592,10 @@ struct Shared {
     /// The types for the menu: name, how many, whether only those are listed.
     types: Vec<(&'static str, usize, bool)>,
     types_label: String,
+    /// Whether all files are listed, also those Blaze can't show. `None`: there's no choosing, as in an archive (#411).
+    all_files: Option<bool>,
+    /// The empty list offers to list all files, with Show all files under its words.
+    offers_all: bool,
     resize: Option<Resize>,
     geometry: Geometry,
     /// The tree's width while its line is dragged, in pixels.
@@ -1343,12 +1349,17 @@ impl NativePane {
                 ID_AS_LIST,
                 ID_AS_GRID,
                 ID_SHOW_CURRENT,
+                ID_SHOW_ALL,
             ];
             let buttons: Vec<_> = ids
                 .iter()
                 .map(|&id| {
                     let b = child(w!("Button"), PCWSTR::null(), BS_OWNERDRAW, id);
                     let _ = SetWindowSubclass(b, Some(button_proc), id, 0);
+                    if id == ID_SHOW_ALL {
+                        // Only under an empty list's words, placed there (`paint_empty`).
+                        let _ = show_window(b, SW_HIDE);
+                    }
                     (id, b)
                 })
                 .collect();
@@ -3153,6 +3164,7 @@ impl NativePane {
                 }
             }
             s.types = types;
+            s.all_files = view.all_files;
         });
         !on.is_empty()
     }
@@ -3163,15 +3175,25 @@ impl NativePane {
             trouble.clone()
         } else if view.reading {
             "Reading this folder\u{2026}".to_string()
-        } else if view.rows == 0 && !view.pending {
-            if !view.filter.is_empty() {
-                format!("Nothing here matches \u{201c}{}\u{201d}", view.filter)
-            } else {
-                "This folder has no photos, videos or folders".to_string()
-            }
         } else {
-            String::new()
+            // The core says what an empty list is about: an empty folder, no viewable files, a filter (#411).
+            view.empty.clone()
         };
+        let offers = view.offers_all_files && view.trouble.is_none() && !view.reading;
+        let offers_changed =
+            SHARED.with(|s| std::mem::replace(&mut s.borrow_mut().offers_all, offers) != offers);
+        if offers_changed {
+            // SAFETY: our own list, drawn again with the button placed or hidden (`paint_empty`).
+            unsafe {
+                let _ = InvalidateRect(Some(self.list), None, true);
+            }
+            if !offers {
+                // SAFETY: hiding our own button.
+                unsafe {
+                    let _ = show_window(self.button(ID_SHOW_ALL), SW_HIDE);
+                }
+            }
+        }
         let viewing = SHARED.with(|s| s.borrow().viewing_says.clone());
         let foot = browse_pane::foot_text(view, viewing.as_deref());
         let (empty, foot) = (wide(&empty), wide(&foot));
@@ -4311,6 +4333,7 @@ fn button_clicked(h: HWND, id: usize) {
         ID_AS_GRID => push(Event::Layout(Layout::Grid)),
         ID_SHOW_CURRENT => push(Event::ShowCurrent),
         ID_TYPES => types_menu(h),
+        ID_SHOW_ALL => push(Event::AllFiles(true)),
         _ => {}
     }
     // A button press leaves the keys where they are.
@@ -4336,16 +4359,22 @@ fn types_menu(pane: HWND) {
     if just {
         return;
     }
-    let types = SHARED.with(|s| s.borrow().types.clone());
+    let (types, all_files) = SHARED.with(|s| (s.borrow().types.clone(), s.borrow().all_files));
     let none = types.iter().all(|t| !t.2);
     let labels: Vec<String> = types
         .iter()
         .map(|(name, count, _)| format!("{name}\t{}", group(*count)))
         .collect();
-    let mut items = vec![
-        (1000, "All files", if none { MF_CHECKED } else { 0 }),
-        (0, "", 0),
-    ];
+    let mut items = Vec::new();
+    // Only what Blaze can show, or every file (#411), where there's a choice: not in an archive or an album.
+    if let Some(all) = all_files {
+        let mark = |on: bool| if on { MF_CHECKED } else { 0 };
+        items.push((998, "Viewable Files", mark(!all)));
+        items.push((999, "All Files", mark(all)));
+        items.push((0, "", 0));
+    }
+    items.push((1000, "All Types", if none { MF_CHECKED } else { 0 }));
+    items.push((0, "", 0));
     for (i, (_, count, on)) in types.iter().enumerate() {
         if *count > 0 || *on {
             items.push((
@@ -4366,6 +4395,8 @@ fn types_menu(pane: HWND) {
             .fold(0u32, |b, (_, m)| b | 1 << *m as u32)
     };
     match chosen {
+        998 => push(Event::AllFiles(false)),
+        999 => push(Event::AllFiles(true)),
         1000 => push(Event::Types(0)),
         n if n > 1000 => {
             let picked = n - 1001;
@@ -4795,7 +4826,7 @@ unsafe fn paint_eye_after(
 /// What's said instead of rows ([`NativePane::words`]): near the top of the list, centred, in the dim text colour, as
 /// Explorer says "This folder is empty". Nothing while there are rows.
 unsafe fn paint_empty(list: HWND) {
-    let (text, has_rows, dark, font, scale, header) = SHARED.with(|s| {
+    let (text, has_rows, dark, font, scale, header, offers, field) = SHARED.with(|s| {
         let s = s.borrow();
         (
             s.empty.clone(),
@@ -4804,10 +4835,18 @@ unsafe fn paint_empty(list: HWND) {
             s.font,
             s.scale,
             s.header,
+            s.offers_all,
+            s.geometry.field,
         )
     });
+    let show_all = windows::Win32::UI::WindowsAndMessaging::GetDlgItem(
+        windows::Win32::UI::WindowsAndMessaging::GetParent(list).ok(),
+        ID_SHOW_ALL as i32,
+    )
+    .unwrap_or_default();
     let n = text.iter().position(|&c| c == 0).unwrap_or(text.len());
     if has_rows || n == 0 {
+        let _ = show_window(show_all, SW_HIDE);
         return;
     }
     let mut client = RECT::default();
@@ -4852,8 +4891,44 @@ unsafe fn paint_empty(list: HWND) {
     FillRect(hdc, &patch, back);
     let _ = DeleteObject(HGDIOBJ(back.0));
     DrawTextW(hdc, &mut t, &mut r, flags);
+    // Show all files, under the words (#411): as wide as its words and some room, as high as the filter field.
+    if offers {
+        let words = wide_no_nul(SHOW_ALL);
+        let mut size = SIZE::default();
+        let _ = GetTextExtentPoint32W(hdc, &words, &mut size);
+        let bh = (field.bottom - field.top).max(px(28.0));
+        let bw = size.cx + px(32.0);
+        let mut at = POINT {
+            x: mid - bw / 2,
+            y: patch.bottom + px(12.0),
+        };
+        let _ = windows::Win32::Graphics::Gdi::MapWindowPoints(
+            Some(list),
+            windows::Win32::UI::WindowsAndMessaging::GetParent(list).ok(),
+            std::slice::from_mut(&mut at),
+        );
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+            show_all,
+            Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOP),
+            at.x,
+            at.y,
+            bw,
+            bh,
+            windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_SHOWWINDOW,
+        );
+    } else {
+        let _ = show_window(show_all, SW_HIDE);
+    }
     SelectObject(hdc, old);
     windows::Win32::Graphics::Gdi::ReleaseDC(Some(list), hdc);
+}
+
+/// The words of the button under an empty list's words (#411), as the Mac and the other pane have them.
+const SHOW_ALL: &str = "Show all files";
+
+fn wide_no_nul(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
 }
 
 /// The eye at the photo on screen: in the list in the room before the icon, in the text's colour; in the grid a round
@@ -6504,6 +6579,13 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
     let filtering = id == ID_TYPES && !label.is_empty();
     let fill = if filtering {
         accent()
+    } else if id == ID_SHOW_ALL {
+        // A button of its own beside nothing, not one of the bar's flat ones: it always has its ground.
+        if pressed || hover == id {
+            c.pressed
+        } else {
+            c.hover
+        }
     } else if pressed || on {
         c.pressed
     } else if hover == id && !disabled {
@@ -6528,6 +6610,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
         ID_AS_GRID => ("\u{F0E2}", String::new()),
         // Its eye is the solid one, painted in the glyph's place below.
         ID_SHOW_CURRENT => ("\u{E890}", current_label.unwrap_or_default()),
+        ID_SHOW_ALL => ("", SHOW_ALL.to_string()),
         _ => ("", String::new()),
     };
     let text = if filtering {
