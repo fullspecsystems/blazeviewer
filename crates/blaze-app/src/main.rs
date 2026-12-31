@@ -2720,6 +2720,10 @@ impl App {
         if let Some((hints, _)) = self.key_hints.as_ref() {
             hints.refresh(&self.core.keymap);
         }
+        #[cfg(windows)]
+        if let Some(bar) = self.native_toolbar.as_mut() {
+            bar.forget();
+        }
         self.menu_state = None;
         self.all_label_shown = None;
         self.overlay_dirty = true;
@@ -4137,6 +4141,11 @@ impl App {
                     *labelled = self.core.keymap.clone();
                     self.menu_state = None;
                     self.all_label_shown = None;
+                    // The native toolbar's tooltips and Narrator's names say the keys too (Armin).
+                    #[cfg(windows)]
+                    if let Some(bar) = self.native_toolbar.as_mut() {
+                        bar.forget();
+                    }
                 }
             }
             let next = self.current_menu_state();

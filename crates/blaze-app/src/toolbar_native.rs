@@ -61,8 +61,8 @@ const BTN: f64 = 32.0;
 const BTN_W: f64 = 40.0;
 const ITEM_GAP: f64 = 8.0;
 const GROUP_GAP: f64 = 17.0;
-/// The egui strip's pitch, for its plan of what fits in a narrow window.
-const EGUI_PITCH: f64 = 34.0;
+/// The room kept for the counter, "12,345 / 67,890" at its widest.
+const COUNTER_W: f64 = 100.0;
 const EDGE_PAD: f64 = 8.0;
 const ICON: f64 = 16.0;
 const LABEL_W: f64 = 6.0 + 5.0 * 7.0;
@@ -391,6 +391,11 @@ impl NativeToolbar {
         }
     }
 
+    /// The keys or the keyboard changed: its words are written again at the next turn.
+    pub fn forget(&mut self) {
+        self.state = None;
+    }
+
     /// What was used since the last turn, for the app to do as it does the egui strip's.
     pub fn take_actions(&self) -> Vec<PanelAction> {
         SHARED.with(|s| std::mem::take(&mut s.borrow_mut().actions))
@@ -488,15 +493,58 @@ fn has_font(name: &str) -> bool {
 
 /// The buttons as the egui strip has them, laid out in `width` pixels: the groups from the left with a line between two, and
 /// the counter and Full Screen at the right. The same plan drops the folder buttons first, then rotate, then random.
-fn lay_out(
+///
+/// What fits is measured, not guessed: all groups and the counter first, then without the folder buttons, without rotate,
+/// without random (the egui strip's order), then without the counter. Armin: at 367 points Full Screen lay on half of
+/// Delete, and a click there would have deleted. In a window too narrow even for that, the buttons that would reach Full
+/// Screen are left out: none lies on another.
+fn lay_out(st: &ToolbarState, keymap: &Keymap, width: i32, scale: f64) -> Laid {
+    let plan = |folder_nav, rotate, random| toolbar::LayoutPlan {
+        random,
+        rotate,
+        folder_nav,
+    };
+    let plans = [
+        plan(true, true, true),
+        plan(false, true, true),
+        plan(false, false, true),
+        plan(false, false, false),
+    ];
+    for counter in [true, false] {
+        for p in plans {
+            let (laid, fits) = place(st, keymap, width, scale, p, counter);
+            if fits {
+                return laid;
+            }
+        }
+    }
+    let ((mut buttons, mut lines, _), _) = place(st, keymap, width, scale, plans[3], false);
+    let limit =
+        buttons.last().map_or(0, |full| full.rect.left) - (GROUP_GAP * scale).round() as i32;
+    let last = buttons.len() - 1;
+    let mut i = 0;
+    buttons.retain(|b| {
+        i += 1;
+        i - 1 == last || b.rect.right <= limit
+    });
+    lines.retain(|&x| x < limit);
+    (buttons, lines, None)
+}
+
+/// The buttons, Full Screen last; where the lines between groups go; and the counter's words and place.
+type Laid = (Vec<Button>, Vec<i32>, Option<(String, RECT)>);
+
+/// The buttons for `plan`, with the counter if `counter`, laid out in `width` pixels; and whether the groups end before the
+/// counter (or Full Screen) begins.
+fn place(
     st: &ToolbarState,
     keymap: &Keymap,
     width: i32,
     scale: f64,
-) -> (Vec<Button>, Vec<i32>, Option<(String, RECT)>) {
+    plan: toolbar::LayoutPlan,
+    counter: bool,
+) -> (Laid, bool) {
     let px = |points: f64| (points * scale).round() as i32;
-    // The egui strip's plan, for the same width of buttons: these are wider.
-    let plan = toolbar::plan((f64::from(width) / scale * EGUI_PITCH / (BTN_W + ITEM_GAP)) as f32);
     let tip = |name: &str, action| toolbar::tip(keymap, name, action);
     let button = |glyph: u32, does, tip: String| Button {
         glyph: char::from_u32(glyph).unwrap_or(' '),
@@ -672,12 +720,12 @@ fn lay_out(
         tip("Fullscreen", Action::Fullscreen),
     );
     full.rect = RECT {
-        left: right - side,
+        left: right - wide,
         top,
         right,
         bottom: top + side,
     };
-    let counter = st.counter.map(|(i, n)| {
+    let counter = st.counter.filter(|_| counter).map(|(i, n)| {
         let words = format!(
             "{} / {}",
             blaze_hud::hud::format_thousands(i as u64),
@@ -687,15 +735,17 @@ fn lay_out(
         (
             words,
             RECT {
-                left: (end - px(120.0)).max(x),
+                left: end - px(COUNTER_W),
                 top: 0,
                 right: end,
                 bottom: height,
             },
         )
     });
+    let groups_end = x - px(ITEM_GAP);
+    let room_end = counter.as_ref().map_or(full.rect.left, |(_, r)| r.left) - px(GROUP_GAP);
     buttons.push(full);
-    (buttons, lines, counter)
+    ((buttons, lines, counter), groups_end <= room_end)
 }
 
 /// Whether a button is on or off rather than done once: Browse, Play, the slideshow and the panels.
@@ -817,6 +867,20 @@ unsafe extern "system" fn proxy_proc(
             let mut ps = PAINTSTRUCT::default();
             let _ = BeginPaint(h, &mut ps);
             let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        // UI Automation's press gives a button the keyboard first (Armin): it goes straight back to the window that had it,
+        // or to the main window, so that Space and the arrows still turn the photos.
+        windows::Win32::UI::WindowsAndMessaging::WM_SETFOCUS => {
+            use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+            use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindow, GA_ROOT};
+            let before = HWND(wp.0 as *mut _);
+            let back = if !before.is_invalid() && IsWindow(Some(before)).as_bool() {
+                before
+            } else {
+                GetAncestor(h, GA_ROOT)
+            };
+            let _ = SetFocus(Some(back));
             return LRESULT(0);
         }
         BM_CLICK => {
@@ -1419,15 +1483,71 @@ mod tests {
                 "says what holding does"
             );
         }
-        let narrow = |w| lay_out(&state(), &keymap, w, 1.0).0;
+    }
+
+    /// In any width, no button lies on another or outside the window, and the counter lies on none (Armin: at 367 points
+    /// Full Screen lay on half of Delete). As the window narrows, the folder buttons go first, then rotate, then random,
+    /// then the counter; Full Screen and Delete stay as long as there's any room.
+    #[test]
+    fn no_button_lies_on_another_in_any_width() {
+        let keymap = Keymap::defaults();
         let has = |b: &[Button], a| {
             b.iter()
                 .any(|b| b.does == Does::Click(a) || b.does == Does::Hold(a))
         };
-        let plan = toolbar::plan((700.0 * EGUI_PITCH / (BTN_W + ITEM_GAP)) as f32);
-        let b = narrow(700);
-        assert_eq!(has(&b, Action::PrevFolder), plan.folder_nav);
-        assert_eq!(has(&b, Action::RotateCw), plan.rotate);
-        assert_eq!(has(&b, Action::Random), plan.random);
+        for scale in [1.0, 1.5, 2.0] {
+            let mut gone = Vec::new();
+            for points in (200..=1600).rev().step_by(7) {
+                let width = (f64::from(points) * scale) as i32;
+                let (buttons, _, counter) = lay_out(&state(), &keymap, width, scale);
+                for (i, a) in buttons.iter().enumerate() {
+                    assert!(
+                        a.rect.left >= 0 && a.rect.right <= width,
+                        "{points} pt at {scale}: {:?} outside",
+                        a.does
+                    );
+                    for c in &buttons[i + 1..] {
+                        let apart = a.rect.right <= c.rect.left || c.rect.right <= a.rect.left;
+                        assert!(
+                            apart,
+                            "{points} pt at {scale}: {:?} on {:?}",
+                            a.does, c.does
+                        );
+                    }
+                    if let Some((_, r)) = &counter {
+                        assert!(
+                            a.rect.right <= r.left || r.right <= a.rect.left,
+                            "{points} pt: counter on {:?}",
+                            a.does
+                        );
+                    }
+                }
+                assert!(has(&buttons, Action::Fullscreen), "{points} pt");
+                for (what, there) in [
+                    ("folder", has(&buttons, Action::PrevFolder)),
+                    ("rotate", has(&buttons, Action::RotateCw)),
+                    ("random", has(&buttons, Action::Random)),
+                    ("counter", counter.is_some()),
+                ] {
+                    if !there && !gone.contains(&what) {
+                        gone.push(what);
+                    }
+                }
+            }
+            assert_eq!(
+                gone,
+                ["folder", "rotate", "random", "counter"],
+                "at {scale}"
+            );
+        }
+        // Wide enough for all of it at 100 %.
+        let (all, _, counter) = lay_out(&state(), &keymap, 1400, 1.0);
+        assert_eq!(all.len(), 16);
+        assert!(counter.is_some());
+        // At Armin's 367 points the rightmost buttons give way, and none lies on another.
+        let few = lay_out(&state(), &keymap, 367, 1.0).0;
+        assert!(
+            has(&few, Action::Next) && has(&few, Action::Prev) && has(&few, Action::Fullscreen)
+        );
     }
 }
