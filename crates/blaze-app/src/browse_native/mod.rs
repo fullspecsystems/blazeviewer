@@ -43,10 +43,10 @@ use windows::Win32::Globalization::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontIndirectW, CreatePen, CreateSolidBrush, DeleteObject,
-    DrawTextW, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect, RoundRect,
-    ScreenToClient, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DT_CENTER, DT_LEFT,
-    DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT,
-    HGDIOBJ, LOGFONTW, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    DrawTextW, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect, ScreenToClient,
+    SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DT_CENTER, DT_LEFT, DT_NOPREFIX,
+    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT, HGDIOBJ,
+    LOGFONTW, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -4217,26 +4217,8 @@ unsafe fn paint_viewing(hdc: HDC, strip: RECT, x: RECT, dark: bool, line: HBRUSH
         bottom: strip.bottom - px(4.0),
     };
     if here {
-        let fill = CreateSolidBrush(rgb(c.hover));
-        let pen = CreatePen(PS_SOLID, 1, rgb(c.hover));
-        let (ob, op) = (
-            SelectObject(hdc, HGDIOBJ(fill.0)),
-            SelectObject(hdc, HGDIOBJ(pen.0)),
-        );
         let round = px(6.0);
-        let _ = RoundRect(
-            hdc,
-            inner.left,
-            inner.top,
-            inner.right,
-            inner.bottom,
-            round,
-            round,
-        );
-        SelectObject(hdc, ob);
-        SelectObject(hdc, op);
-        let _ = DeleteObject(HGDIOBJ(fill.0));
-        let _ = DeleteObject(HGDIOBJ(pen.0));
+        smooth_round_rect(hdc, inner, round / 2, c.hover, None);
     }
     let icon = RECT {
         left: inner.left + px(4.0),
@@ -4339,8 +4321,21 @@ fn button_clicked(h: HWND, id: usize) {
     }
 }
 
+thread_local! {
+    /// When the menu of types last closed: a click on its button that closed it can reach the button too, and opened it
+    /// again (JD, "not every time").
+    static TYPES_MENU_CLOSED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
 /// Which types of files are listed. Only those the folder has are offered, and a new type is in it by itself.
 fn types_menu(pane: HWND) {
+    // The click that closed the menu, just now: it stays closed.
+    let just = TYPES_MENU_CLOSED
+        .with(|c| c.take())
+        .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500));
+    if just {
+        return;
+    }
     let types = SHARED.with(|s| s.borrow().types.clone());
     let none = types.iter().all(|t| !t.2);
     let labels: Vec<String> = types
@@ -4362,6 +4357,7 @@ fn types_menu(pane: HWND) {
     }
     let button = SHARED.with(|s| s.borrow().geometry.field);
     let chosen = popup(pane, button.right, button.bottom, &items);
+    TYPES_MENU_CLOSED.with(|c| c.set(Some(std::time::Instant::now())));
     let bits = |on: &dyn Fn(usize) -> bool| {
         Media::ALL
             .iter()
@@ -4893,8 +4889,9 @@ unsafe fn paint_eye(hdc: HDC, icon: RECT, grid: bool, dark: bool, scale: f64, fo
     let _ = font;
 }
 
-/// How much is in a folder, in grey: at the end of its name's column when there's room after the name, otherwise on its
-/// icon, as always in the grid (the owner, 2026-12-29). The name is never shortened for it: the control cuts the name at
+/// How much is in a folder, in grey: at the end of its name's column when there's room after the name, and on its icon
+/// in the grid (the owner, 2026-12-29). In the list without room it isn't shown: on a list's small icon it was a tiny,
+/// hardly legible number that made the icon look broken (JD, 2026-12-30). The name is never shortened for it: the control cuts the name at
 /// the column's width, whatever the number is.
 #[allow(clippy::too_many_arguments)]
 unsafe fn paint_count(
@@ -4959,10 +4956,10 @@ unsafe fn paint_count(
                 &mut r,
                 DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
-            return;
         }
+        return;
     }
-    // On the icon: a small grey label at its lower right, on the background so that it can be read.
+    // On the icon in the grid: a small grey label at its lower right, on the background so that it can be read.
     let old = SelectObject(hdc, HGDIOBJ(small as *mut core::ffi::c_void));
     let side = if grid {
         (icon.right - icon.left).min(icon.bottom - icon.top) * 3 / 5
@@ -5598,6 +5595,18 @@ fn disc_coverage(side: i32) -> Vec<u8> {
 
 /// `color` put over `hdc`, a `side` square centred in `r`, as much in each pixel as `coverage` says.
 unsafe fn blend_coverage(hdc: HDC, r: RECT, side: i32, color: u32, coverage: &[u8]) {
+    let (x, y) = (
+        r.left + ((r.right - r.left) - side) / 2,
+        r.top + ((r.bottom - r.top) - side) / 2,
+    );
+    blend_area(hdc, x, y, side, side, color, coverage);
+}
+
+/// `color` put over `hdc` at `x`, `y`, `w` by `h` pixels, as much in each pixel as `coverage` says (row by row).
+unsafe fn blend_area(hdc: HDC, x: i32, y: i32, w: i32, h: i32, color: u32, coverage: &[u8]) {
+    if w <= 0 || h <= 0 || coverage.len() < (w * h) as usize {
+        return;
+    }
     let (red, green, blue) = ((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
     // Premultiplied BGRA, the coverage in its alpha.
     let pixels: Vec<u32> = coverage
@@ -5610,8 +5619,8 @@ unsafe fn blend_coverage(hdc: HDC, r: RECT, side: i32, color: u32, coverage: &[u
     let info = windows::Win32::Graphics::Gdi::BITMAPINFO {
         bmiHeader: windows::Win32::Graphics::Gdi::BITMAPINFOHEADER {
             biSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::BITMAPINFOHEADER>() as u32,
-            biWidth: side,
-            biHeight: -side, // from the top down
+            biWidth: w,
+            biHeight: -h, // from the top down
             biPlanes: 1,
             biBitCount: 32,
             ..Default::default()
@@ -5629,7 +5638,7 @@ unsafe fn blend_coverage(hdc: HDC, r: RECT, side: i32, color: u32, coverage: &[u
     ) else {
         return;
     };
-    std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
+    std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, (w * h) as usize);
     let mem = windows::Win32::Graphics::Gdi::CreateCompatibleDC(Some(hdc));
     let old = SelectObject(mem, HGDIOBJ(bitmap.0));
     let blend = windows::Win32::Graphics::Gdi::BLENDFUNCTION {
@@ -5638,16 +5647,70 @@ unsafe fn blend_coverage(hdc: HDC, r: RECT, side: i32, color: u32, coverage: &[u
         SourceConstantAlpha: 255,
         AlphaFormat: 1, // AC_SRC_ALPHA
     };
-    let (x, y) = (
-        r.left + ((r.right - r.left) - side) / 2,
-        r.top + ((r.bottom - r.top) - side) / 2,
-    );
-    let _ = windows::Win32::Graphics::Gdi::AlphaBlend(
-        hdc, x, y, side, side, mem, 0, 0, side, side, blend,
-    );
+    let _ = windows::Win32::Graphics::Gdi::AlphaBlend(hdc, x, y, w, h, mem, 0, 0, w, h, blend);
     SelectObject(mem, old);
     let _ = windows::Win32::Graphics::Gdi::DeleteDC(mem);
     let _ = DeleteObject(HGDIOBJ(bitmap.0));
+}
+
+/// How much of each pixel of a `w` by `h` rectangle with corners of `radius` it covers, 0 to 255, from 4 × 4 samples.
+fn round_rect_coverage(w: i32, h: i32, radius: f64) -> Vec<u8> {
+    let (fw, fh) = (w as f64, h as f64);
+    let radius = radius.clamp(0.0, fw.min(fh) / 2.0);
+    let mut out = Vec::with_capacity((w.max(0) * h.max(0)) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let mut inside = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let px = x as f64 + (sx as f64 + 0.5) / 4.0;
+                    let py = y as f64 + (sy as f64 + 0.5) / 4.0;
+                    let dx = (radius - px).max(px - (fw - radius)).max(0.0);
+                    let dy = (radius - py).max(py - (fh - radius)).max(0.0);
+                    inside += u32::from(dx * dx + dy * dy <= radius * radius);
+                }
+            }
+            out.push((inside * 255 / 16) as u8);
+        }
+    }
+    out
+}
+
+/// A rectangle with round corners of `radius`, filled with `fill`, and a line of `edge` round it, one pixel, all smooth.
+/// GDI's RoundRect has no smoothing: its corners and the slider's knob were lumpy (JD).
+pub(super) unsafe fn smooth_round_rect(
+    hdc: HDC,
+    r: RECT,
+    radius: i32,
+    fill: u32,
+    edge: Option<u32>,
+) {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let radius = f64::from(radius);
+    match edge {
+        Some(edge) => {
+            blend_area(
+                hdc,
+                r.left,
+                r.top,
+                w,
+                h,
+                edge,
+                &round_rect_coverage(w, h, radius),
+            );
+            let inner = round_rect_coverage(w - 2, h - 2, (radius - 1.0).max(0.0));
+            blend_area(hdc, r.left + 1, r.top + 1, w - 2, h - 2, fill, &inner);
+        }
+        None => blend_area(
+            hdc,
+            r.left,
+            r.top,
+            w,
+            h,
+            fill,
+            &round_rect_coverage(w, h, radius),
+        ),
+    }
 }
 
 /// The list isn't drawn until this is dropped, and then drawn whole: while a name's field ends and opens again.
@@ -6452,19 +6515,8 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
     FillRect(d.hDC, &d.rcItem, back);
     let _ = DeleteObject(HGDIOBJ(back.0));
     if fill != c.back {
-        let brush = CreateSolidBrush(rgb(fill));
-        let pen = CreatePen(PS_SOLID, 1, rgb(fill));
-        let (ob, op) = (
-            SelectObject(d.hDC, HGDIOBJ(brush.0)),
-            SelectObject(d.hDC, HGDIOBJ(pen.0)),
-        );
         let r = d.rcItem;
-        let round = (r.bottom - r.top) / 4;
-        let _ = RoundRect(d.hDC, r.left, r.top, r.right, r.bottom, round, round);
-        SelectObject(d.hDC, ob);
-        SelectObject(d.hDC, op);
-        let _ = DeleteObject(HGDIOBJ(brush.0));
-        let _ = DeleteObject(HGDIOBJ(pen.0));
+        smooth_round_rect(d.hDC, r, (r.bottom - r.top) / 8, fill, None);
     }
     let (glyph, words) = match id {
         ID_BACK => ("\u{E72B}", String::new()),
@@ -6612,18 +6664,7 @@ unsafe fn paint_checked(hdc: HDC, g: CheckedGeometry, dark: bool, line: HBRUSH) 
     // The buttons: a rounded ground, an icon, and words.
     let ground = mix(tint, c.text, if dark { 0.12 } else { 0.07 });
     let button = |r: RECT, icon: blaze_ui::icon::Icon, words: Option<&str>, on: bool| {
-        let fill = CreateSolidBrush(rgb(ground));
-        let pen = CreatePen(PS_SOLID, 1, rgb(ground));
-        let (ob, op) = (
-            SelectObject(hdc, HGDIOBJ(fill.0)),
-            SelectObject(hdc, HGDIOBJ(pen.0)),
-        );
-        let round = r.bottom - r.top;
-        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, round, round);
-        SelectObject(hdc, ob);
-        SelectObject(hdc, op);
-        let _ = DeleteObject(HGDIOBJ(fill.0));
-        let _ = DeleteObject(HGDIOBJ(pen.0));
+        smooth_round_rect(hdc, r, (r.bottom - r.top) / 2, ground, None);
         let ink = if on { c.text } else { mix(ground, c.text, 0.4) };
         let icon_side = px(14.0);
         // The icon and the words together in the middle, as on the Mac: on a line of their own the buttons are wide.
@@ -6708,11 +6749,9 @@ unsafe fn paint_pane(h: HWND) {
     // The field round the filter.
     let pen = CreatePen(PS_SOLID, 1, rgb(c.edge));
     let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
-    let old_brush = SelectObject(hdc, HGDIOBJ(field_brush as *mut core::ffi::c_void));
+    let _ = field_brush;
     let f = g.field;
-    let round = (f.bottom - f.top) / 2;
-    let _ = RoundRect(hdc, f.left, f.top, f.right, f.bottom, round, round);
-    SelectObject(hdc, old_brush);
+    smooth_round_rect(hdc, f, (f.bottom - f.top) / 4, c.field, Some(c.edge));
     // The lines: under the bar, beside the tree, above the count, and at the right edge.
     let line = CreateSolidBrush(rgb(c.edge));
     let rect = |l, t, r, b| RECT {
@@ -6752,18 +6791,7 @@ unsafe fn paint_pane(h: HWND) {
         let knob = (s.bottom - s.top) * 9 / 26;
         let at = knob_x(s, size, range);
         let round = |r: RECT, color: u32, edge: Option<u32>| {
-            let brush = CreateSolidBrush(rgb(color));
-            let pen = CreatePen(PS_SOLID, 1, rgb(edge.unwrap_or(color)));
-            let (ob, op) = (
-                SelectObject(hdc, HGDIOBJ(brush.0)),
-                SelectObject(hdc, HGDIOBJ(pen.0)),
-            );
-            let d = r.bottom - r.top;
-            let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, d, d);
-            SelectObject(hdc, ob);
-            SelectObject(hdc, op);
-            let _ = DeleteObject(HGDIOBJ(brush.0));
-            let _ = DeleteObject(HGDIOBJ(pen.0));
+            smooth_round_rect(hdc, r, (r.bottom - r.top) / 2, color, edge);
         };
         let line = |l, r| RECT {
             left: l,
@@ -6773,24 +6801,17 @@ unsafe fn paint_pane(h: HWND) {
         };
         round(line(s.left, s.right), c.edge, None);
         round(line(s.left, at), accent(), None);
-        let ring = RECT {
+        // The knob: a ring of the edge's colour round the field's, and the accent's dot in it, all smooth (GDI's own
+        // circles have no smoothing, and at this size the knob was lumpy, JD).
+        let centre = RECT {
             left: at - knob,
             top: mid - knob,
             right: at + knob,
             bottom: mid + knob,
         };
-        round(ring, c.field, Some(c.edge));
-        let dot = knob * 5 / 9;
-        round(
-            RECT {
-                left: at - dot,
-                top: mid - dot,
-                right: at + dot,
-                bottom: mid + dot,
-            },
-            accent(),
-            None,
-        );
+        draw_disc(hdc, centre, 2 * knob, c.edge);
+        draw_disc(hdc, centre, 2 * knob - 2, c.field);
+        draw_disc(hdc, centre, 2 * (knob * 5 / 9), accent());
     }
     // The count, as Explorer's status bar has it, in the room the slider leaves.
     SetTextColor(hdc, rgb(c.dim));
