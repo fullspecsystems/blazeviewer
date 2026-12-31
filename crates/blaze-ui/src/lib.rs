@@ -936,7 +936,8 @@ fn filled_button(ui: &mut egui::Ui, base: Color32, text: &str) -> egui::Response
     // Legible text on this fill — white for the brand/danger and saturated accents, near-black
     // for a pale accent (so a light custom/OS accent doesn't wash the label out).
     let fg = text_on_accent(base);
-    ui.scope(|ui| {
+    let ring = Stroke::new(1.5_f32, ui.visuals().selection.stroke.color);
+    let button = ui.scope(|ui| {
         let v = ui.visuals_mut();
         v.widgets.inactive.weak_bg_fill = base;
         v.widgets.hovered.weak_bg_fill = hover;
@@ -954,8 +955,38 @@ fn filled_button(ui: &mut egui::Ui, base: Color32, text: &str) -> egui::Response
             egui::Button::new(egui::RichText::new(text).color(fg))
                 .min_size(egui::vec2(BUTTON_W, CONTROL_H)),
         )
-    })
-    .inner
+    });
+    let button = button.inner;
+    // The neutral ones get a light border from egui. On a fill it takes a ring around it: the red Delete was only a little darker with the keyboard on it (2026-12-31).
+    let by_key = goes_by_key(ui.ctx()); // asked in every frame, as the key comes in the one before this has the keyboard
+    if by_key && button.has_focus() {
+        ui.painter().rect_stroke(
+            button.rect.expand(2.5),
+            Rounding::same(RADIUS_CONTROL + 2.5),
+            ring,
+        );
+    }
+    button
+}
+
+/// Whether somebody has gone from control to control by key in this window. A question's default button has the keyboard from the start, and nobody has to be told that.
+fn goes_by_key(ctx: &egui::Context) -> bool {
+    use egui::Key;
+    let id = egui::Id::new("blaze_ui_goes_by_key");
+    let now = ctx.input(|i| {
+        let keys = [
+            Key::Tab,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowDown,
+        ];
+        keys.into_iter().any(|key| i.key_pressed(key))
+    });
+    if now {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+    }
+    now || ctx.data(|d| d.get_temp(id)).unwrap_or(false)
 }
 
 /// A standard single-line **text field** at exactly [`CONTROL_H`], so it sits flush with a
@@ -1328,6 +1359,51 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+
+    /// The red button gets a ring when somebody comes to it by key, and not when a question opens with it.
+    #[test]
+    fn a_filled_button_shows_that_it_has_the_keyboard() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        let p = Palette::new(true);
+        let first = std::cell::Cell::new(true);
+        // How many rings are drawn, and whether Delete has the keyboard.
+        let frame = |tab: bool| {
+            let on_delete = std::cell::Cell::new(false);
+            let key = egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let raw = egui::RawInput {
+                events: if tab { vec![key] } else { vec![] },
+                ..Default::default()
+            };
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let delete = danger_button(ui, &p, "Delete");
+                    if first.take() {
+                        delete.request_focus();
+                    }
+                    let _ = secondary_button(ui, "Cancel");
+                    on_delete.set(delete.has_focus());
+                });
+            });
+            let ring = |s: &egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.width == 1.5);
+            (
+                out.shapes.iter().filter(|s| ring(s)).count(),
+                on_delete.get(),
+            )
+        };
+        frame(false);
+        assert_eq!(frame(false), (0, true), "as the question opens");
+        frame(true);
+        assert_eq!(frame(false), (0, false), "on Cancel");
+        frame(true);
+        assert_eq!(frame(false), (1, true), "back on Delete, by key");
+    }
 
     /// Settings' pages one after another, given to the library that Windows and Linux keep the tree in. A control had the same number as the one in the same row of
     /// the page before, under another row. The old row went and took it along, and the library ended Blaze: a click on Shortcuts was enough, with any program

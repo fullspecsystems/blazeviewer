@@ -142,6 +142,7 @@ with any pre-release suffix carried only by the tag.
 - When you undo a delete and there's a new file with that name, Blaze says so, and you can undo again once that file is gone.
 - Everything else waits while Blaze asks you something. While it asked whether to delete a photo for good, Command-Delete on the Mac and the toolbar's Trash button on Windows and Linux still moved other photos to the Trash.
 - On Windows and Linux, Space no longer says yes when Blaze asks whether to delete something. It's the key for the next photo, so it was easy to press by mistake. Enter still deletes, and so does Space once you've moved through the buttons with Tab.
+- On Windows and Linux, red and orange buttons in dialogs show a frame when you get to them with Tab or the arrow keys.
 - On Linux, a very short tap on Next or Previous in the toolbar works.
 - The card of an archive no longer dims for a moment after you resize the window.
 - When another program replaces the archive that's open in Blaze, a message says so. Open the archive again, or refresh Browse, to see what's in it now.
