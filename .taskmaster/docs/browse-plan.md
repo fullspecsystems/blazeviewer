@@ -215,7 +215,8 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
     the same bytes. A move to another drive removes the original only then, and Undo only touches what was proven that way. Folders do the same with all numbers in them.
     On FAT32, exFAT, HFS+ and APFS images on the Mac the numbers always do it (`a_card_says_which_file_it_is`, by hand). **Owed:** the same on exFAT and FAT32 in Windows.
   - **What somebody saw:** `Facts::number` in a listing is the drive's number of each row, and `Asked` leaves alone what's another one by the time a thread looks. **Owed:** Windows
-    (Ember, `FileIdBothDirectoryInfo`). Linux only says it with the sizes and dates.
+    (Ember, `FileIdBothDirectoryInfo`). Linux only says it with the sizes and dates, so before those are read a
+    file that's replaced within the first look goes to the Trash there, and Undo brings it back.
   - A folder that can't be listed is an unknown for the photo library check, so its parent stays as it is.
   - **Open, for the owner:** whether All Files means exactly what's selected. Today a film takes a text file of its name along, as in the usual list.
 - **2026-12-30 · Rowan · #412, the shared part and the Mac.** The command for the whole Trash is gone, with its script, alert, bridge call and its clean-up of Undo.

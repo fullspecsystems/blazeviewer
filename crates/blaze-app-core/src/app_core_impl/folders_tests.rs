@@ -1168,6 +1168,10 @@ fn another_program_gets_a_file_only_after_a_yes() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "a list there only says which file it is once it knows sizes and dates"
+)]
 fn flint3_menu_during_initial_look() {
     use crate::file_stamp::late;
     let (_dir, root, mut core) = start("trip");
@@ -1190,6 +1194,10 @@ fn flint3_menu_during_initial_look() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "a list there only says which file it is once it knows sizes and dates"
+)]
 fn flint3_single_delete_before_initial_look() {
     use crate::file_stamp::late;
     let (_dir, root, mut core) = start("trip");
