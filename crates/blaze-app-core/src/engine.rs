@@ -1318,12 +1318,20 @@ pub fn video_placeholder(container: crate::video::VideoContainer) -> DecodedImag
     flat_placeholder(container.name())
 }
 
+/// A near-black neutral: visibly "an item", clearly not a decoded photo.
+const FLAT: [u8; 4] = [24, 24, 26, 255];
+
+/// Whether that's all there is of a picture.
+pub(crate) fn is_flat_placeholder(img: &DecodedImage) -> bool {
+    (img.width, img.height, img.format) == (320, 180, PixelFormat::Rgba8)
+        && img.pixels.chunks_exact(4).all(|p| p == FLAT)
+}
+
 /// The flat dark tile behind [`video_placeholder`], with `codec` as its codec row.
 pub(crate) fn flat_placeholder(codec: &'static str) -> DecodedImage {
     const W: u32 = 320;
     const H: u32 = 180;
-    // A near-black neutral: visibly "an item", clearly not a decoded photo.
-    let pixels: Vec<u8> = [24u8, 24, 26, 255].repeat((W * H) as usize);
+    let pixels: Vec<u8> = FLAT.repeat((W * H) as usize);
     DecodedImage {
         width: W,
         height: H,

@@ -34,6 +34,14 @@ pub(crate) fn workers() -> usize {
     (crate::decode_pool::recommended_workers() / 2).max(2)
 }
 
+/// Films that are looked into at once, where looking for a film's best picture takes a decoder of the system and up to a few seconds. The others wait, and photos go past them.
+pub(crate) const FILMS_AT_ONCE: usize = 2;
+
+pub(crate) fn is_film(source: &dyn blaze_source::ItemSource, item: usize) -> bool {
+    use crate::video::{item_kind, LibraryItemKind};
+    matches!(item_kind(source, item), LibraryItemKind::Video(_))
+}
+
 /// Decoded and not taken in yet, at most.
 pub(crate) const IN_FLIGHT: usize = 32 << 20;
 
