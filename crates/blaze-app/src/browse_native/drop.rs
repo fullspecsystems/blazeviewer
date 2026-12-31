@@ -124,7 +124,7 @@ pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
     // the shell is only asked for the items the data has itself (Explorer's): the items of a plain list would come from
     // its paths, each asked of its drive while the window waits, and a share that's gone takes half a minute (#403).
     if !offers_shell_items(data) {
-        return dropped_files(data);
+        return marked_folders(dropped_files(data), LONG_ENOUGH);
     }
     let Ok(items) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(data) else {
         return dropped_files(data);
@@ -147,6 +147,46 @@ pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
             })
         })
         .collect()
+}
+
+/// How long a plain list's folders may take to say that they are folders, as the core waits for any "is it there".
+const LONG_ENOUGH: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A plain list doesn't say which are folders, and the core takes an unmarked path for a file: a folder copied from a
+/// program that gives only the list (.NET programs do) wasn't pasted at all (Armin). So each gets its mark from a look:
+/// on the disk this computer started from at once, elsewhere on a thread, waited for no longer than `most` for all of
+/// them. One that doesn't answer stays unmarked, and the copy says it couldn't be done.
+fn marked_folders(paths: Vec<PathBuf>, most: std::time::Duration) -> Vec<PathBuf> {
+    use blaze_app_core::readers::Place;
+    let is_folder = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_dir());
+    let (here, there): (Vec<usize>, Vec<usize>) =
+        (0..paths.len()).partition(|&i| Place::of(&paths[i]) == Place::Here);
+    let mut folder = vec![false; paths.len()];
+    for i in here {
+        folder[i] = is_folder(&paths[i]);
+    }
+    if !there.is_empty() {
+        let asked: Vec<PathBuf> = there.iter().map(|&i| paths[i].clone()).collect();
+        let (tell, answer) = std::sync::mpsc::channel();
+        let looked = std::thread::Builder::new()
+            .name("plain-list".into())
+            .spawn(move || {
+                let _ = tell.send(asked.iter().map(|p| is_folder(p)).collect::<Vec<bool>>());
+            });
+        if let (Ok(_), Ok(said)) = (looked, answer.recv_timeout(most)) {
+            for (&i, is) in there.iter().zip(said) {
+                folder[i] = is;
+            }
+        }
+    }
+    let mark = |(path, folder): (PathBuf, bool)| {
+        let s = path.as_os_str().to_string_lossy();
+        match folder && !s.ends_with('\\') {
+            true => PathBuf::from(format!("{s}\\")),
+            false => path,
+        }
+    };
+    paths.into_iter().zip(folder).map(mark).collect()
 }
 
 /// Whether the data holds the shell's own items for what's dragged ("Shell IDList Array"), as Explorer gives them.
@@ -587,19 +627,29 @@ mod tests {
         );
     }
 
-    /// A plain list is read as it's written, even with a share in it that doesn't answer (#403): an address nobody has.
+    /// A plain list waits for no drive longer than a second, even with a share in it that doesn't answer (#403): an
+    /// address nobody has. What didn't answer stays as it was written.
     #[test]
-    fn a_plain_list_asks_no_drive() {
+    fn a_plain_list_waits_for_no_drive() {
         let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
         let files = vec![PathBuf::from(r"\\192.0.2.1\nobody\a.jpg")];
         let data = unsafe { plain_list(&files) };
         let asked = std::time::Instant::now();
         assert_eq!(unsafe { files_of(&data) }, files);
-        assert!(
-            asked.elapsed() < std::time::Duration::from_millis(500),
-            "{:?}",
-            asked.elapsed()
-        );
+        assert!(asked.elapsed() < LONG_ENOUGH * 2, "{:?}", asked.elapsed());
+    }
+
+    /// A folder in a plain list gets its mark, and the files beside it stay files (Armin, #404).
+    #[test]
+    fn a_folder_in_a_plain_list_is_a_folder() {
+        let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, file) = (dir.path().join("trip"), dir.path().join("a.jpg"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        let data = unsafe { plain_list(&[folder.clone(), file.clone()]) };
+        let marked = PathBuf::from(format!("{}\\", folder.display()));
+        assert_eq!(unsafe { files_of(&data) }, [marked, file]);
     }
 
     use super::*;
