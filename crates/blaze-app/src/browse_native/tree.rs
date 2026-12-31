@@ -143,8 +143,13 @@ impl Tree {
         let h = self.hwnd;
         // The row at the top stays at the top, unless another folder is listed now. It's known by what it is, not by
         // where it was: a pin or a folder's children can have come above it.
-        let top = Self::node_at(h, send(h, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0))
+        let first_visible = send(h, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0);
+        let top = Self::node_at(h, first_visible)
             .and_then(|i| SHARED.with(|s| s.borrow().tree_nodes.get(i).cloned()));
+        // At its very top it stays at its top: a new pin's "Pinned" comes in above, and kept out of sight (Armin).
+        const TVGN_ROOT: usize = 0;
+        let at_the_start =
+            first_visible != 0 && first_visible == send(h, TVM_GETNEXTITEM, TVGN_ROOT, 0);
         // The rows it's to have, first; then only those that are others are put in (task #394: with 7,000 folders, putting
         // in every row each time another folder was read took up to a second, and typed letters were late).
         let mut specs: Vec<Spec> = Vec::new();
@@ -306,9 +311,10 @@ impl Tree {
         let same = |a: &Node, b: &Node| {
             std::mem::discriminant(a) == std::mem::discriminant(b) && a.path() == b.path()
         };
-        let same_top = top
+        let kept = top
             .and_then(|top| nodes.iter().position(|n| same(n, &top)))
             .map(|i| items[i]);
+        let same_top = top_after(at_the_start, items.first().copied(), kept);
         let place = || {
             if let (Some(item), false) = (same_top, moved) {
                 send(h, TVM_SELECTITEM, TVGN_FIRSTVISIBLE, item);
@@ -852,7 +858,8 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
                     super::LIGHT.dim
                 });
             }
-            if node.as_ref().is_some_and(has_eye) || heading {
+            // Pinned's heading too: its icon room is painted over after the drawing, or it showed a blank page (Armin).
+            if node.as_ref().is_some_and(has_eye) || heading || node == Some(Node::Pinned) {
                 return CDRF_NOTIFYPOSTPAINT;
             }
             CDRF_DODEFAULT
@@ -1155,5 +1162,39 @@ mod diff_tests {
         let new = vec![row(None, "b")];
         assert_eq!(align(&old, &new), vec![None]);
         assert_eq!(align(&[], &new), vec![None]);
+    }
+}
+
+/// The row to have at the top after the rows changed: the very first while the tree stood at its top (Armin: a new pin's
+/// "Pinned" came in above and stayed out of sight), and otherwise the one that was at the top, wherever it went (#397).
+fn top_after<T>(at_the_start: bool, first: Option<T>, kept: Option<T>) -> Option<T> {
+    match at_the_start {
+        true => first.or(kept),
+        false => kept,
+    }
+}
+
+#[cfg(test)]
+mod top_tests {
+    use super::top_after;
+
+    /// At its very top the tree stays there when a row comes in above; scrolled down, the row that was on top stays on top.
+    #[test]
+    fn the_top_stays_the_top_and_a_scrolled_place_stays_put() {
+        // "Pinned" comes in above "Favorites": rows 0 and 1 now, Favorites was on top.
+        assert_eq!(
+            top_after(true, Some("Pinned"), Some("Favorites")),
+            Some("Pinned")
+        );
+        assert_eq!(
+            top_after(false, Some("Pinned"), Some("Downloads")),
+            Some("Downloads")
+        );
+        assert_eq!(
+            top_after(false, Some("Pinned"), None),
+            None,
+            "nothing kept: as it comes"
+        );
+        assert_eq!(top_after::<&str>(true, None, None), None);
     }
 }
