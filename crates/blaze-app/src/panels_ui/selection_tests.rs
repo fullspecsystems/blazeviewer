@@ -257,7 +257,7 @@ fn count_clicked(count: &Count, selected: bool, x: f32) -> Vec<Action> {
             ..Default::default()
         };
         let _ = ctx.run(raw, |ctx| {
-            let at = egui::Vec2::ZERO;
+            let at = (ctx.screen_rect(), 0.0);
             selection::corner(ctx, &p, 235, at, selected, Some(count), &mut actions);
         });
     }
@@ -339,7 +339,7 @@ fn the_label_comes_up_when_the_pointer_rests_after_one_move() {
                 ctx,
                 &p,
                 235,
-                egui::Vec2::ZERO,
+                (ctx.screen_rect(), 0.0),
                 false,
                 Some(&count),
                 &mut actions,
@@ -393,7 +393,7 @@ fn the_x_is_on_the_left() {
                 ..Default::default()
             };
             let _ = ctx.run(raw, |ctx| {
-                let at = egui::Vec2::ZERO;
+                let at = (ctx.screen_rect(), 0.0);
                 selection::corner(ctx, &p, 235, at, false, Some(&count), &mut actions);
             });
         }

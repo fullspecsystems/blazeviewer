@@ -144,15 +144,11 @@ pub fn size(ctx: &egui::Context, example: &Written) -> (f32, f32) {
     )
 }
 
-pub fn draw(ctx: &egui::Context, p: &Palette, alpha: u8, pill: &DatePill) {
+/// Where the info line would be, in the photo's part of the window.
+pub fn draw(ctx: &egui::Context, p: &Palette, alpha: u8, photo: egui::Rect, pill: &DatePill) {
     let (w, h) = size(ctx, &pill.example);
-    let screen = ctx.screen_rect();
-    let x0 = match pill.align {
-        InfoLineAlign::Left => screen.left() + EDGE,
-        InfoLineAlign::Center => (screen.center().x - w / 2.0).max(screen.left()),
-        InfoLineAlign::Right => (screen.right() - EDGE - w).max(screen.left()),
-    };
-    let y0 = screen.bottom() - EDGE - h;
+    let x0 = super::pill_left(photo, pill.align, w);
+    let y0 = photo.bottom() - EDGE - h;
     egui::Area::new(egui::Id::new("blaze_date_passing"))
         .fixed_pos(egui::pos2(x0, y0))
         .constrain(false)

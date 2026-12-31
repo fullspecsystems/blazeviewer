@@ -1090,3 +1090,76 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         inspector_width: 360.0,
     }
 }
+
+#[cfg(test)]
+mod photo_area_tests {
+    use super::*;
+    use blaze_app_core::passing_date::PassingFormat;
+    use blaze_app_core::settings::InfoLineAlign;
+    use blaze_app_core::settings::PassingDate;
+
+    const SIZE: egui::Vec2 = egui::vec2(1600.0, 1000.0);
+    const LEFT: f32 = 520.0;
+    const TOP: f32 = 28.0;
+
+    /// The panels of `frame` that aren't in the photo's part of the window, Browse being `LEFT` wide and a menu bar `TOP`
+    /// high.
+    fn outside(mut frame: PanelFrame) -> Vec<String> {
+        frame.left_inset = LEFT;
+        frame.top_inset = TOP;
+        let photo = egui::Rect::from_min_max(egui::pos2(LEFT, TOP), SIZE.to_pos2());
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        for _ in 0..3 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                let mut actions = Vec::new();
+                let _ = panels_ui::build(ctx, &frame, &mut actions);
+            });
+        }
+        ctx.memory(|m| {
+            m.layer_ids()
+                // egui's own, which every context has and no panel draws on.
+                .filter(|l| *l != egui::LayerId::background())
+                .filter(|l| m.areas().visible_last_frame(l))
+                .filter_map(|l| m.area_rect(l.id).map(|r| (l, r)))
+                .filter(|(_, r)| !photo.expand(0.5).contains_rect(*r))
+                .map(|(l, r)| format!("{:?} {:?} at {r:?}", l.order, l.id))
+                .collect()
+        })
+    }
+
+    /// Everything about the photo stays in the photo's part of the window (JD, 2026-12-31: the scan pill was half under
+    /// Browse, and that wasn't the first of its kind). The sample frame has most panels at once, with the info line at each
+    /// of its places; then the date going by and the checked corner, and the welcome screen.
+    #[test]
+    fn every_panel_stays_in_the_photos_part_of_the_window() {
+        let aligns = [
+            InfoLineAlign::Left,
+            InfoLineAlign::Center,
+            InfoLineAlign::Right,
+        ];
+        for align in aligns {
+            let mut frame = sample_frame(true, InspectorTab::Details, false);
+            if let Some(info) = frame.info.as_mut() {
+                info.align = align;
+            }
+            let out = outside(frame);
+            assert!(out.is_empty(), "info line {align:?}:\n{}", out.join("\n"));
+        }
+        for align in aligns {
+            let mut frame = sample_frame(true, InspectorTab::Details, false);
+            frame.info = None;
+            let format = PassingFormat::new(PassingDate::Iso, "M/d/yyyy", "h:mm tt");
+            frame.date = Some(crate::passing::pill(&format, "2019-05-09 09:41", align));
+            frame.selected = true;
+            let out = outside(frame);
+            assert!(out.is_empty(), "date {align:?}:\n{}", out.join("\n"));
+        }
+        let out = outside(sample_frame(true, InspectorTab::Details, true));
+        assert!(out.is_empty(), "welcome:\n{}", out.join("\n"));
+    }
+}
