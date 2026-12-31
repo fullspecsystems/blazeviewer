@@ -993,14 +993,20 @@ fn announce(parent: HWND, words: &str) {
     changed(h, EVENT_OBJECT_LIVEREGIONCHANGED);
 }
 
-/// A window made a live region that's said at once (UIA's LiveSetting, Assertive), through Active Accessibility's
-/// property service (IAccPropServices::SetHwndProp), called by hand for one call, without the crate's accessibility feature.
+/// A window made a live region that's said at once (UIA's LiveSetting, Assertive), and that's neither a control nor content,
+/// so that Narrator doesn't stop at its words when somebody walks the toolbar (Armin: it stopped there 3 of 3, and 0 of 5
+/// marked so, the words still said 6 of 6). Through Active Accessibility's property service (IAccPropServices::SetHwndProp),
+/// called by hand, without the crate's accessibility feature.
 unsafe fn assertive(h: HWND) {
     use windows::core::{IUnknown, Interface, GUID, HRESULT};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     const CACC_PROP_SERVICES: GUID = GUID::from_u128(0xb5f8350b_0548_48b1_a6ee_88bd00b4a5e7);
     const IID_IACC_PROP_SERVICES: GUID = GUID::from_u128(0x6e26e776_04f0_495d_80e4_3330352e3169);
     const LIVE_SETTING: GUID = GUID::from_u128(0xc12bcd8e_2a8e_4950_8ae7_3625111d58eb);
+    const IS_CONTROL_ELEMENT: GUID = GUID::from_u128(0x95f35085_abcc_4afd_a5f4_dbb46c230fdb);
+    const IS_CONTENT_ELEMENT: GUID = GUID::from_u128(0x4bda64a8_f5d8_480b_8155_ef2e89adb672);
+    const VT_BOOL: u16 = 11;
+    const VARIANT_FALSE: u64 = 0;
     const OBJID_CLIENT: u32 = 0xFFFF_FFFC;
     const CHILDID_SELF: u32 = 0;
     const VT_I4: u16 = 3;
@@ -1027,19 +1033,25 @@ unsafe fn assertive(h: HWND) {
     // IUnknown's three, then SetPropValue, SetPropServer, ClearProps, and SetHwndProp.
     let vtable = *(services.as_raw() as *const *const usize);
     let set: SetHwndProp = std::mem::transmute(*vtable.add(6));
-    let on = Variant {
-        vt: VT_I4,
-        reserved: [0; 3],
-        value: [ASSERTIVE, 0],
-    };
-    let _ = set(
-        services.as_raw(),
-        h,
-        OBJID_CLIENT,
-        CHILDID_SELF,
-        LIVE_SETTING,
-        on,
-    );
+    for (property, vt, value) in [
+        (LIVE_SETTING, VT_I4, ASSERTIVE),
+        (IS_CONTROL_ELEMENT, VT_BOOL, VARIANT_FALSE),
+        (IS_CONTENT_ELEMENT, VT_BOOL, VARIANT_FALSE),
+    ] {
+        let v = Variant {
+            vt,
+            reserved: [0; 3],
+            value: [value, 0],
+        };
+        let _ = set(
+            services.as_raw(),
+            h,
+            OBJID_CLIENT,
+            CHILDID_SELF,
+            property,
+            v,
+        );
+    }
 }
 
 /// The live region: draws nothing, lets the mouse through, and its words are the last thing said ([`announce`]).
