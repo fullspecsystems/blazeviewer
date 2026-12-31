@@ -133,6 +133,9 @@ final class BrowseTile: NSView, NSDraggingSource {
         eye.imageScaling = .scaleNone
         count.isHidden = true
         for v in [back, pill, image, text, ring, check, ground, eye, count] { addSubview(v) }
+        // The tile says all of it: its name, what's in a folder, that it's in the viewer and that it's checked. Its parts would say it again, the picture as an
+        // image without a name and the eye as "show" (task #427).
+        for part in [image, text, check, eye] as [NSControl] { part.saysNothing() }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         // A press shows or selects, as a click does. Opening is a step of its own, as a double-click is: into a folder, or a
