@@ -417,7 +417,12 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             [false, false],
             false,
             &Default::default(),
-            &crate::menu::rename_menu(false, 0, (0, false), true, 0),
+            &blaze_app_core::command_target::file_commands(
+                &blaze_app_core::command_target::Facts {
+                    file: true,
+                    ..Default::default()
+                },
+            ),
         )
     };
     let raw = || egui::RawInput {

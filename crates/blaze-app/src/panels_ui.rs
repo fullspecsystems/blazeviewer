@@ -849,7 +849,7 @@ pub fn build(
     // bottom when the line is hidden), sharing the toast's spot (SwiftUI parity).
     if let Some(ph) = frame.play_hint.as_ref().filter(|_| frame.failure.is_none()) {
         let info_h = info_span.map_or(0.0, |(_, _, h)| h);
-        play_hint_panel(ctx, &p, alpha, info_h, ph, actions);
+        play_hint_panel(ctx, &p, alpha, (frame.left_inset, info_h), ph, actions);
     }
     // The tree (top-left) and Inspector (top-right) can coexist; Help (centered) is
     // topmost — draw it last so it sits above the others (SwiftUI z-order).
@@ -896,7 +896,7 @@ pub fn build(
     // The scan pill rides the top-center, above the corner panels but below Help
     // (SwiftUI z-order) — drawn before Help so Help composites over it.
     if let Some(scan) = &frame.scan {
-        scan_pill(ctx, &p, alpha, top, scan, actions);
+        scan_pill(ctx, &p, alpha, (frame.left_inset, top), scan, actions);
     } else if let (Some((id, reason)), None) = (frame.disc_notice, &frame.help) {
         sdf_panel(
             ctx,
@@ -904,7 +904,8 @@ pub fn build(
             alpha,
             "blaze_disc_notice",
             Align2::CENTER_TOP,
-            egui::vec2(0., EDGE + top),
+            // In the middle of the picture's part of the window: Browse lies over the rest.
+            egui::vec2(frame.left_inset / 2., EDGE + top),
             f32::INFINITY,
             SCAN_RADIUS,
             egui::Margin::symmetric(SCAN_PAD_H, SCAN_PAD_V),
@@ -929,11 +930,10 @@ pub fn build(
         welcome_panel(ctx, &p, welcome, frame.left_inset, actions);
     }
     if let Some(help) = &frame.help {
-        let r = duck(
-            screen.center().x - HELP_WIDTH / 2.0,
-            screen.center().x + HELP_WIDTH / 2.0,
-        );
-        help_panel(ctx, &p, alpha, r, help, actions);
+        // In the middle of the picture's part of the window: the native Browse lies over the rest, and hid part of it.
+        let middle = screen.center().x + frame.left_inset / 2.0;
+        let r = duck(middle - HELP_WIDTH / 2.0, middle + HELP_WIDTH / 2.0);
+        help_panel(ctx, &p, alpha, (frame.left_inset, r), help, actions);
     }
     frame.info.as_ref()?.progress.as_ref()?;
     info_span.map(
@@ -1812,7 +1812,7 @@ fn scan_pill(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    top_inset: f32,
+    (left_inset, top_inset): (f32, f32),
     pill: &ScanPill,
     actions: &mut Vec<PanelAction>,
 ) {
@@ -1880,7 +1880,9 @@ fn scan_pill(
         alpha,
         "blaze_scan_pill",
         Align2::CENTER_TOP,
-        egui::vec2(0.0, EDGE + top_inset),
+        // In the middle of the picture's part of the window: Browse lies over the rest, and the native one hid half of
+        // the pill (JD).
+        egui::vec2(left_inset / 2.0, EDGE + top_inset),
         f32::INFINITY,
         SCAN_RADIUS,
         egui::Margin::symmetric(SCAN_PAD_H, SCAN_PAD_V),
@@ -2821,7 +2823,7 @@ fn play_hint_panel(
     ctx: &egui::Context,
     p: &Palette,
     base_alpha: u8,
-    info_h: f32,
+    (left, info_h): (f32, f32),
     frame: &PlayHintFrame,
     actions: &mut Vec<PanelAction>,
 ) {
@@ -2840,8 +2842,9 @@ fn play_hint_panel(
         4 => (Icon::Spin, "Spin"), // a 3D model's turntable (task #153)
         _ => (Icon::Play, "Play"),
     };
+    // In the middle of the picture's part of the window, as the info line is: Browse lies over the rest.
     egui::Area::new(egui::Id::new("blaze_play_hint"))
-        .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -bottom))
+        .anchor(Align2::CENTER_BOTTOM, egui::vec2(left / 2.0, -bottom))
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             ui.set_opacity(frame.alpha);
@@ -3320,7 +3323,7 @@ fn help_panel(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    duck: f32,
+    (left, duck): (f32, f32),
     help: &HelpPanel,
     actions: &mut Vec<PanelAction>,
 ) {
@@ -3337,7 +3340,7 @@ fn help_panel(
         alpha,
         "blaze_help",
         Align2::CENTER_CENTER,
-        egui::vec2(0.0, 0.0),
+        egui::vec2(left / 2.0, 0.0),
         max_h,
         PANEL_RADIUS,
         egui::Margin::ZERO,

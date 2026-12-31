@@ -871,6 +871,16 @@ pub fn stream_scan(
             let more_discs =
                 discover && !inside && !assets && (shelf || (features.is_empty() && !has_files));
             if entry.is_folder() {
+                // What Browse doesn't list, a scan doesn't go into either: the Recycle Bin, System Volume Information and
+                // other hidden folders. A recursive scan of C: brought the bin's deleted photos and their `$I` records
+                // into the deck (JD, 2026-12-31). The folder that was opened is opened, whatever it's called.
+                let name = entry.file_name().to_string_lossy();
+                let left_out = crate::folder_tree::hidden(&name, entry.path())
+                    || crate::folder_tree::is_recycle_bin(entry.path());
+                if entry.depth() > 0 && left_out {
+                    walk.skip_folder();
+                    continue;
+                }
                 progress.set_current(rel_display(entry.path(), &r));
                 // Disc discovery visits VIDEO_TS first. Keep the bundled
                 // PC site's buttons and manuals out of the DVD deck. An
@@ -1952,6 +1962,69 @@ mod dedup_tests {
 mod stream_video_tests {
     use super::*;
     use std::sync::mpsc;
+
+    /// A recursive scan leaves out what Browse doesn't list: the Recycle Bin, with its deleted photos and their `$I`
+    /// records, and hidden folders (JD, 2026-12-31). Inside the bin, Browse lists nothing.
+    #[test]
+    fn a_recursive_scan_leaves_the_recycle_bin_and_hidden_folders_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for rel in [
+            "a.jpg",
+            "sub/c.jpg",
+            "$Recycle.Bin/S-1-5-21/$R4KV674.JPG",
+            "$Recycle.Bin/S-1-5-21/$I4KV674.JPG",
+            ".hidden/b.jpg",
+        ] {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        #[cfg(windows)]
+        {
+            std::fs::create_dir_all(root.join("AppData")).unwrap();
+            std::fs::write(root.join("AppData/d.jpg"), b"x").unwrap();
+            let made = std::process::Command::new("attrib")
+                .arg("+h")
+                .arg(root.join("AppData"))
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        let (tx, rx) = mpsc::channel();
+        stream_scan(
+            vec![root.to_owned()],
+            true,
+            Shown::ALL,
+            open::Cursor::First,
+            root.to_owned(),
+            Some(root.to_owned()),
+            1,
+            ScanProgress::new(),
+            tx,
+        );
+        let deck = rx
+            .into_iter()
+            .filter_map(|(_, u)| match u {
+                ScanUpdate::Batch(r) => Some(r),
+                _ => None,
+            })
+            .last()
+            .unwrap();
+        let mut found: Vec<PathBuf> = (0..deck.source.len())
+            .filter_map(|i| deck.source.path(i).map(Path::to_path_buf))
+            .collect();
+        found.sort();
+        assert_eq!(found, [root.join("a.jpg"), root.join("sub").join("c.jpg")]);
+        let bin = root.join("$Recycle.Bin").join("S-1-5-21");
+        let listed = crate::browse_folder::read(
+            &bin,
+            Shown::ALL,
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        let listed = listed.unwrap_or_else(|_| panic!("the bin's folder can be read"));
+        assert!(listed.files.is_empty() && listed.folders.is_empty() && listed.left_out == 0);
+    }
 
     /// `PB_DISC_SHELF=<folder of discs>` lists what opening it shows. Read only.
     #[test]

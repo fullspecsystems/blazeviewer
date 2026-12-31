@@ -121,11 +121,6 @@ impl AppCore {
             .clone()
     }
 
-    /// For the winit host until it shows [`file_commands`](Self::file_commands): Rename names no checked files any more.
-    pub fn checked_to_rename(&self) -> usize {
-        0
-    }
-
     /// The checked files, in the list for many (the owner, 2026-12-29), also when it's one. Nothing happens before somebody has seen them all there.
     pub fn rename_checked(&mut self) {
         if self.dialog_open || self.quitting() {

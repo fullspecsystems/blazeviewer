@@ -69,7 +69,13 @@ fn said(core: &AppCore) -> String {
 fn on_disk(root: &Path) -> Vec<String> {
     let walk = crate::walk::Walk::new(root, true, Box::new(|a, b| a.path().cmp(b.path())));
     let files = walk.map(|e| e.into_path()).filter(|p| p.is_file());
-    let names = files.map(|p| p.strip_prefix(root).unwrap().to_string_lossy().into_owned());
+    // With `/` between the folders on every system, as the tests write them.
+    let names = files.map(|p| {
+        p.strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/")
+    });
     names.filter(|n| !n.contains(".test-")).collect()
 }
 

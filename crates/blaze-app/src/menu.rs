@@ -17,6 +17,7 @@
 //! with no real accelerator registered — the winit key handler owns those keys, and a
 //! registered accelerator would double-fire.
 
+use blaze_app_core::command_target::{FileCommand, FileCommands};
 use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 
 use crate::action::Action;
@@ -668,6 +669,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
                 | Action::DeselectAll
                 | Action::DeleteSelected
                 | Action::DeleteTrashed
+                | Action::RenameChecked
                 | Action::Rename
                 | Action::AdvancedRename
                 | Action::BrowseGrid
@@ -1045,67 +1047,12 @@ pub fn enable_sort_selected(sub: &Submenu, files: bool) {
 
 /// The items for the selection (task #259), kept for their labels and states.
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-/// File ▸ Rename and Advanced Rename (the owner, 2026-12-30), as they are now: about the file on screen while the photo has
-/// the keys, about what's selected while Browse has them, and only the dialog's own words for several.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RenameMenu {
-    pub rename: String,
-    /// `None`: there's no Advanced Rename now (several are selected, and Rename is the dialog).
-    pub advanced: Option<String>,
-    pub enabled: bool,
-}
-
-/// What [`RenameMenu`] says. `browse_keys`: Browse has the keys; `selected`: its selected rows; `picked`: how many the
-/// selection's commands are about, and whether folders are among them; `can_modify`: the file on screen can be renamed;
-/// `checked`: the checked files, which Rename by the photo is about when there are some (the owner, 2026-12-29).
 /// What Move and Copy Checked Files say while there's nothing for them to do (task #396).
 const PUT_WORDS: [&str; 2] = ["Move Checked Files Here", "Copy Checked Files Here"];
 
 /// The words of Move and Copy Checked Files: the core's, or [`PUT_WORDS`].
 pub fn put_words(put: &Option<[String; 2]>) -> [String; 2] {
     put.clone().unwrap_or(PUT_WORDS.map(String::from))
-}
-
-pub fn rename_menu(
-    browse_keys: bool,
-    selected: usize,
-    picked: (usize, bool),
-    can_modify: bool,
-    checked: usize,
-) -> RenameMenu {
-    let advanced = Some("Advanced Rename\u{2026}".to_string());
-    match (browse_keys, selected) {
-        (false, _) if checked > 0 => RenameMenu {
-            rename: format!(
-                "Rename {} Checked {}\u{2026}",
-                blaze_app_core::words::number(checked),
-                if checked == 1 { "File" } else { "Files" }
-            ),
-            advanced: None,
-            enabled: true,
-        },
-        (false, _) => RenameMenu {
-            rename: "Rename\u{2026}".into(),
-            advanced,
-            enabled: can_modify,
-        },
-        (true, n) if n > 1 => RenameMenu {
-            rename: format!(
-                "{}\u{2026}",
-                blaze_app_core::rename_words::rename(
-                    if picked.0 > 1 { picked.0 } else { n },
-                    picked.1
-                )
-            ),
-            advanced: None,
-            enabled: true,
-        },
-        (true, n) => RenameMenu {
-            rename: "Rename".into(),
-            advanced,
-            enabled: n == 1,
-        },
-    }
 }
 
 pub struct SelectionItems {
@@ -1129,11 +1076,14 @@ pub struct SelectionItems {
     pub browse_grid: CheckMenuItem,
     pub browse_list: CheckMenuItem,
     deselect: MenuItem,
+    /// File ▸ Rename 12 Checked Files…, Delete, Move 12 Checked Files to Recycle Bin… and Delete Permanently, in the core's
+    /// words (task #414).
+    rename_checked: MenuItem,
+    trash: MenuItem,
     delete: MenuItem,
+    delete_now: MenuItem,
     /// File ▸ Move Selected To.
     pub sort: Submenu,
-    /// While Browse has the keys, its selected rows, which Edit ▸ Deselect All is about; `None`: it's Uncheck All.
-    deselect_rows: std::cell::Cell<Option<usize>>,
     /// How many files are checked, as the menu's state last said.
     checked_count: std::cell::Cell<usize>,
     /// File ▸ Move and Copy Checked Files Here, below it (task #396).
@@ -1182,29 +1132,27 @@ impl SelectionItems {
                 &labeled(keymap, "Browse as List", Action::BrowseList),
             ),
             deselect: new(Action::DeselectAll, "Uncheck All"),
-            delete: new(Action::DeleteSelected, "Delete Checked"),
+            rename_checked: new(Action::RenameChecked, "Rename Checked Files\u{2026}"),
+            trash: MenuItem::with_id(
+                ids::DELETE,
+                labeled(keymap, "Delete", Action::Delete),
+                true,
+                None,
+            ),
+            delete: new(Action::DeleteSelected, "Move Checked Files to Recycle Bin"),
+            delete_now: MenuItem::with_id(
+                ids::DELETE_PERMANENTLY,
+                labeled(keymap, "Delete Permanently", Action::DeletePermanent),
+                true,
+                None,
+            ),
             sort: Submenu::new("Move Checked To", true),
-            deselect_rows: std::cell::Cell::new(None),
             checked_count: std::cell::Cell::new(0),
             put_move: MenuItem::with_id(ids::PUT_CHECKED_MOVE, PUT_WORDS[0], false, None),
             put_copy: MenuItem::with_id(ids::PUT_CHECKED_COPY, PUT_WORDS[1], false, None),
             trashed: MenuItem::with_id(Action::DeleteTrashed.id(), TRASHED_WORDS, false, None),
             trashed_shown: std::cell::RefCell::new(None),
         }
-    }
-
-    /// Edit ▸ Deselect All while Browse has the keys (`rows`: its selected rows), Uncheck All otherwise.
-    pub fn set_deselect(&self, keymap: &Keymap, rows: Option<usize>) {
-        self.deselect_rows.set(rows);
-        self.deselect.set_text(labeled(
-            keymap,
-            deselect_label(rows.is_some()),
-            Action::DeselectAll,
-        ));
-        self.deselect.set_enabled(match rows {
-            Some(rows) => rows > 0,
-            None => self.checked_count.get() > 0,
-        });
     }
 
     /// Move and Copy Checked Files as the core calls them now, or grey (`None`).
@@ -1229,12 +1177,7 @@ impl SelectionItems {
         self.toggle.set_enabled(s.compare_pin_enabled); // a photo is on screen
         self.show.set_checked(s.selection.only);
         self.all.set_enabled(s.compare_pin_enabled);
-        self.deselect.set_enabled(match self.deselect_rows.get() {
-            Some(rows) => rows > 0,
-            None => s.selection.count > 0,
-        });
         self.checked_count.set(s.selection.count);
-        self.delete.set_enabled(s.selection.files);
         enable_sort_selected(&self.sort, s.selection.files);
         // How many there are and how large, as the core says it; grey when there's nothing. No key.
         if self.trashed_shown.borrow().as_ref() != Some(&s.trashed) {
@@ -1257,17 +1200,28 @@ impl SelectionItems {
             .set_text(labeled(keymap, all_label(rows_or_text), Action::SelectAll));
     }
 
-    /// File ▸ Rename and Advanced Rename as they are now (see [`rename_menu`]).
-    pub fn set_rename(&self, keymap: &Keymap, r: &RenameMenu) {
-        self.rename
-            .set_text(labeled(keymap, &r.rename, Action::Rename));
-        self.rename.set_enabled(r.enabled);
-        if let Some(words) = &r.advanced {
-            self.advanced
-                .set_text(labeled(keymap, words, Action::AdvancedRename));
-            self.advanced.set_enabled(r.enabled);
-        }
-        let wanted = r.advanced.is_some();
+    /// The File menu's commands that change files, as the core says them now (task #414): each one's words and whether it can
+    /// be chosen, with its key as the keymap has it. Advanced Rename isn't there with several rows.
+    pub fn set_file_commands(&self, keymap: &Keymap, c: &FileCommands) {
+        let set = |item: &MenuItem, command: &FileCommand, action: Action| {
+            if !command.title.is_empty() {
+                item.set_text(labeled(keymap, &mnemonic_safe(&command.title), action));
+            }
+            item.set_enabled(command.enabled);
+        };
+        set(&self.rename, &c.rename, Action::Rename);
+        set(&self.advanced, &c.advanced_rename, Action::AdvancedRename);
+        set(
+            &self.rename_checked,
+            &c.rename_checked,
+            Action::RenameChecked,
+        );
+        set(&self.trash, &c.trash, Action::Delete);
+        set(&self.delete, &c.trash_checked, Action::DeleteSelected);
+        set(&self.delete_now, &c.delete, Action::DeletePermanent);
+        // Edit ▸ Deselect All (the blue rows) or Uncheck All, which also says when it reaches files elsewhere.
+        set(&self.deselect, &c.none, Action::DeselectAll);
+        let wanted = !c.advanced_rename.title.is_empty();
         if wanted == self.advanced_in.get() {
             return;
         }
@@ -1302,15 +1256,6 @@ impl SelectionItems {
         self.new_folder.set_enabled(on_screen);
         self.sidebar.set_enabled(on_screen);
         self.sidebar.set_checked(sidebar);
-    }
-}
-
-/// Edit ▸ Uncheck All by the photo, Deselect All while Browse has the keys: then it's about the selected rows.
-pub fn deselect_label(rows: bool) -> &'static str {
-    if rows {
-        "Deselect All"
-    } else {
-        "Uncheck All"
     }
 }
 
@@ -1381,11 +1326,14 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &selection.put_move,
         &selection.put_copy,
         &sep(),
+        // As on the Mac (task #414): the commands about the photo or the selected rows, each followed by the one that names
+        // the checked files.
         &selection.rename,
         &selection.advanced,
-        &item(ids::DELETE, "Delete\tDel"),
-        &item(ids::DELETE_PERMANENTLY, "Delete Permanently\tShift+Del"),
+        &selection.rename_checked,
+        &selection.trash,
         &selection.delete,
+        &selection.delete_now,
         &sep(),
         &item(ids::SETTINGS, "Settings…\tCtrl+,"),
         &sep(),
@@ -1798,8 +1746,6 @@ pub enum MenuRow {
 pub struct BrowseMenu {
     /// It has the keys.
     pub keys: bool,
-    /// Its selected rows, which Deselect All is about while it has the keys.
-    pub selected: usize,
     /// While it's on screen: whether its sidebar is, and its layout.
     pub shown: Option<(bool, blaze_app_core::browse::Layout)>,
     /// What Move and Copy are called for the checked files, when they have something to do.
@@ -1817,7 +1763,7 @@ pub fn menu_bar_spec(
     chapter_steps: [bool; 2],
     has_titles: bool,
     browse: &BrowseMenu,
-    rename: &RenameMenu,
+    commands: &FileCommands,
 ) -> Vec<MenuGroup> {
     let (browse_keys, put) = (browse.keys, &browse.put);
     let put_words = put_words(put);
@@ -1901,26 +1847,42 @@ pub fn menu_bar_spec(
                 item(MenuAction::PutChecked(true), &put_words[0], put.is_some()),
                 item(MenuAction::PutChecked(false), &put_words[1], put.is_some()),
                 sep(),
+                // As on the Mac (task #414): the commands about the photo or the selected rows, each followed by the one
+                // that names the checked files. The core says the words.
                 item(
                     MenuAction::Selection(Action::Rename),
-                    &l(&rename.rename, Action::Rename),
-                    rename.enabled,
+                    &l(&commands.rename.title, Action::Rename),
+                    commands.rename.enabled,
                 ),
             ]
             .into_iter()
-            .chain(rename.advanced.as_ref().map(|words| {
+            .chain((!commands.advanced_rename.title.is_empty()).then(|| {
                 item(
                     MenuAction::Selection(Action::AdvancedRename),
-                    &l(words, Action::AdvancedRename),
-                    rename.enabled,
+                    &l(&commands.advanced_rename.title, Action::AdvancedRename),
+                    commands.advanced_rename.enabled,
                 )
             }))
             .chain([
-                item(MenuAction::Delete, "Delete\tDel", s.file_actions_enabled),
+                item(
+                    MenuAction::Selection(Action::RenameChecked),
+                    &l(&commands.rename_checked.title, Action::RenameChecked),
+                    commands.rename_checked.enabled,
+                ),
+                item(
+                    MenuAction::Delete,
+                    &l(&commands.trash.title, Action::Delete),
+                    commands.trash.enabled,
+                ),
+                item(
+                    MenuAction::Selection(Action::DeleteSelected),
+                    &l(&commands.trash_checked.title, Action::DeleteSelected),
+                    commands.trash_checked.enabled,
+                ),
                 item(
                     MenuAction::DeletePermanently,
-                    "Delete Permanently\tShift+Del",
-                    s.file_actions_enabled,
+                    &l(&commands.delete.title, Action::DeletePermanent),
+                    commands.delete.enabled,
                 ),
                 // Only what was thrown away in Blaze since it was started (task #412).
                 item(
@@ -1930,11 +1892,6 @@ pub fn menu_bar_spec(
                         Action::DeleteTrashed,
                     ),
                     s.trashed.is_some(),
-                ),
-                item(
-                    MenuAction::Selection(Action::DeleteSelected),
-                    &l("Delete Checked", Action::DeleteSelected),
-                    s.selection.files,
                 ),
                 sep(),
                 item(MenuAction::Settings, "Settings…\tCtrl+,", true),
@@ -1974,14 +1931,11 @@ pub fn menu_bar_spec(
                     "Select Checked Files",
                     browse_keys,
                 ),
-                // While Browse has the keys it's about its selected rows, and the checks stay (as on the Mac).
+                // Deselect All while the list has the keys, Uncheck All otherwise, in the core's words (task #414).
                 item(
                     MenuAction::Selection(Action::DeselectAll),
-                    &l(deselect_label(browse_keys), Action::DeselectAll),
-                    match browse_keys {
-                        true => browse.selected > 0,
-                        false => s.selection.count > 0,
-                    },
+                    &l(&commands.none.title, Action::DeselectAll),
+                    commands.none.enabled,
                 ),
                 sep(),
                 item(MenuAction::Copy, "Copy\tCtrl+C", true),
@@ -3019,36 +2973,23 @@ mod tests {
         );
     }
 
-    /// File ▸ Rename: the file on screen while the photo has the keys; in Browse one row with Advanced Rename beside it, and
-    /// for several only the dialog, in its own words (task #369).
+    /// The commands that name the checked files have menu ids of their own, and show their keys as the keymap has them, a
+    /// remapped one included (task #414). Their words are the core's (`command_target`).
     #[test]
-    fn rename_in_the_file_menu() {
-        let photo = rename_menu(false, 0, (0, false), true, 0);
+    fn the_checked_files_commands_have_their_own_items() {
+        for action in [Action::RenameChecked, Action::DeleteSelected] {
+            assert_eq!(action_for(action.id()), Some(MenuAction::Selection(action)));
+        }
+        let mut keymap = Keymap::defaults();
+        let chord = KeyChord::parse("Ctrl+Alt+R").expect("valid chord");
+        keymap.set_slot(Action::RenameChecked, 0, chord);
         assert_eq!(
-            (
-                photo.rename.as_str(),
-                photo.advanced.as_deref(),
-                photo.enabled
+            labeled(
+                &keymap,
+                "Rename 12 Checked Files\u{2026}",
+                Action::RenameChecked
             ),
-            ("Rename\u{2026}", Some("Advanced Rename\u{2026}"), true)
-        );
-        assert!(
-            !rename_menu(false, 0, (0, false), false, 0).enabled,
-            "a page or a file in an archive"
-        );
-        let one = rename_menu(true, 1, (1, false), false, 0);
-        assert_eq!((one.rename.as_str(), one.enabled), ("Rename", true));
-        assert!(one.advanced.is_some());
-        let none = rename_menu(true, 0, (0, false), true, 0);
-        assert!(!none.enabled, "nothing selected");
-        let many = rename_menu(true, 12, (12, false), false, 0);
-        assert_eq!(
-            (many.rename.as_str(), many.advanced),
-            ("Rename 12 Files\u{2026}", None)
-        );
-        assert_eq!(
-            rename_menu(true, 3, (3, true), false, 0).rename,
-            "Rename 3 Items\u{2026}"
+            format!("Rename 12 Checked Files\u{2026}\t{chord}")
         );
     }
 

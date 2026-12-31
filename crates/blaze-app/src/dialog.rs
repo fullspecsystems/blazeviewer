@@ -2033,15 +2033,15 @@ fn confirm_dialog(ctx: &egui::Context, message: &str, undoable: bool) -> Option<
                 pbui::icon::Icon::Trash,
                 pbui::icon::Tone::Danger,
                 |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(message).size(16.0)).wrap());
+                    // The question, and for the Recycle Bin what Undo brings back after a newline: "it" or "them".
+                    let (question, below) = match message.split_once('\n') {
+                        Some((question, below)) => (question, below),
+                        None if undoable => (message, "Undo brings them back."),
+                        None => (message, "This operation cannot be undone."),
+                    };
+                    ui.add(egui::Label::new(egui::RichText::new(question).size(16.0)).wrap());
                     ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(match undoable {
-                            true => "Undo brings them back.",
-                            false => "This operation cannot be undone.",
-                        })
-                        .color(p.text_secondary),
-                    );
+                    ui.label(egui::RichText::new(below).color(p.text_secondary));
                 },
             );
         });

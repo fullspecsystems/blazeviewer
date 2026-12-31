@@ -618,13 +618,12 @@ struct App {
     /// Files dropped on the window arrive here: winit has drops on Windows and X11, not yet on Wayland (task #375).
     drops_arrive: bool,
     /// What File ▸ Rename says now, so that the native items change only when it does.
-    rename_menu_shown: std::cell::RefCell<Option<menu::RenameMenu>>,
+    rename_menu_shown:
+        std::cell::RefCell<Option<std::sync::Arc<blaze_app_core::command_target::FileCommands>>>,
     /// What File ▸ Move and Copy Checked Files say now (`Some(None)`: grey).
     put_menu_shown: std::cell::RefCell<Option<Option<[String; 2]>>>,
     /// Whether Edit ▸ Select All says so now, or Check All.
     all_label_shown: Option<bool>,
-    /// What Edit ▸ Deselect All (or Uncheck All) was last set to: Browse's selected rows while it has the keys.
-    deselect_shown: Option<Option<usize>>,
     /// Whether the core knows the fixed drives yet, for the address bar's offers.
     told_own_drives: Option<u64>,
     /// A file Blaze can't show, while somebody is asked whether it opens elsewhere (task #411), with what Windows said
@@ -1507,7 +1506,6 @@ impl App {
             rename_menu_shown: std::cell::RefCell::new(None),
             put_menu_shown: std::cell::RefCell::new(None),
             all_label_shown: None,
-            deselect_shown: None,
             told_own_drives: None,
             elsewhere_asked: None,
             browse_watch: None,
@@ -1949,7 +1947,6 @@ impl App {
         let shown = self.browse_menu_shown();
         menu::BrowseMenu {
             keys: self.browse_keys(),
-            selected: self.core.browse_view().selected,
             shown: shown.map(|sidebar| (sidebar, self.core.browse_layout())),
             put: self.core.browse_put_checked_titles(None),
         }
@@ -2058,27 +2055,9 @@ impl App {
             .then(|| self.core.browse_sidebar())
     }
 
-    /// File ▸ Rename and Advanced Rename as they are now (task #369).
-    fn rename_menu(&self) -> menu::RenameMenu {
-        let keys = self.browse_keys();
-        let selected = if keys {
-            self.core.browse_view().selected
-        } else {
-            0
-        };
-        let picked = match selected > 1 {
-            true => (
-                self.core.browse_trash_count(),
-                self.core.browse_picks_folders(),
-            ),
-            false => (selected, false),
-        };
-        let checked = if keys {
-            0
-        } else {
-            self.core.checked_to_rename()
-        };
-        menu::rename_menu(keys, selected, picked, self.core.can_modify_file(), checked)
+    /// The File menu's commands that change files, as the core says them now (task #414). Cached in the core.
+    fn file_commands(&self) -> std::sync::Arc<blaze_app_core::command_target::FileCommands> {
+        self.core.file_commands()
     }
 
     /// The native File menu's Rename items, and Move and Copy Checked Files, when they've changed (no native menu on
@@ -2091,19 +2070,18 @@ impl App {
                 *self.put_menu_shown.borrow_mut() = Some(put);
             }
         }
-        let now = self.rename_menu();
+        let now = self.file_commands();
         if self.rename_menu_shown.borrow().as_ref() != Some(&now) {
             if let Some(items) = &self.selection_items {
-                items.set_rename(&self.core.keymap, &now);
+                items.set_file_commands(&self.core.keymap, &now);
                 *self.rename_menu_shown.borrow_mut() = Some(now);
             }
         }
     }
 
+    /// The list has the keys and is on screen: the core's own answer, which it routes keys and commands by (task #414).
     fn browse_keys(&self) -> bool {
-        browse_pane::kind().is_some()
-            && self.core.browse_on_screen()
-            && self.core.browse_view().has_keys
+        browse_pane::kind().is_some() && self.core.list_has_the_keys()
     }
 
     /// Whether the keys are being typed into Browse's egui filter: only while it's on screen, as a field that's gone
@@ -2275,14 +2253,6 @@ impl App {
             if let Some(items) = &self.selection_items {
                 items.set_all_label(&self.core.keymap, rows_or_text);
                 self.all_label_shown = Some(rows_or_text);
-            }
-        }
-        // Deselect All while Browse has the keys, about its selected rows (as on the Mac), Uncheck All otherwise.
-        let rows = self.browse_keys().then(|| self.core.browse_view().selected);
-        if self.deselect_shown != Some(rows) {
-            if let Some(items) = &self.selection_items {
-                items.set_deselect(&self.core.keymap, rows);
-                self.deselect_shown = Some(rows);
             }
         }
     }
@@ -2623,7 +2593,7 @@ impl App {
                     [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                     self.core.disc_menu_id() != 0,
                     &self.browse_menu(),
-                    &self.rename_menu(),
+                    &self.file_commands(),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
@@ -3040,7 +3010,7 @@ impl App {
                 [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                 self.core.disc_menu_id() != 0,
                 &self.browse_menu(),
-                &self.rename_menu(),
+                &self.file_commands(),
             )
         });
         // The highlight this render shows, reported to the core once the texture is handed over.
@@ -4579,8 +4549,10 @@ impl App {
     /// `to_trash`: several files go to the Recycle Bin, from where Undo brings them back.
     fn open_confirm_delete(&mut self, name: &str, many: bool, to_trash: bool) {
         let bin = blaze_app_core::batch::TRASH;
+        // The line below says what Undo brings back: one, or several (Armin and Fabio).
+        let back = if many { "them" } else { "it" };
         let msg = match many {
-            _ if to_trash => format!("Move {name} to the {bin}?"),
+            _ if to_trash => format!("Move {name} to the {bin}?\nUndo brings {back} back."),
             true => format!("Permanently delete {name}?"),
             false => format!("Permanently delete \u{2018}{name}\u{2019}?"),
         };

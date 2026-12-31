@@ -154,29 +154,48 @@ const LONG_ENOUGH: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A plain list doesn't say which are folders, and the core takes an unmarked path for a file: a folder copied from a
 /// program that gives only the list (.NET programs do) wasn't pasted at all (Armin). So each gets its mark from a look:
-/// on the disk this computer started from at once, elsewhere on a thread, waited for no longer than `most` for all of
-/// them. One that doesn't answer stays unmarked, and the copy says it couldn't be done.
+/// on the disk this computer started from at once, elsewhere on a thread for each drive or computer, all of them waited
+/// for no longer than `most` together. One that doesn't answer leaves only its own paths unmarked, and their copy says it
+/// couldn't be done; a folder on another drive in the same list still gets its mark (Armin, 2026-12-31).
 fn marked_folders(paths: Vec<PathBuf>, most: std::time::Duration) -> Vec<PathBuf> {
     use blaze_app_core::readers::Place;
     let is_folder = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_dir());
-    let (here, there): (Vec<usize>, Vec<usize>) =
-        (0..paths.len()).partition(|&i| Place::of(&paths[i]) == Place::Here);
     let mut folder = vec![false; paths.len()];
-    for i in here {
-        folder[i] = is_folder(&paths[i]);
+    let mut places: Vec<(Place, Vec<usize>)> = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        match Place::of(path) {
+            Place::Here => folder[i] = is_folder(path),
+            place => match places.iter_mut().find(|(p, _)| *p == place) {
+                Some((_, all)) => all.push(i),
+                None => places.push((place, vec![i])),
+            },
+        }
     }
-    if !there.is_empty() {
-        let asked: Vec<PathBuf> = there.iter().map(|&i| paths[i].clone()).collect();
-        let (tell, answer) = std::sync::mpsc::channel();
-        let looked = std::thread::Builder::new()
+    let (tell, answers) = std::sync::mpsc::channel::<(usize, bool)>();
+    let mut asked = 0;
+    for (_, all) in places {
+        let (tell, wanted): (_, Vec<(usize, PathBuf)>) = (
+            tell.clone(),
+            all.into_iter().map(|i| (i, paths[i].clone())).collect(),
+        );
+        asked += wanted.len();
+        let _ = std::thread::Builder::new()
             .name("plain-list".into())
             .spawn(move || {
-                let _ = tell.send(asked.iter().map(|p| is_folder(p)).collect::<Vec<bool>>());
+                for (i, path) in wanted {
+                    if tell.send((i, is_folder(&path))).is_err() {
+                        return; // nobody waits any more
+                    }
+                }
             });
-        if let (Ok(_), Ok(said)) = (looked, answer.recv_timeout(most)) {
-            for (&i, is) in there.iter().zip(said) {
-                folder[i] = is;
-            }
+    }
+    drop(tell);
+    let until = std::time::Instant::now() + most;
+    for _ in 0..asked {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        match answers.recv_timeout(left) {
+            Ok((i, is)) => folder[i] = is,
+            Err(_) => break,
         }
     }
     let mark = |(path, folder): (PathBuf, bool)| {
@@ -637,6 +656,32 @@ mod tests {
         let asked = std::time::Instant::now();
         assert_eq!(unsafe { files_of(&data) }, files);
         assert!(asked.elapsed() < LONG_ENOUGH * 2, "{:?}", asked.elapsed());
+    }
+
+    /// A drive that doesn't answer leaves only its own paths unmarked: a folder elsewhere in the same list, in front of it or
+    /// behind it, still gets its mark (Armin, 2026-12-31).
+    #[test]
+    fn a_silent_computer_keeps_no_other_folder_from_its_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("trip");
+        std::fs::create_dir(&folder).unwrap();
+        let gone = PathBuf::from(r"\\192.0.2.1\nobody\box");
+        // The temp folder is on the system drive, which is asked at once; this stands for another drive that answers.
+        let elsewhere = PathBuf::from(format!(
+            r"\\localhost\{}",
+            folder.to_string_lossy().replacen(':', "$", 1)
+        ));
+        for list in [
+            vec![gone.clone(), elsewhere.clone()],
+            vec![elsewhere.clone(), gone.clone()],
+        ] {
+            let marked = marked_folders(list.clone(), LONG_ENOUGH);
+            let at = list.iter().position(|p| *p == elsewhere).unwrap();
+            if elsewhere.is_dir() {
+                assert!(marked[at].to_string_lossy().ends_with('\\'), "{marked:?}");
+            }
+            assert_eq!(marked[1 - at], gone, "the silent one stays as it was");
+        }
     }
 
     /// A folder in a plain list gets its mark, and the files beside it stay files (Armin, #404).

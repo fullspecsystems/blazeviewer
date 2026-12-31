@@ -109,8 +109,11 @@ mod platform {
     pub fn favorites() -> Vec<Place> {
         let mut out = Vec::new();
         if let Some(home) = known(&FOLDERID_Profile) {
+            // By the folder's own name, as File Explorer shows it, with its icon: Explorer's "Home" is a page of its own,
+            // and this is the folder (JD, 2026-12-31).
+            let name = home.file_name().map(|n| n.to_string_lossy().into_owned());
             out.push(Place {
-                name: "Home".into(),
+                name: name.unwrap_or_else(|| "Home".into()),
                 path: home,
                 kind: Kind::Home,
             });
