@@ -1355,7 +1355,8 @@ impl NativePane {
                 | TVS_TRACKSELECT
                 | TVS_NOHSCROLL;
             let tree = child(w!("SysTreeView32"), PCWSTR::null(), tree_style, ID_TREE);
-            let ex = TVS_EX_DOUBLEBUFFER | TVS_EX_FADEINOUTEXPANDOS;
+            // The arrows are always there, not only while the pointer is over the tree (JD: a drive seemed to have none).
+            let ex = TVS_EX_DOUBLEBUFFER;
             send(tree, TVM_SETEXTENDEDSTYLE, ex, ex as isize);
             // Beside the address bar's offers, which lie over it, it mustn't paint where those are.
             let list_style = WS_CLIPSIBLINGS.0
@@ -4547,7 +4548,8 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
             );
             let hdc = cd.nmcd.hdc;
             let c = colors(dark);
-            if folder && arrows && !grid {
+            // No arrow for a folder known to be empty (JD: it opened onto nothing), unless it's open, to be closed.
+            if folder && arrows && !grid && (count != Some(0) || open) {
                 let side = icon.bottom - icon.top;
                 let mut at = RECT {
                     left: icon.left - side,
@@ -4555,6 +4557,14 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
                     ..icon
                 };
                 let glyph = wide(if open { "\u{E70D}" } else { "\u{E76C}" });
+                // Its room cleared to the row's own ground first (sampled at a corner, hovered or selected or not): drawn
+                // again over itself at every repaint, as a hover makes, its edges added up and it looked brighter (JD).
+                let ground = windows::Win32::Graphics::Gdi::GetPixel(hdc, at.left + 1, at.top + 1);
+                if ground.0 != u32::MAX {
+                    let brush = CreateSolidBrush(ground);
+                    FillRect(hdc, &at, brush);
+                    let _ = DeleteObject(HGDIOBJ(brush.0));
+                }
                 let old = SelectObject(hdc, HGDIOBJ(small as *mut core::ffi::c_void));
                 SetBkMode(hdc, TRANSPARENT);
                 SetTextColor(hdc, rgb(c.dim));
@@ -5281,9 +5291,15 @@ fn list_hit(h: HWND, x: i32, y: i32) -> Option<(usize, bool)> {
         return None;
     }
     let row = row as usize;
+    // A folder known to be empty has no arrow, unless it's open (see the drawing in `custom_draw`).
     let (folder, grid, arrows) = SHARED.with(|s| {
         let s = s.borrow();
-        (s.rows.get(row).is_some_and(|r| r.folder), s.grid, s.arrows)
+        let r = s.rows.get(row);
+        (
+            r.is_some_and(|r| r.folder && (r.count != Some(0) || r.open)),
+            s.grid,
+            s.arrows,
+        )
     });
     if !folder || grid || !arrows {
         return Some((row, false));

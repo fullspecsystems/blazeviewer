@@ -241,11 +241,19 @@ impl Tree {
                     nested_root = Some(item);
                     continue;
                 }
+                // A drive has its arrow from the start, as in Explorer: there's practically always something on it, and
+                // no drive is asked whether there is (JD: none until it was clicked).
+                let drive = matches!(
+                    place.kind,
+                    crate::browse_places::Kind::Drive
+                        | crate::browse_places::Kind::Removable
+                        | crate::browse_places::Kind::Network
+                );
                 add(
                     Some(header),
                     &place.name,
                     icon,
-                    false,
+                    drive,
                     Node::Place(place.path),
                 );
             }
@@ -667,7 +675,46 @@ fn hit(h: HWND, x: i32, y: i32) -> Option<(Node, bool)> {
     }
     let index = Tree::node_at(h, item)?;
     let node = SHARED.with(|s| s.borrow().tree_nodes.get(index).cloned())?;
-    Some((node, info.flags.0 & TVHT_ONITEMBUTTON != 0))
+    let button = info.flags.0 & TVHT_ONITEMBUTTON != 0 || on_button_slot(h, item, x);
+    Some((node, button))
+}
+
+/// Whether `x` is in the room of a row's arrow, the whole slot just left of its icon and the row's full height: the
+/// arrow itself is a few pixels, and a click a pixel beside it missed (JD). Only for a row that has its arrow.
+fn on_button_slot(h: HWND, item: isize, x: i32) -> bool {
+    let mut it = TVITEMW {
+        mask: TVITEM_MASK(TVIF_CHILDREN),
+        hItem: HTREEITEM(item),
+        ..Default::default()
+    };
+    if send(h, TVM_GETITEMW, 0, &mut it as *mut _ as isize) == 0 || it.cChildren.0 == 0 {
+        return false;
+    }
+    let mut text = RECT::default();
+    // TVM_GETITEMRECT takes the item in the rectangle's place and, told so, gives the text's bounds.
+    // SAFETY: a rectangle that lives through the call.
+    unsafe { std::ptr::write(&mut text as *mut RECT as *mut isize, item) };
+    if send(h, TVM_GETITEMRECT, 1, &mut text as *mut _ as isize) == 0 {
+        return false;
+    }
+    let images = send(h, TVM_GETIMAGELIST, TVSIL_NORMAL, 0);
+    let mut icon = 16;
+    if images != 0 {
+        let (mut w, mut hh) = (16, 16);
+        // SAFETY: the tree's own image list.
+        unsafe {
+            let _ = windows::Win32::UI::Controls::ImageList_GetIconSize(
+                windows::Win32::UI::Controls::HIMAGELIST(images),
+                Some(&mut w),
+                Some(&mut hh),
+            );
+        }
+        icon = w;
+    }
+    const TVM_GETINDENT: u32 = 0x1106;
+    let indent = send(h, TVM_GETINDENT, 0, 0) as i32;
+    let icon_left = text.left - icon - 3;
+    x >= icon_left - indent.max(icon) && x < icon_left
 }
 
 /// [`tree_proc_body`], with a panic in it caught ([`super::guarded`]).
@@ -703,6 +750,14 @@ unsafe fn tree_proc_body(
         WM_LBUTTONDOWN => {
             match hit(h, x, y) {
                 Some((Node::Folder { path, .. }, true)) => push(Event::TreeToggle(path)),
+                // A drive's arrow goes into it, as a click on it does: its folders hang under it then.
+                Some((Node::Place(path), true)) => {
+                    push(Event::TakeKeys(true));
+                    push(Event::TreeClick {
+                        path: Some(path),
+                        here: false,
+                    });
+                }
                 // A heading folds and unfolds, by its arrow or anywhere on it, as Explorer's top rows do.
                 Some((Node::Heading(title), _)) => fold(h, x, y, title),
                 Some((Node::Pinned, _)) => fold(h, x, y, "Pinned"),
