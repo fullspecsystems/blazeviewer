@@ -736,71 +736,82 @@ fn list_height(rows: usize) -> f64 {
     f64::from((rows as f32).min(IN_SIGHT) * ROW_H) + 2.0
 }
 
-/// The list itself: only the rows in sight are laid out, as there can be thousands.
-fn trashed_list(ui: &mut egui::Ui, p: &pbui::Palette, rows: &[TrashedRow]) {
+/// The list itself: only the rows in sight are laid out, as there can be thousands. Its content's height, for a test.
+fn trashed_list(ui: &mut egui::Ui, p: &pbui::Palette, rows: &[TrashedRow]) -> f32 {
     use egui::text::{LayoutJob, TextFormat, TextWrapping};
     let height = list_height(rows.len()) as f32;
     let frame = egui::Frame::none()
         .stroke(egui::Stroke::new(1.0_f32, p.card_stroke))
         .rounding(6.0);
-    frame.show(ui, |ui| {
-        // Nothing of a row shows outside the frame: the list's clip is its own edge.
-        ui.visuals_mut().clip_rect_margin = 0.0;
-        egui::ScrollArea::vertical()
-            .id_salt("trashed_list")
-            .max_height(height)
-            .auto_shrink([false, true])
-            .show_rows(ui, ROW_H, rows.len(), |ui, range| {
-                for at in range {
-                    let row = &rows[at];
-                    let (cell, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), ROW_H),
-                        egui::Sense::hover(),
-                    );
-                    let painter = ui.painter_at(cell);
-                    let line = |text: &str, size: f32, color: egui::Color32, width: f32| {
-                        let mut job = LayoutJob::single_section(
-                            text.to_string(),
-                            TextFormat::simple(egui::FontId::proportional(size), color),
+    frame
+        .show(ui, |ui| {
+            // Nothing of a row shows outside the frame: the list's clip is its own edge.
+            ui.visuals_mut().clip_rect_margin = 0.0;
+            // The rows touch: with egui's spacing between them, three rows were taller than the room for three, and the third
+            // was cut off with empty space below the list (Armin, Rowan).
+            ui.spacing_mut().item_spacing.y = 0.0;
+            egui::ScrollArea::vertical()
+                .id_salt("trashed_list")
+                .max_height(height)
+                .auto_shrink([false, true])
+                .show_rows(ui, ROW_H, rows.len(), |ui, range| {
+                    for at in range {
+                        let row = &rows[at];
+                        let (cell, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), ROW_H),
+                            egui::Sense::hover(),
                         );
-                        job.wrap = TextWrapping::truncate_at_width(width.max(10.0));
-                        ui.fonts(|f| f.layout_job(job))
-                    };
-                    let (pad, gap) = (10.0, 4.0);
-                    let when = line(&row.when, 13.0, p.text_secondary, cell.width() * 0.45);
-                    let size = line(&row.size, 12.0, p.text_secondary, cell.width() * 0.45);
-                    let right = when.size().x.max(size.size().x);
-                    let room = cell.width() - right - 3.0 * pad;
-                    let name = line(&row.name, 14.0, p.text, room);
-                    let folder = line(&row.folder, 12.0, p.text_secondary, room);
-                    let top = cell.top() + 4.0;
-                    let second = top + name.size().y + gap / 2.0;
-                    painter.galley(egui::pos2(cell.left() + pad, top), name, p.text);
-                    painter.galley(
-                        egui::pos2(cell.left() + pad, second),
-                        folder,
-                        p.text_secondary,
-                    );
-                    let x = |w: f32| cell.right() - pad - w;
-                    painter.galley(
-                        egui::pos2(x(when.size().x), top + 1.0),
-                        when,
-                        p.text_secondary,
-                    );
-                    painter.galley(egui::pos2(x(size.size().x), second), size, p.text_secondary);
-                    if at + 1 < rows.len() {
-                        let y = cell.bottom() - 0.5;
-                        painter.line_segment(
-                            [
-                                egui::pos2(cell.left() + pad, y),
-                                egui::pos2(cell.right() - pad, y),
-                            ],
-                            egui::Stroke::new(1.0_f32, p.card_stroke.gamma_multiply(0.6)),
+                        let painter = ui.painter_at(cell);
+                        let line = |text: &str, size: f32, color: egui::Color32, width: f32| {
+                            let mut job = LayoutJob::single_section(
+                                text.to_string(),
+                                TextFormat::simple(egui::FontId::proportional(size), color),
+                            );
+                            job.wrap = TextWrapping::truncate_at_width(width.max(10.0));
+                            ui.fonts(|f| f.layout_job(job))
+                        };
+                        let (pad, gap) = (10.0, 4.0);
+                        let when = line(&row.when, 13.0, p.text_secondary, cell.width() * 0.45);
+                        let size = line(&row.size, 12.0, p.text_secondary, cell.width() * 0.45);
+                        let right = when.size().x.max(size.size().x);
+                        let room = cell.width() - right - 3.0 * pad;
+                        let name = line(&row.name, 14.0, p.text, room);
+                        let folder = line(&row.folder, 12.0, p.text_secondary, room);
+                        let top = cell.top() + 4.0;
+                        let second = top + name.size().y + gap / 2.0;
+                        painter.galley(egui::pos2(cell.left() + pad, top), name, p.text);
+                        painter.galley(
+                            egui::pos2(cell.left() + pad, second),
+                            folder,
+                            p.text_secondary,
                         );
+                        let x = |w: f32| cell.right() - pad - w;
+                        painter.galley(
+                            egui::pos2(x(when.size().x), top + 1.0),
+                            when,
+                            p.text_secondary,
+                        );
+                        painter.galley(
+                            egui::pos2(x(size.size().x), second),
+                            size,
+                            p.text_secondary,
+                        );
+                        if at + 1 < rows.len() {
+                            let y = cell.bottom() - 0.5;
+                            painter.line_segment(
+                                [
+                                    egui::pos2(cell.left() + pad, y),
+                                    egui::pos2(cell.right() - pad, y),
+                                ],
+                                egui::Stroke::new(1.0_f32, p.card_stroke.gamma_multiply(0.6)),
+                            );
+                        }
                     }
-                }
-            });
-    });
+                })
+                .content_size
+                .y
+        })
+        .inner
 }
 
 /// Draws what [`dialog_shot`] chose.
@@ -2179,7 +2190,7 @@ fn delete_trashed_dialog(ctx: &egui::Context, message: &str, rows: &[TrashedRow]
             );
             if !rows.is_empty() {
                 ui.add_space(LIST_GAP as f32 - 4.0);
-                trashed_list(ui, &p, rows);
+                let _ = trashed_list(ui, &p, rows);
             }
         });
     result
@@ -5657,6 +5668,37 @@ mod when_tests {
             "{earlier} / {older}"
         );
         assert_ne!(earlier.split(", ").next(), older.split(", ").next());
+    }
+}
+
+#[cfg(test)]
+mod trashed_list_tests {
+    use super::{list_height, split_rows, trashed_list};
+
+    /// With up to six rows the list is as high as its rows, with none cut off (Armin: with three, the third was cut off and
+    /// space was left below the list).
+    #[test]
+    fn every_row_of_a_short_list_is_whole() {
+        for n in 1..=6 {
+            let message: String =
+                std::iter::once("Delete these?".to_string())
+                    .chain((0..n).map(|i| {
+                        format!("\u{1e}photo {i}.jpg\u{1f}Trip\u{1f}10:4{i} AM\u{1f}2 MB")
+                    }))
+                    .collect();
+            let (_, rows) = split_rows(&message);
+            assert_eq!(rows.len(), n);
+            let ctx = egui::Context::default();
+            blaze_ui::install_fonts(&ctx);
+            let mut content = 0.0;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    content = trashed_list(ui, &blaze_ui::Palette::new(true), &rows);
+                });
+            });
+            let room = list_height(n) as f32 - 2.0;
+            assert!(content <= room + 0.5, "{n} rows: {content} high in {room}");
+        }
     }
 }
 
