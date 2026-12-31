@@ -1290,6 +1290,10 @@ pub struct NativePane {
     followed: Option<blaze_app_core::browse::Follow>,
     /// The theme the controls were last given: Blaze's dark or light, and a high-contrast theme's colours.
     dark: Option<(bool, Option<crate::toolbar_native::Contrast>)>,
+    /// When a click on a heading put the list at its top: while it stays there, rows that move as folders' sizes come in
+    /// leave it at the top, for a while (Armin: after Size it was at row 80 two seconds later).
+    /// And in which folder: going elsewhere, its own place is shown as before.
+    top_after_click: Option<(std::time::Instant, Option<PathBuf>)>,
     version: Option<u64>,
     focus: Option<usize>,
     has_keys: Option<bool>,
@@ -1493,6 +1497,7 @@ impl NativePane {
                 layout_key: None,
                 followed: None,
                 dark: None,
+                top_after_click: None,
                 version: None,
                 focus: None,
                 has_keys: None,
@@ -2418,24 +2423,40 @@ impl NativePane {
         }
         if self.version != Some(view.version) {
             self.version = Some(view.version);
+            // Whether it stands at its very top, before the rows change.
+            let was_at_top = send(self.list, LVM_GETTOPINDEX, 0, 0) <= 0;
             self.rows(core, view.rows, view.version);
             self.focus = None;
             self.in_view = None;
             self.marks = None;
-            if let Some(top) = view.top {
-                self.scroll_to_top(top);
-                self.top_in_rows(view.rows);
-            } else if !view.pending
-                && SHARED.with(|s| std::mem::take(&mut s.borrow_mut().sorted_by_click))
-            {
-                // Sorted by a click on a heading: the selected row in sight, or the top. Rows that only move later, as
-                // folders' sizes come in, keep their place.
+            // Asked first: after a sort the core finds the old top row in the new order, and that kept its place
+            // (Armin). Only once the rows are in their new order.
+            let clicked = !view.pending
+                && SHARED.with(|s| std::mem::take(&mut s.borrow_mut().sorted_by_click));
+            let stays_at_top = was_at_top
+                && self.top_after_click.as_ref().is_some_and(|(at, folder)| {
+                    at.elapsed() < std::time::Duration::from_secs(10) && *folder == view.folder
+                });
+            if clicked {
+                // Sorted by a click on a heading: the selected row in sight, as Explorer keeps it, or the top.
+                self.top_after_click = None;
                 match view.focus.filter(|_| view.selected > 0) {
                     Some(row) => {
                         send(self.list, LVM_ENSUREVISIBLE, row, 0);
                     }
-                    None => self.scroll_to_top(0),
+                    None => {
+                        self.scroll_to_top(0);
+                        self.top_after_click =
+                            Some((std::time::Instant::now(), view.folder.clone()));
+                    }
                 }
+            } else if stays_at_top {
+                // The rows moved as folders' sizes came in, and nobody has scrolled: the top stays in sight.
+                self.scroll_to_top(0);
+            } else if let Some(top) = view.top {
+                self.top_after_click = None;
+                self.scroll_to_top(top);
+                self.top_in_rows(view.rows);
             }
         }
         self.grid_columns(core, grid);

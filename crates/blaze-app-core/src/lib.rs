@@ -166,6 +166,7 @@ pub mod rename_signs;
 pub mod rename_words;
 pub mod rename_work;
 pub mod retry;
+mod rights;
 pub mod save_rotation;
 pub mod scan;
 pub mod secret;
