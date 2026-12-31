@@ -30,6 +30,7 @@ mod browse_picks;
 mod browse_pins;
 pub mod browse_put;
 mod browse_size;
+pub mod browse_sizes;
 mod browse_tiles;
 pub(crate) mod browse_tree;
 pub(crate) mod browse_type;

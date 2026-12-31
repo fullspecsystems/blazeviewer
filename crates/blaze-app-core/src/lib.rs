@@ -77,6 +77,7 @@ pub mod contract;
 pub mod cues;
 pub mod elsewhere;
 mod folder_contents;
+mod folder_size;
 pub mod folder_work;
 // Where the speech models and components are kept on Windows, beside Velopack's install folder (task #338).
 /// One entry of the Windows Recycle Bin, deleted for good only if it's the one Blaze put there (task #412).

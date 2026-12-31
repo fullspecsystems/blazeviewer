@@ -108,8 +108,7 @@ impl AppCore {
                 let read = crate::browse_folder::read(folder, shown, &stop);
                 read.ok().map(|l| l.len())
             };
-            let home = std::env::var_os("HOME").filter(|_| cfg!(target_os = "macos"));
-            let home = home.map(PathBuf::from);
+            let home = crate::browse_counts::home_that_asks();
             look(ask, home, &stop, count, |c| tell.send(c).is_ok());
         });
     }

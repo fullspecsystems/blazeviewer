@@ -570,6 +570,13 @@ final class BrowseModel {
         self.do { core.browse_rename_picked() }
     }
 
+    /// Calculate Size, for the row or for all that's selected with it (task #365).
+    func calculateSize(path: String, near row: Int) {
+        guard let at = at(path: path, near: row) else { return }
+        if self.row(at)?.selected != true { pickRows(at.version, [at.row], keep: false) }
+        self.do { core.browse_calculate_sizes() }
+    }
+
     /// How many files and folders the selection's commands are about, as the core counts them: a folder and what's selected inside it are one.
     var pickedCount: Int { Int(core.browse_trash_count()) }
     var onlyFilesPicked: Bool { !core.browse_picks_folders() }

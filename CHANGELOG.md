@@ -71,6 +71,9 @@ with any pre-release suffix carried only by the tag.
   the song plays, and Details say how much was repaired.
 - **The Transcript tab shows the words of a karaoke song**, read from its graphics. On Windows and Linux that works with the lettering of most karaoke discs, and on the Mac with any. The line being sung is highlighted, a click on a word goes there, and Copy gives you the lyrics.
 - A .cdg file without its song opens as well, and plays silently. Beside its song it isn't listed by itself. Deleting, moving and renaming a song take its .cdg along.
+- **Folders have their size in Browse,** in the Size column, with everything that's in them. Blaze adds that up by itself for folders on your computer's own drives, and you can sort by
+  it. For anything else, such as a folder on a network drive, right-click it and choose Calculate Size. That also works for several files and folders together. Nothing is downloaded
+  for it, and links aren't followed.
 - **An archive's folders are in Browse**, as on a disk: open one in the list or go into it, and Up, Back and the path at the top lead through the archive. All Files lists what Blaze can't show, too.
   What's in an archive can't be renamed, moved or deleted.
 - **Disc images** (.iso) open like archives, and so does a .bin file that holds a disc with files. Images that only use UDF, as many DVDs do, can't be opened yet. Blaze is offered under Open With

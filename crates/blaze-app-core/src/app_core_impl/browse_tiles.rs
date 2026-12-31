@@ -42,7 +42,8 @@ impl AppCore {
         } else {
             0
         };
-        (tiles.cache.dirty() + tiles.told + self.browse.counts.told).wrapping_add(strips)
+        let folders = self.browse.counts.told + self.browse.sizes.told;
+        (tiles.cache.dirty() + tiles.told + folders).wrapping_add(strips)
     }
 
     /// The small picture for a row, once there's one. `None` for a folder.
@@ -70,7 +71,7 @@ impl AppCore {
         })
     }
 
-    /// The size and date of a row's file, or the date of a folder, once the drive has said so.
+    /// The size and date of a row, once the drive has said so. A folder's size is that of everything in it ([`folder_size`](crate::folder_size)).
     pub fn browse_facts(&self, row: usize) -> Option<Facts> {
         let rows = self.browse_rows()?;
         let (listing, entry) = (rows.listing()?, *rows.entries.get(row)?);
@@ -79,7 +80,15 @@ impl AppCore {
             let (_, facts) = tiles.facts.get(&tiles.known(&listing.tile_id(entry))?)?;
             Some(*facts)
         };
-        listing.facts_of(entry).or_else(asked)
+        let facts = listing.facts_of(entry).or_else(asked);
+        let size = listing.folder(entry).and_then(|f| self.folder_size(f));
+        match size {
+            None => facts,
+            size => Some(Facts {
+                size,
+                ..facts.unwrap_or_default()
+            }),
+        }
     }
 
     /// Where the strip has this file, if it's easy to say: in the viewer's own deck, or at the same place in its folder.

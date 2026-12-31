@@ -697,6 +697,11 @@ impl AppCoreHandle {
         }
     }
 
+    pub(crate) fn browse_calculate_sizes(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_calculate_sizes();
+    }
+
     pub(crate) fn browse_to_above(&mut self, folder: String) {
         self.core.now = Instant::now();
         self.core.browse_to_above(folder.into());

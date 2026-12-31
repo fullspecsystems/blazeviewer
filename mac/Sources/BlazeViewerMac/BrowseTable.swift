@@ -415,6 +415,10 @@ final class BrowseMenu: NSObject {
             add("Rename") { model.name(path: url.path, near: at.row) }
             add("Advanced Rename…") { model.renameMany(path: url.path, near: at.row) }
         }
+        // The Size column has it by itself where that costs little. This is for the rest: a share, a disc, a folder that takes long, and for several together.
+        if several ? !model.onlyFilesPicked : r.isFolder {
+            add("Calculate Size") { model.calculateSize(path: url.path, near: at.row) }
+        }
         menu.addItem(.separator())
         let aim = model.aim(at)
         if aim.count > 0 { add(trashTitle(aim.count)) { model.trashAimed(aim.menu) } }

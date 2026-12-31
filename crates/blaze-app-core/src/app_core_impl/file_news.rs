@@ -180,6 +180,9 @@ impl AppCore {
             news.follow(self.content_gen);
             news.seen.insert(item, now);
         }
+        if self.item_is_audio(item) {
+            self.poster_probe = Some(item); // how long it is, for the bar
+        }
         self.target_item = self.playlist.current();
         self.request_prefetch();
     }

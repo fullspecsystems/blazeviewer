@@ -298,6 +298,18 @@ pub fn shown_path(path: &Path) -> String {
     own.to_string() + &as_name(inside)
 }
 
+/// What a folder in an archive has in it.
+#[derive(Default)]
+struct Inside<'a> {
+    /// Right in it, and as many as would be listed.
+    files: usize,
+    folders: HashSet<&'a str>,
+    /// Of everything in there, however deep, and listed or not.
+    bytes: u64,
+    /// A compressed tar doesn't say it.
+    some_unknown: bool,
+}
+
 impl Packed {
     /// The folders in the archive that a made-up path stands for. None of them for the archive itself, and `None` for a path that isn't in it.
     fn inside(&self, folder: &Path) -> Option<Vec<String>> {
@@ -397,8 +409,7 @@ impl Packed {
     /// What's directly in `folder`, folders first and by name, as in a folder on a disk. `others`: with the files that Blaze can't show. `None` when the archive has no such folder.
     pub fn list(&self, folder: &Path, others: bool) -> Option<Listing> {
         let inside = self.inside(folder)?;
-        // Each with how many files are right in it, and which folders.
-        let mut folders: BTreeMap<&str, (usize, HashSet<&str>)> = BTreeMap::new();
+        let mut folders: BTreeMap<&str, Inside> = BTreeMap::new();
         let mut files: Vec<(&str, File)> = Vec::new();
         let mut left_out = 0;
         let mut there = inside.is_empty();
@@ -420,10 +431,18 @@ impl Packed {
             match parts.next() {
                 // A folder with nothing to show in it is there all the same, as on a disk.
                 Some(second) => {
-                    let (files, inside) = folders.entry(name).or_default();
+                    let folder = folders.entry(name).or_default();
+                    let size = match file {
+                        File::Shown(i) => self.whole.size_hint(i),
+                        File::Other(i) => Some(self.contents[i].size),
+                    };
+                    match size {
+                        Some(size) => folder.bytes = folder.bytes.saturating_add(size),
+                        None => folder.some_unknown = true,
+                    }
                     match parts.next() {
-                        Some(_) => _ = inside.insert(second),
-                        None => *files += usize::from(!hidden),
+                        Some(_) => _ = folder.folders.insert(second),
+                        None => folder.files += usize::from(!hidden),
                     }
                 }
                 None if hidden => left_out += 1,
@@ -433,14 +452,16 @@ impl Packed {
         if !there {
             return None;
         }
-        let mut folders: Vec<(&str, usize)> = (folders.into_iter())
-            .map(|(name, (files, inside))| (name, files + inside.len()))
-            .collect();
+        let mut folders: Vec<(&str, Inside)> = folders.into_iter().collect();
         folders.sort_by(|a, b| blaze_source::order::name_cmp(a.0, b.0));
         files.sort_by(|a, b| blaze_source::order::name_cmp(a.0, b.0));
         let folders: Vec<Folder> = folders
             .into_iter()
-            .map(|(name, n)| Folder::in_an_archive(folder.join(as_part(name)), name.into(), n))
+            .map(|(name, inside)| {
+                let count = inside.files + inside.folders.len();
+                let size = (!inside.some_unknown).then_some(inside.bytes);
+                Folder::in_an_archive(folder.join(as_part(name)), name.into(), count, size)
+            })
             .collect();
         let view = View::new(self.clone(), files.into_iter().map(|f| f.1).collect());
         let sizes = (0..view.len()).map(|i| Facts {

@@ -8016,6 +8016,8 @@ mod ffi {
         // ShowDialog("rename_many"). way 0: a in place of b's... see rename.rs. The questions come as ShowDialog("rename_question") and
         // ("rename_interrupted") with dialog_message.
         fn browse_rename_picked(&mut self);
+        // How large the selected folders and files are together (task #365). The numbers come into the list, and a message says them.
+        fn browse_calculate_sizes(&mut self);
         fn rename_view(&self) -> RenameViewFfi;
         fn rename_row(&self, n: usize, marked: bool) -> RenameRowFfi;
         // `choices`: 1 to skip duplicates, plus 2 times the number of the capitals, plus 16 times that of the endings.

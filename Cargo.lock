@@ -918,8 +918,8 @@ dependencies = [
 
 [[package]]
 name = "blaze-cdg"
-version = "0.4.1"
-source = "git+https://github.com/fullspecsystems/blaze-cdg?tag=v0.4.1#1019c2a691c98969d56cc7d0fd2d72775f71a42b"
+version = "0.4.2"
+source = "git+https://github.com/fullspecsystems/blaze-cdg?tag=v0.4.2#8f54c53e73b0725f3c0a5ce07311095672f00748"
 
 [[package]]
 name = "blaze-cli"

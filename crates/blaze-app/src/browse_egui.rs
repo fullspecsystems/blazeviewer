@@ -2367,6 +2367,14 @@ fn rows(
                         ui.close_menu();
                     }
                 }
+                // A folder in an archive has its size already.
+                if picked.1 && !r.folder.is_empty() && ui.button("Calculate size").clicked() {
+                    if !r.selected {
+                        events.push(Event::Click(at));
+                    }
+                    events.push(Event::CalculateSize);
+                    ui.close_menu();
+                }
                 if ui.button("New folder").clicked() {
                     events.push(Event::NewFolder);
                     ui.close_menu();

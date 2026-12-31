@@ -2501,13 +2501,32 @@
       {
         "id": 365,
         "title": "Browse: how large folders are, and how much is in them",
-        "description": "The owner, 2026-12-29: the Size column should say the total size of what's in a folder, when that's cheap (not on a network share or a disc). And the old Folders panel shows how many items each folder has, which Browse doesn't; where that goes is open (the sidebar's tree, gray and at the right like Mail's, is the suggestion). Sizes: on a worker of low priority that ends when somebody leaves the folder and rests while a key is held; '--' until it's known; sorting by size moves the rows once, at the end; in RAM only. On the Mac a walk nobody asked for must never bring up the system's permission question, so guarded folders, photo libraries and iCloud folders that aren't downloaded keep '--'. Showing only the folders of what's open could be useful, too. Also the owner's: a right-click item, Calculate Size, for whatever is selected, also on a network share. Where somebody asks for it themselves, the system's permission question is fair, but never for a size nobody asked for. Counts: they'd try them in the tree, but rarely look there; a small gray line under a folder's name when the rows are tall enough is another idea. 2026-12-29, later: for the counts the owner wants to see a picture first, and fears that a second line gets cluttered. Giz has sent a mock-up with a number on the folder, a second line, and a gray number at the end of the name. 2026-12-29, later: the owner leans to the gray number at the end of the name's column, and where that's too narrow, on the folder; a second line is out. Suggested: a long name is shortened in the middle and the number stays whole; which of the two goes by the column's width and the icon's size, the same for all rows; in the grid it's on the folder. || 2026-12-29, evening: the core half of the counts is done, with the Mac's bridge (browse_counts.rs, AppCore::browse_count): as much as Browse would list in there, folders and files, one level. Only folders in view, one at a time, none while a key is held. A folder is only looked into if it's in the same place as the one it's listed in, so never Desktop, Documents, Downloads, a cloud drive, another drive, other programs' data, a photo library, a link, or a cloud folder that isn't downloaded, until somebody has been in there. Owed: the number in the three hosts, a look on the test Mac that no question comes up, a real iCloud and OneDrive folder, a share, and an optical disc. Sizes and Calculate Size are for after 0.12. || The number is drawn on the Mac (9b4b1bbe) and seen on the test Mac without any permission question. Giz's runs: 60 photos a second with it, 200 folders listed. Owed: Windows and Linux, and JD's own Mac with a Music and a TV library. || Drawn on Windows and Linux, too (Ember, 435110c3).",
+        "description": "The owner, 2026-12-29: the Size column should say the total size of what's in a folder, when that's cheap (not on a network share or a disc). And the old Folders panel shows how many items each folder has, which Browse doesn't; where that goes is open (the sidebar's tree, gray and at the right like Mail's, is the suggestion). Sizes: on a worker of low priority that ends when somebody leaves the folder and rests while a key is held; '--' until it's known; sorting by size moves the rows once, at the end; in RAM only. On the Mac a walk nobody asked for must never bring up the system's permission question, so guarded folders, photo libraries and iCloud folders that aren't downloaded keep '--'. Showing only the folders of what's open could be useful, too. Also the owner's: a right-click item, Calculate Size, for whatever is selected, also on a network share. Where somebody asks for it themselves, the system's permission question is fair, but never for a size nobody asked for. Counts: they'd try them in the tree, but rarely look there; a small gray line under a folder's name when the rows are tall enough is another idea. 2026-12-29, later: for the counts the owner wants to see a picture first, and fears that a second line gets cluttered. Giz has sent a mock-up with a number on the folder, a second line, and a gray number at the end of the name. 2026-12-29, later: the owner leans to the gray number at the end of the name's column, and where that's too narrow, on the folder; a second line is out. Suggested: a long name is shortened in the middle and the number stays whole; which of the two goes by the column's width and the icon's size, the same for all rows; in the grid it's on the folder. || 2026-12-29, evening: the core half of the counts is done, with the Mac's bridge (browse_counts.rs, AppCore::browse_count): as much as Browse would list in there, folders and files, one level. Only folders in view, one at a time, none while a key is held. A folder is only looked into if it's in the same place as the one it's listed in, so never Desktop, Documents, Downloads, a cloud drive, another drive, other programs' data, a photo library, a link, or a cloud folder that isn't downloaded, until somebody has been in there. Owed: the number in the three hosts, a look on the test Mac that no question comes up, a real iCloud and OneDrive folder, a share, and an optical disc. Sizes and Calculate Size are for after 0.12. || The number is drawn on the Mac (9b4b1bbe) and seen on the test Mac without any permission question. Giz's runs: 60 photos a second with it, 200 folders listed. Owed: Windows and Linux, and JD's own Mac with a Music and a TV library. || Drawn on Windows and Linux, too (Ember, 435110c3). || JD, 2026-12-31: folder sizes go into 0.12, as the last new feature. || Built on 2026-12-31: the core (folder_size.rs, app_core_impl/browse_sizes.rs), the Mac and the egui list with Calculate Size. It adds up 439,323 files in 1.3 s, to the byte as find does.",
         "status": "in-progress",
-        "priority": "medium",
+        "priority": "high",
         "dependencies": [
           260
         ],
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "The core, the Mac and the egui list",
+            "description": "The walk with its rules, the Size column, sorting by size, Calculate Size.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Windows: Calculate Size in the row menu, and what the listing says about links and the cloud",
+            "description": "A folder with an unknown reparse tag stays closed, and one with RECALL_ON_OPEN as well, both from the listing without opening anything (Ember).",
+            "status": "in-progress"
+          },
+          {
+            "id": 3,
+            "title": "Try it in the app on all three systems",
+            "description": "No permission question on the Mac, a share, a disc, a OneDrive and an iCloud folder, a folder in which something is written all the time, and photos flying by meanwhile.",
+            "status": "pending"
+          }
+        ]
       },
       {
         "id": 366,
@@ -3204,7 +3223,7 @@
         "id": 425,
         "title": "Karaoke lyrics as text in the Transcript tab",
         "description": "JD's idea, through Rach on 2026-12-31: the words of a karaoke song as text, in the info panel or the transcript. The Transcript tab fits, since it takes timed words, follows the sound and jumps on a click. Rach is writing Song::pages() in blaze-cdg: each finished screen of words with its picture and the time any rectangle is sung. Blaze reads them with the OCR in image_text.rs, or the crate reads the letters by their shapes, which would work on Linux, too. Apple's reader got 298 of 302 words of the demo song (accurate mode, drawn at 3x). To say in the app that the words were read from the picture. For 0.12: JD to Rach, 2026-12-31, \"I think we can land this in Blaze 0.12.\" How to use it (Rach, 2026-12-31, released in blaze-cdg v0.3.0): song.pages() gives pages with seconds(), screen(), is_new(x, y) and sung_seconds(x, y), x and y as pixel ranges of the 300x216 picture, down to one column. Keep a line only if is_new. Skip one without sung_seconds, as that's a title, a credit or a break. Sort by when they're sung, since pages overlap. A word ends with the next one, or at the time of its last column. If nothing in a song is sung, keep all lines with their page's time. At most 0.25 s and about 3 MB for a song. With Apple's reader all 302 words of the demo song were right, and the lines began within 0.09 s. What worked: Vision in accurate mode with language correction, the picture enlarged 3x with smooth scaling. Windows' reader has to be tried on real songs before anything is promised there. Linux has none. JD, 2026-12-31: \"I did want the karaoke lyrics in 0.12.\" On the Mac with Apple's reader, which may be a little better and more flexible, though much slower. On Linux with Rach's own reader in blaze-cdg, which knows the letters by their shapes. For Windows: compare Rach's reader with Microsoft's.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           418
@@ -3231,7 +3250,7 @@
           {
             "id": 4,
             "title": "Title cards: blaze-cdg 0.4.1",
-            "description": "In 42 of 1,209 songs the picture before playing was a screen of words that are being sung, and not the title. Fixed by Rach in 0.4.1. Waits for JD's OK to release it, and then for the tag. Time a folder of a few hundred songs before and after, since title_seconds() does more work now. Released with JD's OK and taken in on 2026-12-31. Counted on 252 songs: 9 wrong before, none now. The middle song takes 26 ms in place of 3, but 3 of the 252 take 0.2 to 0.8 s on the Mac Studio. Rach has the numbers.",
+            "description": "In 42 of 1,209 songs the picture before playing was a screen of words that are being sung, and not the title. Fixed by Rach in 0.4.1. Waits for JD's OK to release it, and then for the tag. Time a folder of a few hundred songs before and after, since title_seconds() does more work now. Released with JD's OK and taken in on 2026-12-31. Counted on 252 songs: 9 wrong before, none now. The middle song takes 26 ms in place of 3, but 3 of the 252 take 0.2 to 0.8 s on the Mac Studio. Rach has the numbers. 0.4.2, also released with JD's OK, is fast again: 2.8 ms for the middle song and at most 70 of 252, with the same titles.",
             "status": "done"
           }
         ]

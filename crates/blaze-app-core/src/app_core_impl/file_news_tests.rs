@@ -206,3 +206,19 @@ fn a_song_that_only_waits_is_looked_at() {
     assert_eq!(rig.looks(), 1);
     assert!(!rig.core.item_is_audio(0));
 }
+
+/// Somebody edits the tags of a song on screen. The bar had no length then, until the song was played (Armin, 2026-12-31).
+#[test]
+fn a_songs_length_is_asked_for_again() {
+    let _on = crate::audio::force(true);
+    let mut r = rig();
+    let song = r.files[0].with_extension("mp3");
+    write(&song, "first", 3600);
+    r.core.source = Arc::new(FsSource::new(vec![song.clone()]));
+    r.core.playlist = Playlist::new(1, 0);
+    r.core.park_audio(0, Duration::ZERO);
+    assert_eq!((r.looks(), r.core.poster_probe), (0, None));
+    write(&song, "other tags", 5);
+    r.core.came_to_front();
+    assert_eq!((r.looks(), r.core.poster_probe), (1, Some(0)));
+}

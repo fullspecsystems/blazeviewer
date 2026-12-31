@@ -554,6 +554,7 @@ pub struct Browse {
     seen: Option<Weak<dyn ItemSource>>,
     pub(crate) tiles: crate::browse_tiles::Tiles,
     pub(crate) counts: crate::browse_counts::FolderCounts,
+    pub(crate) sizes: crate::folder_size::FolderSizes,
     pub(crate) address: crate::address::Bar,
     pub(crate) watch: crate::app_core_impl::browse_watch::Watch,
     pub(crate) has_keys: bool,
@@ -830,6 +831,10 @@ impl Browse {
             filter: self.filter.clone(),
             types: self.types,
             sort: self.sort,
+            folder_sizes: match self.sort.by {
+                SortBy::Size => self.sizes.all(),
+                _ => HashMap::new(),
+            },
             before: self.rows.clone(),
             spots: Spots {
                 many: self.picks.many.clone(),
@@ -1062,6 +1067,8 @@ struct Ask {
     filter: String,
     types: Types,
     sort: Sort,
+    /// How large the folders are, as far as that's known. Only for sorting by it.
+    folder_sizes: HashMap<PathBuf, u64>,
     /// What's on screen now, for finding the nearest one when a file is no longer there.
     before: Option<Rows>,
     spots: Spots,
@@ -1248,7 +1255,14 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
             of_files.reverse();
         }
         SortBy::Folder | SortBy::Name => {}
-        SortBy::Size => by_fact(of_files, ask.sort.reversed, |e| known(e).size),
+        SortBy::Size => {
+            let size = |e: usize| {
+                let folder = listing.folder(e)?;
+                folder.size.or(ask.folder_sizes.get(folder.at()).copied())
+            };
+            by_fact(of_folders, ask.sort.reversed, size);
+            by_fact(of_files, ask.sort.reversed, |e| known(e).size);
+        }
         SortBy::Modified => {
             by_fact(of_folders, ask.sort.reversed, |e| known(e).modified);
             by_fact(of_files, ask.sort.reversed, |e| known(e).modified);
