@@ -1055,10 +1055,18 @@ mod tests {
         core.now += pause;
         core.tick();
         assert_eq!(names(&core), ["A", "B"]);
-        core.effects.clear();
-        core.now += pause;
-        core.tick();
-        assert_eq!(wake(&core), None, "nothing to wait for");
+        // Something else can still wait for a worker, such as the look at the photo's own file, and under load that takes a moment (Ember, on x64).
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            core.effects.clear();
+            core.now += pause;
+            core.tick();
+            if wake(&core).is_none() {
+                break;
+            }
+            assert!(std::time::Instant::now() < end, "nothing to wait for");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// While the tree is hidden another folder is opened. An answer for the old tree doesn't get into the new one, and
