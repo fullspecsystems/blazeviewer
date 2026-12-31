@@ -46,6 +46,11 @@ impl FileStamp {
         })
     }
 
+    /// Whether the drive says which one it is.
+    pub fn has_number(self) -> bool {
+        self.which.is_some()
+    }
+
     pub fn is_folder(self) -> bool {
         self.folder
     }
@@ -364,10 +369,21 @@ impl FileStamp {
 pub(crate) mod late {
     use std::cell::RefCell;
 
-    type Look = Box<dyn FnOnce()>;
+    type Look = Box<dyn FnOnce() + Send>;
+    thread_local!(static ON_A_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+    /// From here on they look on a thread of their own, as in the app.
+    pub(crate) fn as_in_the_app() {
+        ON_A_THREAD.set(true);
+    }
+
     thread_local!(static WAITING: RefCell<Option<Vec<Look>>> = const { RefCell::new(None) });
 
     pub(super) fn look(look: Look) {
+        if ON_A_THREAD.get() {
+            std::thread::spawn(look);
+            return;
+        }
         let now = WAITING.with(|w| match w.borrow_mut().as_mut() {
             Some(waiting) => {
                 waiting.push(look);

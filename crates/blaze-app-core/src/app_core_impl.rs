@@ -112,6 +112,8 @@ mod details_read_tests;
 mod drive_gone_tests;
 #[cfg(test)]
 mod opening_tests;
+#[cfg(test)]
+mod silent_server_tests;
 #[cfg(all(test, feature = "ffprobe"))]
 pub(crate) mod song_archive_tests;
 #[cfg(test)]
