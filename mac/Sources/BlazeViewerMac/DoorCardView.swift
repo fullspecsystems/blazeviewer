@@ -398,10 +398,10 @@ enum DoorShot {
             available: room, contents: DoorContents(words), onOpen: {})
     }
 
-    @MainActor private static func encrypted(_ room: CGSize, _ art: NSImage?) -> DoorCardView {
+    @MainActor private static func words(_ name: String, _ format: String, _ words: [String], _ art: NSImage?) -> DoorCardView {
         DoorCardView(
-            name: "Private.7z", format: "7z Archive", shortcut: "P", artwork: art, available: room,
-            contents: DoorContents(["note", "2.4 GB", "", "0", "The names in here are encrypted. Opening it asks for the password."]), onOpen: {})
+            name: name, format: format, shortcut: "P", artwork: art, available: CGSize(width: 1200, height: 800),
+            contents: DoorContents(words), onOpen: {})
     }
 
     @MainActor static func runIfRequested(artwork: NSImage?) {
@@ -429,7 +429,15 @@ enum DoorShot {
             ("contents-light", inside(roomy, artwork, 6), false),
             ("contents-many-dark", inside(roomy, artwork, 31), true),
             ("contents-min-window-dark", inside(minWindow, artwork, 31), true),
-            ("contents-encrypted-dark", encrypted(roomy, artwork), true),
+            ("contents-encrypted-dark", words("Private.7z", "7z Archive", [
+                "note", "2.4 GB", "", "0", "The names in here are encrypted. Opening it asks for the password.",
+            ], artwork), true),
+            ("contents-damaged-light", words("Backup.zip", "ZIP Archive", [
+                "note", "310 MB", "", "0", "What's in here can't be read. It may be damaged, or still being copied.",
+            ], artwork), false),
+            ("contents-nothing-light", words("Fonts.zip", "ZIP Archive", [
+                "nothing", "12 MB", "Nothing Blaze can show", "2", "OtherFolder", "Garamond", "", "Other", "License.txt", "4 KB",
+            ], artwork), false),
         ]
         for (label, view, dark) in cases {
             // The letterbox behind it, so the material reads as it will in the app — a
