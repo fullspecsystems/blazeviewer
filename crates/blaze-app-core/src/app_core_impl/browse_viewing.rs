@@ -62,7 +62,9 @@ impl AppCore {
         };
         let back = self.browse.viewed_from.as_ref();
         let back = back.and_then(|stop| match &stop.place {
-            Place::Folder(folder) => Some(crate::fs_tree::display_name(folder)),
+            Place::Folder(folder) | Place::Packed(folder) => {
+                Some(crate::fs_tree::display_name(folder))
+            }
             Place::Checked => Some("Checked".into()),
             Place::Deck => None,
         });

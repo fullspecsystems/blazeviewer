@@ -1,0 +1,362 @@
+//! Folders inside the archive that's open (task #422). With a real ZIP, as its names come from there.
+
+use super::tests::{filter, rows, settle, shown};
+use super::*;
+use crate::app_core_impl::browse_put::Put;
+use crate::app_core_impl::karaoke::tests::zip;
+use crate::app_core_impl::test_support::{photos_named, test_core};
+use crate::browse::{At, Layout};
+
+const TRIP: [&str; 7] = [
+    "Trip/Rome/a.jpg",
+    "Trip/Rome/b.jpg",
+    "Trip/c.jpg",
+    "Fonts/x.ttf",
+    "Zoo/d.jpg",
+    "cover.jpg",
+    "read me.txt",
+];
+
+struct Open {
+    core: AppCore,
+    dir: tempfile::TempDir,
+    at: PathBuf,
+}
+
+/// `trip.zip` in a folder with another photo, open in the viewer and in Browse.
+fn open(names: &[&str]) -> Open {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().join("trip.zip");
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (*n, &b"no picture"[..])).collect();
+    zip(&at, &files);
+    std::fs::write(dir.path().join("beside.jpg"), b"no picture").unwrap();
+    let mut core = test_core();
+    core.persist_prefs = false;
+    core.native_toast = true;
+    core.apply_archive(crate::scan::open_archive(&at, None).unwrap());
+    shown(&mut core);
+    core.toggle_browse();
+    settle(&mut core);
+    core.effects.clear();
+    Open { core, dir, at }
+}
+
+impl Open {
+    fn row(&self, name: &str) -> At {
+        let version = self.core.browse_view().version;
+        let row = rows(&self.core).iter().position(|r| r == name);
+        let row = row.unwrap_or_else(|| panic!("no {name} in {:?}", rows(&self.core)));
+        At { version, row }
+    }
+
+    fn go(&mut self, folder: &str) {
+        self.core.browse_to(self.at.join(folder));
+        settle(&mut self.core);
+    }
+
+    /// Space, for a moment.
+    fn next(&mut self) {
+        let item = self.core.playlist.current().unwrap() + 1;
+        self.core.thumb_jump(item);
+        shown(&mut self.core);
+        settle(&mut self.core);
+    }
+
+    fn on_screen(&self) -> &str {
+        self.core.source.name(self.core.displayed_item.unwrap())
+    }
+
+    fn here(&self) -> Vec<String> {
+        let rows = 0..self.core.browse_view().rows;
+        let rows = rows.map(|r| self.core.browse_row(r).unwrap());
+        rows.filter(|r| r.here).map(|r| r.name).collect()
+    }
+}
+
+/// An archive is like a folder on a disk: Browse is where the photo is, and Up, Back, the path and the triangles lead through it.
+#[test]
+fn an_archive_has_folders() {
+    let mut o = open(&TRIP);
+    // The first photo is in the archive's own folder or in one of its folders, and that's what's listed.
+    let folder = crate::folder_tree::folder_of(o.on_screen()).to_string();
+    assert_eq!(
+        o.core.browse.place,
+        Place::Packed(match folder.is_empty() {
+            true => o.at.clone(),
+            false => o.at.join(&folder),
+        })
+    );
+    o.core.browse_to(o.at.clone());
+    settle(&mut o.core);
+    assert_eq!(rows(&o.core), ["Fonts", "Trip", "Zoo", "cover.jpg"]);
+    let view = o.core.browse_view();
+    assert_eq!((view.title.as_str(), view.folder), ("trip.zip", None));
+    // In with a double-click, up again, and the row is the one somebody comes from.
+    let trip = o.row("Trip");
+    assert!(o.core.browse_open(trip));
+    settle(&mut o.core);
+    assert_eq!(rows(&o.core), ["Rome", "c.jpg"]);
+    assert_eq!(o.core.browse_view().title, "Trip");
+    let steps = o.core.browse_crumbs();
+    let names: Vec<&str> = steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names[names.len() - 2..], ["trip.zip", "Trip"]);
+    let kinds: Vec<_> = steps
+        .iter()
+        .map(|s| s.kind == crate::fs_tree::CrumbKind::Archive)
+        .collect();
+    assert_eq!(kinds.iter().filter(|k| **k).count(), 1);
+    assert!(steps[steps.len() - 2].opens && !steps[steps.len() - 1].opens);
+    assert!(o.core.browse_up());
+    settle(&mut o.core);
+    let view = o.core.browse_view();
+    assert_eq!(view.focus, Some(o.row("Trip").row));
+    // From the archive's own folder up is the folder on the disk.
+    assert!(o.core.browse_up());
+    settle(&mut o.core);
+    assert_eq!(o.core.browse.place, Place::Folder(o.dir.path().into()));
+    assert_eq!(rows(&o.core), ["beside.jpg", "trip.zip"]);
+    assert_eq!(o.core.browse_view().focus, Some(o.row("trip.zip").row));
+    // Back, and forward.
+    assert!(o.core.browse_back());
+    settle(&mut o.core);
+    assert_eq!(rows(&o.core), ["Fonts", "Trip", "Zoo", "cover.jpg"]);
+    assert!(o.core.browse_back());
+    settle(&mut o.core);
+    assert_eq!(rows(&o.core), ["Rome", "c.jpg"]);
+    // By a name in the path.
+    o.core.browse_to_above(o.at.clone());
+    settle(&mut o.core);
+    assert_eq!(o.core.browse.place, Place::Packed(o.at.clone()));
+    assert_eq!(o.core.browse_view().focus, Some(o.row("Trip").row));
+}
+
+/// What Blaze can't show is known a moment later, from the table of contents. The list doesn't wait for that, and the app wakes up by itself when it's there.
+#[test]
+fn the_rest_of_the_names_come_by_themselves() {
+    let mut o = open(&TRIP);
+    o.core.settings.browse_all_files = true;
+    // Whoever looks into it for the first time.
+    o.core.browse.names = None;
+    o.core.browse_to(o.at.clone());
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while let Some(wake) = o.core.tick_browse(std::time::Instant::now()) {
+        assert!(std::time::Instant::now() < end);
+        std::thread::sleep(wake.saturating_duration_since(std::time::Instant::now()));
+        o.core.now = std::time::Instant::now();
+    }
+    let all = ["Fonts", "Trip", "Zoo", "cover.jpg", "read me.txt"];
+    assert_eq!(rows(&o.core), all);
+    let other = o.core.browse_row(o.row("read me.txt").row).unwrap();
+    assert!(other.is_other && !other.here && !other.checked);
+    // Opening it says that Blaze can't, and doesn't look for a file on the disk.
+    let at = o.row("read me.txt");
+    assert!(o.core.browse_open(at));
+    assert!(!o.core.dialog_open && o.core.source.len() == 5);
+}
+
+/// The triangles, and what's selected in a folder that's closed.
+#[test]
+fn folders_open_in_the_list_of_an_archive() {
+    let mut o = open(&TRIP);
+    o.go("");
+    for name in ["Trip", "Rome"] {
+        let at = o.row(name);
+        assert!(o.core.browse_set_open(at, true), "{name}");
+        settle(&mut o.core);
+    }
+    assert_eq!(
+        rows(&o.core),
+        [
+            "Fonts",
+            "Trip",
+            "Rome",
+            "a.jpg",
+            "b.jpg",
+            "c.jpg",
+            "Zoo",
+            "cover.jpg"
+        ]
+    );
+    let depth = |row| o.core.browse_row(row).unwrap().depth;
+    assert_eq!(
+        [depth(1), depth(2), depth(3), depth(5), depth(6)],
+        [0, 1, 2, 1, 0]
+    );
+    let b = o.row("b.jpg");
+    assert!(o.core.browse_click(b));
+    shown(&mut o.core);
+    settle(&mut o.core);
+    assert_eq!(o.on_screen(), "Trip/Rome/b.jpg");
+    assert_eq!(o.here(), ["b.jpg"]);
+    // Closed, the photo isn't listed, and nothing in there stays selected.
+    let trip = o.row("Trip");
+    assert!(o.core.browse_set_open(trip, false));
+    settle(&mut o.core);
+    assert_eq!(rows(&o.core), ["Fonts", "Trip", "Zoo", "cover.jpg"]);
+    assert_eq!(o.core.browse_view().focus, None);
+    // Side by side there's only what's in the folder itself.
+    o.core.browse_set_layout(Layout::Grid);
+    settle(&mut o.core);
+    assert_eq!(rows(&o.core), ["Fonts", "Trip", "Zoo", "cover.jpg"]);
+}
+
+/// The viewer and the list belong together, as on a disk.
+#[test]
+fn the_list_goes_along_in_an_archive() {
+    let mut o = open(&TRIP);
+    o.go("Trip/Rome");
+    let a = o.row("a.jpg");
+    assert!(o.core.browse_click(a));
+    shown(&mut o.core);
+    settle(&mut o.core);
+    assert_eq!(
+        (o.on_screen(), o.here()),
+        ("Trip/Rome/a.jpg", vec!["a.jpg".to_string()])
+    );
+    o.next();
+    assert_eq!(
+        (o.on_screen(), o.here()),
+        ("Trip/Rome/b.jpg", vec!["b.jpg".to_string()])
+    );
+    // The next one is in another folder, and Browse goes there.
+    o.next();
+    assert_eq!(o.on_screen(), "Zoo/d.jpg");
+    assert_eq!(o.core.browse.place, Place::Packed(o.at.join("Zoo")));
+    assert_eq!(o.here(), ["d.jpg"]);
+    // Checks are the viewer's, and each folder counts its own.
+    o.go("Trip");
+    let c = o.row("c.jpg");
+    assert!(o.core.browse_check(c, false));
+    let count = |core: &AppCore| core.browse_view().checked;
+    assert_eq!((count(&o.core), o.core.selection.len()), (1, 1));
+    assert!(o.core.browse_row(o.row("c.jpg").row).unwrap().checked);
+    filter(&mut o.core, "Rome");
+    assert_eq!(o.core.browse_view().checked_hidden, 1);
+    filter(&mut o.core, "");
+    o.go("Trip/Rome");
+    assert_eq!((count(&o.core), o.core.selection.len()), (0, 1));
+}
+
+/// "View Folder" has only that folder in the viewer. A click on a photo in another one goes there.
+#[test]
+fn one_folder_of_an_archive_in_the_viewer() {
+    let mut o = open(&TRIP);
+    o.go("Trip");
+    assert_eq!(o.core.browse_opens_words(), ("View Folder".into(), true));
+    let rome = o.row("Rome");
+    assert!(o.core.browse_focus(rome));
+    assert!(o.core.browse_view_picked());
+    shown(&mut o.core);
+    settle(&mut o.core);
+    let names: Vec<_> = (0..o.core.source.len())
+        .map(|i| o.core.source.name(i))
+        .collect();
+    assert_eq!(names, ["Trip/Rome/a.jpg", "Trip/Rome/b.jpg"]);
+    o.go("Zoo");
+    let d = o.row("d.jpg");
+    assert!(o.core.browse_click(d));
+    shown(&mut o.core);
+    settle(&mut o.core);
+    assert_eq!(
+        (o.on_screen(), o.here()),
+        ("Zoo/d.jpg", vec!["d.jpg".to_string()])
+    );
+}
+
+/// Another file is opened: the archive isn't there any more to look into, wherever somebody has gone in it. And nothing of it stays in memory.
+#[test]
+fn an_archive_that_is_closed_is_left() {
+    for hidden in [false, true] {
+        let mut o = open(&TRIP);
+        o.go("Zoo");
+        let archive = Arc::downgrade(&o.core.archive_scope.as_ref().unwrap().full);
+        if hidden {
+            o.core.toggle_browse();
+        }
+        let names = photos_named(&["x.jpg", "y.jpg"]);
+        o.core
+            .rebuild_playlist(names, PathBuf::from("p"), None, false, 0);
+        shown(&mut o.core);
+        settle(&mut o.core);
+        assert!(
+            archive.upgrade().is_none(),
+            "hidden {hidden}: it's still held"
+        );
+        if hidden {
+            o.core.toggle_browse();
+            settle(&mut o.core);
+        }
+        assert_eq!(rows(&o.core), ["x.jpg", "y.jpg"], "hidden {hidden}");
+        // Back leads to a folder of an archive that isn't open. That's the folder the archive is in.
+        while o.core.browse_back() {
+            settle(&mut o.core);
+            assert!(o.core.browse.packed().is_none(), "hidden {hidden}");
+        }
+    }
+}
+
+/// **No command changes files by a made-up path.** Everything that's done with files is tried on what's in an archive, and the folder on the disk is the same after it.
+#[test]
+fn nothing_in_an_archive_is_a_file_on_a_disk() {
+    let mut o = open(&TRIP);
+    o.go("Trip");
+    let before = std::fs::read(&o.at).unwrap();
+    let beside = o.dir.path().join("beside.jpg");
+    let made_up = o.at.join("Trip").join("Rome");
+    for name in ["Rome", "c.jpg"] {
+        let at = o.row(name);
+        assert!(o.core.browse_focus(at));
+        assert!(o.core.browse_picked().is_empty(), "{name}");
+        assert!(o.core.browse_to_trash(at).is_none(), "{name}");
+        assert_eq!(o.core.browse_trash_count(), 0, "{name}");
+        o.core.browse_trash_picked();
+        o.core.browse_copy_picked(true);
+        o.core.browse_copy_picked(false);
+        assert!(o.core.browse_rename(at, "new").is_err(), "{name}");
+        o.core.browse_rename_picked();
+        assert!(o.core.rename_view().is_none(), "{name}");
+        assert!(o.core.browse_put_checked_to().is_none(), "{name}");
+    }
+    assert!(o.core.browse_new_folder().is_err());
+    let files = || vec![beside.clone()];
+    for how in [Put::Usual, Put::Move, Put::Copy] {
+        for folder in [&made_up, &o.at] {
+            assert!(o.core.browse_put_does(&files(), folder, how).is_none());
+            assert!(!o.core.browse_put(files(), folder, how));
+            assert!(!o.core.browse_put_from_outside(files(), folder, how));
+        }
+        // Nor out of it.
+        let out = vec![made_up.join("a.jpg")];
+        assert!(!o.core.browse_put(out, o.dir.path(), how));
+    }
+    for moving in [false, true] {
+        assert!(!o.core.browse_paste(files(), moving));
+        assert!(!o.core.browse_paste_to(made_up.clone(), files(), moving));
+    }
+    assert!(!o.core.browse_pin(&made_up, None));
+    assert!(
+        o.core.browse_watched().is_empty(),
+        "the system is asked about it"
+    );
+    settle(&mut o.core);
+    assert!(!o.core.batch_running() && !o.core.dialog_open);
+    assert_eq!(std::fs::read(&o.at).unwrap(), before);
+    let mut left: Vec<_> = std::fs::read_dir(o.dir.path()).unwrap().collect();
+    left.retain(|f| f.is_ok());
+    assert_eq!(left.len(), 2, "nothing has come or gone");
+}
+
+/// The path of a folder in it can be typed, and leaving the field as it was goes nowhere else.
+#[test]
+fn the_address_bar_knows_the_archive() {
+    let mut o = open(&TRIP);
+    o.go("Trip");
+    o.core.browse_open_address();
+    let text = o.core.browse_address().text;
+    assert_eq!(Path::new(&text), o.at.join("Trip"));
+    o.core
+        .browse_address_typed(&o.at.join("Trip/Rome").display().to_string());
+    o.core.browse_address_go();
+    settle(&mut o.core);
+    assert_eq!(rows(&o.core), ["a.jpg", "b.jpg"]);
+}

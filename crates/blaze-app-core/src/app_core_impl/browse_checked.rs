@@ -190,7 +190,7 @@ impl AppCore {
         let listing = self.browse_rows().and_then(|r| r.listing());
         let focus = self.browse.focus.as_ref();
         let one = focus.filter(|_| self.browse.picks.many.is_none());
-        let folder = one.and_then(|f| Some(listing?.folder(f.entry)?.path.clone()));
+        let folder = one.and_then(|f| Some(listing?.folder(f.entry)?.on_disk()?.to_path_buf()));
         if let Some(folder) = folder {
             return Some((folder, true));
         }

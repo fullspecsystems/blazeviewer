@@ -7,6 +7,7 @@
 use super::*;
 use crate::media_details::ProbeState;
 use crate::panels::{TranscriptPanel, TranscriptState};
+use crate::song_file::SongFile;
 use crate::subtitle_engine::TrackText;
 use crate::tools::{Shown, Tool};
 use crate::transcription::text::Page;
@@ -24,6 +25,8 @@ pub enum TextFrom {
     Track(TrackId),
     /// What an engine hears.
     Speech,
+    /// What's written in a karaoke song's pictures (task #425).
+    Karaoke,
 }
 
 /// The text on screen, for as long as the tab is open.
@@ -45,6 +48,8 @@ pub struct Reading {
     own_waits: bool,
     /// When the page was last made, since they come in small bits.
     made: Option<Instant>,
+    /// The words of karaoke songs.
+    pub(super) lyrics: crate::karaoke_lyrics::LyricsDesk,
 }
 
 impl std::fmt::Debug for Reading {
@@ -66,7 +71,11 @@ impl AppCore {
         // A shell that draws the tab has a host for the engines, even where none of them works.
         let shell = self.transcription.host.is_some();
         let own = item.is_some_and(|i| !self.own_texts(i).is_empty());
-        let words = shell && !silent && (sound || film) && (self.transcription_available() || own);
+        let lyrics = || item.is_some_and(|i| self.has_lyrics(i));
+        let words = shell
+            && !silent
+            && (sound || film)
+            && (own || lyrics() || self.transcription_available());
         let pictures = !sound || !words;
         [true, pictures, pictures, words]
     }
@@ -147,8 +156,17 @@ impl AppCore {
         self.subtitle_catalog(item)
     }
 
+    /// Whether it's a karaoke song, which has its words in its pictures.
+    fn has_lyrics(&self, item: usize) -> bool {
+        self.is_karaoke(item)
+    }
+
     /// Where the text of `item` comes from.
     fn text_from(&self, item: usize) -> TextFrom {
+        // Nobody sings on the disc, so there's nothing to hear.
+        if self.has_lyrics(item) {
+            return TextFrom::Karaoke;
+        }
         if let Some((of, gen, from)) = self.reading.chosen {
             if (of, gen) == (item, self.details_gen) {
                 return from;
@@ -250,6 +268,9 @@ impl AppCore {
         // An open tab wants the whole file, not only the minute ahead (#293), when somebody opened it.
         let asked = how == Some(Shown::ByCommand);
         self.transcribe_whole(asked && from == Some(TextFrom::Speech));
+        if from != Some(TextFrom::Karaoke) {
+            self.reading.lyrics.leave();
+        }
         let (Some(item), Some(from)) = (item, from) else {
             self.reading.own = None;
             if self.reading.of.take().is_some() {
@@ -266,6 +287,9 @@ impl AppCore {
         if let TextFrom::Track(track) = from {
             return self.read_own(item, track, asked);
         }
+        if from == TextFrom::Karaoke {
+            return self.read_lyrics(item, asked);
+        }
         (self.reading.own, self.reading.own_until) = (None, None);
         let model = self.transcription_models().1.unwrap_or_default();
         let heard = self
@@ -281,6 +305,30 @@ impl AppCore {
             self.show_page(page.unwrap_or_default(), of);
         }
         (from == TextFrom::NotKnown).then(|| self.now + LOOK)
+    }
+
+    /// The words of a karaoke song, as far as they've been read.
+    fn read_lyrics(&mut self, item: usize, asked: bool) -> Option<Instant> {
+        let which = (self.details_gen, item);
+        self.reading.own = None;
+        if asked && !self.transcription.passing_by {
+            let source = self.source.clone();
+            self.reading.lyrics.want(which, move || {
+                crate::karaoke::read(SongFile::new(source.as_ref(), item), None)
+            });
+        }
+        self.reading.lyrics.poll();
+        let read = self.reading.lyrics.of(which).cloned();
+        self.reading.own_waits = !asked && read.is_none();
+        let read = read.unwrap_or_default();
+        let last = read.lines.iter().map(|l| l.end).max();
+        self.reading.own_until = (!read.all).then_some(last.unwrap_or_default());
+        let count = 2 * read.lines.len() as u64 + u64::from(read.all);
+        let of = (item, "karaoke".to_string(), count, 0, 0);
+        if self.reading.of.as_ref() != Some(&of) {
+            self.show_page(Page::of_lyrics(&read.lines), of);
+        }
+        self.reading.lyrics.is_reading().then(|| self.now + LOOK)
     }
 
     /// The film's own subtitles, as far as they've been read.
@@ -362,7 +410,7 @@ impl AppCore {
     pub(super) fn transcript_panel(&self) -> TranscriptPanel {
         self.tools.built(crate::tools::Tool::Transcript);
         let from = self.displayed_item.map(|i| self.text_from(i));
-        let own = matches!(from, Some(TextFrom::Track(_)));
+        let own = matches!(from, Some(TextFrom::Track(_) | TextFrom::Karaoke));
         let length = self.transcript_length();
         let done = if own {
             let until = self.reading.own_until;
@@ -408,7 +456,7 @@ impl AppCore {
             return false;
         };
         let inside = match self.text_from(item) {
-            TextFrom::NotKnown => false,
+            TextFrom::NotKnown | TextFrom::Karaoke => false,
             TextFrom::Speech => !self.is_transcribing(),
             TextFrom::Track(t) => {
                 let here = self.media_tracks(item).and_then(|c| c.locator(t));
@@ -424,9 +472,14 @@ impl AppCore {
             .or_else(|| self.transcribed_spans().1)
     }
 
-    /// The sentence that's heard now: its paragraph, and from where to where in that, in bytes.
+    /// The sentence that's heard now: its paragraph, and from where to where in that, in bytes. None in a karaoke song whose words never change colour, as the disc doesn't say
+    /// which one it is.
     pub fn transcript_here(&self) -> Option<(usize, usize, usize)> {
-        let (_, heard) = self.heard_now()?;
+        let (item, heard) = self.heard_now()?;
+        let lyrics = self.reading.lyrics.of((self.details_gen, item));
+        if self.shows_lyrics() && lyrics.is_some_and(|l| !l.timed) {
+            return None;
+        }
         let (paragraph, sentence) = self.reading.page.at(heard)?;
         let sentences = &self.reading.page.paragraphs[paragraph].sentences;
         let from: usize = sentences[..sentence].iter().map(|s| s.text.len()).sum();
@@ -504,6 +557,15 @@ impl AppCore {
         if failed || !self.tool_only_laid_out(Tool::Transcript) {
             return None;
         }
+        if panel.own && self.shows_lyrics() {
+            return self.reading.own_waits.then(|| {
+                self.how_to_begin(
+                    Action::ShowTranscript,
+                    "read the words of this song.",
+                    "The words of this song haven't been read.",
+                )
+            });
+        }
         if panel.own {
             return self.reading.own_waits.then(|| {
                 self.how_to_begin(
@@ -532,6 +594,17 @@ impl AppCore {
         if let Some(how) = self.transcript_waits_to_be_asked(&panel) {
             return how;
         }
+        if panel.own && self.shows_lyrics() {
+            let all = self.reading.own_until.is_none();
+            return match (&panel.state, all) {
+                (TranscriptState::Text, true) => {
+                    "Read from the picture, so a few words may be wrong"
+                }
+                (_, true) => "The words of this song can't be read",
+                _ => "Reading the words from the picture…",
+            }
+            .into();
+        }
         if panel.own {
             return match (
                 &panel.state,
@@ -558,6 +631,8 @@ impl AppCore {
         }
         match (panel.state, panel.length) {
             (TranscriptState::Failed(why), _) => why,
+            // Music alone, or a recording of nothing. "All transcribed" above an empty panel said nothing (JD, 2026-12-31).
+            (TranscriptState::Listening, _) if all => "No words were heard".into(),
             _ if all => "All transcribed".into(),
             (TranscriptState::Listening, _) if self.fetches_sound() => {
                 "Getting this video from iCloud…".into()
@@ -571,15 +646,30 @@ impl AppCore {
         }
     }
 
-    /// All of it, with headings and times, to the clipboard.
+    fn shows_lyrics(&self) -> bool {
+        self.displayed_item.is_some_and(|i| self.has_lyrics(i))
+    }
+
+    /// All of it, with headings and times, to the clipboard. Of a song, only its words.
     pub fn copy_transcript(&mut self) {
         if self.reading.page.is_empty() {
             self.show_toast("Nothing to copy");
             return;
         }
         let name = |voice| self.speaker(voice).name;
-        let text = self.reading.page.to_text(self.video_chapters(), &name);
-        let toast = Some("Copied transcript".to_string());
+        let page = &self.reading.page;
+        let (text, what) = match self.shows_lyrics() {
+            // Verses, as somebody would write them down.
+            true => {
+                let verses: Vec<String> = page.paragraphs.iter().map(|p| p.text()).collect();
+                (verses.join("\n\n") + "\n", "Copied lyrics")
+            }
+            false => {
+                let text = page.to_text(self.video_chapters(), &name);
+                (text, "Copied transcript")
+            }
+        };
+        let toast = Some(what.to_string());
         let text = contract::ClipboardPayload::Text { text, toast };
         self.effects
             .push(contract::CoreEffect::WriteClipboard(text));

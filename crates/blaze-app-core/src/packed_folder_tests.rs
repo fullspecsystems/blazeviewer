@@ -1,0 +1,162 @@
+use super::*;
+use crate::browse_folder::read_with;
+use std::collections::BTreeSet;
+
+/// Names and nothing else, as an archive has them.
+struct Names(Vec<String>);
+
+impl ItemSource for Names {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn name(&self, i: usize) -> &str {
+        self.0.get(i).map_or("", String::as_str)
+    }
+    fn container(&self) -> Option<&Path> {
+        Some(Path::new("/x/a.zip"))
+    }
+    fn size_hint(&self, i: usize) -> Option<u64> {
+        Some(i as u64 + 100)
+    }
+    fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
+        Ok(self.name(i).as_bytes().to_vec())
+    }
+}
+
+/// An archive in which Blaze can show the `.jpg` files.
+fn packed(names: &[&str]) -> Packed {
+    let shown = names.iter().filter(|n| n.ends_with(".jpg"));
+    let contents = names.iter().map(|n| Listed {
+        name: n.to_string(),
+        size: 7,
+        encrypted: false,
+    });
+    Packed {
+        at: "/x/a.zip".into(),
+        whole: Arc::new(Names(shown.map(|n| n.to_string()).collect())),
+        contents: contents.collect(),
+    }
+}
+
+fn rows(l: &Listing) -> Vec<String> {
+    let name = |e| {
+        let name = l.name(e).rsplit('/').next().unwrap().to_string();
+        match (l.folder(e).is_some(), l.is_other(e)) {
+            (true, _) => format!("{name}/"),
+            (_, true) => format!("({name})"),
+            _ => name,
+        }
+    };
+    (0..l.len()).map(name).collect()
+}
+
+#[test]
+fn a_folder_in_an_archive_looks_like_one_on_a_disk() {
+    let p = packed(&[
+        "b.jpg",
+        "Trip 10/x.jpg",
+        "Trip 2/Rome/a.jpg",
+        "Trip 2/c.jpg",
+        "a.txt",
+        "Fonts/x.ttf",
+        "Trip 2/notes.txt",
+    ]);
+    let list = |folder: &str, others| p.list(Path::new(folder), others);
+    let top = list("/x/a.zip", false).unwrap();
+    assert_eq!(rows(&top), ["Fonts/", "Trip 2/", "Trip 10/", "b.jpg"]);
+    assert_eq!(top.left_out, 1);
+    assert_eq!(top.folders[1].at(), p.path_of("Trip 2"));
+    let all = list("/x/a.zip", true).unwrap();
+    assert_eq!(
+        rows(&all),
+        ["Fonts/", "Trip 2/", "Trip 10/", "(a.txt)", "b.jpg"]
+    );
+    assert_eq!(all.left_out, 0);
+    let trip = p.list(&p.path_of("Trip 2"), false).unwrap();
+    assert_eq!(rows(&trip), ["Rome/", "c.jpg"]);
+    // It's the file that the viewer has: the same id, the same bytes, and no path that a command could change.
+    let id = |s: &dyn ItemSource, i| crate::app_core_impl::compare::item_id(s, i);
+    let own = trip
+        .packed
+        .as_ref()
+        .unwrap()
+        .number_in(&p.whole, 0)
+        .unwrap();
+    assert_eq!(trip.id(1), id(p.whole.as_ref(), own));
+    assert_eq!(trip.files.bytes(0).unwrap(), b"Trip 2/c.jpg");
+    assert_eq!((trip.files.path(0), trip.path(1)), (None, None));
+    // Sizes are known, and a file that can't be shown has nothing else.
+    assert_eq!(all.files.size_hint(0), Some(7));
+    assert!(all.files.bytes(0).is_err());
+    assert_eq!(rows(&list("/x/a.zip/Fonts", false).unwrap()), [""; 0]);
+    for none in ["/x/a.zip/Trip", "/x/a.zip/Trip 2/Rom", "/x", "/x/b.zip"] {
+        assert!(list(none, true).is_none(), "{none}");
+    }
+}
+
+/// Names that try to lead somewhere else, or nowhere.
+#[test]
+fn odd_names_stay_in_the_archive() {
+    let p = packed(&[
+        "a/./b.jpg",
+        "../../c.jpg",
+        "/d.jpg",
+        "a//e.jpg",
+        "a/../f.jpg",
+    ]);
+    let top = p.list(&p.at, true).unwrap();
+    assert_eq!(rows(&top), ["a/", "c.jpg", "d.jpg"]);
+    assert_eq!(top.folders[0].at(), Path::new("/x/a.zip/a"));
+    let a = p.list(top.folders[0].at(), true).unwrap();
+    assert_eq!(rows(&a), ["b.jpg", "e.jpg", "f.jpg"]);
+    assert_eq!(p.path_of("../../c.jpg"), Path::new("/x/a.zip/c.jpg"));
+}
+
+/// The triangles: folders that are open in the list, woven into one.
+#[test]
+fn folders_open_in_the_list() {
+    let p = packed(&["T/R/a.jpg", "T/b.jpg", "T/n.txt", "c.jpg"]);
+    let open = BTreeSet::from([p.path_of("T"), p.path_of("T/R")]);
+    let read = |f: &Path| p.list(f, true).ok_or(crate::browse_folder::Trouble::Gone);
+    let mut parts = Default::default();
+    let all = read_with(&p.at, &open, &mut parts, read).ok().unwrap();
+    assert_eq!(
+        rows(&all),
+        ["T/", "R/", "c.jpg", "b.jpg", "(n.txt)", "a.jpg"]
+    );
+    let depth: Vec<_> = (0..all.len()).map(|e| all.depth(e)).collect();
+    assert_eq!(depth, [0, 1, 0, 1, 1, 2]);
+    let name = |i| String::from_utf8(all.files.bytes(i).unwrap()).unwrap();
+    assert_eq!(
+        [name(0), name(1), name(3)],
+        ["c.jpg", "T/b.jpg", "T/R/a.jpg"]
+    );
+}
+
+proptest::proptest! {
+    /// Whatever an archive has in it: each file is in exactly one folder, and all folders together have all of them.
+    #[test]
+    fn every_file_is_in_one_folder(
+        names in proptest::collection::hash_set("([ab.é]{1,2}/){0,3}[a-c]{1,2}\\.(jpg|txt)", 0..30)
+    ) {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let p = packed(&names);
+        let (mut found, mut left) = (Vec::new(), vec![p.at.clone()]);
+        while let Some(folder) = left.pop() {
+            let list = p.list(&folder, true);
+            proptest::prop_assert!(list.is_some() || names.is_empty() || folder != p.at);
+            let Some(list) = list else { continue };
+            left.extend(list.folders.iter().map(|f| f.at().to_path_buf()));
+            for i in 0..list.files.len() {
+                let name = list.files.name(i).to_string();
+                let path = p.path_of(&name);
+                proptest::prop_assert_eq!(path.parent(), Some(&*folder));
+                found.push(name);
+            }
+        }
+        found.sort();
+        let mut all: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        all.sort();
+        proptest::prop_assert_eq!(found, all);
+    }
+}

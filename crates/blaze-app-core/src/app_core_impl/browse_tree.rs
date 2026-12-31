@@ -197,7 +197,7 @@ impl AppCore {
         // Inside an archive, that's what somebody is at, and the tree is about the folder that it's in.
         let place = match &self.browse.place {
             Place::Folder(folder) => Some((folder.clone(), folder.clone())),
-            Place::Deck => {
+            Place::Deck | Place::Packed(_) => {
                 let disc = self
                     .scan_root
                     .clone()
@@ -276,8 +276,13 @@ impl AppCore {
             return;
         };
         for (folder, listing) in &self.browse.parts {
-            let inside = listing.folders.iter().map(|f| f.path.clone());
-            let inside = inside.map(DiskTarget::Directory).collect();
+            // The tree is about disks. An archive's own folders aren't in it.
+            if listing.packed.is_some() {
+                continue;
+            }
+            let inside = listing.folders.iter().filter_map(|f| f.on_disk());
+            let inside = inside.map(|f| DiskTarget::Directory(f.to_path_buf()));
+            let inside = inside.collect();
             t.tree.set_sorted_children(folder, inside);
         }
         if let Place::Folder(folder) = &self.browse.place {

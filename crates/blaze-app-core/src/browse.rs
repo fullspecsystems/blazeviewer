@@ -284,6 +284,9 @@ pub(crate) enum Place {
     Deck,
     /// A folder on disk, with its subfolders.
     Folder(PathBuf),
+    /// A folder in the archive that's open, by its made-up path ([`packed_folder`](crate::packed_folder)). It's a kind of its own, so that whatever is done with folders on
+    /// a disk leaves it alone without having to think of it (task #422).
+    Packed(PathBuf),
     /// All checked files on disk, from whichever folders (the owner, 2026-12-29). It has an entry of its own in the sidebar.
     Checked,
 }
@@ -294,7 +297,7 @@ impl Place {
         match self {
             Place::Folder(folder) => Some(folder),
             Place::Checked => Some(Path::new("")),
-            Place::Deck => None,
+            Place::Deck | Place::Packed(_) => None,
         }
     }
 }
@@ -431,6 +434,8 @@ pub struct Browse {
     /// What's in `place`, for a folder on disk. Names only, so it's kept while Browse is closed.
     pub(crate) listing: Option<Listing>,
     pub(crate) reading: Option<Reading>,
+    /// All names in the archive that's listed.
+    pub(crate) names: Option<crate::packed_folder::Names>,
     /// The folders that are open in the list, and what's in each folder that was read.
     pub(crate) open: BTreeSet<PathBuf>,
     pub(crate) parts: Parts,
@@ -592,7 +597,15 @@ impl Browse {
         match &self.place {
             Place::Folder(folder) => Some(folder),
             Place::Deck if self.is_nested() => Some(Path::new("")),
-            Place::Deck | Place::Checked => None,
+            Place::Deck | Place::Packed(_) | Place::Checked => None,
+        }
+    }
+
+    /// The folder in the open archive that's listed, by its made-up path.
+    pub(crate) fn packed(&self) -> Option<&Path> {
+        match &self.place {
+            Place::Packed(folder) => Some(folder),
+            _ => None,
         }
     }
 
@@ -663,7 +676,7 @@ impl Browse {
         (self.known, self.asking, self.waits_at) = (None, None, None);
         (self.open, self.parts, self.opened) = (stop.open, Parts::new(), false);
         self.nested_for.clear();
-        self.stale = matches!(self.place, Place::Folder(_));
+        self.stale = matches!(self.place, Place::Folder(_) | Place::Packed(_));
         self.version += 1;
         (self.looks_soon, self.opens_soon) = (false, false);
         self.else_begins.clear();
@@ -955,6 +968,11 @@ impl Browse {
     pub(crate) fn rest(&mut self) {
         self.desk = None;
         (self.reading, self.asking) = (None, None);
+        if self.packed().is_some() {
+            // Those hold on to the archive, which can be gigabytes, and the viewer may open something else meanwhile.
+            (self.listing, self.parts, self.stale) = (None, Parts::new(), true);
+            self.names = None;
+        }
         if let Some(rows) = &mut self.rows {
             rows.held = None;
         }

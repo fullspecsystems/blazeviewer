@@ -187,6 +187,44 @@ impl Page {
         Page::of(pieces.into_iter(), chapters)
     }
 
+    /// The words of a karaoke song: a sentence for each line, on a line of its own, and a paragraph for each verse. The disc doesn't say where a verse ends. A pause does, and so
+    /// does the next screen, unless only one line of it was new.
+    pub fn of_lyrics(lines: &[crate::karaoke_lyrics::SungLine]) -> Page {
+        let mut paragraphs: Vec<Paragraph> = Vec::new();
+        let (mut screen, mut heard) = (0, Duration::ZERO);
+        for line in lines {
+            let last = paragraphs.last_mut().filter(|p| {
+                let next_screen = line.screen != screen && p.sentences.len() > 1;
+                !next_screen && line.start().saturating_sub(heard) < SILENCE
+            });
+            let begins = if last.is_some() { "\n" } else { "" };
+            let mut sentence = Sentence {
+                start: line.start(),
+                end: line.end,
+                text: String::new(),
+                marks: Vec::new(),
+            };
+            for (i, word) in line.words.iter().enumerate() {
+                sentence.marks.push(Mark {
+                    offset: sentence.text.len(),
+                    at: word.at,
+                });
+                sentence.text.push_str(if i == 0 { begins } else { " " });
+                sentence.text.push_str(&word.text);
+            }
+            match last {
+                Some(paragraph) => paragraph.sentences.push(sentence),
+                None => paragraphs.push(Paragraph {
+                    chapter: None,
+                    voice: None,
+                    sentences: vec![sentence],
+                }),
+            }
+            (screen, heard) = (line.screen, heard.max(line.end));
+        }
+        Page { paragraphs }
+    }
+
     fn of(pieces: impl Iterator<Item = Piece>, chapters: &[Chapter]) -> Page {
         // One chapter for all of it isn't worth a heading.
         let chapters = if chapters.len() > 1 { chapters } else { &[] };

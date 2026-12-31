@@ -494,3 +494,88 @@ fn karaoke_plays_in_an_archive_that_is_unpacked() {
         "another folder"
     );
 }
+
+/// The Transcript tab has the words from the picture. JD opened it for a karaoke song and got "All transcribed" above nothing: a speech engine had listened to music without a singer.
+#[test]
+fn the_transcript_of_a_karaoke_song_is_what_the_disc_shows() {
+    use super::super::transcription::tests::FakeHost;
+    use crate::karaoke_lyrics::{Lyrics, SungLine, SungWord};
+    use crate::overlay::InspectorTab;
+    let (mut core, _on, _log) = karaoke_core();
+    let host = FakeHost::new(crate::transcription::fake::Behaviour::Answers);
+    core.set_transcriber(Some(host.clone()));
+    core.native_inspector = true;
+    let line = |at: &[u64], text: &str, screen| SungLine {
+        words: (text.split(' ').zip(at))
+            .map(|(text, at)| SungWord {
+                at: Duration::from_secs(*at),
+                text: text.into(),
+            })
+            .collect(),
+        end: Duration::from_secs(at.last().unwrap() + 1),
+        screen,
+    };
+    let lines = [
+        line(&[10, 11, 12], "One two three", 0),
+        line(&[13, 14], "Four five", 0),
+        line(&[16, 17], "Six seven", 1),
+    ];
+    let song = (core.details_gen, 0);
+    let lyrics = |lines: &[SungLine]| Lyrics {
+        lines: lines.into(),
+        all: true,
+        timed: true,
+    };
+    core.reading.lyrics.learn(song, lyrics(&lines));
+    assert!(core.inspector_tabs().contains(&InspectorTab::Transcript));
+    core.toggle_transcript();
+    core.toggle_play_pause();
+    let id = core.audio_play.as_ref().unwrap().session.id();
+    core.video_audio_clock(sample(id, AudioClockState::Playing, 14.2));
+    for _ in 0..3 {
+        core.tick();
+    }
+    assert!(core.transcript_asked_for());
+    assert!(!core.wants_speech(), "nobody sings on it");
+    let texts: Vec<_> = core
+        .transcript_page()
+        .paragraphs
+        .iter()
+        .map(|p| p.text())
+        .collect();
+    assert_eq!(texts, ["One two three\nFour five", "Six seven"]);
+    // The line that's sung is lit, without the line break in front of it.
+    let (paragraph, from, to) = core.transcript_here().unwrap();
+    assert_eq!((paragraph, &texts[0][from..to]), (0, "Four five"));
+    assert_eq!(
+        core.transcript_status(),
+        "Read from the picture, so a few words may be wrong"
+    );
+    assert_eq!(core.transcript_progress(), None, "it's all there");
+    // A disc on which nothing changes colour doesn't say which line it is.
+    let mut untimed = lyrics(&lines);
+    untimed.timed = false;
+    core.reading.lyrics.learn(song, untimed);
+    core.tick();
+    assert_eq!(core.transcript_here(), None);
+    // Copied as somebody would write it down.
+    effects(&mut core);
+    core.copy_transcript();
+    let copied = super::super::test_support::clipboard_text_effects(&core);
+    let all = "One two three\nFour five\n\nSix seven\n";
+    assert_eq!(
+        copied,
+        [(all.to_string(), Some("Copied lyrics".to_string()))]
+    );
+    // A disc without words, or with lettering that nobody can read.
+    core.reading.lyrics.learn(song, lyrics(&[]));
+    for _ in 0..3 {
+        core.tick();
+    }
+    assert!(core.transcript_page().is_empty());
+    assert_eq!(
+        core.transcript_status(),
+        "The words of this song can't be read"
+    );
+    assert_eq!(host.inputs().len(), 0, "no engine has listened to it");
+}

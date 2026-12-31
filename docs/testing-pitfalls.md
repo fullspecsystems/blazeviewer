@@ -296,7 +296,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   `LOCALAPPDATA` pointed at a scratch folder; copy a model into the scratch `BlazeViewer\models` to see the move too.
 - **"Found invalid metadata files for crate" on Windows, for a crate that has just been built:** read the note below it. With "The paging file is too small for
   this operation to complete (os error 1455)", nothing is wrong with the file: the computer had no memory left to give while many programs were linked at once.
-  See what else is running there, and run it again. (Hit 2026-12-29.)
+  See what else is running there, and run it again. The
+  first sign is "memory allocation of ... bytes failed", and the compiler may say that it has a bug. The CI's Windows job now runs at most 16 compilers at once,
+  since it used up the memory by itself. (Hit 2026-12-29 and 2026-12-31.)
 - **A few tests of the core time out, always the same ones, and pass by themselves:** look how many entries `$TMPDIR` has. Tests that show a folder's
   neighbours list the folder around their own, and with 65,000 leftovers of earlier runs and many tests at once that takes too long ("no answer: ... tree
   true"). Run with an empty one: `TMPDIR=$(mktemp -d)/ cargo test ...`. (Hit 2026-12-29.)

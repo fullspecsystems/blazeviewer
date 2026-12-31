@@ -148,6 +148,16 @@ fn label_text(
     }
 }
 
+/// The lines of text in a picture, each with its place, for the words of a karaoke song. Nothing for one that can't be read. For a worker: it takes a moment.
+pub(crate) fn lines_in(rgba: &[u8], w: u32, h: u32) -> Vec<crate::karaoke_lyrics::Found> {
+    let lines = platform::ocr_lines(rgba, w, h).unwrap_or_default();
+    let found = |l: OcrLineBox| crate::karaoke_lyrics::Found {
+        text: l.text,
+        place: l.bbox,
+    };
+    lines.into_iter().map(found).collect()
+}
+
 /// QR + OCR over a straight-alpha RGBA8 buffer. Split from [`scan_job`] so tests can
 /// feed synthetic bitmaps without a `ItemSource`.
 pub fn analyze_rgba(rgba: Vec<u8>, w: u32, h: u32) -> ImageText {

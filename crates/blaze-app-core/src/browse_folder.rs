@@ -18,11 +18,41 @@ use crate::app_core_impl::compare::{has_id, has_path_id, item_id, path_id};
 use crate::browse_tiles::Facts;
 use crate::scan::Shown;
 
-/// A folder in the folder that's listed.
+/// A folder in the folder that's listed. On a disk, or in the archive that's open: then its path is made up, and only the browser may use it ([`packed_folder`](crate::packed_folder)).
+/// That's why nobody gets a path without saying which one they mean.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Folder {
-    pub path: PathBuf,
+    at: PathBuf,
     pub name: String,
+    packed: bool,
+}
+
+impl Folder {
+    pub fn on_a_disk(path: PathBuf, name: String) -> Self {
+        Folder {
+            at: path,
+            name,
+            packed: false,
+        }
+    }
+
+    pub(crate) fn in_an_archive(made_up: PathBuf, name: String) -> Self {
+        Folder {
+            at: made_up,
+            name,
+            packed: true,
+        }
+    }
+
+    /// Where it is, for going there in the browser and for knowing it again. **Never for a command that touches files.**
+    pub(crate) fn at(&self) -> &Path {
+        &self.at
+    }
+
+    /// The folder on a disk, for everything that's done with it. `None` for one in an archive.
+    pub fn on_disk(&self) -> Option<&Path> {
+        (!self.packed).then_some(&self.at)
+    }
 }
 
 /// The folders and the files there are to show. Its *entries* are numbered through, folders first. In the viewer's deck
@@ -43,6 +73,8 @@ pub(crate) struct Listing {
     pub left_out: usize,
     /// Whether that's all there is. Not for a folder that couldn't be read: nobody knows what's in there then.
     pub whole: bool,
+    /// `files` once more, for a folder in the archive that's open (task #422).
+    pub packed: Option<Arc<crate::packed_folder::View>>,
 }
 
 /// What a row was when the listing was read, which is what somebody saw.
@@ -84,6 +116,7 @@ impl Listing {
             others: false,
             left_out: 0,
             whole: false,
+            packed: None,
         }
     }
 
@@ -96,6 +129,28 @@ impl Listing {
             others: false,
             left_out: 0,
             whole: true,
+            packed: None,
+        }
+    }
+
+    /// A folder in the archive that's open.
+    pub fn of_packed(
+        view: crate::packed_folder::View,
+        folders: Vec<Folder>,
+        facts: Vec<Facts>,
+        others: bool,
+        left_out: usize,
+    ) -> Listing {
+        let view = Arc::new(view);
+        Listing {
+            files: view.clone(),
+            folders: folders.into(),
+            facts: Some(facts.into()),
+            above: None,
+            others,
+            left_out,
+            whole: true,
+            packed: Some(view),
         }
     }
 
@@ -125,6 +180,9 @@ impl Listing {
 
     /// Whether it's a file that Blaze can't show. By its name, as for all others.
     pub fn is_other(&self, entry: usize) -> bool {
+        if let Some(view) = &self.packed {
+            return self.item(entry).is_some_and(|i| view.is_other(i));
+        }
         self.others
             && self.item(entry).is_some_and(|i| {
                 let path = self.files.path(i);
@@ -151,13 +209,18 @@ impl Listing {
 
     fn path_of(&self, entry: usize) -> Option<&Path> {
         self.folder(entry)
-            .map(|f| f.path.as_path())
+            .map(Folder::at)
             .or_else(|| self.path(entry))
     }
 
     /// The open folder that an entry is in. `None` when it's in the one that's listed.
     pub fn above(&self, entry: usize) -> Option<usize> {
         *self.above.as_ref()?.get(entry)?
+    }
+
+    /// Whether an entry is in this open folder, or in one that's open in there.
+    pub fn is_in(&self, entry: usize, folder: usize) -> bool {
+        std::iter::successors(self.above(entry), |&e| self.above(e)).any(|e| e == folder)
     }
 
     /// How many open folders an entry is in.
@@ -189,7 +252,7 @@ impl Listing {
     pub fn id(&self, entry: usize) -> String {
         match self.item(entry) {
             Some(item) => item_id(self.files.as_ref(), item),
-            None => path_id(&self.folders[entry].path),
+            None => path_id(&self.folders[entry].at),
         }
     }
 
@@ -240,15 +303,15 @@ impl Listing {
     pub fn has_id(&self, entry: usize, id: &str) -> bool {
         match self.item(entry) {
             Some(item) => has_id(self.files.as_ref(), item, id),
-            None => has_path_id(&self.folders[entry].path, id),
+            None => has_path_id(&self.folders[entry].at, id),
         }
     }
 
-    /// The file on disk, or the folder. `None` in an archive or a library.
+    /// The file on disk, or the folder. `None` in an archive or a library, for its folders as well.
     pub fn path(&self, entry: usize) -> Option<&Path> {
         match self.item(entry) {
             Some(item) => self.files.path(item),
-            None => Some(&self.folders[entry].path),
+            None => self.folders[entry].on_disk(),
         }
     }
 
@@ -268,11 +331,26 @@ impl Listing {
         beside.or_else(|| self.entry_of(path))
     }
 
+    /// The same for a file in the open archive, by its name in there.
+    pub fn packed_entry_near(&self, name: &str, near: usize) -> Option<usize> {
+        const REACH: usize = 32;
+        let first = self.folders.len();
+        let is = |&item: &usize| self.files.name(item) == name;
+        let near = near.saturating_sub(first).min(self.files.len());
+        let (from, to) = (
+            near.saturating_sub(REACH),
+            (near + REACH).min(self.files.len()),
+        );
+        let item = (near..to).chain((from..near).rev()).find(is);
+        let item = item.or_else(|| (0..self.files.len()).find(is))?;
+        Some(first + item)
+    }
+
     /// Where the file at `path` is, or the folder.
     pub fn entry_of(&self, path: &Path) -> Option<usize> {
         let path = path.as_os_str();
         let mut folders = self.folders.iter();
-        if let Some(entry) = folders.position(|f| f.path.as_os_str() == path) {
+        if let Some(entry) = folders.position(|f| f.at.as_os_str() == path) {
             return Some(entry);
         }
         let is = |&i: &usize| (self.files.path(i)).is_some_and(|p| p.as_os_str() == path);
@@ -333,7 +411,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
             let name = entry.file_name().to_string_lossy().into_owned();
             if !crate::folder_tree::hidden(&name, entry.path()) {
                 let path = entry.into_path();
-                folders.push((Folder { path, name }, facts));
+                folders.push((Folder::on_a_disk(path, name), facts));
             }
         } else if entry.is_item() {
             if crate::scan::lets_in(entry.path(), shown) {
@@ -368,7 +446,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
         path.file_name().unwrap_or_default()
     }
     let order = |a: &Path, b: &Path| crate::scan::os_name_cmp(name(a), name(b));
-    folders.sort_unstable_by(|a, b| order(&a.0.path, &b.0.path));
+    folders.sort_unstable_by(|a, b| order(&a.0.at, &b.0.at));
     files.sort_unstable_by(|a, b| order(&a.0, &b.0));
     let (paths, facts): (Vec<_>, Vec<_>) = files.into_iter().unzip();
     // The films of Live Photos go, unless somebody wants all files. What's left is in the same order, and keeps what's known about it.
@@ -390,6 +468,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
         others: shown.others,
         left_out,
         whole: true,
+        packed: None,
     })
 }
 
@@ -427,10 +506,10 @@ pub(crate) fn read_together(together: &[PathBuf]) -> Read {
     let (mut folders, mut files) = (Vec::new(), Vec::new());
     for path in first_level(together) {
         match std::fs::metadata(path) {
-            Ok(about) if about.is_dir() => folders.push(Folder {
-                name: crate::fs_tree::display_name(path),
-                path: path.clone(),
-            }),
+            Ok(about) if about.is_dir() => {
+                let name = crate::fs_tree::display_name(path);
+                folders.push(Folder::on_a_disk(path.clone(), name));
+            }
             Ok(_) => files.push(path.clone()),
             Err(_) => {}
         }
@@ -438,7 +517,7 @@ pub(crate) fn read_together(together: &[PathBuf]) -> Read {
     if folders.is_empty() && files.is_empty() {
         return Err(Trouble::Gone);
     }
-    let paths = folders.iter().map(|f| &f.path).chain(&files);
+    let paths = folders.iter().map(|f| &f.at).chain(&files);
     let facts: Vec<Facts> = paths.map(|p| Facts::of(p)).collect();
     Ok(Listing {
         files: Arc::new(FsSource::new(files)),
@@ -448,6 +527,7 @@ pub(crate) fn read_together(together: &[PathBuf]) -> Read {
         others: false,
         left_out: 0,
         whole: true,
+        packed: None,
     })
 }
 
@@ -469,7 +549,7 @@ pub(crate) fn read_with(
     parts.insert(folder.to_path_buf(), top.clone());
     let mut at = 0;
     while let Some(part) = seen.get(at).and_then(|f| parts.get(f)) {
-        let inside: Vec<PathBuf> = part.folders.iter().map(|f| f.path.clone()).collect();
+        let inside: Vec<PathBuf> = part.folders.iter().map(|f| f.at.clone()).collect();
         for path in inside.into_iter().filter(|p| open.contains(p)) {
             let part = had.remove(&path).or_else(|| read(&path).ok());
             parts.insert(path.clone(), part.unwrap_or_else(Listing::nothing));
@@ -492,7 +572,7 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
         .flat_map(|p| p.folders.iter().cloned())
         .collect();
     let number: HashMap<&Path, usize> = (folders.iter().enumerate())
-        .map(|(i, f)| (f.path.as_path(), i))
+        .map(|(i, f)| (f.at(), i))
         .collect();
     let of = |folder: &PathBuf| number.get(folder.as_path()).copied();
     let (mut above, mut files) = (Vec::new(), Vec::new());
@@ -504,6 +584,9 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
         files.extend(all.map(Path::to_path_buf));
         above.extend(std::iter::repeat_n(of(folder), part.files.len()));
     }
+    // All of them are in the same archive, or none is.
+    let views = parts.iter().filter_map(|p| p.packed.as_deref());
+    let packed = crate::packed_folder::View::woven(views).map(Arc::new);
     let facts: Option<Vec<&[Facts]>> = parts.iter().map(|p| p.facts.as_deref()).collect();
     let facts = facts.map(|facts| {
         let split = || {
@@ -519,13 +602,17 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
             .collect()
     });
     Listing {
-        files: Arc::new(FsSource::new(files)),
+        files: match &packed {
+            Some(view) => view.clone(),
+            None => Arc::new(FsSource::new(files)),
+        },
         folders: folders.into(),
         facts,
         above: Some(above.into()),
         others: parts.iter().any(|p| p.others),
         left_out: parts.first().map_or(0, |p| p.left_out),
         whole: true,
+        packed,
     }
 }
 
