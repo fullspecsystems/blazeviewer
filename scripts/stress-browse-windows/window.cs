@@ -134,7 +134,7 @@ public static void RealMove(int x,int y){int l=GetSystemMetrics(76),t=GetSystemM
 public static void RealButton(bool down){button=down;MouseIn(0,0,down?2u:4u);}
 // The side buttons: 1 is Back, 2 is Forward.
 public static void RealSide(int which,bool down){var b=new byte[40];BitConverter.GetBytes(which).CopyTo(b,16);BitConverter.GetBytes(down?0x80u:0x100u).CopyTo(b,20);SendInput(1,b,40);}
-public static void RealKey(int vk,bool down){held.Remove(vk);if(down)held.Add(vk);var b=new byte[40];BitConverter.GetBytes(1).CopyTo(b,0);BitConverter.GetBytes((ushort)vk).CopyTo(b,8);BitConverter.GetBytes((ushort)MapVirtualKeyW((uint)vk,0)).CopyTo(b,10);BitConverter.GetBytes((down?0u:2u)|(vk>=0x21&&vk<=0x28?1u:0u)).CopyTo(b,12);SendInput(1,b,40);}
+public static void RealKey(int vk,bool down){held.Remove(vk);if(down)held.Add(vk);var b=new byte[40];BitConverter.GetBytes(1).CopyTo(b,0);BitConverter.GetBytes((ushort)vk).CopyTo(b,8);BitConverter.GetBytes((ushort)MapVirtualKeyW((uint)vk,0)).CopyTo(b,10);BitConverter.GetBytes((down?0u:2u)|((vk>=0x21&&vk<=0x28)||vk==0x2D||vk==0x5B?1u:0u)).CopyTo(b,12);SendInput(1,b,40);}
 // One drag from here to there in one go. Explorer answers no other program while it drags, so nothing may be asked of it then, not even by releasing an object
 // of its, which PowerShell does whenever it likes. "" if the button went up over the window it was meant for. The button never stays down: a thread sees to that.
 public static string RealDrag(int x0,int y0,int x1,int y1,IntPtr onto,bool stop){return RealDrag(x0,y0,x1,y1,onto,stop,0);}

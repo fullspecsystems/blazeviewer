@@ -4,7 +4,7 @@ These scripts start Blaze on made-up pictures, use Browse's native pane the way 
 that Blaze still answers, that the right files changed, and how it closed. Run them before a release and after changes
 in `crates/blaze-app/src/browse_native/`.
 
-They post messages to their own test window only and never empty the Recycle Bin. Only `front.ps1`, `across.ps1 -Case drag`, `trashed.ps1 -ForGood`, and `between.ps1`, `far.ps1` and `toolbar.ps1` with `-Mouse` move the real mouse. The clipboard
+They post messages to their own test window only and never empty the Recycle Bin. Only `front.ps1`, `contrast.ps1`, `contrast-look.ps1`, `filetypes.ps1`, `narrator.ps1`, `karaoke.ps1`, `across.ps1 -Case drag`, `trashed.ps1 -ForGood`, and `between.ps1`, `far.ps1` and `toolbar.ps1` with `-Mouse` move the real mouse. The clipboard
 belongs to whoever uses the PC, so only `commands.ps1 -Case copy`, `across.ps1 -Case cut`, `far.ps1 -Case paste`, `batches`, `soon`, `after` or `close`, `kinds.ps1 -Case late` and some cases of `unmeant.ps1` use it: ask first. They put
 back what was there as well as they can. Blaze gets a profile of its own, and it's muted.
 The test windows do appear on the screen and take the keyboard, so tell whoever is using the PC first. On a PC that somebody works
@@ -77,6 +77,13 @@ halfway as soon as somebody is back, puts back the clipboard and closes its wind
    | `marks.ps1 -Case` | `marks`, `soon`, `after` | Checks after Undo, and Undo right after a new name |
    | `trashed.ps1 -Case` | `back`, `keep`, `go`, `undo`, `stays`, `late` | File > Permanently Delete Trashed Items with the real Recycle Bin. `back` and `keep` delete nothing for good. The others need `-ForGood`: they click Delete Permanently with the real mouse, on made-up files of their own only, so **ask the owner of the PC first**. Every run compares the rest of the bin before and after |
    | `toolbar.ps1 -Case` | `names`, `press`, `focus`, `mouse`, `flash`, `reader`, `tip`, `live`, `rekey` | The toolbar as a screen reader gets it (`uia.cs`), in narrow windows, who has the keyboard after a press, how soon a change can be read, and whether the slideshow button is ever white. With `-Mouse`: hover, click and hold, `tip` (a tooltip open while the window changes) and `rekey` (another key in Settings). `reader` plays a screen reader that works inside the program: build `reader.dll` from `reader.rs` into the work folder first, as the case says. `BLAZE_TOOLBAR=egui` brings the older strip back to compare; `mouse` then needs `BF_NEXT_X` and `BF_INFO_X`, the middle of those two buttons in points from the left |
+   | `contrast.ps1 -Theme "High Contrast #1" -Go` | the four contrast themes | Switched on and off while Blaze is open (`contrast.cs`): only the theme's colours on the toolbar's buttons, each icon at least 3 to 1 against what it's drawn on, and the same look as before afterwards. It changes the look of the whole PC for half a minute. |
+   | `contrast-look.ps1 -Theme ... -Go` | the four contrast themes | The rest of Blaze in such a theme: round the photo, Browse's names, heading and arrows, Settings. Switched on while Blaze runs, and started with it. Versions without Browse or the toolbar work too, to compare. |
+   | `cards.ps1 -Files ...` | `-Theme`, `-Button` | The card of an archive with what's in it: pictures of eight archives, in low and narrow windows. `-Button` counts the cards without their Open button, `-Resize 1500x760` after the window has had another size. `cards-7z.rs` makes the 7z whose names are encrypted, with the crate `sevenz-rust2`. |
+   | `filetypes.ps1 -Part ... -Go` | `ask`, `menu` | Blaze registered as its installer does it (`filetypes.cs`): does a double-click in Explorer do what it did, or does Windows ask which program? Who is under Open with? It takes Blaze out again and compares the registry. |
+   | `narrator.ps1 -Part ... -Go` | `walk`, `press`, `toggles`, `control` | Narrator itself, with the sound off (`sound.cs`): what it reads out for each button, and what its own Enter does. `toggles`: is a button's new state said after its press (`-Of` names the buttons)? `control` tries announcements from a window of its own (`notify.cs`): through a control's provider and from a live region Narrator says them, through Windows' own provider for a window it doesn't. It takes over the screen and the keyboard for half a minute. |
+   | `closing.ps1 -With ...` | `nothing`, `uia`, `narrator` | How long Blaze takes to end while somebody reads its windows, and where it stands if it doesn't. |
+   | `karaoke.ps1 -Case ... -Files ...` | `controls`, `words`, `zip`, `new`, `swap`, `renamed`, `bin`, `iso`, `copying` | Songs with a `.cdg`, karaoke ZIPs, raw rips and disc images, whole, broken, replaced and half copied. `discs.ps1` makes the files. |
 
 ## Reading the results
 
@@ -175,3 +182,13 @@ A seed repeats the same choices, but not the same timing, so a crash may need a 
 - Alt and a letter opens a menu with its first item chosen already, a context menu opens with none. So the same number of Downs lands one item lower.
 - In full screen there is no menu bar to read or to use.
 - A held key repeats after 250 ms to a second, and the repeats go to whichever window has the keyboard by then, also to a question that has just opened.
+- Windows takes no input from a script while one of Narrator's own windows is in front, neither the mouse nor its closing keys. So the welcome window is switched off first (and that setting put back), and
+  Narrator is ended by force if it stays.
+- What Narrator says can be read back with "copy the last phrase" once it has been said to the end. So wait two seconds and read twice. Where it is shows the box that it draws, a window of the class `HighlightCursorClass`.
+- A script that presses the real mouse on the title bar of a window of its own waits for itself for ever, with the button held down.
+- Whatever a script changes on the PC (sound, theme, a held key) stays when a time limit cuts it off. Give it a limit of its own that's shorter, and print each line at once.
+- `UiaRaiseNotificationEvent` with the provider from `UiaHostProviderFromHwnd` returns S_OK, and Narrator says nothing. Try a new way of telling a screen reader something in a window of the test's own first.
+- Windows' question which program should open a file isn't among the top-level windows that `EnumWindows` shows as visible. Look for the process `OpenWith`, and look at a picture.
+- Explorer closes its window when the drive it shows is ejected. Go back to a folder first.
+- A posted click beside a card doesn't always give the photo the keyboard. Then P goes to the list. A real click and a real key do what a person's do.
+- 0.11.2 sends an input itself when it opens Settings, which looks like somebody at the PC.
