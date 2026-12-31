@@ -4,7 +4,7 @@ These scripts start Blaze on made-up pictures, use Browse's native pane the way 
 that Blaze still answers, that the right files changed, and how it closed. Run them before a release and after changes
 in `crates/blaze-app/src/browse_native/`.
 
-They post messages to their own test window only and never empty the Recycle Bin. Only `front.ps1`, `across.ps1 -Case drag` and `between.ps1 -Mouse` move the real mouse. The clipboard
+They post messages to their own test window only and never empty the Recycle Bin. Only `front.ps1`, `across.ps1 -Case drag`, `trashed.ps1 -ForGood`, and `between.ps1`, `far.ps1` and `toolbar.ps1` with `-Mouse` move the real mouse. The clipboard
 belongs to whoever uses the PC, so only `commands.ps1 -Case copy`, `across.ps1 -Case cut`, `far.ps1 -Case paste`, `batches`, `soon`, `after` or `close`, `kinds.ps1 -Case late` and some cases of `unmeant.ps1` use it: ask first. They put
 back what was there as well as they can. Blaze gets a profile of its own, and it's muted.
 The test windows do appear on the screen and take the keyboard, so tell whoever is using the PC first. On a PC that somebody works
@@ -75,6 +75,8 @@ halfway as soon as somebody is back, puts back the clipboard and closes its wind
    | `kinds.ps1 -Case` | `pairs`, `late`, `pages`, `odd`, `again` | A photo with its `.xmp`, a film with its subtitles, All Files switched midway, a PDF, a ZIP, an empty folder, a read-only photo, a second start with other keys. `-Fixtures`: `crates\blaze-decode\tests\fixtures`. `late` uses the **clipboard** |
    | `tree.ps1 -Case` | `closed`, `checked`, `parts`, `live`, `pdf`, `quit` | Commands after a folder in the list was closed, on some rows of Checked, on a folder and a file in it, on a Live Photo and on a page of a PDF. `quit`: a key held while Blaze asks before it closes |
    | `marks.ps1 -Case` | `marks`, `soon`, `after` | Checks after Undo, and Undo right after a new name |
+   | `trashed.ps1 -Case` | `back`, `keep`, `go`, `undo`, `stays`, `late` | File > Permanently Delete Trashed Items with the real Recycle Bin. `back` and `keep` delete nothing for good. The others need `-ForGood`: they click Delete Permanently with the real mouse, on made-up files of their own only, so **ask the owner of the PC first**. Every run compares the rest of the bin before and after |
+   | `toolbar.ps1 -Case` | `names`, `press`, `focus`, `mouse` | The toolbar as a screen reader gets it (`uia.cs`), in narrow windows, who has the keyboard after a press, and with `-Mouse` hover, click and hold. `BLAZE_TOOLBAR=egui` brings the older strip back to compare; `mouse` then needs `BF_NEXT_X` and `BF_INFO_X`, the middle of those two buttons in points from the left |
 
 ## Reading the results
 
