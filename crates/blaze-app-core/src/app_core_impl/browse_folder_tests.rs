@@ -1203,3 +1203,41 @@ fn a_drive_without_a_card_says_so() {
         "There’s no card or disk in this drive"
     );
 }
+
+/// Somebody goes to another folder of what's open and clicks a photo there. The list went along with the photo into the next folder only if they had never left (found with
+/// the folders in archives, 2026-12-31).
+#[test]
+fn after_a_click_in_another_folder_the_list_goes_along_again() {
+    let names = [
+        "trip/a/1.jpg",
+        "trip/b/1.jpg",
+        "trip/b/2.jpg",
+        "trip/c/1.jpg",
+    ];
+    let (_dir, root) = tree(&names);
+    let trip = root.join("trip");
+    let mut core = viewing(&root, "trip", 0);
+    let found = crate::scan::resolve_scan(
+        &blaze_core::open::Source::Scan {
+            roots: vec![trip.clone()],
+            recursive: true,
+        },
+        &blaze_core::open::Cursor::First,
+        core.settings.shown(),
+        None,
+    );
+    core.rebuild_playlist(found.source, trip.clone(), Some(trip.clone()), true, 0);
+    shown(&mut core);
+    settle(&mut core);
+    core.browse_to(trip.join("b"));
+    settle(&mut core);
+    let two = at(&core, "2.jpg", 0);
+    assert!(core.browse_click(two));
+    shown(&mut core);
+    settle(&mut core);
+    let next = core.playlist.current().unwrap() + 1;
+    core.thumb_jump(next);
+    shown(&mut core);
+    settle(&mut core);
+    assert_eq!(core.browse_view().folder, Some(trip.join("c")));
+}

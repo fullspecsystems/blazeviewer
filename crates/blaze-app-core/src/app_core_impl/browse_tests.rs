@@ -42,7 +42,9 @@ pub(in crate::app_core_impl) fn settle(core: &mut AppCore) {
     let busy = |core: &AppCore| {
         let counts = core.browse.counts.asking.is_some();
         let pending = core.browse_view().pending || core.pool.has_work();
-        pending || counts || core.browse_tree_waits().is_some()
+        let names = core.browse.names.as_ref();
+        let names = names.is_some_and(|n| n.coming_since().is_some());
+        pending || counts || names || core.browse_tree_waits().is_some()
     };
     while busy(core) {
         assert!(

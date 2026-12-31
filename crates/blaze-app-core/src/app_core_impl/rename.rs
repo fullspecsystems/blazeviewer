@@ -187,7 +187,7 @@ impl AppCore {
         let listed = |f: &Path| match &self.browse.place {
             Place::Folder(place) => f == place || self.browse.open.contains(f),
             Place::Deck => self.browse.is_nested() && self.browse.open.contains(f),
-            Place::Checked => false,
+            Place::Packed(_) | Place::Checked => false,
         };
         if folder.parent().is_some_and(listed) {
             let spot = Spot {

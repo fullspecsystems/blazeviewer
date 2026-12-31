@@ -15,6 +15,9 @@ impl AppCore {
         if !folder.is_absolute() || blaze_source::is_photo_library(folder) {
             return false;
         }
+        if self.is_in_the_archive(folder) {
+            return false; // a pin is a folder on a disk
+        }
         let pins = &mut self.settings.pinned_folders;
         let mut at = at.unwrap_or(pins.len()).min(pins.len());
         if let Some(was) = pins.iter().position(|p| p == folder) {

@@ -12,7 +12,7 @@ impl AppCore {
     pub fn browse_count(&self, row: usize) -> Option<usize> {
         let rows = self.browse_rows()?;
         let (listing, entry) = (rows.listing()?, *rows.entries.get(row)?);
-        self.browse.counts.of(&listing.folder(entry)?.path)
+        self.browse.counts.of(listing.folder(entry)?.at())
     }
 
     /// Take in the numbers there are, and look into the folders in view that have none. Whether there's a new one.
@@ -68,15 +68,16 @@ impl AppCore {
         }
         let end = rows.entries.len().min(view.last.saturating_add(1));
         let in_view = rows.entries.get(view.first..end).unwrap_or_default();
-        let folders = in_view.iter().filter_map(|&e| listing.folder(e));
-        let old = folders.filter(|f| b.counts.is_old(&f.path, now));
+        // For one in an archive nobody asks a drive. Its number comes from the names, once somebody has been in it.
+        let folders = in_view.iter().filter_map(|&e| listing.folder(e)?.on_disk());
+        let old = folders.filter(|f| b.counts.is_old(f, now));
         let above = |path: &Path| path.parent().map(Drive::to_list);
         let mut drive = None;
         let mut ask: Vec<PathBuf> = Vec::new();
         for folder in old {
-            let its = above(&folder.path);
+            let its = above(folder);
             if *drive.get_or_insert_with(|| its.clone()) == its {
-                ask.push(folder.path.clone());
+                ask.push(folder.to_path_buf());
             }
             if ask.len() == AT_ONCE {
                 break;

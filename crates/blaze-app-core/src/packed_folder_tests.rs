@@ -65,7 +65,7 @@ fn a_folder_in_an_archive_looks_like_one_on_a_disk() {
     let top = list("/x/a.zip", false).unwrap();
     assert_eq!(rows(&top), ["Fonts/", "Trip 2/", "Trip 10/", "b.jpg"]);
     assert_eq!(top.left_out, 1);
-    assert_eq!(top.folders[1].path, p.path_of("Trip 2"));
+    assert_eq!(top.folders[1].at(), p.path_of("Trip 2"));
     let all = list("/x/a.zip", true).unwrap();
     assert_eq!(
         rows(&all),
@@ -76,7 +76,12 @@ fn a_folder_in_an_archive_looks_like_one_on_a_disk() {
     assert_eq!(rows(&trip), ["Rome/", "c.jpg"]);
     // It's the file that the viewer has: the same id, the same bytes, and no path that a command could change.
     let id = |s: &dyn ItemSource, i| crate::app_core_impl::compare::item_id(s, i);
-    let own = trip.packed.as_ref().unwrap().number(0).unwrap();
+    let own = trip
+        .packed
+        .as_ref()
+        .unwrap()
+        .number_in(&p.whole, 0)
+        .unwrap();
     assert_eq!(trip.id(1), id(p.whole.as_ref(), own));
     assert_eq!(trip.files.bytes(0).unwrap(), b"Trip 2/c.jpg");
     assert_eq!((trip.files.path(0), trip.path(1)), (None, None));
@@ -101,8 +106,8 @@ fn odd_names_stay_in_the_archive() {
     ]);
     let top = p.list(&p.at, true).unwrap();
     assert_eq!(rows(&top), ["a/", "c.jpg", "d.jpg"]);
-    assert_eq!(top.folders[0].path, Path::new("/x/a.zip/a"));
-    let a = p.list(&top.folders[0].path, true).unwrap();
+    assert_eq!(top.folders[0].at(), Path::new("/x/a.zip/a"));
+    let a = p.list(top.folders[0].at(), true).unwrap();
     assert_eq!(rows(&a), ["b.jpg", "e.jpg", "f.jpg"]);
     assert_eq!(p.path_of("../../c.jpg"), Path::new("/x/a.zip/c.jpg"));
 }
@@ -141,7 +146,7 @@ proptest::proptest! {
             let list = p.list(&folder, true);
             proptest::prop_assert!(list.is_some() || names.is_empty() || folder != p.at);
             let Some(list) = list else { continue };
-            left.extend(list.folders.iter().map(|f| f.path.clone()));
+            left.extend(list.folders.iter().map(|f| f.at().to_path_buf()));
             for i in 0..list.files.len() {
                 let name = list.files.name(i).to_string();
                 let path = p.path_of(&name);

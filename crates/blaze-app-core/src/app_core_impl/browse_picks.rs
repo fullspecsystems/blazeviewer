@@ -236,7 +236,7 @@ impl AppCore {
             return Vec::new();
         };
         let path = |e: usize| {
-            let folder = listing.folder(e).map(|f| f.path.as_path());
+            let folder = listing.folder(e).and_then(|f| f.on_disk());
             folder.or_else(|| listing.path(e)).map(Path::to_path_buf)
         };
         match &self.browse.picks.many {
@@ -282,9 +282,11 @@ impl AppCore {
             true => self.picked_to_trash(),
             false => {
                 let listing = self.browse_rows()?.listing()?;
-                let folder = listing.folder(spot.entry).map(|f| f.path.clone());
-                let file = listing.path(spot.entry).map(Path::to_path_buf);
-                let file = file.filter(|_| folder.is_none());
+                let at = listing.path(spot.entry).map(Path::to_path_buf);
+                let (folder, file) = match listing.folder(spot.entry) {
+                    Some(_) => (at, None),
+                    None => (None, at),
+                };
                 (file.into_iter().collect(), folder.into_iter().collect())
             }
         };
@@ -401,7 +403,9 @@ impl AppCore {
     pub fn browse_new_folder(&mut self) -> Result<(), String> {
         match self.browse.place.clone() {
             Place::Folder(folder) => self.new_folder(&folder),
-            Place::Deck | Place::Checked => Err("There can't be a new folder here.".into()),
+            Place::Deck | Place::Packed(_) | Place::Checked => {
+                Err("There can't be a new folder here.".into())
+            }
         }
     }
 
@@ -506,6 +510,7 @@ impl AppCore {
             _ if !self.browse.rows_match() => Opens::Nothing,
             (Place::Folder(_), 0) => Opens::Listed,
             (Place::Folder(_), found) => Opens::Found(found),
+            (Place::Packed(_), _) => return self.packed_opens(),
             (Place::Deck, _) | (Place::Checked, 0) => Opens::Nothing,
             (Place::Checked, all) => Opens::Found(all),
         };
@@ -522,6 +527,18 @@ impl AppCore {
                 Opens::Picked
             }
             _ => listed,
+        }
+    }
+
+    /// In an archive it's one folder at a time: the selected one, or the one that's listed.
+    fn packed_opens(&self) -> Opens {
+        let listing = self.browse_rows().and_then(|r| r.listing());
+        let focus = self.browse.focus.as_ref().filter(|f| self.is_listed(f));
+        let folder = focus.zip(listing).and_then(|(f, l)| l.folder(f.entry));
+        match (self.browse.picks.many.is_some(), folder) {
+            (true, _) => Opens::Nothing,
+            (_, Some(_)) => Opens::Picked,
+            (_, None) => Opens::Listed,
         }
     }
 
@@ -615,6 +632,14 @@ impl AppCore {
                     _ => self.view_together(found),
                 }
                 true
+            }
+            Opens::Picked if self.browse.packed().is_some() => {
+                let view = self.browse_view();
+                let row = view.focus.map(|row| At {
+                    version: view.version,
+                    row,
+                });
+                row.is_some_and(|at| self.browse_view_folder(Some(at)))
             }
             Opens::Picked => {
                 let picked = self.picked_to_view();

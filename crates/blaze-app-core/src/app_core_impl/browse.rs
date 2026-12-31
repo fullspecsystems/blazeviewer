@@ -20,6 +20,7 @@ use crate::browse::{
 };
 use crate::browse_folder::{read_with, Listing, Parts, Reading, Trouble};
 use crate::browse_tiles::{Asking, Facts};
+use crate::packed_folder::Packed;
 
 impl AppCore {
     /// Open it, or put it away. The folder, the filter, the order, the focus and where it was scrolled to are still there
@@ -272,7 +273,13 @@ impl AppCore {
         // 2026-12-31). The arrows go on from the folder, and when that's opened again, the row is back as it was.
         if let Some(near) = self.browse_spot(at).filter(|_| !open) {
             let within = Path::new(&near.id);
-            let inside = |s: &&Spot| s.id != near.id && Path::new(&s.id).starts_with(within);
+            // What's in an archive is only called by its name there, so its id says nothing about these folders.
+            let packed = self.browse_rows().and_then(|r| r.listing().cloned());
+            let packed = packed.filter(|l| l.packed.is_some());
+            let packed_in = |e: usize| packed.as_ref().is_some_and(|l| l.is_in(e, near.entry));
+            let inside = |s: &&Spot| {
+                s.id != near.id && (Path::new(&s.id).starts_with(within) || packed_in(s.entry))
+            };
             let one = self.browse.focus.as_ref().filter(inside);
             if let Some(was) = one.filter(|_| self.browse.picks.many.is_none()).cloned() {
                 let listing = self.browse_rows().and_then(|r| r.listing());
@@ -284,7 +291,7 @@ impl AppCore {
                 let listing = self.browse_rows().and_then(|r| r.listing().cloned());
                 let listed = |e: &usize| {
                     let id = listing.as_ref().map(|l| l.id(*e)).unwrap_or_default();
-                    id == near.id || !Path::new(&id).starts_with(within)
+                    id == near.id || !(Path::new(&id).starts_with(within) || packed_in(*e))
                 };
                 let set: std::collections::BTreeSet<usize> =
                     many.set.iter().copied().filter(listed).collect();
@@ -331,11 +338,7 @@ impl AppCore {
         if blaze_source::is_photo_library(&folder) {
             return;
         }
-        // The archive in the tree is the one that's open.
-        if self.archive_on_disk() == Some(&folder) {
-            return self.browse_all_open();
-        }
-        let place = Place::Folder(folder);
+        let place = self.place_at(folder);
         if place == self.browse.place {
             return self.browse_refresh();
         }
@@ -346,6 +349,48 @@ impl AppCore {
             filter,
             ..Default::default()
         });
+    }
+
+    /// The archive that's open, with all its names, for the folders in it. A PDF has pages and no folders, also when it's in an archive.
+    pub(super) fn open_archive_names(&self) -> Option<Packed> {
+        let scope = self.archive_scope.as_ref()?;
+        let at = scope.full.container().filter(|_| !self.shows_pages())?;
+        let mut archive = Packed {
+            at: at.to_path_buf(),
+            whole: scope.full.clone(),
+            contents: Arc::new([]),
+        };
+        let names = self.browse.names.as_ref();
+        if let Some(names) = names.filter(|n| n.are_of(&archive)) {
+            archive.contents = names.files.clone();
+        }
+        Some(archive)
+    }
+
+    fn shows_pages(&self) -> bool {
+        self.source.page(0).is_some()
+    }
+
+    /// What a path in the browser stands for. **It goes by the archive that's open, and not by how a path looks:** a folder on a disk can be called `trip.zip` as well.
+    pub(super) fn place_at(&self, folder: PathBuf) -> Place {
+        let archive = self.archive_on_disk().filter(|_| !self.shows_pages());
+        match archive.is_some_and(|a| folder.starts_with(a)) {
+            true if self.archive_scope.is_some() => Place::Packed(folder),
+            _ => match self.archive_on_disk() == Some(&folder) {
+                true => Place::Deck, // the PDF whose pages these are
+                false => Place::Folder(folder),
+            },
+        }
+    }
+
+    /// Whether this can only be a made-up path: it leads into the file that the open archive is. Nothing can be put there.
+    pub(super) fn is_in_the_archive(&self, path: &Path) -> bool {
+        self.archive_on_disk().is_some_and(|a| path.starts_with(a))
+    }
+
+    /// The same without the archive itself, which is a file like any other and can be moved.
+    pub(super) fn is_only_in_the_archive(&self, path: &Path) -> bool {
+        self.is_in_the_archive(path) && self.archive_on_disk() != Some(path)
     }
 
     /// List everything the viewer has open, with what's in folders below, too.
@@ -364,7 +409,7 @@ impl AppCore {
         self.browse.leave_a_trail();
         let id = path_id(&from);
         self.step_in_browse(Stop {
-            place: Place::Folder(folder),
+            place: self.place_at(folder),
             focus: Some(Spot { entry: 0, id }),
             ..Default::default()
         });
@@ -374,7 +419,7 @@ impl AppCore {
     /// Where Up goes, and which row it comes from there.
     pub(super) fn above_browse(&self) -> Option<(PathBuf, PathBuf)> {
         let from = match &self.browse.place {
-            Place::Folder(folder) => folder.as_path(),
+            Place::Folder(folder) | Place::Packed(folder) => folder.as_path(),
             Place::Deck => (self.disk_container()).or(self.scan_root.as_deref())?,
             Place::Checked => return None,
         };
@@ -466,7 +511,7 @@ impl AppCore {
         };
         self.browse.leave_a_trail();
         self.step_in_browse(Stop {
-            place: Place::Folder(folder),
+            place: self.place_at(folder),
             focus: Some(Spot { entry: 0, id }),
             ..Default::default()
         });
@@ -479,7 +524,31 @@ impl AppCore {
         self.go_in_browse(stop);
     }
 
+    /// Back can lead to a folder in an archive that isn't open any more. Then it's the folder that the archive is in, with the row of that. Which part of the path is the
+    /// archive can only be told by the names now, and at worst it's a folder further up.
+    fn still_a_place(&self, stop: Stop) -> Stop {
+        let Place::Packed(folder) = &stop.place else {
+            return stop;
+        };
+        let place = self.place_at(folder.clone());
+        if matches!(place, Place::Packed(_)) {
+            return stop;
+        }
+        let archives = folder.ancestors();
+        let archive = archives.filter(|p| blaze_source::archive_kind(p).is_some());
+        let Some((archive, above)) = archive.last().and_then(|a| Some((a, a.parent()?))) else {
+            return Stop::default();
+        };
+        let id = path_id(archive);
+        Stop {
+            place: Place::Folder(above.to_path_buf()),
+            focus: Some(Spot { entry: 0, id }),
+            ..Default::default()
+        }
+    }
+
     pub(super) fn go_in_browse(&mut self, stop: Stop) {
+        let stop = self.still_a_place(stop);
         self.browse.go(stop);
         self.browse.strayed = self.browse.place != self.place_of_viewer();
         self.follow_in_browse();
@@ -492,21 +561,31 @@ impl AppCore {
         let folder = match at {
             Some(at) => self.browse_folder_at(at),
             None => match &self.browse.place {
-                Place::Folder(folder) => Some(folder.clone()),
+                Place::Folder(folder) | Place::Packed(folder) => Some(folder.clone()),
                 Place::Deck | Place::Checked => None,
             },
         };
         let there = folder.is_some();
         if let Some(folder) = folder {
-            self.open_paths(vec![folder], None);
+            self.view_folder(folder);
         }
         there
     }
 
+    /// Have a folder in the viewer that the browser lists, or that's a row in it.
+    pub(super) fn view_folder(&mut self, folder: PathBuf) {
+        let inside = self.browse.packed().and(self.open_archive_names());
+        match inside.and_then(|archive| archive.name_of(&folder)) {
+            Some(name) => self.rescope_archive(name),
+            None => self.open_paths(vec![folder], None),
+        }
+    }
+
+    /// The path of a row's folder, which is made up for one in an archive. Only for going there and for opening it in the list.
     fn browse_folder_at(&self, at: At) -> Option<PathBuf> {
         let spot = self.browse_spot(at)?;
         let folder = self.browse_rows()?.listing()?.folder(spot.entry)?;
-        Some(folder.path.clone())
+        Some(folder.at().to_path_buf())
     }
 
     // ── What's listed ──
@@ -523,11 +602,13 @@ impl AppCore {
             Place::Deck if self.browse.is_nested() => self.browse.listing.clone()?,
             Place::Deck => Listing::of_deck(&self.source),
             // Pictures side by side have no room for what's in a folder.
-            Place::Folder(ref folder) if self.browse.layout == Layout::Grid => {
+            Place::Folder(ref folder) | Place::Packed(ref folder)
+                if self.browse.layout == Layout::Grid =>
+            {
                 let flat = self.browse.parts.get(folder).cloned();
                 flat.or_else(|| self.browse.listing.clone())?
             }
-            Place::Folder(_) | Place::Checked => self.browse.listing.clone()?,
+            Place::Folder(_) | Place::Packed(_) | Place::Checked => self.browse.listing.clone()?,
         };
         if listing.facts.is_none() {
             listing.facts = self.browse.known_about(&listing.files);
@@ -629,6 +710,12 @@ impl AppCore {
                 Some(entry)
             }
             Place::Deck => Some(item),
+            Place::Packed(_) => {
+                let name = self.source.name(item);
+                let entry = listing.packed_entry_near(name, self.browse.near.get())?;
+                self.browse.near.set(entry);
+                Some(entry)
+            }
             Place::Checked => {
                 let path = self
                     .source
@@ -698,10 +785,16 @@ impl AppCore {
             return;
         }
         let folder = match &self.browse.place {
-            Place::Folder(folder) => Some(folder.as_path()),
+            Place::Folder(folder) | Place::Packed(folder) => Some(folder.as_path()),
             Place::Deck | Place::Checked => None,
         };
-        if !another {
+        // A folder of an archive that isn't open any more can't be listed, wherever somebody has gone in it.
+        let open = self
+            .archive_on_disk()
+            .filter(|_| self.archive_scope.is_some());
+        let closed = |f: &Path| !open.is_some_and(|a| f.starts_with(a));
+        let closed = self.browse.packed().is_some_and(closed);
+        if !another && !closed {
             // Something was deleted, or added, or somebody asked for it to be read again.
             let inside = folder.is_some_and(|f| f.starts_with(&self.root));
             let inside = inside || self.browse.is_nested();
@@ -710,13 +803,16 @@ impl AppCore {
         }
         let place = self.place_of_viewer();
         // A photo from a folder that's open in the list is right there, too.
-        let open = matches!(&place, Place::Folder(f) if self.browse.open.contains(f));
+        let open =
+            matches!(&place, Place::Folder(f) | Place::Packed(f) if self.browse.open.contains(f));
         let same = folder.is_some()
+            && !closed
             && (self.browse.place == place || open || folder == self.scan_root.as_deref());
         if same {
             // The viewer comes to where Browse is.
             self.browse.strayed = false;
-        } else if !self.browse.strayed {
+        } else if !self.browse.strayed || closed {
+            self.browse.strayed = false;
             self.browse.go(Stop {
                 place,
                 ..Default::default()
@@ -738,20 +834,38 @@ impl AppCore {
         }
     }
 
-    /// The folder of what's on screen, for a deck that's a folder on disk. Anything else is listed as a whole.
+    /// The folder of what's on screen, for a deck that's a folder on disk or an archive. Anything else is listed as a whole.
     fn place_of_viewer(&self) -> Place {
         let item = self.playlist.current();
         let item = item.filter(|&i| self.scan_root.is_some() && self.source.feature(i).is_none());
         let folder = item.and_then(|i| self.source.path(i)?.parent());
-        folder.map_or(Place::Deck, |f| Place::Folder(f.to_path_buf()))
+        if let Some(folder) = folder {
+            return Place::Folder(folder.to_path_buf());
+        }
+        // The same goes for an archive: the folder in it that the photo is in.
+        let inside = self.open_archive_names().and_then(|archive| {
+            let photo = archive.path_of(self.source.name(self.playlist.current()?));
+            Some(photo.parent()?.to_path_buf())
+        });
+        inside.map_or(Place::Deck, Place::Packed)
     }
 
     /// Have the folder read, if it has to be. The drive is asked on one of the tree's threads.
     fn read_for_browse(&mut self) {
         let b = &mut self.browse;
-        let Some(folder) = b.reads().map(Path::to_path_buf) else {
+        let lists = b.reads().or_else(|| b.packed()).map(Path::to_path_buf);
+        let Some(folder) = lists else {
             return;
         };
+        let archive = self.browse.packed().and(self.open_archive_names());
+        let b = &mut self.browse;
+        // Whoever leaves an archive needs its names no more.
+        let had = b.names.as_ref().zip(archive.as_ref());
+        if !had.is_some_and(|(names, archive)| names.are_of(archive)) {
+            let archive = archive.as_ref().filter(|_| b.visible);
+            let (readers, now) = (&self.tree_readers, self.now);
+            b.names = archive.map(|a| crate::packed_folder::Names::read(a, readers, now));
+        }
         let together = b.is_nested().then(|| b.together.clone());
         let shown = self.settings.browse_shown();
         let anew = b.stale || b.shown != Some(shown);
@@ -786,9 +900,15 @@ impl AppCore {
         let list = crate::readers::Place::to_list;
         let here = list(&folder);
         let drive = open.iter().map(|f| list(f)).find(|p| *p != here);
-        let drive = drive.unwrap_or(here);
+        let mut drive = drive.unwrap_or(here);
+        if archive.is_some() {
+            drive = crate::readers::Place::Here; // the names are in memory, and no drive is asked
+        }
         self.tree_readers.run(drive, off, move || {
             let read = |folder: &Path| {
+                if let Some(archive) = &archive {
+                    return archive.list(folder, shown.others).ok_or(Trouble::Gone);
+                }
                 if let Some(together) = together.as_ref().filter(|_| folder.as_os_str().is_empty())
                 {
                     return crate::browse_folder::read_together(together);
@@ -888,6 +1008,10 @@ impl AppCore {
         self.follow_in_browse();
         self.tick_browse_eye();
         self.browse.arriving &= self.scanning;
+        if self.browse.names.as_mut().is_some_and(|n| n.poll()) {
+            self.browse.stale = true;
+            self.read_for_browse();
+        }
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();
         if self.browse.poll() {
@@ -937,6 +1061,7 @@ impl AppCore {
             tiles.asking.as_ref().map(|a| a.asked),
             b.counts.asking.as_ref().map(|a| a.asked),
             b.asking.as_ref().map(|a| a.asked),
+            b.names.as_ref().and_then(|n| n.coming_since()),
             b.address.asking.as_ref().map(|a| a.asked),
             b.address.going.as_ref().map(|a| a.asked),
             self.browse_tree_waits(),
@@ -987,7 +1112,7 @@ impl AppCore {
             of: rows.and_then(|r| r.listing()).map_or(0, |l| l.len()),
             folder: match &b.place {
                 Place::Folder(folder) => Some(folder.clone()),
-                Place::Deck | Place::Checked => None,
+                Place::Deck | Place::Packed(_) | Place::Checked => None,
             },
             is_checked_list: b.place == Place::Checked,
             typed: b.typing.words(),
@@ -1022,7 +1147,7 @@ impl AppCore {
     pub(super) fn browse_title(&self) -> String {
         let name = |path: &Path| crate::fs_tree::display_name(path);
         match &self.browse.place {
-            Place::Folder(folder) => name(folder),
+            Place::Folder(folder) | Place::Packed(folder) => name(folder),
             Place::Checked => "Checked".into(),
             Place::Deck => self.deck_title(),
         }
@@ -1073,6 +1198,22 @@ impl AppCore {
             }
             _ if reads.is_some() => Checked::default(),
             (Place::Folder(_), _) => Checked::default(),
+            // The ones that are listed here, of all that are checked in the archive.
+            (Place::Packed(_), Some(listing)) => {
+                let items = self.selection.items();
+                let names: HashSet<&str> = items.iter().map(|&i| self.source.name(i)).collect();
+                let files = listing.folders.len()..listing.len();
+                let checked =
+                    files.filter(|&e| !names.is_empty() && names.contains(listing.name(e)));
+                let (there, all) = checked.fold((0, 0), |(there, all), e| {
+                    (there + usize::from(rows.has(e)), all + 1)
+                });
+                Checked {
+                    rows: there,
+                    hidden: all - there,
+                }
+            }
+            (Place::Packed(_), None) => Checked::default(),
             // All of them are.
             (Place::Checked, listing) => Checked {
                 rows: rows.entries.len(),
@@ -1106,7 +1247,7 @@ impl AppCore {
             // the checked ones, each in its own
         }
         let open = listing.above(entry).and_then(|f| listing.folder(f));
-        open.map_or(folder, |f| &f.path)
+        open.map_or(folder, |f| f.at())
     }
 
     /// Whether a file of a folder on disk is checked. It's the file that is, wherever the viewer is.
@@ -1125,7 +1266,7 @@ impl AppCore {
         let name = file_name(listing.name(entry)).to_string();
         let depth = listing.depth(entry);
         let Some(item) = listing.item(entry) else {
-            let open = |f: &crate::browse_folder::Folder| self.browse.open.contains(&f.path);
+            let open = |f: &crate::browse_folder::Folder| self.browse.open.contains(f.at());
             return Some(Row {
                 name,
                 selected: self.is_picked(entry),
@@ -1163,12 +1304,17 @@ impl AppCore {
                 let inside = folder.strip_prefix(&self.browse.viewing.root);
                 inside.unwrap_or(folder).display().to_string()
             }
+            // Everything here is in the folder that's listed, or in one that's open in it.
+            None if listing.packed.is_some() => String::new(),
             None => {
                 let name = deck.name(item);
                 name.rsplit_once('/').map_or("", |(f, _)| f).to_string()
             }
         };
-        let now = self.same_item_now(deck, item);
+        let now = match &listing.packed {
+            Some(view) => view.number_in(&self.source, item),
+            None => self.same_item_now(deck, item),
+        };
         Some(Row {
             name,
             selected: self.is_picked(entry),
@@ -1179,7 +1325,7 @@ impl AppCore {
             depth,
             is_open: false,
             is_archive: listing.is_archive(entry),
-            is_other: false,
+            is_other: listing.is_other(entry),
         })
     }
 
@@ -1319,11 +1465,14 @@ impl AppCore {
         if theirs || self.held_nav().is_some() || self.playlist.current() != self.displayed_item {
             return false;
         }
-        let (Place::Folder(here), Some(item)) = (&b.place, self.displayed_item) else {
+        let (Place::Folder(here) | Place::Packed(here), Some(item)) =
+            (&b.place, self.displayed_item)
+        else {
             return false;
         };
         let place = self.place_of_viewer();
-        if !matches!(&place, Place::Folder(f) if f != here && !b.open.contains(f)) {
+        if !matches!(&place, Place::Folder(f) | Place::Packed(f) if f != here && !b.open.contains(f))
+        {
             return false;
         }
         let id = self.item_id(item);
@@ -1333,6 +1482,15 @@ impl AppCore {
             ..Default::default()
         });
         true
+    }
+
+    /// Whether the viewer is in the folder that's listed, or in one that's open in it. Somebody who has gone to another folder and clicks a photo there has taken it along, and
+    /// from then on the list goes with the photo again.
+    fn viewer_is_here(&self) -> bool {
+        let place = self.place_of_viewer();
+        let open = |f: &PathBuf| self.browse.open.contains(f);
+        place == self.browse.place
+            || matches!(&place, Place::Folder(f) | Place::Packed(f) if open(f))
     }
 
     /// Whether there's something on screen that isn't among the rows: it's in another folder, or the filter hides it.
@@ -1365,7 +1523,7 @@ impl AppCore {
                 let photo = self.displayed_item.map(|i| self.source.name(i))?;
                 file_name(photo).to_string()
             }
-            Place::Folder(folder) => crate::fs_tree::display_name(&folder),
+            Place::Folder(folder) | Place::Packed(folder) => crate::fs_tree::display_name(&folder),
             Place::Deck | Place::Checked => self.deck_title(),
         };
         Some(crate::browse_picks::short(&name))
@@ -1534,7 +1692,8 @@ impl AppCore {
         self.flush_pending_delete();
         let item = self.browse_item(&spot);
         let file = self.browse_file(&spot);
-        if item.is_none() && file.is_none() {
+        let packed = self.browse.packed().is_some();
+        if item.is_none() && file.is_none() && !packed {
             return false;
         }
         self.browse_focus(at);
@@ -1542,8 +1701,14 @@ impl AppCore {
             (Some(item), _) => {
                 self.stop_what_opens(item);
                 self.thumb_jump(item);
+                self.browse.strayed &= !self.viewer_is_here();
             }
             (None, Some(file)) if self.browse.is_nested() => self.look_among_the_others(file),
+            // Only a part of the archive is in the viewer, and this is in another one.
+            (None, None) => {
+                let folder = crate::folder_tree::folder_of(&spot.id).to_string();
+                self.rescope_archive_on(folder, Some(&spot.id));
+            }
             (None, file) => self.open_to_look(file.into_iter().collect()),
         }
         true
@@ -1856,6 +2021,10 @@ impl AppCore {
 #[cfg(test)]
 #[path = "browse_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "browse_packed_tests.rs"]
+mod packed_tests;
 
 #[cfg(test)]
 #[path = "browse_folder_tests.rs"]

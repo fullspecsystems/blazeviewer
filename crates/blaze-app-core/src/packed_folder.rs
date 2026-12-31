@@ -7,12 +7,16 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Weak};
+use std::time::Instant;
 
-use blaze_source::{ItemSource, Listed, ScopedSource};
+use blaze_source::{ItemSource, Listed, OpenProgress, ScopedSource};
 
 use crate::browse_folder::{Folder, Listing};
 use crate::browse_tiles::Facts;
+use crate::readers::{Place, Readers};
 
 /// An open archive with all its names.
 #[derive(Clone)]
@@ -23,6 +27,72 @@ pub(crate) struct Packed {
     pub whole: Arc<dyn ItemSource>,
     /// The table of contents, for the files that aren't in `whole`. Empty as long as nobody has read it.
     pub contents: Arc<[Listed]>,
+}
+
+/// The table of contents of the archive that's open, for as long as somebody looks into it. The archive's own item source only has what Blaze can show, so the names of the
+/// others are read once more, on a worker: on a slow share that can take a while, and the list doesn't wait for it.
+pub(crate) struct Names {
+    /// The open archive that they're about.
+    of: Weak<dyn ItemSource>,
+    pub files: Arc<[Listed]>,
+    looking: Option<Receiver<Vec<Listed>>>,
+    asked: Instant,
+    progress: Arc<OpenProgress>,
+    off: Arc<AtomicBool>,
+}
+
+impl Names {
+    /// Begin to read them. An archive without a table of contents, such as a compressed tar, has no more to say than what's shown.
+    pub fn read(archive: &Packed, readers: &Readers, now: Instant) -> Names {
+        let (tell, answer) = std::sync::mpsc::channel();
+        let progress = Arc::new(OpenProgress::new());
+        let off = Arc::<AtomicBool>::default();
+        let kind = blaze_source::archive_kind(&archive.at).filter(|k| k.has_contents());
+        if let Some(kind) = kind {
+            let (at, theirs) = (archive.at.clone(), progress.clone());
+            readers.run(Place::to_list(&archive.at), off.clone(), move || {
+                // Whoever has opened it has seen its names, so there's nothing to say when they can't be read now.
+                _ = tell.send(blaze_source::contents(&at, kind, &theirs).unwrap_or_default());
+            });
+        }
+        Names {
+            of: Arc::downgrade(&archive.whole),
+            files: Arc::new([]),
+            looking: kind.map(|_| answer),
+            asked: now,
+            progress,
+            off,
+        }
+    }
+
+    pub fn are_of(&self, archive: &Packed) -> bool {
+        std::ptr::addr_eq(self.of.as_ptr(), Arc::as_ptr(&archive.whole))
+    }
+
+    /// Take them in. Whether there's something new.
+    pub fn poll(&mut self) -> bool {
+        let Some(answer) = &self.looking else {
+            return false;
+        };
+        match answer.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            files => self.files = files.unwrap_or_default().into(),
+        }
+        self.looking = None;
+        !self.files.is_empty()
+    }
+
+    /// Since when somebody has been looking for them, if they are.
+    pub fn coming_since(&self) -> Option<Instant> {
+        self.looking.as_ref().map(|_| self.asked)
+    }
+}
+
+impl Drop for Names {
+    fn drop(&mut self) {
+        self.progress.request_cancel();
+        self.off.store(true, Ordering::Relaxed);
+    }
 }
 
 /// One file of a [`View`].
@@ -75,13 +145,16 @@ impl View {
         matches!(self.place.get(item), Some(Err(_)))
     }
 
-    /// The number a file has in the open archive.
-    #[cfg(test)]
-    fn number(&self, item: usize) -> Option<usize> {
-        match self.files.get(item)? {
-            File::Shown(i) => Some(*i),
-            File::Other(_) => None,
+    /// The number a file has in `deck`, which is the open archive or a folder of it.
+    pub fn number_in(&self, deck: &Arc<dyn ItemSource>, item: usize) -> Option<usize> {
+        let &File::Shown(number) = self.files.get(item)? else {
+            return None;
+        };
+        if Arc::ptr_eq(deck, &self.of.whole) {
+            return Some(number);
         }
+        let name = self.of.whole.name(number);
+        (0..deck.len()).find(|&i| deck.name(i) == name)
     }
 
     fn shown(&self, item: usize) -> io::Result<usize> {
@@ -179,6 +252,11 @@ impl Packed {
         inside.map(|part| part.as_os_str().to_str()).collect()
     }
 
+    /// The name in the archive that a folder with this made-up path has, as [`ArchiveScope`](crate::ArchiveScope) wants it. Empty for the whole archive.
+    pub fn name_of(&self, folder: &Path) -> Option<String> {
+        Some(self.inside(folder)?.join("/"))
+    }
+
     /// The made-up path of a file or a folder that has this name in the archive.
     pub fn path_of(&self, name: &str) -> PathBuf {
         let mut path = self.at.clone();
@@ -223,10 +301,7 @@ impl Packed {
         files.sort_by(|a, b| blaze_source::order::name_cmp(a.0, b.0));
         let folders: Vec<Folder> = folders
             .into_iter()
-            .map(|name| Folder {
-                path: folder.join(name),
-                name: name.into(),
-            })
+            .map(|name| Folder::in_an_archive(folder.join(name), name.into()))
             .collect();
         let view = View::new(self.clone(), files.into_iter().map(|f| f.1).collect());
         let sizes = (0..view.len()).map(|i| Facts {

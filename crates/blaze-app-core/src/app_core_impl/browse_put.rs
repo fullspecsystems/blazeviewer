@@ -23,6 +23,9 @@ impl AppCore {
         if self.dialog_open || self.quitting() || !folder.is_absolute() || library(folder) {
             return None;
         }
+        if self.is_in_the_archive(folder) || files.iter().any(|f| self.is_only_in_the_archive(f)) {
+            return None;
+        }
         // Not into where it is already, and no folder into itself.
         let moves = |f: &PathBuf| f.parent() != Some(folder) && !folder.starts_with(f);
         if !files.iter().any(|f| !library(f) && moves(f)) {
@@ -86,7 +89,9 @@ impl AppCore {
     fn listed_folders(&self) -> HashSet<PathBuf> {
         let listing = self.browse_rows().and_then(|r| r.listing());
         let folders = listing.into_iter().flat_map(|l| l.folders.iter());
-        folders.map(|f| f.path.clone()).collect()
+        folders
+            .filter_map(|f| f.on_disk().map(Path::to_path_buf))
+            .collect()
     }
 }
 

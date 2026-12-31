@@ -93,6 +93,10 @@ impl AppCore {
         let ours = ours && plain(&files) == plain(&self.browse.copied);
         let (mut files, mut folders) = self.sort_out_folders(files);
         let library = |p: &PathBuf| blaze_source::photo_library_of(p).is_some();
+        if self.is_in_the_archive(&folder) {
+            self.show_toast("What's in an archive can't be changed.");
+            return false;
+        }
         if blaze_source::photo_library_of(&folder).is_some() {
             self.show_toast("What's in a photo library can't be changed.");
             return false;

@@ -41,6 +41,7 @@ impl AppCore {
         let packed = self.disk_container();
         let from = match &self.browse.place {
             Place::Folder(folder) => folder,
+            Place::Packed(folder) => return self.packed_crumbs(folder),
             Place::Deck if self.browse_viewing().is_none() && !self.source.remote() => {
                 match packed.or(self.scan_root.as_deref()) {
                     Some(path) => path,
@@ -69,6 +70,22 @@ impl AppCore {
                     opens: false,
                 });
             }
+        }
+        steps
+    }
+
+    /// The way to a folder in the open archive: to the archive as on the disk, and on through its folders.
+    fn packed_crumbs(&self, folder: &Path) -> Vec<Crumb> {
+        let mut steps = crumbs(folder);
+        let archive = self.archive_on_disk();
+        for step in &mut steps {
+            step.opens = true;
+            if archive == Some(&step.path) {
+                step.kind = CrumbKind::Archive;
+            }
+        }
+        if let Some(last) = steps.last_mut() {
+            last.opens = false;
         }
         steps
     }
@@ -197,6 +214,16 @@ impl AppCore {
         let Some(path) = mean(&bar.text) else {
             return self.browse_close_address();
         };
+        // A folder in the archive that's open is known without asking a drive.
+        if bar.chosen.filter(|_| bar.moved).is_none() {
+            let archive = self.open_archive_names();
+            if archive.is_some_and(|a| path != a.at && a.list(&path, true).is_some()) {
+                self.browse_close_address();
+                self.browse_to(path);
+                return self.browse_take_keys(true);
+            }
+        }
+        let bar = &self.browse.address;
         let (folder, begins) = split(&bar.text);
         let above = match folder.is_empty() {
             true => here.clone(),
@@ -242,6 +269,8 @@ impl AppCore {
     fn folder_here(&self) -> Option<PathBuf> {
         match &self.browse.place {
             Place::Folder(folder) => Some(folder.clone()),
+            // What somebody types there is looked for on a disk, so it begins at the folder that the archive is in.
+            Place::Packed(_) => self.archive_on_disk()?.parent().map(Path::to_path_buf),
             _ => self.above_browse().map(|(folder, _)| folder),
         }
     }

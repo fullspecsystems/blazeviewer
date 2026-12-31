@@ -56,6 +56,9 @@ jobs:
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 60
     env:
+      # The runner has 32 logical processors and about 70 GB to give. With 32 compilers at once, each of the large crates' test builds at 2 to 3 GB, it ran out on 2026-12-29 and
+      # 2026-12-31: "memory allocation failed", "The paging file is too small", and crates that can't be found.
+      CARGO_BUILD_JOBS: "16"
       # Fixed vcpkg location so setup-libheif.ps1 and blaze-decode/build.rs agree
       # (build.rs reads VCPKG_ROOT). The runner machine keeps this tree on disk.
       VCPKG_ROOT: C:\vcpkg-pb
