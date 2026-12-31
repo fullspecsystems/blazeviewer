@@ -1581,12 +1581,29 @@ impl ItemSource for SevenZSource {
 pub struct ScopedSource {
     inner: Arc<dyn ItemSource>,
     index: Vec<usize>,
+    /// Items that are left out because they belong to others. They're found beside those, also in an archive that has no way of its own to say what's beside a file.
+    beside: Vec<usize>,
 }
 
 impl ScopedSource {
-    /// Only these items of `inner`, in this order.
-    pub fn of(inner: Arc<dyn ItemSource>, index: Vec<usize>) -> Self {
-        ScopedSource { inner, index }
+    /// Without the items for which `belongs` says that they're part of another one. Whoever asks what's beside that one finds them.
+    pub fn without(inner: Arc<dyn ItemSource>, belongs: impl Fn(usize) -> bool) -> Self {
+        let (beside, index) = (0..inner.len()).partition(|&i| belongs(i));
+        ScopedSource {
+            inner,
+            index,
+            beside,
+        }
+    }
+
+    /// The item with this name that was left out, if it's in the same folder as item `i`.
+    fn left_out(&self, i: usize, name: &str) -> Option<usize> {
+        let of = self.inner.name(*self.index.get(i)?);
+        let ours = |&&j: &&usize| self.inner.name(j) == name;
+        let found = self.beside.iter().find(ours);
+        found
+            .copied()
+            .filter(|_| zip_dir_of(name) == zip_dir_of(of))
     }
 
     /// Scope `inner` to the entries under the forward-slashed folder `prefix`
@@ -1595,7 +1612,11 @@ impl ScopedSource {
         let index = (0..inner.len())
             .filter(|&i| name_in_scope(inner.name(i), prefix))
             .collect();
-        Self { inner, index }
+        Self {
+            inner,
+            index,
+            beside: Vec::new(),
+        }
     }
 }
 
@@ -1661,19 +1682,36 @@ impl ItemSource for ScopedSource {
     /// already scopes siblings to the item's own directory, which is at or under this
     /// scope's prefix by construction.
     fn sibling_names(&self, i: usize) -> Vec<String> {
-        match self.index.get(i) {
-            Some(&j) => self.inner.sibling_names(j),
-            None => Vec::new(),
+        let Some(&j) = self.index.get(i) else {
+            return Vec::new();
+        };
+        let mut names = self.inner.sibling_names(j);
+        let left_out = self.beside.iter().map(|&j| self.inner.name(j));
+        for name in left_out.filter(|n| zip_dir_of(n) == zip_dir_of(self.inner.name(j))) {
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
+            }
         }
+        names
     }
 
     fn sibling_bytes(&self, i: usize, name: &str, most: u64) -> io::Result<Vec<u8>> {
         let &j = self.index.get(i).ok_or_else(out_of_range)?;
+        if let Some(own) = self.left_out(i, name) {
+            let large = self.inner.size_hint(own).is_some_and(|size| size > most);
+            return match large {
+                true => Err(sidecar_too_large()),
+                false => self.inner.bytes(own),
+            };
+        }
         self.inner.sibling_bytes(j, name, most)
     }
 
     fn sibling_start(&self, i: usize, name: &str, first: usize, most: u64) -> io::Result<Vec<u8>> {
         let &j = self.index.get(i).ok_or_else(out_of_range)?;
+        if let Some(own) = self.left_out(i, name) {
+            return self.inner.bytes_prefix(own, first);
+        }
         self.inner.sibling_start(j, name, first, most)
     }
 }

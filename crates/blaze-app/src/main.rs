@@ -5604,6 +5604,8 @@ impl App {
                         ]);
                         // RAR5 + comic books (#103): .cbr = RAR, .cbz = ZIP.
                         exts.extend_from_slice(&["rar", "cbr", "cbz"]);
+                        // Disc images, and a karaoke song as a drive reads it (#420, #421).
+                        exts.extend_from_slice(&["iso", "bin"]);
                         // Audio files, while audio is switched on (task #179).
                         exts.extend(blaze_app_core::audio::extensions());
                         self.finish_picker(save_dialog::pick_files(&start_dir, &exts));

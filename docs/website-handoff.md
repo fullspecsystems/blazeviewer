@@ -6,6 +6,21 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Karaoke, disc images and the archive card (all platforms)**
+
+- **Karaoke (CD+G):** a song with a .cdg file of the same name beside it, in a folder or in an archive. The title is shown before it plays. While it plays, the graphics fill the
+  photo's part of the window, with no waveform, and the controls come and go as with a film. Works with any audio format that Blaze plays.
+- **A ZIP with exactly one song and its .cdg** is a song in its folder, with its title as its small picture. Rename, Delete and the rest are about the ZIP. A ZIP with more songs
+  opens as an archive. Other archive formats open as archives, and karaoke plays inside all of them.
+- **Raw rips:** one .bin file with music and graphics. Blaze looks into a .bin to find out. Any other .bin isn't listed.
+- **A .cdg alone** plays silently, with a message that it has no sound. Opening the .cdg of a song opens the song.
+- **Details** have a Karaoke section: "2,007 damaged pieces, all repaired", "No damage found" or "Can't be checked for damage".
+- **Disc images:** .iso, and .bin with a disc's raw sectors. Long names (Joliet, Rock Ridge) are used. UDF-only and Mac (HFS) images say that they can't be opened. Music tracks
+  on a disc image don't play yet.
+- **The archive card** lists what's at the top of an archive, folders first, and grays out what Blaze can't show. Encrypted names are said to be so. TAR.GZ and its relatives keep the plain card.
+- **Guides affected:** audio, archives, supported formats. **Pictures:** every picture with the card of an archive. JD's own song "Copilot" (graphics in the public blaze-cdg repo) may be used for a karaoke picture.
+- **Checks still owed:** by ear on a real computer, and a real old disc image.
+
 **Unreleased · Ember · The toolbar on Windows (Windows only)**
 
 - **What changed:** the toolbar is a window of Windows' own now, in the style of Explorer's command bar: Windows 11's icons (Segoe Fluent

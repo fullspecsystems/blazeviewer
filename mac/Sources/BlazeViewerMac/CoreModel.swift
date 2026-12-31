@@ -4705,6 +4705,8 @@ final class CoreModel {
                 "zip", "7z",
                 "tar", "tgz", "tbz2", "tbz", "tzst", "txz", "gz", "bz2", "zst", "xz",
                 "rar", "cbr", "cbz",
+                // Disc images, and a karaoke song as a drive reads it (#420, #421).
+                "iso", "bin",
             ]
             let audio = core.audio_extensions().toString().split(separator: " ").map(String.init)
             panel.allowedContentTypes = (exts + audio).compactMap { UTType(filenameExtension: $0) }

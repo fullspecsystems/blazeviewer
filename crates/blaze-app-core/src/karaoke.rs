@@ -35,7 +35,7 @@ pub fn is_graphics(name: &str) -> bool {
 
 /// Which of these files has the graphics of the song `name`: the same name but for the ending, whatever the capitals. Exactly the same comes first. One song and one
 /// file with graphics belong together whatever they're called.
-fn graphics_of<'a>(name: &str, beside: &'a [String]) -> Option<&'a str> {
+pub fn graphics_of<'a>(name: &str, beside: &'a [String]) -> Option<&'a str> {
     let stem = |n: &str| n.rsplit_once('.').map(|(s, _)| s.to_string());
     let song = stem(name)?;
     let same = |n: &&String| {
@@ -46,8 +46,8 @@ fn graphics_of<'a>(name: &str, beside: &'a [String]) -> Option<&'a str> {
     let only = || {
         let mut graphics = beside.iter().filter(|n| is_graphics(n));
         let one = graphics.next().filter(|_| graphics.next().is_none())?;
-        let songs = beside.iter().filter(|n| is_song(n));
-        (songs.count() == 1).then_some(one)
+        let another = beside.iter().any(|n| is_song(n) && n != name);
+        (!another).then_some(one)
     };
     named.or_else(only).map(String::as_str)
 }

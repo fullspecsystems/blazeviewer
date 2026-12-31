@@ -147,6 +147,7 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.zip-archive</string>
+				<string>public.iso-image</string>
 				<string>org.7-zip.7-zip-archive</string>
 			</array>
 		</dict>
@@ -244,6 +245,7 @@
 				<string>io.iina.dff</string>
 				<string>io.iina.mka</string>
 				<string>io.mpv.dts</string>
+				<string>org.cdgraphics.cdg</string>
 			</array>
 		</dict>
 		<!-- 3D models (task #151), rendered to a still. Alternate rank only, never the
@@ -890,6 +892,24 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>lbx</string>
+				</array>
+			</dict>
+		</dict>
+		<!-- Karaoke graphics (task #418). Neither the system nor anybody else has a name for them. -->
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.cdgraphics.cdg</string>
+			<key>UTTypeDescription</key>
+			<string>Karaoke graphics (CD+G)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>cdg</string>
 				</array>
 			</dict>
 		</dict>

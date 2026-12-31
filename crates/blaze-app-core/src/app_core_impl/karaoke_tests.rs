@@ -440,3 +440,57 @@ fn details_tell_the_condition() {
         "{all}"
     );
 }
+
+/// In any archive (JD, 2026-12-31), also in one that has no way of its own to say what's beside a file: a compressed tar, as a 7z, keeps only what Blaze can show.
+#[test]
+fn karaoke_plays_in_an_archive_that_is_unpacked() {
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("songs.tar.gz");
+    let gz = std::fs::File::create(&path).unwrap();
+    let gz = flate2::write::GzEncoder::new(gz, flate2::Compression::fast());
+    let mut tar = tar::Builder::new(gz);
+    let graphics = made_up(60, 120);
+    for (name, bytes) in [
+        ("One/a.cdg", &graphics[..]),
+        ("One/a.flac", b"fLaC"),
+        ("Two/a.flac", b"fLaC"),
+        ("Two/b.CDG", &graphics[..]),
+        ("Three/a.flac", b"fLaC"),
+        ("Three/b.flac", b"fLaC"),
+        ("Three/c.cdg", &graphics[..]),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, name, bytes).unwrap();
+    }
+    tar.into_inner().unwrap().finish().unwrap();
+    let source = crate::scan::open_archive(&path, None).unwrap().source;
+    let names: Vec<_> = (0..source.len()).map(|i| source.name(i)).collect();
+    // One song and one file with graphics belong together whatever they're called. With two songs nobody knows.
+    let three = ["Three/a.flac", "Three/b.flac", "Three/c.cdg"];
+    assert_eq!(
+        names,
+        [&["One/a.flac"], &three[..], &["Two/a.flac"]].concat()
+    );
+    let has = |i| {
+        let file = SongFile::new(source.as_ref(), i);
+        let (all, first) = (
+            crate::karaoke::read(file, None),
+            crate::karaoke::read(file, Some(9)),
+        );
+        assert_eq!(all.is_some(), first.is_some());
+        all.is_some()
+    };
+    assert_eq!([0, 1, 2, 3, 4].map(has), [true, false, false, true, true]);
+    assert!(
+        source.sibling_bytes(0, "One/a.cdg", 100).is_err(),
+        "too much"
+    );
+    assert!(
+        source.sibling_bytes(4, "One/a.cdg", 1 << 30).is_err(),
+        "another folder"
+    );
+}

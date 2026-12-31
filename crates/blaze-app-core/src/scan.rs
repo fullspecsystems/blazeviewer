@@ -108,22 +108,25 @@ pub fn archive_resolved(path: &Path, source: Arc<dyn ItemSource>) -> Resolved {
     }
 }
 
-/// In an archive as in a folder: karaoke graphics are listed only when there's no song that they belong to.
+/// In an archive as in a folder: karaoke graphics are listed only when there's no song that they belong to. By the rule that finds them for the song.
 fn without_songs_graphics(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
-    let names = || (0..source.len()).map(|i| source.name(i));
-    let stem = |n: &str| n.rsplit_once('.').map(|(s, _)| s.to_lowercase());
-    let is_graphics = crate::karaoke::is_graphics;
-    if !names().any(is_graphics) {
+    use crate::karaoke::{graphics_of, is_graphics, is_song};
+    let names: Vec<String> = (0..source.len()).map(|i| source.name(i).into()).collect();
+    if !names.iter().any(|n| is_graphics(n)) {
         return source;
     }
-    let song = |n: &&str| crate::audio::container_of(n).is_some() && !is_graphics(n);
-    let songs: std::collections::HashSet<_> = names().filter(song).filter_map(stem).collect();
-    let shown = |&i: &usize| {
-        let name = source.name(i);
-        !is_graphics(name) || stem(name).is_none_or(|s| !songs.contains(&s))
-    };
-    let shown: Vec<usize> = (0..source.len()).filter(shown).collect();
-    Arc::new(blaze_source::ScopedSource::of(source, shown))
+    let folder = |n: &str| n.rsplit_once('/').map_or(String::new(), |(f, _)| f.into());
+    let mut folders: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for name in names.iter().filter(|n| is_graphics(n) || is_song(n)) {
+        folders.entry(folder(name)).or_default().push(name.clone());
+    }
+    let mut belong = std::collections::HashSet::new();
+    for beside in folders.values() {
+        let songs = beside.iter().filter(|n| is_song(n));
+        belong.extend(songs.filter_map(|song| graphics_of(song, beside)));
+    }
+    let belongs = |i: usize| belong.contains(names[i].as_str());
+    Arc::new(blaze_source::ScopedSource::without(source, belongs))
 }
 
 /// A message from the streaming scan worker (`stream_scan`). The walk runs off the event loop and
