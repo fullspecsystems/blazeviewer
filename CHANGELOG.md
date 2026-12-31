@@ -150,6 +150,8 @@ with any pre-release suffix carried only by the tag.
 - On Windows, double-clicking a .7z file opens it in File Explorer again after Blaze is installed. Windows asked which app to use instead. Blaze is now listed for .7z files under
   Open With, Choose another app, not in the Open With menu itself.
 - Linux: the menus say Show in File Manager, not Show in File Explorer.
+- Describe and Ask wait until the photo they're about is on screen. Right after you opened a folder, they could take its first photo while the last one was still showing.
+- The license notices and the About window name three more libraries, which develop RAW photos.
 - On the Mac, screen readers get a name for every button in the toolbar, for the triangles in the file browser, and for the fields and sliders in Settings.
 - Several folders opened or dropped together all open, as one set, also with files among them. Before, only the first folder opened, or only the files.
 - On the Mac, View > Hide Toolbar says Show Toolbar when the toolbar is hidden.
