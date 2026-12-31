@@ -1300,6 +1300,7 @@ impl App {
             last_nav: Nav::Forward,
             displayed_item: None,
             presented_epoch: None,
+            content_epoch: 1,
             presented_kind: None,
             bg: Default::default(),
             dir_scan: None,

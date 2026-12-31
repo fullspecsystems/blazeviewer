@@ -734,6 +734,8 @@ pub struct AppCore {
     /// stale even when the item index is unchanged, forcing an async re-present at the new
     /// fit instead of silently keeping the old-scale frame (task #18 finding #5).
     pub presented_epoch: Option<u64>,
+    /// The [`epoch`](Self::epoch) at which today's content began. What was presented since then is of this content, perhaps in another size.
+    pub content_epoch: u64,
     /// The ring [`RepKind`](blaze_core::RepKind) currently **bound to the renderer** for
     /// [`displayed_item`](Self::displayed_item) — the authoritative answer to "which
     /// representation is on screen right now" (task #124).
