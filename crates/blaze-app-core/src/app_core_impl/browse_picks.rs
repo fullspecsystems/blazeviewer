@@ -269,7 +269,7 @@ impl AppCore {
                 _ => "Only files can be moved or deleted",
             });
         }
-        self.browse_trash_these(ToTrash { files, folders });
+        self.browse_trash_these(Self::to_trash_now(files, folders));
     }
 
     /// What Delete in the menu of this row is about: all the selected rows if it's one of them, and otherwise that row alone. A menu asks when it opens and keeps the
@@ -289,31 +289,44 @@ impl AppCore {
             }
         };
         let some = !files.is_empty() || !folders.is_empty();
-        some.then_some(ToTrash { files, folders })
+        some.then(|| Self::to_trash_now(files, folders))
+    }
+
+    /// These, as they are now.
+    fn to_trash_now(files: Vec<PathBuf>, folders: Vec<PathBuf>) -> ToTrash {
+        let all = files.iter().chain(&folders).cloned().collect();
+        ToTrash {
+            asked: crate::file_stamp::Asked::about(all, false),
+            files,
+            folders,
+        }
     }
 
     /// Exactly these go to the Trash, whatever is selected by now. With more than one it asks first.
-    pub fn browse_trash_these(&mut self, ToTrash { files, folders }: ToTrash) {
+    pub fn browse_trash_these(&mut self, these: ToTrash) {
+        let ToTrash {
+            files,
+            folders,
+            asked,
+        } = these;
         if self.dialog_open || self.quitting() {
             return;
         }
         match files.len() + folders.len() {
             0 => {}
-            1 => self.trash_all(files, folders),
+            1 => self.trash_asked(files, folders, Some(asked)),
             n => {
                 let photos =
                     folders.is_empty() && files.iter().all(|f| crate::batch::is_picture(f));
                 let name = crate::batch::count(n, photos);
                 self.forget_delete_question();
-                let all = files.iter().chain(&folders).cloned().collect();
-                let asked = crate::file_stamp::Asked::about(all, false);
-                self.browse.to_trash = Some((files, folders, asked));
-                self.dialog_open = true;
-                self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
+                self.browse.to_trash = Some((files, folders, asked.clone()));
+                let question = contract::CoreEffect::ShowDeleteConfirm {
                     name,
                     many: true,
                     to_trash: true,
-                });
+                };
+                self.ask_once_known(asked, question);
             }
         }
     }

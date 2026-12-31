@@ -135,13 +135,15 @@ pub enum RecycleOutcome {
 pub enum NotTrashed {
     /// Its drive has none, or it's turned off for it.
     NoBin(String),
+    /// It was stopped, on a kind of drive that mostly has none. That may be why, and nobody knows. **Never a reason to delete it for good**, only to ask somebody.
+    Stopped(String),
     /// There may be one. The attempt was stopped, another program has the file open, or whatever else the system says. **Never a reason to delete it for good.**
     Failed(String),
 }
 
 impl NotTrashed {
     pub fn why(self) -> String {
-        let (NotTrashed::NoBin(why) | NotTrashed::Failed(why)) = self;
+        let (NotTrashed::NoBin(why) | NotTrashed::Stopped(why) | NotTrashed::Failed(why)) = self;
         why
     }
 }
@@ -391,14 +393,33 @@ mod windows_bin {
             return Err(NotTrashed::NoBin("it's turned off for this drive".into()));
         }
         let mut told = Told::default();
-        match recycle_or_stop(path, &mut told) {
+        let done = recycle_or_stop(path, &mut told);
+        what_happened(done, told.no_bin, || super::win::kind_without_a_bin(path))
+    }
+
+    /// Only what's known from before, or what Windows was about to do, says that there's no bin. A delete that was stopped doesn't, whatever the drive.
+    #[test]
+    fn a_stopped_delete_never_says_that_theres_no_bin() {
+        let stopped = |drive: bool| what_happened(Ok(None), false, || drive);
+        assert!(matches!(stopped(false), Err(NotTrashed::Failed(_))));
+        assert!(matches!(stopped(true), Err(NotTrashed::Stopped(_))));
+        let for_good = what_happened(Ok(None), true, || true);
+        assert!(matches!(for_good, Err(NotTrashed::NoBin(_))));
+    }
+
+    fn what_happened(
+        done: Result<Option<RecycleOutcome>, String>,
+        no_bin: bool,
+        mostly_without: impl Fn() -> bool,
+    ) -> Result<RecycleOutcome, NotTrashed> {
+        match done {
             // Whatever the shell says about it then.
-            _ if told.no_bin => Err(NotTrashed::NoBin(
+            _ if no_bin => Err(NotTrashed::NoBin(
                 "Windows would have deleted it for good".into(),
             )),
             Ok(Some(outcome)) => Ok(outcome),
-            Ok(None) if super::win::kind_without_a_bin(path) => {
-                Err(NotTrashed::NoBin("the delete was stopped".into()))
+            Ok(None) if mostly_without() => {
+                Err(NotTrashed::Stopped("the delete was stopped".into()))
             }
             Ok(None) => Err(NotTrashed::Failed("the delete was stopped".into())),
             Err(why) => Err(NotTrashed::Failed(why)),

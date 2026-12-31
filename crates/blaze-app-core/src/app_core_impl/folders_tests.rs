@@ -571,6 +571,158 @@ fn a_yes_is_about_what_was_there_when_it_was_asked() {
     );
 }
 
+/// On a busy computer nobody has looked yet which files these are. The question waits for that: another file that comes after it isn't what the Yes is about.
+#[test]
+fn no_question_before_somebody_has_looked() {
+    use crate::file_stamp::late;
+    // One file on a drive without a Trash, several of them, and several that go to the Trash.
+    for (folder, names) in [("nobin", 1), ("nobin", 2), ("trip", 2)] {
+        let (_dir, root) = tree(&["nobin/a.jpg", "nobin/b.jpg", "trip/a.jpg", "trip/b.jpg"]);
+        let mut core = viewing(&root, folder, 0);
+        core.browse_focus(at(&core, "a.jpg", 0));
+        if names > 1 {
+            core.browse_pick(at(&core, "b.jpg", 0), crate::browse_picks::Pick::Toggle);
+        }
+        late::hold();
+        core.effects.clear();
+        core.browse_trash_picked();
+        let asks = |core: &AppCore| {
+            let asks = |e: &contract::CoreEffect| {
+                matches!(e, contract::CoreEffect::ShowDeleteConfirm { .. })
+            };
+            core.effects.iter().filter(|e| asks(e)).count()
+        };
+        for _ in 0..5 {
+            core.now += Duration::from_millis(100);
+            core.tick();
+        }
+        assert!(asks(&core) == 0 && !core.dialog_open, "{folder}, {names}");
+        assert!(core.work_pending(), "the host comes back");
+        late::let_go();
+        core.tick();
+        assert!(asks(&core) == 1 && core.dialog_open, "{folder}, {names}");
+        // From here on it's another one, and stays.
+        let a = root.join(folder).join("a.jpg");
+        std::fs::rename(&a, root.join("kept.jpg")).unwrap();
+        std::fs::write(&a, "somebody else's").unwrap();
+        yes(&mut core);
+        if core.dialog_open {
+            yes(&mut core); // and for good, where there's no Trash
+        }
+        assert_eq!(
+            std::fs::read_to_string(&a).unwrap_or_default(),
+            "somebody else's",
+            "{folder}, {names}"
+        );
+    }
+}
+
+/// The drive never answers. Nothing comes up any more after a while, and nobody has to wait for it.
+#[test]
+fn a_drive_that_doesnt_answer_gets_no_question() {
+    use crate::file_stamp::late;
+    let (_dir, root, mut core) = start("trip");
+    core.browse_focus(at(&core, "a.jpg", 0));
+    core.browse_pick(at(&core, "b.jpg", 0), crate::browse_picks::Pick::Toggle);
+    late::hold();
+    core.browse_trash_picked();
+    // It's slow, and it does answer: that's not too long, however long it takes.
+    for _ in 0..5 {
+        core.now += Duration::from_secs(9);
+        let question = core.selection.question.as_ref().expect("still waiting");
+        question.asked.one_more();
+        core.tick();
+    }
+    core.now += Duration::from_secs(11);
+    core.tick();
+    assert_eq!(
+        said(&core),
+        "That drive isn't answering. Nothing was deleted."
+    );
+    late::let_go();
+    core.tick();
+    assert!(!core.dialog_open && !core.work_pending());
+    assert!(root.join("trip/a.jpg").is_file());
+}
+
+/// A menu is open on a folder, and another one takes its place. Delete in there is about the first.
+#[test]
+fn a_menu_is_about_what_was_there_when_it_opened() {
+    let (_dir, root, mut core) = start("trip");
+    for name in ["out", "a.jpg"] {
+        let it = root.join("trip").join(name);
+        let menu = core.browse_to_trash(at(&core, name, 0)).unwrap();
+        std::fs::rename(&it, root.join("kept")).unwrap();
+        match name {
+            "out" => {
+                std::fs::create_dir(&it).unwrap();
+                std::fs::write(it.join("new.txt"), "somebody else's").unwrap();
+            }
+            _ => std::fs::write(&it, "somebody else's").unwrap(),
+        }
+        core.browse_trash_these(menu);
+        done(&mut core);
+        settle(&mut core);
+        assert!(it.exists(), "{name}: {}", said(&core));
+        if name == "out" {
+            std::fs::remove_dir_all(root.join("kept")).unwrap();
+        }
+    }
+}
+
+/// A folder takes the place of a selected file. Nobody has selected that, alone or among others, and Delete would take all that's in it.
+#[test]
+fn a_selected_file_doesnt_become_a_folder() {
+    for several in [false, true] {
+        let (_dir, root, mut core) = start("trip");
+        core.browse_focus(at(&core, "a.jpg", 0));
+        if several {
+            core.browse_pick(at(&core, "b.jpg", 0), crate::browse_picks::Pick::Toggle);
+        }
+        let a = root.join("trip/a.jpg");
+        std::fs::rename(&a, root.join("kept.jpg")).unwrap();
+        std::fs::create_dir(&a).unwrap();
+        std::fs::write(a.join("work.txt"), "somebody else's").unwrap();
+        core.browse_refresh();
+        settle(&mut core);
+        let row = core.browse_row(at(&core, "a.jpg", 0).row).unwrap();
+        assert!(!row.selected, "several: {several}");
+        core.browse_trash_picked();
+        done(&mut core);
+        assert!(a.join("work.txt").is_file(), "{}", said(&core));
+    }
+}
+
+/// Blaze takes a file away, and another program puts one there at once. Later that one goes, too, and that's not Blaze's doing: nothing else is selected for it, or the
+/// next Delete would take whatever is beside it, such as a whole folder.
+#[test]
+fn what_blaze_took_away_counts_once() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "other", 0);
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    let a = root.join("trip/a.jpg");
+    core.browse_focus(at(&core, "a.jpg", 0));
+    core.browse_trash_picked();
+    // It's done, and before the folder is read again there's another file of that name.
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while a.exists() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::fs::write(&a, "somebody else's").unwrap();
+    done(&mut core);
+    settle(&mut core);
+    let focus = |core: &AppCore| {
+        let row = core.browse_view().focus?;
+        core.browse_row(row).map(|r| r.name)
+    };
+    assert_eq!(focus(&core).as_deref(), Some("a.jpg"));
+    std::fs::remove_file(&a).unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(focus(&core), None, "nobody has chosen another one");
+}
+
 fn yes(core: &mut AppCore) {
     core.handle(contract::CoreEvent::DialogResolved(
         contract::DialogResult::ConfirmAnswered(true),

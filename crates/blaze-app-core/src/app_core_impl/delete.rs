@@ -122,6 +122,7 @@ impl AppCore {
     /// question and after Esc, so that no Yes is ever for the files of another one.
     pub(super) fn forget_delete_question(&mut self) {
         self.pending_confirm_delete = None;
+        self.selection.question = None;
         self.browse.to_trash = None;
         self.selection.to_trash = None;
         self.selection.refused.clear();

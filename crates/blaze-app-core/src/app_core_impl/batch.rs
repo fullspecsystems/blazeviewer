@@ -70,13 +70,51 @@ impl AppCore {
         self.forget_delete_question();
         let many = files.len() > 1;
         let asked = Asked::about(files.clone(), false);
-        self.selection.to_trash = Some((files, asked));
-        self.dialog_open = true;
-        self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
+        self.selection.to_trash = Some((files, asked.clone()));
+        let question = contract::CoreEffect::ShowDeleteConfirm {
             name,
             many,
             to_trash: true,
+        };
+        self.ask_once_known(asked, question);
+    }
+
+    /// The question comes up when somebody has looked which files these are, which takes a moment, or longer on a slow drive. Without that, another program could put
+    /// something else in their place meanwhile, and the Yes would be about that.
+    pub(super) fn ask_once_known(&mut self, asked: Asked, question: contract::CoreEffect) {
+        self.selection.question = Some(crate::selection::Question {
+            asked,
+            question,
+            looked: 0,
+            since: self.now,
         });
+        self.tick_delete_question();
+    }
+
+    pub(super) fn tick_delete_question(&mut self) {
+        const TOO_LONG: Duration = Duration::from_secs(10);
+        let Some(q) = &mut self.selection.question else {
+            return;
+        };
+        let known = q.asked.is_known();
+        // Thousands of files on a share take a while. It's only too long when nothing moves any more.
+        let looked = q.asked.looked_at();
+        if looked != q.looked {
+            (q.looked, q.since) = (looked, self.now);
+        }
+        if !known && self.now.saturating_duration_since(q.since) < TOO_LONG {
+            return;
+        }
+        let q = self.selection.question.take();
+        if self.dialog_open || self.quitting() {
+            return self.forget_delete_question(); // something else came first
+        }
+        if !known {
+            self.forget_delete_question();
+            return self.show_toast("That drive isn't answering. Nothing was deleted.");
+        }
+        self.dialog_open = true;
+        self.effects.extend(q.map(|q| q.question));
     }
 
     /// With one there's no question, since Undo brings it back.
@@ -234,15 +272,16 @@ impl AppCore {
         };
         self.forget_delete_question();
         let all = refused.iter().chain(bin.iter().map(|(_, path)| path));
-        self.selection.asked = Some(Asked::once_more(all.cloned().collect(), asked));
+        let asked = Asked::once_more(all.cloned().collect(), asked);
+        self.selection.asked = Some(asked.clone());
         self.selection.refused = refused;
         self.selection.recycle_after = bin.into_iter().map(|(_, path)| path).collect();
-        self.dialog_open = true;
-        self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
+        let question = contract::CoreEffect::ShowDeleteConfirm {
             name,
             many,
             to_trash: false,
-        });
+        };
+        self.ask_once_known(asked, question);
     }
 
     /// Everything that's selected goes to the folder of Quick Sort slot `index` (from 0).

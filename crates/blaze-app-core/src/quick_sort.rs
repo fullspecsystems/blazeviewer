@@ -672,7 +672,7 @@ impl SortedFile {
             from: from.to_path_buf(),
             to: to.to_path_buf(),
             from_stamp: before,
-            to_stamp: FileStamp::of(to),
+            to_stamp: FileStamp::of(to).filter(|t| before.is_none_or(|b| b.size() == t.size())),
         }
     }
 
@@ -707,14 +707,14 @@ impl SortedFile {
             }
         }
     }
-
-    fn original_changed(&self) -> bool {
-        !FileStamp::is_still(&self.from, self.from_stamp)
-    }
 }
 
+const COPY_GONE: &str = "Another program took the copy away or changed it, so the original stays.";
+
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 17] = [
+const REASONS: [&str; 19] = [
+    COPY_GONE,
+    crate::folder_work::TOO_MUCH,
     DRIVE_GONE,
     SOURCE_GONE,
     TAKEN,
@@ -1012,12 +1012,21 @@ fn move_file_with(
     }
     let before = FileStamp::of(from);
     copy(from, to)?;
-    if FileStamp::changed(from, before) {
+    // The only other one has to be there, and all of it, before this one goes for good. A program that keeps two folders alike can have taken it away already.
+    let arrived = FileStamp::of(to);
+    let all_there = |a: FileStamp| !a.is_folder() && before.is_none_or(|b| b.size() == a.size());
+    if !arrived.is_some_and(all_there) {
+        return Err(COPY_GONE.into());
+    }
+    if !FileStamp::is_surely(from, before) {
         eprintln!(
             "copied, but the original changed meanwhile: {}",
             crate::console::file(&from)
         );
         return Ok(SortMode::Copy);
+    }
+    if !FileStamp::is_still(to, arrived) {
+        return Err(COPY_GONE.into());
     }
     if let Err(e) = remove(from) {
         eprintln!(
@@ -1744,14 +1753,17 @@ fn undo_copy(
         }
         let e = match trash(&copy.to) {
             Ok(()) => continue,
-            Err(NotTrashed::Failed(e)) => return Err(UndoError::Failed(e)),
+            Err(NotTrashed::Failed(e) | NotTrashed::Stopped(e)) => {
+                return Err(UndoError::Failed(e))
+            }
             Err(NotTrashed::NoBin(e)) => e,
         };
-        if copy.original_changed() {
+        // For good, and nobody was asked. So both have to be the very files, and not only look like them.
+        if !FileStamp::is_the_very_one(&copy.from, copy.from_stamp) {
             eprintln!("undo: a copy stays: {}", crate::console::reason(&e));
             return Err(UndoError::OnlyOne);
         }
-        if copy.arrival_changed() {
+        if !FileStamp::is_the_very_one(&copy.to, copy.to_stamp) {
             kept = true;
             continue;
         }
@@ -2818,6 +2830,61 @@ mod tests {
     }
 
     /// The Trash is there, and it didn't work: somebody stopped it, or another program has the file open. That's no permission to delete anything for good.
+    #[test]
+    fn undo_deletes_for_good_only_the_very_copy() {
+        let no_trash = |_: &Path| Err(NotTrashed::NoBin("no Trash here".to_string()));
+        // The drive was away and came back as another one, and there's another file, just as large and just as old. Or it never says which file is which.
+        for as_known in [FileStamp::on_another_drive, FileStamp::without_a_number] {
+            let t = TempTree::new("undo_other_drive");
+            let (src, out) = (t.write("src/a.jpg", "untouched"), t.path("out/a.jpg"));
+            t.write("out/a.jpg", "untouched");
+            let mut filed = SortedFile::new(&src, FileStamp::of(&src), &out);
+            filed.to_stamp = filed.to_stamp.map(as_known);
+            std::fs::rename(&out, t.path("out/kept.jpg")).unwrap();
+            t.write("out/a.jpg", "unrelated");
+            filed.to_stamp.unwrap().give_time_to(&out);
+            assert!(undo_copy(&[filed], no_trash).is_err());
+            assert_eq!(std::fs::read_to_string(&out).unwrap(), "unrelated");
+        }
+    }
+
+    /// Windows was stopped while it deleted, on a stick. That's no permission either.
+    #[test]
+    fn a_copy_stays_when_the_delete_was_stopped() {
+        let t = TempTree::new("undo_stopped_stick");
+        let (_, outcome) = copied(&t);
+        let stopped = |_: &Path| Err(NotTrashed::Stopped("the delete was stopped".into()));
+        assert!(undo_copy(&outcome.files, stopped).is_err());
+        assert!(outcome.files.iter().all(|f| f.to.exists()));
+    }
+
+    /// Between two drives. A program that keeps folders alike takes the copy away, or puts something else there, before the original goes.
+    #[test]
+    fn the_original_stays_when_its_copy_doesnt() {
+        let done_to_it: [(&str, fn(&Path)); 2] = [
+            ("gone", |to| std::fs::remove_file(to).unwrap()),
+            ("cut short", |to| std::fs::write(to, "uni").unwrap()),
+        ];
+        for (what, change) in done_to_it {
+            let t = TempTree::new("move_copy_gone");
+            let (src, dst) = (t.write("src/a.jpg", "unique bytes"), t.path("out/a.jpg"));
+            std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+            let result = move_file_with(
+                &src,
+                &dst,
+                |_, _| Err(std::io::ErrorKind::CrossesDevices.into()),
+                |from, to| {
+                    copy_whole(from, to)?;
+                    change(to);
+                    Ok(())
+                },
+                |p| std::fs::remove_file(p),
+            );
+            assert_eq!(result, Err(COPY_GONE.into()), "{what}");
+            assert_eq!(std::fs::read_to_string(&src).unwrap(), "unique bytes");
+        }
+    }
+
     #[test]
     fn a_copy_stays_when_the_trash_only_failed() {
         let t = TempTree::new("undo_stopped");

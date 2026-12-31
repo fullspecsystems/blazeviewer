@@ -6,7 +6,7 @@ use std::fs::DirEntry;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// Everything below the folder. A hundred thousand files take about three megabytes.
 #[derive(Clone, Default, Debug)]
@@ -21,7 +21,7 @@ struct One {
     /// Of its path in the folder, and of what it is.
     name: u64,
     len: u64,
-    /// In seconds since 1970.
+    /// Since 1970, in ten-millionths of a second.
     modified: i64,
     /// Which one it is, so that one of the same size and time in its place is noticed, too.
     which: u64,
@@ -44,13 +44,35 @@ fn which(entry: &DirEntry, about: &std::fs::Metadata) -> u64 {
     both.finish()
 }
 
-/// Some shares and memory cards keep times to two seconds, and say them more exactly for a moment.
-const ROUGHLY: u64 = 2;
+const SECOND: i64 = 10_000_000;
+
+/// Whether that's the time it had. Some shares and memory cards keep whole seconds, or every other one, and say it more exactly for a moment. Then it's another one
+/// later, and nobody has edited anything. Any other difference is an edit, however small.
+fn same_time(before: i64, now: i64) -> bool {
+    let (down, off) = (
+        before - before.rem_euclid(SECOND),
+        now.saturating_sub(before),
+    );
+    let rounded = before != down && now.rem_euclid(SECOND) == 0;
+    let by_a_card = now.rem_euclid(2 * SECOND) == 0 && off.abs() < 2 * SECOND;
+    before == now || rounded && (now == down || by_a_card)
+}
 
 /// What the systems themselves put into a folder when somebody looks into it.
-fn is_the_systems(name: &str) -> bool {
+fn is_the_systems(entry: &DirEntry) -> bool {
     const OWN: [&str; 4] = [".DS_Store", "Thumbs.db", "desktop.ini", ".directory"];
-    name.starts_with("._") || OWN.iter().any(|o| name.eq_ignore_ascii_case(o))
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    // Where a drive can't keep what a Mac knows about a file, that's in a second one beside it. Somebody's own file can begin like that, too.
+    name.starts_with("._") && is_apple_double(&entry.path())
+        || OWN.iter().any(|o| name.eq_ignore_ascii_case(o))
+}
+
+fn is_apple_double(path: &Path) -> bool {
+    use std::io::Read;
+    let mut begins = [0; 4];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut begins));
+    read.is_ok() && begins == [0, 5, 0x16, 7]
 }
 
 impl Contents {
@@ -81,7 +103,7 @@ impl Contents {
 
     /// `within`: its path in the folder.
     pub fn add(&mut self, within: &Path, entry: &DirEntry) {
-        if is_the_systems(&entry.file_name().to_string_lossy()) {
+        if is_the_systems(entry) {
             return;
         }
         let Ok(about) = entry.metadata() else {
@@ -95,9 +117,10 @@ impl Contents {
         (folder, link).hash(&mut name);
         let file = !folder && !link;
         let modified = about.modified().ok().filter(|_| file);
+        let units = |d: Duration| i64::try_from(d.as_nanos() / 100).unwrap_or(i64::MAX);
         let modified = modified.map_or(0, |m| match m.duration_since(UNIX_EPOCH) {
-            Ok(after) => after.as_secs() as i64,
-            Err(e) => -(e.duration().as_secs() as i64),
+            Ok(after) => units(after),
+            Err(e) => -units(e.duration()),
         });
         self.all.push(One {
             name: name.finish(),
@@ -113,11 +136,20 @@ impl Contents {
         self
     }
 
-    /// Nothing more, nothing less, and nothing edited.
+    /// Nothing more, nothing less, and nothing edited. `other` is from later.
     pub fn is_like(&self, other: &Self) -> bool {
+        self.is_alike(other)
+            && self
+                .all
+                .iter()
+                .zip(&other.all)
+                .all(|(a, b)| a.which == b.which)
+    }
+
+    /// The same, but the drive may call the files by other numbers now, as some shares do when the folder around them gets another name.
+    pub fn is_alike(&self, other: &Self) -> bool {
         let same = |(a, b): (&One, &One)| {
-            (a.name, a.len, a.which) == (b.name, b.len, b.which)
-                && a.modified.abs_diff(b.modified) <= ROUGHLY
+            (a.name, a.len) == (b.name, b.len) && same_time(a.modified, b.modified)
         };
         !self.unknown
             && !other.unknown
@@ -131,6 +163,30 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{Duration, SystemTime};
+
+    /// An edit of the same length a second later is an edit (Flint, 2026-12-30). What a card makes of a time isn't.
+    #[test]
+    fn a_time_is_the_same_or_rounded() {
+        let (s, exact) = (SECOND, 1_000 * SECOND + 3_456_789);
+        for now in [exact, 1_000 * s, 1_002 * s] {
+            assert!(same_time(exact, now), "{now}");
+        }
+        for now in [
+            exact + 1,
+            exact + s,
+            exact - s,
+            1_001 * s,
+            998 * s,
+            1_004 * s,
+        ] {
+            assert!(!same_time(exact, now), "{now}");
+        }
+        // A whole second has nothing left to round.
+        assert!(same_time(1_000 * s, 1_000 * s));
+        for now in [1_001 * s, 1_002 * s, 999 * s, 1_000 * s + 1] {
+            assert!(!same_time(1_000 * s, now), "{now}");
+        }
+    }
 
     #[test]
     fn it_notices_what_somebody_did_in_there() {
@@ -164,7 +220,7 @@ mod tests {
             away();
             write("a.jpg", "two");
         };
-        let changes: [Change; 7] = [
+        let changes: [Change; 9] = [
             ("another one, just as large and as old", &replace, &back),
             ("a new file", &|| write("in/new.txt", "x"), &|| {
                 fs::remove_file(root.join("in/new.txt")).unwrap()
@@ -179,6 +235,21 @@ mod tests {
                 "an edit of the same length",
                 &|| fs::write(root.join("a.jpg"), "eno").unwrap(),
                 &|| write("a.jpg", "one"),
+            ),
+            (
+                "an edit of the same length, a second later",
+                &|| {
+                    let file = fs::File::options().write(true).open(root.join("a.jpg"));
+                    file.unwrap()
+                        .set_modified(old + Duration::from_secs(1))
+                        .unwrap();
+                },
+                &|| write("a.jpg", "one"),
+            ),
+            (
+                "a document whose name begins like the Mac's own",
+                &|| write("._draft.txt", "ordinary text"),
+                &|| fs::remove_file(root.join("._draft.txt")).unwrap(),
             ),
             (
                 "another name",

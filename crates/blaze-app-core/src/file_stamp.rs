@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
@@ -43,6 +44,15 @@ impl FileStamp {
             },
             which: which.filter(|w| w.number != 0),
         })
+    }
+
+    pub fn is_folder(self) -> bool {
+        self.folder
+    }
+
+    /// In bytes. A folder has none of its own.
+    pub fn size(self) -> u64 {
+        self.len
     }
 
     /// Give a file of this size its modified time back. A failure only costs the time.
@@ -87,6 +97,11 @@ impl FileStamp {
     pub fn is_still(path: &Path, before: Option<Self>) -> bool {
         let now = Self::of(path);
         now.zip(before).is_some_and(|(now, b)| b.is_as_it_was(now))
+    }
+
+    /// Before a file goes for good that nobody was asked about. The drive has to say which one it is, then and now.
+    pub fn is_the_very_one(path: &Path, before: Option<Self>) -> bool {
+        before.is_some_and(|b| b.which.is_some()) && Self::is_surely(path, before)
     }
 
     /// Before something is deleted for good. A file whose drive said which one it was has to be
@@ -156,7 +171,7 @@ pub(crate) struct Was {
 /// What files and folders were when somebody was asked about them, or began to type a name for them.
 /// Their drive may be slow, so a thread of its own looks, and whoever does the work waits for it.
 #[derive(Clone, Debug, Default)]
-pub struct Asked(Arc<OnceLock<HashMap<PathBuf, Was>>>);
+pub struct Asked(Arc<OnceLock<HashMap<PathBuf, Was>>>, Arc<AtomicUsize>);
 
 /// Two outcomes or plans that are the same otherwise are the same, whenever somebody has looked at their files.
 impl PartialEq for Asked {
@@ -180,7 +195,7 @@ impl Asked {
 
     fn look(paths: Vec<PathBuf>, movies: bool, first: Option<Asked>) -> Self {
         let asked = Self::default();
-        let cell = asked.0.clone();
+        let (cell, looked) = (asked.0.clone(), asked.1.clone());
         let look = move || {
             let was = |path: &PathBuf| Was {
                 seen: match &first {
@@ -191,14 +206,25 @@ impl Asked {
                     .then(|| crate::live_pair::live_photo_movie(path))
                     .flatten(),
             };
-            let all = paths.iter().map(|p| (p.clone(), was(p))).collect();
-            let _ = cell.set(all);
+            let all = paths.iter().map(|p| {
+                let was = was(p);
+                looked.fetch_add(1, Ordering::Relaxed);
+                (p.clone(), was)
+            });
+            let _ = cell.set(all.collect());
         };
-        // A test changes files right after the question.
-        if cfg!(test) {
-            look();
+        // A test changes files right after the question, or before anybody has looked.
+        #[cfg(test)]
+        {
+            late::look(Box::new(look));
             return asked;
         }
+        #[cfg(not(test))]
+        Self::on_a_thread(asked, look)
+    }
+
+    #[cfg(not(test))]
+    fn on_a_thread(asked: Self, look: impl FnOnce() + Send + 'static) -> Self {
         let thread = std::thread::Builder::new().name("blaze-asked".into());
         if thread.spawn(look).is_err() {
             let _ = asked.0.set(HashMap::new()); // nothing is known, so nothing happens to them
@@ -216,9 +242,24 @@ impl Asked {
 
     /// These are known already.
     pub(crate) fn known(all: impl IntoIterator<Item = (PathBuf, Was)>) -> Self {
-        Self(Arc::new(OnceLock::from(
-            all.into_iter().collect::<HashMap<_, _>>(),
-        )))
+        let all = all.into_iter().collect::<HashMap<_, _>>();
+        Self(Arc::new(OnceLock::from(all)), Default::default())
+    }
+
+    /// Whether somebody has looked. No question comes up before that: a Yes to it would be about whatever is there by then.
+    pub(crate) fn is_known(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    /// How many of them somebody has looked at so far.
+    pub(crate) fn looked_at(&self) -> usize {
+        self.1.load(Ordering::Relaxed)
+    }
+
+    /// One more, for a test.
+    #[cfg(test)]
+    pub(crate) fn one_more(&self) {
+        self.1.fetch_add(1, Ordering::Relaxed);
     }
 
     /// What it was. **Waits** until somebody has looked, so never on the thread of the window. Nothing: nobody was asked about that one.
@@ -249,6 +290,52 @@ impl Asked {
             }
             *self = Self::known(all);
         }
+    }
+}
+
+#[cfg(test)]
+impl FileStamp {
+    pub(crate) fn on_another_drive(mut self) -> Self {
+        self.which.as_mut().unwrap().volume ^= 1;
+        self
+    }
+
+    pub(crate) fn without_a_number(mut self) -> Self {
+        self.which = None;
+        self
+    }
+}
+
+/// In a test somebody looks at once, or only when the test says so, as on a busy computer or a slow drive.
+#[cfg(test)]
+pub(crate) mod late {
+    use std::cell::RefCell;
+
+    type Look = Box<dyn FnOnce()>;
+    thread_local!(static WAITING: RefCell<Option<Vec<Look>>> = const { RefCell::new(None) });
+
+    pub(super) fn look(look: Look) {
+        let now = WAITING.with(|w| match w.borrow_mut().as_mut() {
+            Some(waiting) => {
+                waiting.push(look);
+                None
+            }
+            None => Some(look),
+        });
+        if let Some(look) = now {
+            look();
+        }
+    }
+
+    /// From here on nobody looks.
+    pub(crate) fn hold() {
+        WAITING.with(|w| *w.borrow_mut() = Some(Vec::new()));
+    }
+
+    /// They do now.
+    pub(crate) fn let_go() {
+        let waiting = WAITING.with(|w| w.borrow_mut().take());
+        waiting.into_iter().flatten().for_each(|look| look());
     }
 }
 

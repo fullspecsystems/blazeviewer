@@ -2771,8 +2771,8 @@
       },
       {
         "id": 392,
-        "title": "File operations: a proper queue with progress, speed and time left",
-        "description": "The owner, 2026-12-30: they'd like a reasonably good job of copying, with a proper queue, a progress display and a time estimate, and have ForkLift, which is better at this than Finder in most ways. For later: it isn't what Blaze Viewer is about at the moment. Today: one file after the other in the order of the commands, a message with a percentage or \"12 of 60\", and Esc stops. To design with a mock-up first: a small panel with every command, pause and stop for each, speed and time left (measured over some seconds, by drive), what failed and why with Try Again, and conflicts asked about once for all of them. Commands between different drives could run side by side.",
+        "title": "File operations: a proper queue that works unattended",
+        "description": "The owner, 2026-12-30: they'd like a reasonably good job of copying, with a proper queue, a progress display and a time estimate, and have ForkLift, which is better at this than Finder in most ways. For later: it isn't what Blaze Viewer is about at the moment. Today: one file after the other in the order of the commands, a message with a percentage or \"12 of 60\", and Esc stops. To design with a mock-up first: a small panel with every command, pause and stop for each, speed and time left (measured over some seconds, by drive), what failed and why with Try Again, and conflicts asked about once for all of them. Commands between different drives could run side by side. The owner, 2026-12-30, in the evening: an advanced unattended copy queue, as Directory Opus has. So nothing in it waits for somebody: what to do with files that exist already, with errors and with a full drive is settled when it begins, or collected and asked once at the end while everything else goes on. A drive that goes away pauses its part and goes on when it's back.",
         "status": "deferred",
         "priority": "medium",
         "dependencies": [],
@@ -2960,6 +2960,15 @@
         "description": "Found by Armin, 2026-12-30, and confirmed in the source: winit's focus_window() calls force_window_active() when its window isn't in front, and that sends a made-up press of Alt with SendInput before SetForegroundWindow. Whatever program is in front gets it, and an Alt press can open its menu. Blaze calls focus_window for every dialog (dialog.rs) and in two places in main.rs. It also takes the foreground from somebody who is working in another program. Better: SetForegroundWindow alone when Blaze is in front already or was just asked for, such as by opening a file, and otherwise a flash on the taskbar. Never SendInput. Before 0.12.",
         "status": "pending",
         "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 411,
+        "title": "Browse: a mode that lists all files",
+        "description": "The owner, 2026-12-30: the browser lists only what Blaze can show, and all files would be useful as well, even if the viewer doesn't show them or go through them. The default stays as it is. At the top of the menu of file types: Viewable Files (default) and All Files, remembered as a setting. A folder without viewable files says how many others are in it, with a button Show All Files. Others get the system's icon, name, size and date, and can be selected, checked, copied, moved, renamed and deleted. The viewer, the slideshow and View Folder leave them out, and a click only selects one. Hidden and system files stay hidden. Open: what a double-click does (proposed: open it in its usual program, but never start programs or scripts). To check: everything that takes a listed file for one that can be shown (clicks, arrow keys, thumbnails, View Folder, Live Photo pairs, renaming with companions), and both hosts.",
+        "status": "pending",
+        "priority": "high",
         "dependencies": [],
         "subtasks": []
       }

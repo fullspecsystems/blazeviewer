@@ -87,11 +87,28 @@ impl Expects {
         }
     }
 
+    #[cfg(test)]
     fn a_copy(path: &Path, stop: &AtomicBool) -> Self {
         Self {
             seen: FileStamp::of(path),
             holds: Some(Contents::of(path, stop)),
         }
+    }
+
+    /// A copy that has just got its name. `made`: what was in it before that, when nobody else knew of it. Also says whether that's what is in there now. If
+    /// somebody has put something into it already, that isn't ours, and an Undo finds another folder than the one it made.
+    fn a_copy_of(path: &Path, made: Contents, stop: &AtomicBool) -> (Self, bool) {
+        #[cfg(test)]
+        if let Some(somebody_does) = AFTER_THE_COPY.take() {
+            somebody_does();
+        }
+        let there = Contents::of(path, stop);
+        let as_made = made.is_alike(&there);
+        let is = Self {
+            seen: FileStamp::of(path),
+            holds: Some(if as_made { there } else { made }),
+        };
+        (is, as_made)
     }
 
     /// Right before something is done with it.
@@ -183,6 +200,8 @@ pub(crate) const STAYS: &str = if cfg!(target_os = "windows") {
 pub(crate) const ANOTHER: &str = "Another folder is in its place now.";
 pub(crate) const EDITED: &str = "Something in it has changed since, so it stays.";
 pub(crate) const LIBRARY: &str = "There's a photo library in it.";
+pub(crate) const TOO_MUCH: &str =
+    "It would take too long to check it for a photo library, so nothing was changed.";
 pub(crate) const INTO_ITSELF: &str = "A folder can't be put into itself.";
 pub(crate) const NOT_EMPTY: &str = "There's something in that folder now, so it stays.";
 
@@ -239,10 +258,10 @@ impl FolderWork {
         match self {
             Self::Trash { at } => {
                 a_folder(at)?;
-                no_library(at)?;
+                no_library(at, stop)?;
                 expects.met_by(at, stop)?;
                 let binned = trash(at).map_err(|e| match e {
-                    NotTrashed::NoBin(e) => format!("{STAYS} {e}"),
+                    NotTrashed::NoBin(e) | NotTrashed::Stopped(e) => format!("{STAYS} {e}"),
                     NotTrashed::Failed(e) => e,
                 })?;
                 Ok(Done::gone(at.clone(), binned))
@@ -252,21 +271,19 @@ impl FolderWork {
                 Ok(Done::at(at.clone()))
             }
             Self::Copy { from, to } => {
-                into_another(from, to)?;
+                into_another(from, to, stop)?;
                 let beside = from.parent() == to.parent();
                 let called = |name: &str, n: usize| match beside {
                     true => twin_name(name, n as u32),
                     false => numbered(name, n),
                 };
                 expects.met_by(from, stop)?;
-                let (at, _) = first_free_of(to, called, |at| copy_tree(from, at, stop))?;
-                Ok(Done {
-                    is: Expects::a_copy(&at, stop),
-                    ..Done::at(at)
-                })
+                let (at, copied) = first_free_of(to, called, |at| copy_tree(from, at, stop))?;
+                let (is, _) = Expects::a_copy_of(&at, copied.made, stop);
+                Ok(Done { is, ..Done::at(at) })
             }
             Self::Move { from, to } => {
-                into_another(from, to)?;
+                into_another(from, to, stop)?;
                 let places = from.parent().zip(to.parent());
                 if places.is_some_and(|(a, b)| same_folder(a, b)) {
                     return Err(THERE_ALREADY.into());
@@ -286,17 +303,20 @@ impl FolderWork {
                     });
                 }
                 let (at, copied) = first_free(to, |at| copy_tree(from, at, stop))?;
-                // All of it is over there. The first one isn't removed, but goes to the Trash of its own drive. If something was put into it or edited
-                // meanwhile, that isn't over there, and it stays.
-                let as_copied = !FileStamp::changed(from, expects.seen)
-                    && copied.is_like(&Contents::of(from, stop));
+                // All of it is over there, and somebody looks whether it still is. The first one isn't removed, but goes to the Trash of its own drive. If
+                // something was put into it or edited meanwhile, that isn't over there, and it stays.
+                let (is, all_there) = Expects::a_copy_of(&at, copied.made, stop);
+                let as_copied = all_there
+                    && copied.from.is_like(&Contents::of(from, stop))
+                    && FileStamp::is_still(from, expects.seen)
+                    && FileStamp::is_still(&at, is.seen);
                 let trashed = as_copied.then(|| trash(from).ok()).flatten();
                 Ok(Done {
                     stayed: trashed.is_none(),
                     for_good: matches!(trashed, Some(Binned::ForGood)),
                     handle: trashed.and_then(Binned::handle),
                     copied: true,
-                    is: Expects::a_copy(&at, stop),
+                    is,
                     ..Done::at(at)
                 })
             }
@@ -314,7 +334,12 @@ impl FolderWork {
                 for n in 1..10_000 {
                     let at = parent.join(numbered(name, n));
                     match std::fs::create_dir(&at) {
-                        Ok(()) => return Ok(Done::at(at)),
+                        Ok(()) => {
+                            return Ok(Done {
+                                is: Expects::seen(&at),
+                                ..Done::at(at)
+                            })
+                        }
                         Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
                         Err(e) => return Err(e.to_string()),
                     }
@@ -325,7 +350,7 @@ impl FolderWork {
                 not_in_a_photo_library(from)?;
                 not_in_a_photo_library(to)?;
                 a_folder(from)?;
-                no_library(from)?;
+                no_library(from, stop)?;
                 expects.met_by(from, stop)?;
                 let done = match respelled(from, to) {
                     true => std::fs::rename(from, to),
@@ -342,6 +367,7 @@ impl FolderWork {
                 })
             }
             Self::Remove { at } => {
+                expects.met_by(at, stop)?;
                 let gone = std::fs::remove_dir(at).map(|()| Done::at(at.clone()));
                 gone.map_err(|e| {
                     match std::fs::read_dir(at).is_ok_and(|mut d| d.next().is_some()) {
@@ -418,17 +444,27 @@ fn a_folder(path: &Path) -> Result<(), String> {
     }
 }
 
-/// So many folders are looked into for a photo library, those nearest to the top first. A folder with a program's hundred thousand little ones in it would take minutes
-/// on a share, and a library isn't down there.
-const LOOKED_INTO: usize = 5_000;
+/// So long somebody looks for a photo library. This computer's own drive has a hundred thousand folders looked into by then, and a share may not.
+const LOOKS: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Whether the folder has a photo library in it, however deep, as Pictures mostly does. Blaze changes nothing in one, and a folder takes along what's in it.
-fn no_library(folder: &Path) -> Result<(), String> {
+/// Whether the folder has a photo library in it, however deep, as Pictures mostly does. Blaze changes nothing in one, and a folder takes along what's in it. All of it is
+/// looked into, or nothing happens.
+fn no_library(folder: &Path, stop: &AtomicBool) -> Result<(), String> {
+    no_library_for(LOOKS, folder, stop)
+}
+
+fn no_library_for(
+    long: std::time::Duration,
+    folder: &Path,
+    stop: &AtomicBool,
+) -> Result<(), String> {
+    let since = std::time::Instant::now();
     let mut next = std::collections::VecDeque::from([folder.to_path_buf()]);
-    for _ in 0..LOOKED_INTO {
-        let Some(folder) = next.pop_front() else {
-            return Ok(());
-        };
+    while let Some(folder) = next.pop_front() {
+        go_on(stop)?;
+        if since.elapsed() > long {
+            return Err(TOO_MUCH.into());
+        }
         // One that can't be read says nothing. Its name has been looked at.
         let inside = std::fs::read_dir(folder).into_iter().flatten().flatten();
         for entry in inside.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
@@ -442,10 +478,21 @@ fn no_library(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether nobody has stopped it, and Blaze isn't quitting.
+fn go_on(stop: &AtomicBool) -> Result<(), String> {
+    if stop.load(Ordering::Relaxed) {
+        return Err("Blaze was quitting.".into());
+    }
+    match crate::copying::is_stopped() {
+        true => Err(crate::copying::STOPPED.into()),
+        false => Ok(()),
+    }
+}
+
 /// Before a folder is moved or copied: both ends are what they should be, and it doesn't go into itself, also by way of a link.
-fn into_another(from: &Path, to: &Path) -> Result<(), String> {
+fn into_another(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
     a_folder(from)?;
-    no_library(from)?;
+    no_library(from, stop)?;
     not_in_a_photo_library(to)?;
     let parent = to.parent().ok_or(GONE)?;
     let real = |p: &Path| p.canonicalize().map_err(|e| e.to_string());
@@ -483,9 +530,22 @@ fn first_free_of<T>(
     Err(TAKEN.into())
 }
 
-/// Copy a folder with everything in it to `to`, which only appears when all of it is there. If that can't be, nothing of it stays. The answer is what has been
-/// copied, as it was right before that.
-fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<Contents, String> {
+#[cfg(test)]
+thread_local! {
+    /// What another program does as soon as the copy of a folder has its name.
+    static AFTER_THE_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// What was in a folder right before each of it was copied, and what's in the copy, from before anybody else could know of it.
+#[derive(Debug)]
+struct Copied {
+    from: Contents,
+    made: Contents,
+}
+
+/// Copy a folder with everything in it to `to`, which only appears when all of it is there. If that can't be, nothing of it stays.
+fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<Copied, String> {
     let temp = crate::export_worker::temp_path(to, "copy");
     // It mustn't be there yet, so what's removed below is only ever this.
     std::fs::create_dir(&temp).map_err(|e| e.to_string())?;
@@ -493,7 +553,11 @@ fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<Contents, Stri
     let mut copied = Contents::default();
     let within = Path::new("");
     let done = copy_into(from, &temp, within, &mut copied, stop).and_then(|()| {
-        let named = rename_no_replace(&temp, to).map(|()| std::mem::take(&mut copied).sorted());
+        let made = Contents::of(&temp, stop);
+        let named = rename_no_replace(&temp, to).map(|()| Copied {
+            from: std::mem::take(&mut copied).sorted(),
+            made,
+        });
         named.map_err(|e| match e.kind() {
             ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
             _ => e.to_string(),
@@ -510,12 +574,7 @@ fn copy_into(
     stop: &AtomicBool,
 ) -> Result<(), String> {
     for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
-        if stop.load(Ordering::Relaxed) {
-            return Err("Blaze was quitting.".into());
-        }
-        if crate::copying::is_stopped() {
-            return Err(crate::copying::STOPPED.into());
-        }
+        go_on(stop)?;
         let entry = entry.map_err(|e| e.to_string())?;
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         let (one, copy) = (entry.path(), to.join(entry.file_name()));
@@ -938,9 +997,9 @@ mod tests {
             let trip = a_trip(dir.path());
             std::fs::write(trip.join("a.jpg"), "one").unwrap();
             let copied = copy_tree(&trip, &dir.path().join("there"), &GO).unwrap();
-            assert!(copied.is_like(&Contents::of(&trip, &GO)));
+            assert!(copied.from.is_like(&Contents::of(&trip, &GO)));
             std::fs::write(trip.join(change), "somebody's work").unwrap();
-            assert!(!copied.is_like(&Contents::of(&trip, &GO)), "{change}");
+            assert!(!copied.from.is_like(&Contents::of(&trip, &GO)), "{change}");
         }
     }
 
@@ -1175,6 +1234,112 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert!(there.contains(&"TRIP".into()), "{there:?}");
+    }
+
+    /// Another program is quicker than Blaze's look at its own copy. What it put in there isn't Blaze's, so an Undo leaves the folder alone (Flint, 2026-12-30).
+    #[test]
+    fn an_undo_only_takes_what_the_copy_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let trip = a_trip(dir.path());
+        let there = dir.path().join("other").join("trip");
+        std::fs::create_dir(dir.path().join("other")).unwrap();
+        let late = there.join("late.txt");
+        let work = FolderWork::Copy {
+            from: trip,
+            to: there.clone(),
+        };
+        let new = late.clone();
+        AFTER_THE_COPY.set(Some(Box::new(move || {
+            std::fs::write(new, "somebody else's").unwrap()
+        })));
+        let done = work.run_now(&GO).unwrap();
+        let back = FolderWork::Trash { at: there };
+        assert_eq!(back.run(&GO, &done.is).err(), Some(EDITED.into()));
+        assert!(late.is_file());
+        std::fs::remove_file(late).unwrap();
+        back.run(&GO, &done.is).unwrap();
+    }
+
+    /// Moved to another drive. An edit of the same length a second later isn't over there, and if the copy isn't whole any more the first one is all there is.
+    #[test]
+    fn the_first_one_stays_when_it_or_its_copy_has_changed() {
+        fn edited(from: &Path, _: &Path) {
+            let a = from.join("a.txt");
+            let date = std::fs::metadata(&a).unwrap().modified().unwrap();
+            std::fs::write(&a, "new").unwrap();
+            let file = std::fs::File::options().write(true).open(&a).unwrap();
+            let later = date + std::time::Duration::from_secs(1);
+            file.set_modified(later).unwrap();
+        }
+        let changes: [(&str, bool, fn(&Path, &Path)); 4] = [
+            ("nothing", false, |_, _| {}),
+            ("an edit in the first one", true, edited),
+            ("the copy isn't there any more", true, |_, to| {
+                std::fs::remove_dir_all(to).unwrap()
+            }),
+            ("a file of the copy isn't", true, |_, to| {
+                std::fs::remove_file(to.join("a.txt")).unwrap()
+            }),
+        ];
+        for (what, stays, change) in changes {
+            let dir = tempfile::tempdir().unwrap();
+            let (from, there) = (dir.path().join("trip"), dir.path().join("stick"));
+            std::fs::create_dir(&from).unwrap();
+            std::fs::create_dir(&there).unwrap();
+            std::fs::write(from.join("a.txt"), "old").unwrap();
+            let to = there.join("trip");
+            let work = FolderWork::Move {
+                from: from.clone(),
+                to: to.clone(),
+            };
+            let (a, b) = (from.clone(), to.clone());
+            AFTER_THE_COPY.set(Some(Box::new(move || change(&a, &b))));
+            let far = |_: &Path, _: &Path| Err(ErrorKind::CrossesDevices.into());
+            let done = work.run_with(&GO, &Expects::seen(&from), trash_one, far);
+            let done = done.unwrap();
+            assert_eq!((done.stayed, from.exists()), (stays, stays), "{what}");
+        }
+    }
+
+    /// Blaze made an empty folder, and by now there's another one with its name.
+    #[test]
+    fn undoing_a_new_folder_leaves_another_one_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = FolderWork::New {
+            parent: dir.path().to_path_buf(),
+            name: "new".into(),
+        };
+        let done = work.run_now(&GO).unwrap();
+        let back = FolderWork::Remove {
+            at: done.at.clone(),
+        };
+        std::fs::rename(&done.at, dir.path().join("kept")).unwrap();
+        std::fs::create_dir(&done.at).unwrap();
+        assert_eq!(back.run(&GO, &done.is).err(), Some(ANOTHER.into()));
+        assert!(done.at.is_dir());
+        std::fs::remove_dir(&done.at).unwrap();
+        std::fs::rename(dir.path().join("kept"), &done.at).unwrap();
+        back.run(&GO, &done.is).unwrap();
+        assert!(!done.at.exists());
+    }
+
+    /// The look for a photo library goes all the way down, or nothing happens.
+    #[test]
+    fn a_library_behind_thousands_of_folders_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let trip = dir.path().join("trip");
+        std::fs::create_dir(&trip).unwrap();
+        for i in 0..5_100 {
+            std::fs::create_dir(trip.join(i.to_string())).unwrap();
+        }
+        let none = std::time::Duration::ZERO;
+        assert_eq!(no_library_for(none, &trip, &GO), Err(TOO_MUCH.into()));
+        assert_eq!(no_library(&trip, &GO), Ok(()));
+        let library = trip.join("0/deep/Family.photoslibrary");
+        std::fs::create_dir_all(&library).unwrap();
+        let work = FolderWork::Trash { at: trip };
+        assert_eq!(work.run_now(&GO).err(), Some(LIBRARY.into()));
+        assert!(library.is_dir());
     }
 
     #[test]

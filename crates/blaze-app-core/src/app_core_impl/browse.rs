@@ -733,6 +733,9 @@ impl AppCore {
         if same == Some(true) && self.browse.trouble.is_none() && !unfolds {
             self.browse.reading = None;
             self.read_for_browse(); // something may have changed in there meanwhile
+            if self.browse.reading.is_none() {
+                self.browse.ours = None; // it's as it was, so what we took away is there again
+            }
             return false;
         }
         self.browse.parts = parts;

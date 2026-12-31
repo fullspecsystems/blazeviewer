@@ -914,11 +914,18 @@ impl Browse {
                 entry: 0,
                 id: "\0".into(), // it isn't waited for
             };
-            self.left = near.map(|near| Left { was, near });
+            self.left = near.map(|near| Left {
+                was,
+                folder: None,
+                near,
+            });
             self.picks.none = true;
         }
         let selected = self.focus.as_ref().map(|f| &f.id);
-        self.ours.take_if(|o| Some(&o.id) != selected);
+        // Good for the one time that it isn't listed any more. If it's still there after the folder was read again, something has its name, and whatever happens to that
+        // isn't Blaze's doing.
+        let read = !self.stale && self.reading.is_none() && answer.asked.ours.is_some();
+        self.ours.take_if(|o| read || Some(&o.id) != selected);
         // Down to one, that's the focus.
         self.picks.many = many.filter(|m| m.set.len() > 1);
         self.picks.changes += 1;
@@ -1056,6 +1063,8 @@ pub(crate) struct Ours {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Left {
     pub was: Spot,
+    /// Whether it was a folder. A file that gets its name later isn't it.
+    pub folder: Option<bool>,
     /// What's at its place now, for the arrow keys to go on from.
     pub near: Spot,
 }
@@ -1340,22 +1349,35 @@ fn selected_after(
         return (rows.find(was).or(Some(was.clone())), None);
     }
     let same = before.is_some_and(|b| b.from(&listing.files) && b.has(was.entry));
+    // A folder with the name that a file had is something else, and Delete would take all that's in it.
+    let folder = match (&spots.focus, &spots.left) {
+        (None, Some(left)) => left.folder,
+        _ => before.and_then(|b| b.listing()).and_then(|l| {
+            let known = was.entry < l.len() && l.has_id(was.entry, &was.id);
+            known.then(|| l.folder(was.entry).is_some())
+        }),
+    };
+    let same_kind = |s: &Spot| folder.is_none_or(|f| f == listing.folder(s.entry).is_some());
     let there = match same && spots.focus.is_some() && rows.has(was.entry) {
         true => Some(was.clone()),
-        false => rows.find(was),
+        false => rows.find(was).filter(same_kind),
     };
     if let Some(there) = there.filter(|s| fits(s.entry)) {
         return (Some(there), None);
     }
     // What isn't a file on disk can't be told apart like this: a photo that has left the library has done so in the library.
     let on_disk = Path::new(&was.id).is_absolute();
-    let gone = find(listing, was).is_none();
+    let found = find(listing, was).map(|entry| Spot {
+        entry,
+        id: was.id.clone(),
+    });
+    let gone = !found.as_ref().is_some_and(same_kind);
     let ours = spots.ours.as_ref().is_some_and(|o| o.id == was.id);
     if spots.focus.is_some() && gone && (!on_disk || ours) {
         return (Some(near), None);
     }
     let was = was.clone();
-    (None, Some(Left { was, near }))
+    (None, Some(Left { was, folder, near }))
 }
 
 /// Where somebody is after the rows have changed: at the same file or folder, or at the nearest one that's still there.

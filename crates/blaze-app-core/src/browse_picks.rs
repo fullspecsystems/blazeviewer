@@ -15,6 +15,8 @@ use std::sync::Arc;
 pub struct ToTrash {
     pub(crate) files: Vec<std::path::PathBuf>,
     pub(crate) folders: Vec<std::path::PathBuf>,
+    /// Which ones they were then. A menu can be open for a long time.
+    pub(crate) asked: crate::file_stamp::Asked,
 }
 
 impl ToTrash {
@@ -101,10 +103,14 @@ pub(crate) fn carry(
     let Some(was) = before.listing() else {
         return BTreeSet::new();
     };
-    let ids: HashSet<String> = set.iter().map(|&e| was.id(e)).collect();
+    // A folder with the name that a file had is something else.
+    let one = |l: &crate::browse_folder::Listing, e| (l.id(e), l.folder(e).is_some());
+    let ids: HashSet<(String, bool)> = set.iter().map(|&e| one(was, e)).collect();
     let there = rows.entries.iter().copied().filter(|&e| fits(e));
-    let same =
-        |e: &usize| Some(listing.id(*e)).is_some_and(|id| !id.is_empty() && ids.contains(&id));
+    let same = |e: &usize| {
+        let it = one(listing, *e);
+        !it.0.is_empty() && ids.contains(&it)
+    };
     there.filter(same).collect()
 }
 

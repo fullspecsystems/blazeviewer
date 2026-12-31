@@ -40,6 +40,15 @@ impl Deck {
     }
 }
 
+/// A question about deleting, and what it waits for.
+pub(crate) struct Question {
+    pub asked: crate::file_stamp::Asked,
+    pub question: crate::contract::CoreEffect,
+    /// How many files somebody has looked at, and since when it's that many.
+    pub looked: usize,
+    pub since: std::time::Instant,
+}
+
 #[derive(Default)]
 pub struct Selection {
     /// The folder, archive or library this is about.
@@ -83,6 +92,8 @@ pub struct Selection {
     pub(crate) pointed: bool,
     /// What couldn't go to the Trash. The question on screen is whether to delete it for good.
     pub(crate) refused: Vec<PathBuf>,
+    /// A question about deleting that comes up as soon as somebody has looked which files it's about.
+    pub(crate) question: Option<Question>,
     /// What those and the ones below were when the question was asked.
     pub(crate) asked: Option<crate::file_stamp::Asked>,
     /// With that question asked before anything left (a drive that deletes for good, known

@@ -624,6 +624,8 @@ impl AppCore {
             || self.archive_load.is_some()
             // Another drive is asked what there is to open (task #322).
             || self.opening.is_some()
+            // Somebody looks which files a question is about, and then it comes up.
+            || self.selection.question.is_some()
             // A thumbnail derive in flight (task #83) keeps the loop polling so
             // `tick` lands it into the strip promptly.
             || self.thumbs.working()
@@ -1723,6 +1725,7 @@ impl AppCore {
         // is recorded here, and a failure puts the item back in the deck. Cheap no-op until
         // the user's first sort spawns the worker.
         self.poll_quick_sort();
+        self.tick_delete_question();
         self.poll_renaming();
         // 0'''. Image export (task #89): open the save dialog once a name suggestion lands, and
         // land finished writes (toast + remembered folder). No-op until the first export.
