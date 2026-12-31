@@ -70,8 +70,8 @@ with any pre-release suffix carried only by the tag.
   .cdg file beside a song of any format, with both in a ZIP, which counts as one song in its folder, and with a raw rip in one .bin file. Damaged graphics are repaired while
   the song plays, and Details say how much was repaired.
 - A .cdg file without its song opens as well, and plays silently. Beside its song it isn't listed by itself. Deleting, moving and renaming a song take its .cdg along.
-- **Disc images** (.iso) open like archives, and so does a .bin file that holds a disc with files. Images that only use UDF, as many DVDs do, can't be opened yet. On Windows and the Mac, Blaze is
-  offered under Open With for .iso and .cdg files. Double-clicking an .iso still mounts it.
+- **Disc images** (.iso) open like archives, and so does a .bin file that holds a disc with files. Images that only use UDF, as many DVDs do, can't be opened yet. Blaze is offered under Open With
+  for .cdg files. On Windows, double-clicking an .iso still mounts it.
 - The card that stands in for an archive says what's in it: how many photos, videos and songs, and the folders and files at the top. For .tar.gz and similar files, which
   would have to be unpacked for that, it stays as it was.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
