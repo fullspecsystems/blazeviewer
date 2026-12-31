@@ -244,6 +244,13 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   that guard in the built library: `strings` on the library finds "tests leave the real Trash alone". (Hit 2026-12-29.)
 - **Two key logs, one added before the app's own `addLocalMonitorForEvents` and one after it, don't say what the app let through.** AppKit asks its monitors in no fixed order:
   with the same code one run asked the last one first and another run the app's own. Log inside the app's own monitor, what comes in and what it hands on. (Hit 2026-12-31.)
+- **macOS asks for the photo library in a virtual Mac, in the name of the tool that runs your commands, and nobody clicked anything:** a command sent into
+  the machine walked a home folder. `find`, `du` or `ls -R` over `~/Pictures` goes into the photo library, and over the home folder into Desktop, Documents
+  and Downloads as well. The question then names the tool (with Parallels, "prltoolsd"), not the app under test. The command hangs until its timeout and
+  returns nothing, and the question stays up while a script reads text and looks at no picture; keys sent meanwhile may land on it. Never walk a home
+  folder there: name the made-up folders one by one. After any command that walks folders, take a picture of the screen before the next key. If a
+  question is up, leave it unanswered and put the machine back to its snapshot. (Hit 2026-12-31: a check that an archive had written nothing ran `find`
+  over `~/Pictures`, and the question stood for four minutes before a picture showed it.)
 
 ## When something only appears after a click
 
