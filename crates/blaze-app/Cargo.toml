@@ -220,6 +220,10 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     # Finding Update.exe at work when Blaze is opened during an update (update.rs).
     "Win32_System_Diagnostics_ToolHelp",
+    # Where the window stands still, with PB_STALL_DIAG=1 (task #403, src/stall_watch.rs): the window's thread's stack,
+    # walked and named by dbghelp. CONTEXT and GetThreadContext live under System_Kernel's gate.
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
     # Precision-touchpad gestures (task #158, src/touchpad.rs): a Direct Manipulation viewport
     # takes the touchpad's contacts (GetPointerType / PT_TOUCHPAD at DM_POINTERHITTEST, seen
     # through a comctl32 window subclass), so a swipe and a pinch arrive as gestures, not wheel.

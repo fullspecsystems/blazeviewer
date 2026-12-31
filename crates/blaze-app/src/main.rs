@@ -106,6 +106,7 @@ mod search_keys;
 mod single_instance;
 #[cfg(windows)]
 mod speech;
+mod stall_watch;
 mod toolbar;
 #[cfg(windows)]
 mod touchpad;
@@ -8093,6 +8094,8 @@ fn main() {
         }
     }
 
+    // Where the window stands still (task #403), with PB_STALL_DIAG=1: from the window's thread, which it watches.
+    stall_watch::start();
     let event_loop = build_event_loop().expect("create event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
 
