@@ -3041,6 +3041,15 @@
             "status": "in-progress"
           }
         ]
+      },
+      {
+        "id": 415,
+        "title": "Windows: holding Space shows fewer photos when nothing keeps the loop awake",
+        "description": "Ember, 2026-12-31, on Gremlin over Remote Desktop, release build, Space held through 200 photos: 27 photos per second without a toolbar with a median of 33 ms between frames, 30 with the egui toolbar (15 ms), 27 with a native one. The egui toolbar is drawn again for every photo, and that keeps the loop at the display's rate. Without it, winit's WaitUntil seems to sleep about two of Windows' default timer steps (15.6 ms each). PB_WAKE_DIAG logs what was asked for against when it woke. To confirm on the real display, then wake in time while a key is held or something plays, without a finer timer for the whole system while Blaze is idle. Measure held Space, a slideshow, GIFs and subtitles before and after, and the power it costs at rest. The Mac and Linux are probably not affected.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
