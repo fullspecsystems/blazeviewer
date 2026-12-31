@@ -174,6 +174,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: picture.song,
+            karaoke: false,
         });
         (core, on, dir)
     }
