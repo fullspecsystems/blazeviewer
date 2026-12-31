@@ -310,6 +310,40 @@ pub(crate) mod tests {
         }
     }
 
+    /// How long the rights take for a folder of 10,000 files moved between two folders that pass on different ones: the
+    /// one call on the worker after the rename. `cargo test -p blaze-app-core --lib rights_for_ten_thousand -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore = "a timing, and 10,000 files on the drive"]
+    fn rights_for_ten_thousand_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shared, private) = two_folders(dir.path());
+        let from = private.join("trip");
+        for part in 0..10 {
+            let sub = from.join(format!("day {part}"));
+            std::fs::create_dir_all(&sub).unwrap();
+            for n in 0..1000 {
+                std::fs::write(sub.join(format!("{n:04}.jpg")), b"x").unwrap();
+            }
+        }
+        let mut took = Vec::new();
+        for round in 0..3 {
+            let (a, b) = match round % 2 {
+                0 => (&private, &shared),
+                _ => (&shared, &private),
+            };
+            let (at, to) = (a.join("trip"), b.join("trip"));
+            std::fs::rename(&at, &to).unwrap();
+            // Another pair each time, so nothing is remembered from before.
+            let began = std::time::Instant::now();
+            super::after_a_move(a, &to);
+            took.push(began.elapsed());
+            let photo = to.join("day 9").join("0999.jpg");
+            assert_eq!(readable(&photo), b == &shared, "round {round}");
+        }
+        eprintln!("10,000 files: {took:?}");
+    }
+
     /// Two folders that pass on the same: nothing to do. A file with a right of its own keeps it, as Explorer leaves it.
     #[test]
     fn what_the_folders_pass_on_is_compared() {
