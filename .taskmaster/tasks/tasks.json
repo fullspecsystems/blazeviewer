@@ -3308,6 +3308,24 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 429,
+        "title": "Windows: a moved file gets the permissions of its new folder",
+        "description": "After a move on the same drive Explorer gives a file or folder the inherited rights of the folder it's in now, and Blaze's rename keeps those of the old one (Armin, 2026-12-31; 0.11.2 does so as well). Only for a move into another folder, only when the two folders pass on different rights, on the worker, and a failure there never fails the move. Rights set on the item itself and protected items stay. The repair for Undo from the Recycle Bin does the same after its rename. In 0.12 if it's solid, otherwise right after.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 430,
+        "title": "An archive's empty folders in Browse",
+        "description": "On a disk an empty folder has its row, and in an archive it has none, as the table of contents is read without its folders (Fabio, 2026-12-31). After 0.12. Look at each format: ZIP, 7z, tar and RAR name them, a disc image does too.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

@@ -288,6 +288,10 @@ version = "0.1.0"
 [[package]]
 name = "blaze-pattern"
 version = "0.1.0"
+dependencies = [
+ "unicode-normalization",
+ "unicode-segmentation",
+]
 
 [[package]]
 name = "blaze-source"
@@ -307,6 +311,7 @@ dependencies = [
  "sevenz-rust2",
  "sha2 0.10.9",
  "tar",
+ "unicode-normalization",
  "zip",
 ]
 

@@ -796,7 +796,7 @@ fn whats_gone_for_good_is_said() {
     core.native_toast = true;
     core.trash_files(vec![root.join("forgood/a.jpg")]);
     done(&mut core);
-    let of = "so it can't be undone";
+    let of = "so this can't be undone";
     assert!(
         said(&core).contains("deleted") && said(&core).contains(of),
         "{}",
