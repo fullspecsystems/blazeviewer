@@ -124,12 +124,12 @@ const LIGHT: Look = Look {
 /// A high-contrast theme's colours, as `0xRRGGBB`: the window, its text, the highlight and its text, and text that can't
 /// be used.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Contrast {
-    window: u32,
-    text: u32,
-    highlight: u32,
-    highlight_text: u32,
-    gray: u32,
+pub(crate) struct Contrast {
+    pub window: u32,
+    pub text: u32,
+    pub highlight: u32,
+    pub highlight_text: u32,
+    pub gray: u32,
 }
 
 /// What the strip is drawn with. In a high-contrast theme every colour is Windows' own, so that none of ours wins (Rowan):
@@ -157,7 +157,7 @@ fn look(dark: bool, contrast: Option<Contrast>, accent: u32) -> Look {
 }
 
 /// The high-contrast theme's colours while one is on.
-fn high_contrast() -> Option<Contrast> {
+pub(crate) fn high_contrast() -> Option<Contrast> {
     use windows::Win32::Graphics::Gdi::{
         GetSysColor, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW,
         COLOR_WINDOWTEXT,
@@ -248,6 +248,9 @@ struct Shared {
     actions: Vec<PanelAction>,
     /// The button a screen reader has just pressed, and when: its new state is said when it comes ([`announce`]).
     pressed_by_reader: Option<(usize, std::time::Instant)>,
+    /// The live region a screen reader's press is said through, once made, and its words ([`announce`]).
+    live: isize,
+    live_words: String,
     /// Narrator's stand-in for each button ([`sync_proxies`]), whether it's one that's on or off, and what it last said:
     /// where it was, its words, whether it was on and could be used.
     proxies: Vec<Proxy>,
@@ -928,7 +931,10 @@ fn sync_proxies() {
                 // has the keyboard. This one gives the keyboard back to the photo (Armin), so Narrator said nothing.
                 if reader == Some(i) && p.toggle && before.2 != now.2 {
                     let name = now.1.split("  ").next().unwrap_or(&now.1);
-                    announce(h, &format!("{name} {}", if now.2 { "on" } else { "off" }));
+                    announce(
+                        parent,
+                        &format!("{name} {}", if now.2 { "on" } else { "off" }),
+                    );
                     said = Some(i);
                 }
             }
@@ -942,40 +948,142 @@ fn sync_proxies() {
     });
 }
 
-/// A sentence for screen readers to say whatever has the keyboard (UI Automation's notification, Windows 10 1709 and later),
-/// from a stand-in's window. Narrator and NVDA read it. Nothing happens without a screen reader, or on an older Windows.
-fn announce(h: HWND, words: &str) {
-    use windows::core::{IUnknown, Interface, BSTR, HRESULT};
-    #[link(name = "uiautomationcore")]
-    extern "system" {
-        fn UiaHostProviderFromHwnd(hwnd: HWND, provider: *mut *mut core::ffi::c_void) -> HRESULT;
-        fn UiaRaiseNotificationEvent(
-            provider: *mut core::ffi::c_void,
-            kind: i32,
-            processing: i32,
-            display: *const u16,
-            activity: *const u16,
-        ) -> HRESULT;
-    }
-    const NOTIFICATION_KIND_ACTION_COMPLETED: i32 = 2;
-    const NOTIFICATION_PROCESSING_MOST_RECENT: i32 = 3;
-    let mut raw = std::ptr::null_mut();
-    // SAFETY: a host provider for our own window, released when `provider` goes; the strings live past the call.
-    unsafe {
-        if UiaHostProviderFromHwnd(h, &mut raw).is_err() || raw.is_null() {
-            return;
+/// A sentence for screen readers to say whatever has the keyboard: a live region, a text of one pixel that draws nothing,
+/// given the words and the system told they changed. Narrator reads it at once (assertive). Made at the first press by a
+/// screen reader, so nobody else has it. UI Automation's notification from the stand-in's window returned S_OK and was
+/// never heard (Armin, 0 of 6), as such a host provider isn't one of ours; a live region was, 2 of 2.
+fn announce(parent: HWND, words: &str) {
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+    use windows::Win32::UI::WindowsAndMessaging::{WS_EX_TRANSPARENT, WS_VISIBLE};
+    const EVENT_OBJECT_NAMECHANGE: u32 = 0x800C;
+    const EVENT_OBJECT_LIVEREGIONCHANGED: u32 = 0x8019;
+    let Some(live) = write(|s| {
+        s.live_words = words.to_string();
+        s.live
+    }) else {
+        return;
+    };
+    let mut h = HWND(live as *mut _);
+    if live == 0 {
+        // SAFETY: a child window of our own toolbar, on its thread; destroyed with it.
+        unsafe {
+            let Ok(made) = CreateWindowExW(
+                WS_EX_TRANSPARENT,
+                w!("STATIC"),
+                PCWSTR::null(),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                1,
+                1,
+                Some(parent),
+                None,
+                None,
+                None,
+            ) else {
+                return;
+            };
+            let _ = SetWindowSubclass(made, Some(live_proc), 0x5451, 0);
+            assertive(made);
+            h = made;
         }
-        let provider = IUnknown::from_raw(raw);
-        let display = BSTR::from(words);
-        let activity = BSTR::from("BlazeToolbar");
-        let _ = UiaRaiseNotificationEvent(
-            provider.as_raw(),
-            NOTIFICATION_KIND_ACTION_COMPLETED,
-            NOTIFICATION_PROCESSING_MOST_RECENT,
-            std::mem::transmute_copy::<BSTR, *const u16>(&display),
-            std::mem::transmute_copy::<BSTR, *const u16>(&activity),
-        );
+        write(|s| s.live = h.0 as isize);
     }
+    changed(h, EVENT_OBJECT_NAMECHANGE);
+    changed(h, EVENT_OBJECT_LIVEREGIONCHANGED);
+}
+
+/// A window made a live region that's said at once (UIA's LiveSetting, Assertive), through Active Accessibility's
+/// property service (IAccPropServices::SetHwndProp), called by hand for one call, without the crate's accessibility feature.
+unsafe fn assertive(h: HWND) {
+    use windows::core::{IUnknown, Interface, GUID, HRESULT};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    const CACC_PROP_SERVICES: GUID = GUID::from_u128(0xb5f8350b_0548_48b1_a6ee_88bd00b4a5e7);
+    const IID_IACC_PROP_SERVICES: GUID = GUID::from_u128(0x6e26e776_04f0_495d_80e4_3330352e3169);
+    const LIVE_SETTING: GUID = GUID::from_u128(0xc12bcd8e_2a8e_4950_8ae7_3625111d58eb);
+    const OBJID_CLIENT: u32 = 0xFFFF_FFFC;
+    const CHILDID_SELF: u32 = 0;
+    const VT_I4: u16 = 3;
+    const ASSERTIVE: u64 = 2;
+    /// A VARIANT as it lies in memory on 64-bit Windows: its type, three reserved words, and 16 bytes of value.
+    #[repr(C)]
+    struct Variant {
+        vt: u16,
+        reserved: [u16; 3],
+        value: [u64; 2],
+    }
+    type SetHwndProp =
+        unsafe extern "system" fn(*mut core::ffi::c_void, HWND, u32, u32, GUID, Variant) -> HRESULT;
+    let Ok(unknown) =
+        CoCreateInstance::<_, IUnknown>(&CACC_PROP_SERVICES, None, CLSCTX_INPROC_SERVER)
+    else {
+        return;
+    };
+    let mut raw = std::ptr::null_mut();
+    if unknown.query(&IID_IACC_PROP_SERVICES, &mut raw).is_err() || raw.is_null() {
+        return;
+    }
+    let services = IUnknown::from_raw(raw);
+    // IUnknown's three, then SetPropValue, SetPropServer, ClearProps, and SetHwndProp.
+    let vtable = *(services.as_raw() as *const *const usize);
+    let set: SetHwndProp = std::mem::transmute(*vtable.add(6));
+    let on = Variant {
+        vt: VT_I4,
+        reserved: [0; 3],
+        value: [ASSERTIVE, 0],
+    };
+    let _ = set(
+        services.as_raw(),
+        h,
+        OBJID_CLIENT,
+        CHILDID_SELF,
+        LIVE_SETTING,
+        on,
+    );
+}
+
+/// The live region: draws nothing, lets the mouse through, and its words are the last thing said ([`announce`]).
+unsafe extern "system" fn live_proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::WM_NCHITTEST;
+    const HTTRANSPARENT: isize = -1;
+    const WM_SETTEXT: u32 = 0x000C;
+    const WM_GETTEXT: u32 = 0x000D;
+    const WM_GETTEXTLENGTH: u32 = 0x000E;
+    let words =
+        || -> Vec<u16> { read(|s| s.live_words.encode_utf16().collect()).unwrap_or_default() };
+    match msg {
+        WM_NCHITTEST => return LRESULT(HTTRANSPARENT),
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SETTEXT => return LRESULT(1),
+        WM_GETTEXTLENGTH => return LRESULT(words().len() as isize),
+        WM_GETTEXT => {
+            let room = wp.0;
+            let out = lp.0 as *mut u16;
+            if room == 0 || out.is_null() {
+                return LRESULT(0);
+            }
+            let words = words();
+            let n = words.len().min(room - 1);
+            std::ptr::copy_nonoverlapping(words.as_ptr(), out, n);
+            *out.add(n) = 0;
+            return LRESULT(n as isize);
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let _ = BeginPaint(h, &mut ps);
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    windows::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp)
 }
 
 /// A stand-in draws nothing, lets the mouse through to the strip, and Narrator's click on it uses its button.
