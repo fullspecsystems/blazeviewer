@@ -1265,7 +1265,11 @@ unsafe fn fill(dc: HDC, r: RECT, color: u32) {
 }
 
 unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
-    let look = look(s.dark, high_contrast(), accent());
+    draw_with(dc, all, s, look(s.dark, high_contrast(), accent()));
+}
+
+/// The strip in `look`'s colours.
+unsafe fn draw_with(dc: HDC, all: RECT, s: &Shared, look: Look) {
     let px = |points: f64| (points * s.scale).round() as i32;
     fill(dc, all, look.back);
     // The line below the strip, between it and what's under it, as below Explorer's command bar.
@@ -1338,8 +1342,6 @@ unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
         }
         let ink = match (b.enabled, b.on) {
             (false, _) => look.off,
-            // On a slideshow's button half filled in high contrast, the highlight's text would vanish in the window colour.
-            (true, true) if !look.ours && b.label.is_some() && glide_part(s).is_some() => look.text,
             (true, true) => look.on_ink,
             (true, false) if pressed => look.quiet,
             (true, false) if hovered => look.hover_ink,
@@ -1355,23 +1357,61 @@ unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
             SetTextColor(dc, rgb(s.detail));
             glyph(dc, s.icons, glyph_box, part, b.mirror);
         }
-        SetTextColor(dc, rgb(ink));
-        glyph(dc, s.icons, glyph_box, b.glyph, b.mirror);
-        if let Some((words, _)) = &b.label {
-            let old = SelectObject(dc, HGDIOBJ(s.small as *mut _));
-            let mut at = RECT {
-                left: glyph_box.right,
-                ..b.rect
-            };
-            let mut text = wide(words);
-            let n = text.len() - 1;
-            DrawTextW(
-                dc,
-                &mut text[..n],
-                &mut at,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-            SelectObject(dc, old);
+        let face = |ink: u32| {
+            SetTextColor(dc, rgb(ink));
+            glyph(dc, s.icons, glyph_box, b.glyph, b.mirror);
+            if let Some((words, _)) = &b.label {
+                let old = SelectObject(dc, HGDIOBJ(s.small as *mut _));
+                let mut at = RECT {
+                    left: glyph_box.right,
+                    ..b.rect
+                };
+                let mut text = wide(words);
+                let n = text.len() - 1;
+                DrawTextW(
+                    dc,
+                    &mut text[..n],
+                    &mut at,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                SelectObject(dc, old);
+            }
+        };
+        // In high contrast the slideshow's button is the highlight as far as the slide has gone and the window's colour
+        // after: its icon and words are the highlight's text over the one and the window's text over the other. In one
+        // colour they had 1.4 to 1.9 to 1 against what was behind them (Armin).
+        let split = (!look.ours && b.on && b.label.is_some())
+            .then(|| glide_part(s))
+            .flatten();
+        match split {
+            Some(part) => {
+                use windows::Win32::Graphics::Gdi::{CreateRectRgnIndirect, SelectClipRgn};
+                let done =
+                    b.rect.left + ((b.rect.right - b.rect.left) as f32 * part).round() as i32;
+                for (clip, ink) in [
+                    (
+                        RECT {
+                            left: done,
+                            ..b.rect
+                        },
+                        look.text,
+                    ),
+                    (
+                        RECT {
+                            right: done,
+                            ..b.rect
+                        },
+                        look.on_ink,
+                    ),
+                ] {
+                    let region = CreateRectRgnIndirect(&clip);
+                    let _ = SelectClipRgn(dc, Some(region));
+                    face(ink);
+                    let _ = SelectClipRgn(dc, None);
+                    let _ = DeleteObject(HGDIOBJ(region.0));
+                }
+            }
+            None => face(ink),
         }
     }
     if let Some((words, mut at)) = s.counter.clone() {
@@ -1571,6 +1611,92 @@ mod tests {
             ask(BM_GETCHECK, 0, 0),
             1,
             "the info panel is on in the sample"
+        );
+    }
+
+    /// In high contrast, a slideshow's button half gone by: its icon, over the highlight, is drawn in the highlight's text,
+    /// and its words, over the window's colour, in the window's text (Armin: in one colour they had 1.4 to 1.9 to 1).
+    #[test]
+    fn a_slideshow_in_high_contrast_keeps_its_icon_readable() {
+        use windows::Win32::Graphics::Gdi::{
+            CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+        };
+        let c = Contrast {
+            window: 0x000000,
+            text: 0xFFFFFF,
+            highlight: 0x1AEBFF,
+            highlight_text: 0x000000,
+            gray: 0x3FF23F,
+        };
+        let keymap = Keymap::defaults();
+        let (w, h) = (1400, 44);
+        let (buttons, lines, counter) = lay_out(&state(), &keymap, w, 1.0);
+        let show = buttons.iter().find(|b| b.label.is_some()).unwrap().rect;
+        let mut s = Shared {
+            buttons,
+            lines,
+            counter,
+            scale: 1.0,
+            dark: true,
+            glide: Some((0.5, None, std::time::Instant::now())),
+            ..Default::default()
+        };
+        fonts(&mut s, 1.0);
+        let pixels = unsafe {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let dc = CreateCompatibleDC(None);
+            let mut bits = std::ptr::null_mut();
+            let bitmap =
+                CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let old = SelectObject(dc, HGDIOBJ(bitmap.0));
+            draw_with(
+                dc,
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: w,
+                    bottom: h,
+                },
+                &s,
+                look(true, Some(c), 0xFF7A1A),
+            );
+            let pixels = std::slice::from_raw_parts(bits as *const u32, (w * h) as usize).to_vec();
+            SelectObject(dc, old);
+            let _ = DeleteObject(HGDIOBJ(bitmap.0));
+            let _ = DeleteDC(dc);
+            pixels
+        };
+        let at = |x: i32, y: i32| pixels[(y * w + x) as usize] & 0xFFFFFF;
+        let light = |p: u32| ((p >> 16) & 0xFF) + ((p >> 8) & 0xFF) + (p & 0xFF) > 600;
+        let done = show.left + (show.right - show.left) / 2;
+        // The icon sits in the filled half: nothing light on the highlight, and some dark ink.
+        let icon: Vec<u32> = (show.left + 8..done - 2)
+            .flat_map(|x| (show.top + 4..show.bottom - 4).map(move |y| (x, y)))
+            .map(|(x, y)| at(x, y))
+            .collect();
+        assert!(!icon.contains(&0xFFFFFF), "white ink on the highlight");
+        assert!(
+            icon.contains(&0x000000),
+            "the icon is drawn dark on the highlight"
+        );
+        // The words sit in the rest, on the window's colour: light ink there.
+        let words: Vec<u32> = (done + 2..show.right - 2)
+            .flat_map(|x| (show.top + 4..show.bottom - 4).map(move |y| (x, y)))
+            .map(|(x, y)| at(x, y))
+            .collect();
+        assert!(
+            words.iter().any(|&p| light(p)),
+            "the words are drawn light on the window's colour"
         );
     }
 
