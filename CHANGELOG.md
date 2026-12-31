@@ -76,7 +76,7 @@ with any pre-release suffix carried only by the tag.
   for it, and links aren't followed. A size such as "9 KB+" means that some of the folder couldn't be read.
 - **An archive's folders are in Browse**, as on a disk: open one in the list or go into it, and Up, Back and the path at the top lead through the archive. All Files lists what Blaze can't show, too.
   What's in an archive can't be renamed, moved or deleted.
-- **Disc images** (.iso) open like archives, and so does a .bin file that holds a disc with files. Images that only use UDF, as many DVDs do, can't be opened yet. Blaze is offered under Open With
+- **Disc images** (.iso) open like archives, and so does a .bin file that holds a disc with files. If the copy of a disc was broken off, the files that are missing are still listed, and Blaze says that they're cut off. Images that only use UDF, as many DVDs do, can't be opened yet. Blaze is offered under Open With
   for .cdg files, and on the Mac for .iso files. Double-clicking an .iso still mounts it. On Windows, Blaze is listed for .iso and .7z files under Open With,
   Choose another app.
 - The card that stands in for an archive says what's in it: how many photos, videos and songs, and the folders and files at the top. For .tar.gz and similar files, which
@@ -145,7 +145,7 @@ with any pre-release suffix carried only by the tag.
 - On Windows and Linux, red and orange buttons in dialogs show a frame when you get to them with Tab or the arrow keys.
 - On Linux, a very short tap on Next or Previous in the toolbar works.
 - The card of an archive no longer dims for a moment after you resize the window.
-- When another program replaces the archive that's open in Blaze, a message says so. Open the archive again, or refresh Browse, to see what's in it now.
+- When another program replaces the archive that's open in Blaze, a message says so. Open the archive again, or choose Refresh, to see what's in it now.
 - Save Rotation on a photo that's in the folder through a symbolic link rotates the photo itself. Before, the link was replaced with a rotated copy.
 - On Windows, a photo or folder that you move to another folder on the same drive gets that folder's permissions, as in File Explorer. Before, it kept the old ones, so others couldn't open it in a shared folder.
 - On the Mac, copying a file that's locked in Finder with Quick Sort works. Before, it failed and left a temporary file behind.

@@ -148,6 +148,8 @@ struct Disc {
     joliet: Option<Listing>,
     /// It has another file system as well, or only that one.
     udf: bool,
+    /// How long it says it is. An image that's shorter was broken off while it was copied.
+    len: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,6 +158,9 @@ struct DiscFile {
     size: u64,
     /// More than one for a file of 4 GB and up.
     parts: Vec<Part>,
+    /// Some of it lies behind the end of an image that was broken off. It's listed, as in a RAR that was, so that somebody who reads an old disc sees which ones are
+    /// missing: three photos of eight without a word looked like all there were (Fabio, 2026-12-31).
+    cut: bool,
 }
 
 fn u16_le(b: &[u8], at: usize) -> u64 {
@@ -178,6 +183,9 @@ impl Disc {
                 b"CD001" => {
                     let block = u16_le(&b, 128);
                     let sound = matches!(block, 512 | 1024 | 2048);
+                    if sound {
+                        disc.len = disc.len.max(u32_le(&b, 80) * block);
+                    }
                     let listing = |joliet| {
                         let (place, len) = (u32_le(&b, 156 + 2), u32_le(&b, 156 + 10));
                         let root = Part {
@@ -279,6 +287,7 @@ fn rock_ridge_name(
 fn files_of<R: Read + Seek>(
     image: &mut Image<R>,
     listing: Listing,
+    broken_off: bool,
     progress: Option<&OpenProgress>,
 ) -> Result<(Vec<DiscFile>, bool), OpenError> {
     let mut files: Vec<DiscFile> = Vec::new();
@@ -378,15 +387,21 @@ fn files_of<R: Read + Seek>(
                 continue;
             }
             // Not all of it was copied, or never was in there.
-            if !parts.iter().all(there) {
-                cut_off = true;
+            let cut = !parts.iter().all(there);
+            cut_off |= cut;
+            if cut && !broken_off {
                 continue;
             }
             if files.len() >= MAX_FILES {
                 return Err(OpenError::Corrupt("it has too many files".into()));
             }
             let size = parts.iter().map(|p| p.len).sum();
-            files.push(DiscFile { name, size, parts });
+            files.push(DiscFile {
+                name,
+                size,
+                parts,
+                cut,
+            });
         }
     }
     files.sort_by(|a, b| crate::order::entry_cmp(&a.name, &b.name));
@@ -409,9 +424,10 @@ fn list<R: Read + Seek>(file: R, progress: Option<&OpenProgress>) -> Result<Foun
     let udf = disc.udf;
     let mut cut_off = false;
     for listing in [disc.joliet, disc.basic].into_iter().flatten() {
-        let (files, some_cut_off) = files_of(&mut image, listing, progress)?;
+        let broken_off = image.data_len() < disc.len;
+        let (files, some_cut_off) = files_of(&mut image, listing, broken_off, progress)?;
         cut_off |= some_cut_off;
-        if !files.is_empty() {
+        if files.iter().any(|f| !f.cut) {
             return Ok(Found {
                 files,
                 udf,
@@ -494,7 +510,7 @@ impl DiscImage {
             |f: &DiscFile| f.size <= MAX_ENTRY_BYTES && archive_item(&f.name, &is_supported);
         let items: Vec<usize> = (0..files.len()).filter(|&i| shows(&files[i])).collect();
         // A small text at the beginning of a disc is often still there when the photos aren't.
-        if items.is_empty() && cut_off {
+        if cut_off && items.iter().all(|&i| files[i].cut) {
             return Err(only_the_beginning());
         }
         // Many DVDs have a note for old computers in one format, and everything else in the other.
@@ -517,6 +533,10 @@ impl DiscImage {
 
     fn read(&self, file: &DiscFile, most: u64) -> io::Result<Vec<u8>> {
         let gone = || io::Error::from(io::ErrorKind::InvalidData);
+        if file.cut {
+            let why = crate::rar::UNAVAIL_TRUNCATED;
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, why));
+        }
         let mut image = Image::new(File::open(&self.path)?)?.ok_or_else(gone)?;
         let mut left = file.size.min(most);
         let mut bytes = Vec::new();

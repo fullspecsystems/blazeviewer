@@ -84,6 +84,7 @@ impl Made {
             if joliet {
                 about[88..91].copy_from_slice(b"%/E");
             }
+            about[80..84].copy_from_slice(&(next as u32).to_le_bytes());
             about[128..130].copy_from_slice(&2048u16.to_le_bytes());
             let root = record(&[0], sector_of(""), 2048, 2, &[]);
             about[156..156 + root.len()].copy_from_slice(&root);
@@ -292,9 +293,21 @@ fn half_a_disc_is_damaged_and_not_empty() {
     let disc = Made::new(&[("Read me.txt", b"x"), ("a.jpg", &photo), ("z.jpg", &photo)]);
     let good = disc.build();
     assert_eq!(open(&good).1.unwrap().len(), 2);
-    // The last photo is missing. The other one is shown.
-    let one = open(&good[..good.len() - 2 * 2048]).1.unwrap();
-    assert_eq!(one.len(), 1);
+    // The last photo is missing. The other one is shown, and it says so itself.
+    let (_dir, one) = open(&good[..good.len() - 2 * 2048]);
+    let one = one.unwrap();
+    assert_eq!((one.len(), one.name(1)), (2, "Z.JPG"));
+    assert_eq!(one.bytes(0).unwrap(), photo);
+    for lost in [one.bytes(1), one.bytes_prefix(1, 100)] {
+        let why = lost.unwrap_err();
+        assert_eq!(why.kind(), io::ErrorKind::UnexpectedEof);
+        assert!(why.to_string().contains("cut off"), "{why}");
+    }
+    // An image that's as long as it says has a file in its list that never was in there. Nobody misses that.
+    let mut odd = good.clone();
+    let z = odd.windows(7).position(|w| w == b"Z.JPG;1").unwrap() - 33;
+    odd[z + 2..z + 6].copy_from_slice(&(1u32 << 20).to_le_bytes());
+    assert_eq!(open(&odd).1.unwrap().len(), 1);
     // Both are.
     let none = open(&good[..good.len() - 5 * 2048]).1;
     assert!(
@@ -335,7 +348,7 @@ fn damaged_discs_only_fail() {
             }
             if let Ok(Found { files, .. }) = list(io::Cursor::new(&bad), None) {
                 let inside = |p: &Part| p.at + p.len <= bad.len() as u64;
-                assert!(files.iter().all(|f| f.parts.iter().all(inside)));
+                assert!(files.iter().all(|f| f.cut || f.parts.iter().all(inside)));
             }
         }
     }
