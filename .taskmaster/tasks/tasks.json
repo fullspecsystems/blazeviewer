@@ -3241,7 +3241,7 @@
         "id": 427,
         "title": "Windows: the Transcript tab has no text for a screen reader",
         "description": "The lines of a transcript or of a karaoke song's lyrics are in the tree without their text, and no panel is in it at all until something makes Blaze draw again, such as the mouse (Armin, ARM64 VM, 2026-12-31). Ember has the details and the cause of the second part. The panel is drawn in crates/blaze-app/src/panels_ui/transcript.rs, without widget_info.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           416,
@@ -3251,14 +3251,14 @@
           {
             "id": 1,
             "title": "Each line says its text, its time, and whether it's the one being sung or spoken",
-            "description": "With a click on it as its action, as with the mouse.",
-            "status": "pending"
+            "description": "With a click on it as its action, as with the mouse. Built by Ember, 01ed8b12, with a test. Armin still has to listen to it with Narrator.",
+            "status": "review"
           },
           {
             "id": 2,
             "title": "The panels are there when a screen reader asks for the first time",
-            "description": "Without the mouse having to move.",
-            "status": "pending"
+            "description": "Without the mouse having to move. Built by Ember, 01ed8b12, with a test. Armin still has to listen to it with Narrator.",
+            "status": "review"
           },
           {
             "id": 3,
