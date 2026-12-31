@@ -621,7 +621,8 @@ mod windows_bin {
         }
     }
 
-    /// Explorer told that a file came out of the bin, so that an open Recycle Bin window shows no entry that's gone.
+    /// Explorer told that a file came out of the bin: where it is now, and that the bin changed, so that an open Recycle Bin
+    /// window shows no entry that's gone.
     pub(super) fn told_moved(from: &Path, to: &Path) {
         use windows::Win32::UI::Shell::{
             SHChangeNotify, SHCNE_RENAMEFOLDER, SHCNE_RENAMEITEM, SHCNF_PATHW,
@@ -640,6 +641,34 @@ mod windows_bin {
                 Some(from.as_ptr().cast()),
                 Some(to.as_ptr().cast()),
             );
+        }
+        // An open Recycle Bin window listens to the bin's own place among the shell's, not to the folder on the drive:
+        // without this its entry stayed (Armin: gone in 35 to 48 ms with it, and with nothing else that names paths).
+        use windows::Win32::UI::Shell::{FOLDERID_RecycleBinFolder, SHCNE_UPDATEDIR, SHCNF_IDLIST};
+        // Declared here: the crate's own need a feature of the windows crate that this one doesn't build with by itself.
+        #[link(name = "shell32")]
+        extern "system" {
+            fn SHGetKnownFolderIDList(
+                id: *const windows::core::GUID,
+                flags: u32,
+                token: *mut std::ffi::c_void,
+                list: *mut *mut std::ffi::c_void,
+            ) -> windows::core::HRESULT;
+            fn ILFree(list: *mut std::ffi::c_void);
+        }
+        let mut bin = std::ptr::null_mut();
+        // SAFETY: the bin's ID list, freed once after the call.
+        unsafe {
+            let got = SHGetKnownFolderIDList(
+                &FOLDERID_RecycleBinFolder,
+                0,
+                std::ptr::null_mut(),
+                &mut bin,
+            );
+            if got.is_ok() && !bin.is_null() {
+                SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, Some(bin as *const _), None);
+                ILFree(bin);
+            }
         }
     }
 }
