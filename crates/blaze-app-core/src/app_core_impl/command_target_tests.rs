@@ -1,7 +1,7 @@
 //! Which files a command is about (task #414), after R1 to R4 in `.taskmaster/docs/interaction-model-plan.md`.
 
 use super::super::browse::folder_tests::{tree, viewing};
-use super::super::browse::tests::{at, filter, settle};
+use super::super::browse::tests::{at, filter, settle, shown};
 use super::super::browse_keys::tests::press;
 use super::*;
 use crate::browse_picks::Pick;
@@ -368,4 +368,202 @@ fn checks_have_no_part_in_an_ordinary_command() {
             "round {round}: {answers:#?}"
         );
     }
+}
+
+/// A Live Photo with its edits, and two folders. `all`: All Files is on.
+fn pair(all: bool) -> (tempfile::TempDir, PathBuf, AppCore) {
+    let (still, movie) = crate::live_pair::tests::pair("01234567-89AB-CDEF-0123-456789ABCDEF");
+    let (dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "other/c.jpg"]);
+    std::fs::write(root.join("trip/live.heic"), still).unwrap();
+    std::fs::write(root.join("trip/live.mov"), movie).unwrap();
+    std::fs::write(root.join("trip/live.xmp"), "edits").unwrap();
+    let mut core = viewing(&root, "trip", 0);
+    core.native_toast = true;
+    (core.rename_many.has_window, core.rename_many.has_dialog) = (true, true);
+    core.browse_set_all_files(all);
+    core.browse_to(root.join("trip"));
+    core.browse_refresh();
+    settle(&mut core);
+    core.browse_take_keys(true);
+    core.browse_focus(at(&core, "live.heic", 0));
+    (dir, root, core)
+}
+
+/// Whoever begins with All Files on means exactly the blue rows, also when the list shows something else by the time it happens. And the other way round.
+fn now_the_other_way(core: &mut AppCore, all: bool) {
+    core.browse_set_all_files(!all);
+    settle(core);
+}
+
+/// In the dialog for many.
+fn live_becomes_pier(core: &mut AppCore) {
+    let way = crate::rename_many::Way::Replace {
+        find: "live".into(),
+        with: "pier".into(),
+        regex: false,
+    };
+    core.rename_ask(way, crate::rename_many::Extras::default());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !core.rename_view().is_some_and(|v| v.can_go) {
+        assert!(std::time::Instant::now() < end, "no plan");
+        core.tick();
+    }
+    core.rename_go();
+}
+
+/// R7. It's decided when the command is given: at Copy and not at Paste, when the field opens and not at Return, at the question and not at the Yes.
+#[test]
+fn what_goes_along_is_decided_when_the_command_is_given() {
+    for all in [false, true] {
+        let along = |root: &Path, name: &str| {
+            let there = |ending: &str| root.join(format!("{name}.{ending}")).exists();
+            assert!(there("heic"), "{:?}", on_disk(root));
+            let both = [there("mov"), there("xmp")];
+            assert_eq!(
+                both,
+                [!all; 2],
+                "{name}, all files at first: {all}, {:?}",
+                on_disk(root)
+            );
+        };
+        // Copy, Paste in another folder.
+        let (_dir, root, mut core) = pair(all);
+        core.browse_copy_picked(false);
+        let copied = core.effects.drain(..).find_map(|e| match e {
+            CoreEffect::WriteClipboard(contract::ClipboardPayload::Files { files, .. }) => {
+                Some(files)
+            }
+            _ => None,
+        });
+        now_the_other_way(&mut core, all);
+        core.browse_to(root.join("other"));
+        settle(&mut core);
+        assert!(core.browse_paste(copied.unwrap(), false));
+        done(&mut core);
+        along(&root, "other/live");
+        // The name in its row.
+        let (_dir, root, mut core) = pair(all);
+        let field = core.browse_named(at(&core, "live.heic", 0)).unwrap();
+        now_the_other_way(&mut core, all);
+        core.browse_rename_it(&field, "ferry").unwrap();
+        done(&mut core);
+        along(&root, "trip/ferry");
+        // The dialog for many, with a file that changes meanwhile, so that it begins again.
+        let (_dir, root, mut core) = pair(all);
+        core.browse_rename_picked();
+        now_the_other_way(&mut core, all);
+        core.rename_window_looks_again();
+        live_becomes_pier(&mut core);
+        done(&mut core);
+        along(&root, "trip/pier");
+        // The question about two.
+        let (_dir, root, mut core) = pair(all);
+        core.browse_pick(at(&core, "a.jpg", 0), Pick::Toggle);
+        core.browse_trash_picked();
+        assert!(asks(&mut core).is_some());
+        now_the_other_way(&mut core, all);
+        core.dialog_open = false;
+        core.answer_delete_confirm(true);
+        done(&mut core);
+        let left = on_disk(&root);
+        assert!(!left.contains(&"trip/live.heic".to_string()));
+        assert_eq!(left.contains(&"trip/live.mov".to_string()), all, "{left:?}");
+    }
+}
+
+/// R7. By the photo it's never about rows, so what belongs to the photo goes along as ever, whatever the list shows beside it.
+#[test]
+fn beside_the_photo_all_files_changes_nothing() {
+    for all in [false, true] {
+        let (_dir, root, mut core) = pair(all);
+        let photo =
+            (0..core.source.len()).find(|&i| core.source.path(i).unwrap().ends_with("live.heic"));
+        core.playlist.jump_to(photo.unwrap());
+        shown(&mut core);
+        core.browse_take_keys(false);
+        core.handle(CoreEvent::MenuAction(Action::AdvancedRename));
+        live_becomes_pier(&mut core);
+        done(&mut core);
+        for ending in ["heic", "mov", "xmp"] {
+            assert!(
+                root.join(format!("trip/pier.{ending}")).exists(),
+                "{all} {:?}",
+                on_disk(&root)
+            );
+        }
+    }
+}
+
+/// R5. A filter or another folder takes rows away, and then they aren't selected any more. Nothing takes their place, not even when they're listed again.
+#[test]
+fn what_is_filtered_away_isnt_selected_any_more() {
+    let (_dir, root, mut core) = shelf(12);
+    let before = on_disk(&root);
+    core.browse_take_keys(true);
+    core.browse_focus(at(&core, "a1.jpg", 0));
+    core.browse_pick(at(&core, "a2.jpg", 0), Pick::Toggle);
+    for text in ["view", ""] {
+        filter(&mut core, text);
+        core.browse_take_keys(true);
+        assert_eq!(core.browse_view().selected, 0, "{text:?}");
+        core.handle(CoreEvent::MenuAction(Action::Delete));
+        press(&mut core, "F2");
+        assert_eq!((asks(&mut core), offered(&mut core)), (None, vec![]));
+    }
+    assert_eq!(on_disk(&root), before);
+    // A single one is where somebody was in the list, so that very row is blue again (task #400).
+    core.browse_focus(at(&core, "a1.jpg", 0));
+    filter(&mut core, "view");
+    assert_eq!(core.browse_view().selected, 0);
+    filter(&mut core, "");
+    core.browse_take_keys(true);
+    press(&mut core, "F2");
+    core.browse_name_picked();
+    assert_eq!(core.browse_picked(), [root.join("trip/a1.jpg")]);
+    // Among the checked files the blue rows are one thing, and the checked ones another.
+    core.browse_to_checked();
+    settle(&mut core);
+    core.browse_take_keys(true);
+    core.browse_focus(at(&core, "a1.jpg", 0));
+    core.browse_pick(at(&core, "b1.jpg", 0), Pick::Toggle);
+    press(&mut core, "F2");
+    let mut both = offered(&mut core);
+    both.sort();
+    assert_eq!(both, ["a1.jpg", "b1.jpg"]);
+    filter(&mut core, "a");
+    assert_eq!(
+        core.file_commands().rename_checked.title,
+        "Rename 12 Checked Files…"
+    );
+    core.handle(CoreEvent::MenuAction(Action::RenameChecked));
+    assert_eq!(offered(&mut core).len(), 12);
+}
+
+/// R9. What's checked while a command is at work stays out of it, and Undo brings back what that command took and no more.
+#[test]
+fn a_command_never_grows_after_it_was_given() {
+    let (_dir, root, mut core) = shelf(4);
+    let before = on_disk(&root);
+    core.handle(CoreEvent::MenuAction(Action::DeleteSelected));
+    assert!(asks(&mut core).is_some());
+    // Somebody can still see the list behind the question, and a second window or a script may check one more.
+    core.browse_check(at(&core, "a5.jpg", 0), false);
+    core.dialog_open = false;
+    core.answer_delete_confirm(true);
+    core.browse_check(at(&core, "a6.jpg", 0), false);
+    done(&mut core);
+    let gone: Vec<_> = before
+        .iter()
+        .filter(|n| !root.join(n).exists())
+        .cloned()
+        .collect();
+    assert_eq!(
+        gone,
+        ["other/b1.jpg", "other/b2.jpg", "trip/a1.jpg", "trip/a2.jpg"]
+    );
+    assert_eq!(core.browse_checked().count, 2);
+    core.undo();
+    done(&mut core);
+    assert_eq!(on_disk(&root), before);
+    assert_eq!(core.browse_checked().count, 6, "and they're checked again");
 }
