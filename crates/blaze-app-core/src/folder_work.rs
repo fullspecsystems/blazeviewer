@@ -266,6 +266,10 @@ impl FolderWork {
             {
                 format!("{AWAY} {e}")
             }
+            // Somebody has made a new one of that name. It can go, and then Undo works, as with a file.
+            Self::Restore { at, .. } if at.symlink_metadata().is_ok() => {
+                format!("{} {e}", crate::quick_sort::TAKEN)
+            }
             // Undo of a move is a rename back. Its drive may have been pulled out, and then it's worth another try, as with a single file.
             Self::Rename { from, to }
                 if !(crate::undo::folder_is_there(from) && crate::undo::folder_is_there(to)) =>

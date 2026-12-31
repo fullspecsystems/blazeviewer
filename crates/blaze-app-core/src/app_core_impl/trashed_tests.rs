@@ -582,6 +582,32 @@ fn undo_waits_for_the_name() {
     assert_eq!(std::fs::read(&at).unwrap(), was);
 }
 
+/// The same with a folder: the new one stays as it is, and Undo isn't used up (Armin, 2026-12-31).
+#[test]
+fn undo_waits_for_a_folders_name() {
+    let mut r = rig("undo_folder_taken", &ABCDE);
+    let trip = r.dir.0.join("photos/trip");
+    std::fs::create_dir(&trip).unwrap();
+    std::fs::write(trip.join("x.jpg"), "x").unwrap();
+    r.core.trash_all(Vec::new(), vec![trip.clone()]);
+    r.settle();
+    assert!(!trip.exists());
+    std::fs::create_dir(&trip).unwrap();
+    std::fs::write(trip.join("new.jpg"), "new").unwrap();
+    r.core.undo();
+    r.settle();
+    assert!(trip.join("new.jpg").is_file() && !trip.join("x.jpg").exists());
+    let said = r.said().to_string();
+    assert!(
+        said.contains("trip") && said.contains("another one of that name"),
+        "{said}"
+    );
+    std::fs::remove_dir_all(&trip).unwrap();
+    r.core.undo();
+    r.settle();
+    assert_eq!(std::fs::read_to_string(trip.join("x.jpg")).unwrap(), "x");
+}
+
 /// The movie of a Live Photo couldn't go, and the photo had gone already.
 #[test]
 fn half_isnt_nothing() {

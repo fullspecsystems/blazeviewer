@@ -334,6 +334,7 @@ impl Batch {
                 expects,
             }));
         }
+        let restores = matches!(work, FolderWork::Restore { .. });
         let what = match work {
             FolderWork::New { .. } => "Couldn't make a folder here".to_string(),
             // Taking a move back is a rename for the disk, and for nobody else.
@@ -350,15 +351,23 @@ impl Batch {
             }
         };
         if self.total == 1 && !is_stop(&why) {
-            let reason = crate::quick_sort::reason(&why);
+            let taken = restores && why.starts_with(crate::quick_sort::TAKEN);
+            let reason = crate::quick_sort::reason(&why).map(str::to_string);
+            let reason = reason.map(|why| match taken && !self.again {
+                true => taken_meanwhile(),
+                false => why,
+            });
             self.says = Some(what + &reason.map_or(String::new(), |why| format!(". {why}")));
         }
         self.failed.push(((None, at), why));
     }
 
-    /// What's to be said about those that are gone for good.
+    /// What's to be said about those that are gone for good. The drive may have a bin, only too small for a film (Armin, 2026-12-31).
     fn no_trash(&self) -> String {
-        format!("That drive has no {TRASH}, so it can't be undone.")
+        match self.for_good {
+            0 | 1 => format!("It couldn't go to the {TRASH}, so this can't be undone."),
+            _ => format!("They couldn't go to the {TRASH}, so this can't be undone."),
+        }
     }
 
     pub fn done(&self) -> usize {
@@ -446,7 +455,7 @@ impl Batch {
             }
             What::Trash if self.for_good > 0 => {
                 let gone = number(self.for_good);
-                format!("{n} deleted, {gone} of them for good: their drive has no {TRASH}")
+                format!("{n} deleted, {gone} of them for good, as they couldn't go to the {TRASH}")
             }
             What::Trash => format!("{n} moved to the {TRASH}"),
             What::Delete => format!("{n} deleted"),
