@@ -82,6 +82,8 @@ struct FolderBreadcrumbView: View {
         Image(systemName: "chevron.right")
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(Color.panelSecondary.opacity(0.55))
+            // Only a sign between two names: a screen reader read it as an image called "Forward" (task #427).
+            .accessibilityHidden(true)
     }
 
     // A single crumb: the current folder is bold and inert (clicking it would only re-open/narrow
@@ -110,6 +112,8 @@ struct FolderBreadcrumbView: View {
             Image(systemName: icon(crumb, current: isCurrent))
                 .font(.system(size: 11))
                 .foregroundStyle(isCurrent ? Color.accentColor : Color.panelSecondary)
+                // The name beside it says what it is: the folder's picture was read as an image called "Move".
+                .accessibilityHidden(true)
             Text(crumb.name)
                 .font(.caption)
                 .fontWeight(isCurrent ? .semibold : .regular)

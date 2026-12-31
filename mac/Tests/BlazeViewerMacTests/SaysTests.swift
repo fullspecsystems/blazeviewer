@@ -41,6 +41,13 @@ final class SaysTests: XCTestCase {
         XCTAssertFalse(icon.isSaid)
     }
 
+    /// A thumbnail in the left panel is one button for a screen reader. It says its name in the words of Browse's rows and tiles, and that it's the one
+    /// in the viewer.
+    func testAThumbnailSaysItsNameAndWhereItIs() {
+        XCTAssertEqual(ThumbCell.said("d_2.jpg", inViewer: false), "d_2.jpg")
+        XCTAssertEqual(ThumbCell.said("d_2.jpg", inViewer: true), "d_2.jpg, in the viewer")
+    }
+
     /// Each of a command's two shortcut buttons says the command first: there are over a hundred "Add" in Settings > Shortcuts.
     func testAShortcutButtonSaysItsCommand() {
         XCTAssertEqual(ShortcutsPane.slotName("Next Photo", "Space", first: true), "Next Photo, Space")
