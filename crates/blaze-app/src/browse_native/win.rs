@@ -31,6 +31,8 @@ pub const WM_MOUSELEAVE: u32 = 0x02A3;
 pub const WM_APP_BOUNCE: u32 = 0x8000 + 0x260;
 /// A name's field has opened: its own window procedure goes on it now (wParam: the field), after the list's or tree's.
 pub const WM_APP_FIELD_HOOK: u32 = 0x8000 + 0x261;
+/// A drive's or computer's paths of a plain list came, marked; `lParam` is their box (`drop::arrived`).
+pub const WM_APP_LATE: u32 = 0x8000 + 0x262;
 
 pub const MK_SHIFT: usize = 0x0004;
 pub const MK_CONTROL: usize = 0x0008;

@@ -67,25 +67,40 @@ fn sequence() -> Option<u32> {
     platform::sequence()
 }
 
+/// What of a list on the clipboard is still being asked which are folders: those of another drive or computer, which come
+/// later, and the window doesn't wait for them (Windows; elsewhere there's nothing to ask).
+#[cfg(windows)]
+pub use crate::browse_native::drop::Asking as Later;
+#[cfg(not(windows))]
+#[derive(Default, Debug)]
+pub struct Later;
+#[cfg(not(windows))]
+impl Later {
+    pub fn is_empty(&self) -> bool {
+        true
+    }
+}
+
 /// The files on the clipboard, a folder ending in a separator, whether they're to be moved, and whether they're what
-/// Blaze put there itself (nobody has written to the clipboard since). `None`: no files.
-pub fn take() -> Option<(Vec<PathBuf>, bool, bool)> {
+/// Blaze put there itself (nobody has written to the clipboard since). And what's still being asked of a plain list.
+/// `None`: no files.
+pub fn take() -> Option<(Vec<PathBuf>, bool, bool, Later)> {
     // Nobody has written to the clipboard since Blaze put its files there, as its number says: they're those, as they were,
     // and the clipboard isn't read. Read, a plain list of files can have the shell ask each one's drive (#403).
     let then = *OURS_AT.lock().unwrap_or_else(|e| e.into_inner());
     if let (Some(then), Some(now)) = (then, sequence()) {
         let ours = OURS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some((files, cut)) = ours.filter(|_| then == now) {
-            return Some((files, cut, true));
+            return Some((files, cut, true, Later::default()));
         }
     }
     #[cfg(test)]
-    let (listed, moving) = match TEST_READ.with(|mock| mock.take()) {
-        Some(read) => read,
+    let (listed, moving, later) = match TEST_READ.with(|mock| mock.take()) {
+        Some((files, moving)) => (files, moving, Later::default()),
         None => platform::take()?,
     };
     #[cfg(not(test))]
-    let (listed, moving) = platform::take()?;
+    let (listed, moving, later) = platform::take()?;
     let record = OURS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     // Where the clipboard says whether it's still ours, only then is it: the same paths from another program are its.
     let still = match (
@@ -105,7 +120,7 @@ pub fn take() -> Option<(Vec<PathBuf>, bool, bool)> {
             .eq(listed.iter().map(|p| without_separator(p)))
     });
     // A later Copy in Explorer can have the exact same paths as an earlier Cut here.
-    Some((files, moving || (!cfg!(windows) && ours_cut), ours))
+    Some((files, moving || (!cfg!(windows) && ours_cut), ours, later))
 }
 
 /// Files that were cut have been pasted: the clipboard is emptied, so that a second paste doesn't move them again.
@@ -216,15 +231,15 @@ mod platform {
         Some(unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() })
     }
 
-    pub fn take() -> Option<(Vec<PathBuf>, bool)> {
+    pub fn take() -> Option<(Vec<PathBuf>, bool, super::Later)> {
         // SAFETY: the clipboard's data object, asked for its files and its effect, and let go.
         unsafe {
             let data = OleGetClipboard().ok()?;
-            let files = crate::browse_native::drop::files_of(&data);
-            if files.is_empty() {
+            let (files, later) = crate::browse_native::drop::files_of(&data);
+            if files.is_empty() && later.is_empty() {
                 return None;
             }
-            Some((files, moving(&data)))
+            Some((files, moving(&data), later))
         }
     }
 
@@ -255,10 +270,10 @@ mod platform {
     }
 
     /// A list from elsewhere has no word for a cut, and folders are known only when Blaze put them there.
-    pub fn take() -> Option<(Vec<PathBuf>, bool)> {
+    pub fn take() -> Option<(Vec<PathBuf>, bool, super::Later)> {
         let mut board = arboard::Clipboard::new().ok()?;
         let files = board.get().file_list().ok()?;
-        (!files.is_empty()).then_some((files, false))
+        (!files.is_empty()).then_some((files, false, super::Later))
     }
 
     pub fn empty() {
@@ -327,7 +342,7 @@ fn a_later_copy_of_the_same_files_is_not_an_earlier_cut() {
     *OURS_AT.lock().unwrap() = Some(7);
     TEST_SEQUENCE.with(|s| s.set(Some(8)));
     TEST_READ.with(|mock| mock.set(Some((paths.clone(), false))));
-    let actual = take();
+    let actual = take().map(|(files, cut, ours, _)| (files, cut, ours));
     *OURS.lock().unwrap() = None;
     *OURS_AT.lock().unwrap() = None;
     TEST_SEQUENCE.with(|s| s.set(None));
@@ -349,7 +364,7 @@ fn blazes_own_files_are_known_without_reading_the_clipboard() {
     // What a read would find. It isn't read.
     let read = vec![PathBuf::from(r"C:\elsewhere\b.jpg")];
     TEST_READ.with(|mock| mock.set(Some((read, false))));
-    let actual = take();
+    let actual = take().map(|(files, cut, ours, _)| (files, cut, ours));
     let unread = TEST_READ.with(|mock| mock.take()).is_some();
     *OURS.lock().unwrap() = None;
     *OURS_AT.lock().unwrap() = None;
@@ -371,14 +386,14 @@ fn the_clipboard_is_blazes_only_while_nobody_has_written_to_it() {
     TEST_SEQUENCE.with(|s| s.set(Some(41)));
     TEST_READ.with(|mock| mock.set(Some((listed.clone(), false))));
     assert_eq!(
-        take(),
+        take().map(|(files, cut, ours, _)| (files, cut, ours)),
         Some((ours.clone(), false, true)),
         "nobody wrote since"
     );
     TEST_SEQUENCE.with(|s| s.set(Some(42)));
     TEST_READ.with(|mock| mock.set(Some((listed.clone(), true))));
     assert_eq!(
-        take(),
+        take().map(|(files, cut, ours, _)| (files, cut, ours)),
         Some((listed, true, false)),
         "another program cut the same files"
     );

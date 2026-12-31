@@ -240,3 +240,33 @@ fn esc_stops_the_copy_of_a_folder() {
     assert_eq!(count(&root.join("other")), before, "nothing half done");
     assert_eq!(count(&bulk), 2);
 }
+
+/// The rest of a paste, from a computer that answered later, goes into the folder it was asked in, though another is listed
+/// by then (Rowan, 2026-12-31). Pasted where they are, they're a second one beside the first, as any paste.
+#[test]
+fn the_rest_of_a_paste_goes_where_it_was_asked() {
+    let (_dir, root, mut core) = start();
+    let trip = root.join("trip");
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    assert!(core.browse_paste_to(
+        trip.clone(),
+        vec![root.join("trip/b.jpg"), root.join("other/q.jpg")],
+        false
+    ));
+    done(&mut core);
+    let copy = match std::env::consts::OS {
+        "macos" => "b copy.jpg",
+        "windows" => "b - Copy.jpg",
+        _ => "b (copy).jpg",
+    };
+    assert!(trip.join(copy).exists(), "beside the first");
+    assert!(
+        trip.join("q.jpg").exists(),
+        "into the folder it was asked in"
+    );
+    assert!(
+        !root.join("other").join("b.jpg").exists(),
+        "not into the listed one"
+    );
+}

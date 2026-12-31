@@ -50,6 +50,9 @@ pub(super) struct Dropping {
     pub how: Option<Put>,
     /// The row or tree item lit up as the place it goes.
     lit: Option<(bool, isize)>,
+    /// Of a plain list, the paths whose drive or computer is still to be asked which are folders: at the end of `files`,
+    /// unmarked. Dropped, they go when it has answered.
+    asking: Asking,
 }
 
 /// The core's answer for one question, from the pane's turn: what dropping the files there would do.
@@ -118,19 +121,22 @@ fn how(keys: MODIFIERKEYS_FLAGS) -> Put {
 
 /// The files and folders in what's dragged from another program, a folder's path ending in a separator. A ZIP is a
 /// file, though the shell calls it a folder too: it's a stream as well.
-pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
+///
+/// Of a plain list, those whose drive or computer has to be asked whether they're folders come in the [`Asking`], and the
+/// window doesn't wait for them.
+pub(crate) unsafe fn files_of(data: &IDataObject) -> (Vec<PathBuf>, Asking) {
     // Only a plain list of files (CF_HDROP), as Blaze itself puts on the clipboard, isn't a shell item array on every
     // Windows: the call failed, and Blaze couldn't paste what it had copied (Armin). Then the list itself is read. And
     // the shell is only asked for the items the data has itself (Explorer's): the items of a plain list would come from
     // its paths, each asked of its drive while the window waits, and a share that's gone takes half a minute (#403).
     if !offers_shell_items(data) {
-        return marked_folders(dropped_files(data), LONG_ENOUGH);
+        return marked_now(dropped_files(data));
     }
     let Ok(items) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(data) else {
-        return dropped_files(data);
+        return marked_now(dropped_files(data));
     };
     let count = items.GetCount().unwrap_or(0);
-    (0..count)
+    let files = (0..count)
         .filter_map(|i| {
             let item = items.GetItemAt(i).ok()?;
             let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
@@ -146,66 +152,158 @@ pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
                 _ => PathBuf::from(path),
             })
         })
-        .collect()
+        .collect();
+    (files, Asking::default())
 }
 
-/// How long a plain list's folders may take to say that they are folders, as the core waits for any "is it there".
-const LONG_ENOUGH: std::time::Duration = std::time::Duration::from_secs(1);
-
 /// A plain list doesn't say which are folders, and the core takes an unmarked path for a file: a folder copied from a
-/// program that gives only the list (.NET programs do) wasn't pasted at all (Armin). So each gets its mark from a look:
-/// on the disk this computer started from at once, elsewhere on a thread for each drive or computer, all of them waited
-/// for no longer than `most` together. One that doesn't answer leaves only its own paths unmarked, and their copy says it
-/// couldn't be done; a folder on another drive in the same list still gets its mark (Armin, 2026-12-31).
-fn marked_folders(paths: Vec<PathBuf>, most: std::time::Duration) -> Vec<PathBuf> {
+/// program that gives only the list (.NET programs do) wasn't pasted at all (Armin). So each gets its mark from a look. On
+/// the disk this computer started from that's at once. Those on another drive or computer are asked on a thread for each,
+/// and the window never waits for one (Rowan, 2026-12-31: a computer that doesn't answer held it for a second).
+fn marked_now(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Asking) {
     use blaze_app_core::readers::Place;
-    let is_folder = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_dir());
-    let mut folder = vec![false; paths.len()];
-    let mut places: Vec<(Place, Vec<usize>)> = Vec::new();
-    for (i, path) in paths.iter().enumerate() {
-        match Place::of(path) {
-            Place::Here => folder[i] = is_folder(path),
+    let mut known = Vec::new();
+    let mut places: Vec<(Place, Vec<PathBuf>)> = Vec::new();
+    for path in paths {
+        match Place::of(&path) {
+            Place::Here => known.push(mark(is_folder(&path), path)),
             place => match places.iter_mut().find(|(p, _)| *p == place) {
-                Some((_, all)) => all.push(i),
-                None => places.push((place, vec![i])),
+                Some((_, all)) => all.push(path),
+                None => places.push((place, vec![path])),
             },
         }
     }
-    let (tell, answers) = std::sync::mpsc::channel::<(usize, bool)>();
-    let mut asked = 0;
-    for (_, all) in places {
-        let (tell, wanted): (_, Vec<(usize, PathBuf)>) = (
-            tell.clone(),
-            all.into_iter().map(|i| (i, paths[i].clone())).collect(),
-        );
-        asked += wanted.len();
-        let _ = std::thread::Builder::new()
-            .name("plain-list".into())
-            .spawn(move || {
-                for (i, path) in wanted {
-                    if tell.send((i, is_folder(&path))).is_err() {
-                        return; // nobody waits any more
+    (
+        known,
+        Asking(places.into_iter().map(|(_, all)| all).collect()),
+    )
+}
+
+fn is_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
+/// A folder's path with a separator at its end.
+fn mark(folder: bool, path: PathBuf) -> PathBuf {
+    let s = path.as_os_str().to_string_lossy();
+    match folder && !s.ends_with('\\') {
+        true => PathBuf::from(format!("{s}\\")),
+        false => path,
+    }
+}
+
+/// What of a plain list is still to be asked: the paths of each drive or computer but the one this computer started from.
+#[derive(Clone, Default, Debug)]
+pub struct Asking(Vec<Vec<PathBuf>>);
+
+/// What comes of them once they're marked: pasted into the folder the paste was asked in, or put where a drag was dropped.
+#[derive(Clone)]
+pub enum Then {
+    Paste { folder: PathBuf, moving: bool },
+    Put { folder: PathBuf, how: Put },
+}
+
+/// One drive's or computer's paths, marked, on their way to the pane.
+struct Late {
+    files: Vec<PathBuf>,
+    then: Then,
+}
+
+impl Asking {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// All of them, unmarked, for what a drag over the pane would do.
+    fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.0.iter().flatten()
+    }
+
+    /// Each drive or computer on its own thread: its paths come to the pane marked when it has answered, or unmarked when it
+    /// has given up, and then the core says that they couldn't be copied. The pane takes them in its turn ([`arrived`]).
+    pub fn go(self, then: Then) {
+        let Some(pane) = SHARED.with(|s| (s.borrow().pane != 0).then(|| s.borrow().pane)) else {
+            return;
+        };
+        for wanted in self.0 {
+            let then = then.clone();
+            let _ = std::thread::Builder::new()
+                .name("plain-list".into())
+                .spawn(move || {
+                    let files = wanted.into_iter().map(|p| mark(is_folder(&p), p)).collect();
+                    let late = Box::into_raw(Box::new(Late { files, then }));
+                    // SAFETY: the pane takes the box back in `arrived`; if the message can't be posted, it's ours again.
+                    unsafe {
+                        let posted = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            Some(hwnd(pane)),
+                            WM_APP_LATE,
+                            windows::Win32::Foundation::WPARAM(0),
+                            windows::Win32::Foundation::LPARAM(late as isize),
+                        );
+                        if posted.is_err() {
+                            drop(Box::from_raw(late));
+                        }
                     }
-                }
+                });
+        }
+    }
+
+    /// For a test: all of them marked, waiting for each drive no longer than `most` together. One that doesn't answer keeps
+    /// its paths as they were.
+    #[cfg(test)]
+    fn wait(self, most: std::time::Duration) -> Vec<PathBuf> {
+        let (tell, answers) = std::sync::mpsc::channel();
+        let mut out = Vec::new();
+        for wanted in self.0 {
+            let tell = tell.clone();
+            out.push(wanted.clone());
+            std::thread::spawn(move || {
+                let files: Vec<PathBuf> =
+                    wanted.into_iter().map(|p| mark(is_folder(&p), p)).collect();
+                let _ = tell.send(files);
             });
-    }
-    drop(tell);
-    let until = std::time::Instant::now() + most;
-    for _ in 0..asked {
-        let left = until.saturating_duration_since(std::time::Instant::now());
-        match answers.recv_timeout(left) {
-            Ok((i, is)) => folder[i] = is,
-            Err(_) => break,
         }
-    }
-    let mark = |(path, folder): (PathBuf, bool)| {
-        let s = path.as_os_str().to_string_lossy();
-        match folder && !s.ends_with('\\') {
-            true => PathBuf::from(format!("{s}\\")),
-            false => path,
+        drop(tell);
+        let until = std::time::Instant::now() + most;
+        let mut marked = Vec::new();
+        while let Ok(files) =
+            answers.recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+        {
+            marked.extend(files);
         }
-    };
-    paths.into_iter().zip(folder).map(mark).collect()
+        let plain = |p: &PathBuf| p.to_string_lossy().trim_end_matches('\\').to_string();
+        out.into_iter()
+            .flatten()
+            .map(|p| {
+                marked
+                    .iter()
+                    .find(|m| plain(m) == plain(&p))
+                    .cloned()
+                    .unwrap_or(p)
+            })
+            .collect()
+    }
+}
+
+/// A drive's or computer's paths came, marked: they go where the paste or the drag asked.
+///
+/// # Safety
+/// `lp` is a box from [`Asking::go`], posted once.
+pub(super) unsafe fn arrived(lp: isize) {
+    let Late { files, then } = *Box::from_raw(lp as *mut Late);
+    push(match then {
+        Then::Paste { folder, moving } => Event::PasteTo {
+            files,
+            folder,
+            moving,
+        },
+        Then::Put { folder, how } => Event::Put {
+            files,
+            folder,
+            how,
+            ours: false,
+        },
+    });
 }
 
 /// Whether the data holds the shell's own items for what's dragged ("Shell IDList Array"), as Explorer gives them.
@@ -487,12 +585,14 @@ impl IDropTarget_Impl for Target_Impl {
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         let own = SHARED.with(|s| s.borrow().own_drag.clone());
-        let files = match (own, data.as_ref()) {
-            (Some(files), _) => files,
+        let (mut files, asking) = match (own, data.as_ref()) {
+            (Some(files), _) => (files, Asking::default()),
             // SAFETY: the data object Windows hands us for the length of this call.
             (None, Some(data)) => unsafe { files_of(data) },
-            (None, None) => Vec::new(),
+            (None, None) => Default::default(),
         };
+        // What it would do goes by all of them; those still being asked count as files until then.
+        files.extend(asking.paths().cloned());
         let ours = SHARED.with(|s| s.borrow().own_drag.is_some());
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
@@ -501,6 +601,7 @@ impl IDropTarget_Impl for Target_Impl {
             s.dropping = Some(Dropping {
                 files,
                 ours,
+                asking,
                 ..Default::default()
             })
         });
@@ -569,20 +670,26 @@ impl IDropTarget_Impl for Target_Impl {
         let dropped = SHARED.with(|s| s.borrow_mut().dropping.take());
         if let (
             Some(Dropping {
-                files,
+                mut files,
                 folder: Some(folder),
                 ours,
+                asking,
                 ..
             }),
             Some(how),
         ) = (dropped, operation)
         {
-            push(Event::Put {
-                files,
-                folder,
-                how,
-                ours,
-            });
+            // Those of another drive or computer go when it has said which are folders; the window doesn't wait for it.
+            files.truncate(files.len() - asking.paths().count());
+            if !files.is_empty() {
+                push(Event::Put {
+                    files,
+                    folder: folder.clone(),
+                    how,
+                    ours,
+                });
+            }
+            asking.go(Then::Put { folder, how });
             // The worker owns any move. The source must never remove the originals itself.
             unsafe { *effect = DROPEFFECT_COPY };
         }
@@ -640,22 +747,31 @@ mod tests {
         let data = unsafe { plain_list(&files) };
         assert_eq!(unsafe { dropped_files(&data) }, files, "the list itself");
         assert_eq!(
-            unsafe { files_of(&data) },
+            unsafe { files_of(&data) }.0,
             files,
             "by way of the shell, or the list"
         );
     }
 
-    /// A plain list waits for no drive longer than a second, even with a share in it that doesn't answer (#403): an
-    /// address nobody has. What didn't answer stays as it was written.
+    /// A plain list waits for no other drive or computer (#403; Rowan, 2026-12-31: a computer that doesn't answer held the
+    /// window for a second): a file of this disk is known at once, and one on an address nobody has is still being asked.
     #[test]
-    fn a_plain_list_waits_for_no_drive() {
+    fn a_plain_list_waits_for_no_other_computer() {
         let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
-        let files = vec![PathBuf::from(r"\\192.0.2.1\nobody\a.jpg")];
-        let data = unsafe { plain_list(&files) };
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join("a.jpg");
+        std::fs::write(&here, b"x").unwrap();
+        let gone = PathBuf::from(r"\\192.0.2.1\nobody\b.jpg");
+        let data = unsafe { plain_list(&[here.clone(), gone.clone()]) };
         let asked = std::time::Instant::now();
-        assert_eq!(unsafe { files_of(&data) }, files);
-        assert!(asked.elapsed() < LONG_ENOUGH * 2, "{:?}", asked.elapsed());
+        let (known, later) = unsafe { files_of(&data) };
+        assert!(
+            asked.elapsed() < std::time::Duration::from_millis(250),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert_eq!(known, [here]);
+        assert_eq!(later.paths().collect::<Vec<_>>(), [&gone]);
     }
 
     /// A drive that doesn't answer leaves only its own paths unmarked: a folder elsewhere in the same list, in front of it or
@@ -675,12 +791,48 @@ mod tests {
             vec![gone.clone(), elsewhere.clone()],
             vec![elsewhere.clone(), gone.clone()],
         ] {
-            let marked = marked_folders(list.clone(), LONG_ENOUGH);
+            let (known, later) = marked_now(list.clone());
+            assert!(known.is_empty(), "neither is on this disk");
+            let marked = later.wait(std::time::Duration::from_secs(1));
             let at = list.iter().position(|p| *p == elsewhere).unwrap();
             if elsewhere.is_dir() {
                 assert!(marked[at].to_string_lossy().ends_with('\\'), "{marked:?}");
             }
             assert_eq!(marked[1 - at], gone, "the silent one stays as it was");
+        }
+    }
+
+    /// What a drive or computer answered goes where the paste or the drop asked, in the pane's turn.
+    #[test]
+    fn what_came_later_goes_where_it_was_asked() {
+        let folder = PathBuf::from(r"C:\target");
+        let files = vec![PathBuf::from(r"\\nas\photos\trip\")];
+        for then in [
+            Then::Paste {
+                folder: folder.clone(),
+                moving: true,
+            },
+            Then::Put {
+                folder: folder.clone(),
+                how: Put::Copy,
+            },
+        ] {
+            SHARED.with(|s| s.borrow_mut().events.clear());
+            let late = Box::into_raw(Box::new(Late {
+                files: files.clone(),
+                then,
+            }));
+            unsafe { arrived(late as isize) };
+            let events = SHARED.with(|s| std::mem::take(&mut s.borrow_mut().events));
+            assert!(
+                matches!(
+                    &events[..],
+                    [Event::PasteTo { files: f, folder: t, moving: true }] | [Event::Put { files: f, folder: t, how: Put::Copy, ours: false }]
+                        if *f == files && *t == folder
+                ),
+                "{} events",
+                events.len()
+            );
         }
     }
 
@@ -694,7 +846,7 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         let data = unsafe { plain_list(&[folder.clone(), file.clone()]) };
         let marked = PathBuf::from(format!("{}\\", folder.display()));
-        assert_eq!(unsafe { files_of(&data) }, [marked, file]);
+        assert_eq!(unsafe { files_of(&data) }.0, [marked, file]);
     }
 
     use super::*;

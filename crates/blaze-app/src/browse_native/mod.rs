@@ -4240,6 +4240,11 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let _ = InvalidateRect(Some(h), Some(&bar), false);
             }
         }
+        WM_APP_LATE => {
+            // SAFETY: the box `drop::Asking::go` posted, once.
+            drop::arrived(lp.0);
+            return LRESULT(0);
+        }
         WM_APP_FIELD_HOOK => {
             let edit = HWND(wp.0 as *mut core::ffi::c_void);
             if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(edit)).as_bool() {
