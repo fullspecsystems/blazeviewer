@@ -74,7 +74,8 @@ with any pre-release suffix carried only by the tag.
 - **An archive's folders are in Browse**, as on a disk: open one in the list or go into it, and Up, Back and the path at the top lead through the archive. All Files lists what Blaze can't show, too.
   What's in an archive can't be renamed, moved or deleted.
 - **Disc images** (.iso) open like archives, and so does a .bin file that holds a disc with files. Images that only use UDF, as many DVDs do, can't be opened yet. Blaze is offered under Open With
-  for .cdg files, and on the Mac for .iso files. Double-clicking an .iso still mounts it.
+  for .cdg files, and on the Mac for .iso files. Double-clicking an .iso still mounts it. On Windows, Blaze is listed for .iso and .7z files under Open With,
+  Choose another app.
 - The card that stands in for an archive says what's in it: how many photos, videos and songs, and the folders and files at the top. For .tar.gz and similar files, which
   would have to be unpacked for that, it stays as it was.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
@@ -131,6 +132,8 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - A photo that you edit in another program shows its new version when you come back to Blaze, or to the photo. Before, the old one stayed until you pressed F5.
+- On Windows, double-clicking a .7z file opens it in File Explorer again after Blaze is installed. Windows asked which app to use instead. Blaze is now listed for .7z files under
+  Open With, Choose another app, not in the Open With menu itself.
 - Linux: the menus say Show in File Manager, not Show in File Explorer.
 - Several folders opened or dropped together all open, as one set, also with files among them. Before, only the first folder opened, or only the files.
 - On the Mac, View > Hide Toolbar says Show Toolbar when the toolbar is hidden.
