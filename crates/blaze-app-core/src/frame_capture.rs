@@ -303,6 +303,8 @@ pub struct FrameCaptureState {
     /// Which frame each cached description (`AppCore::descriptions`) was made from. A
     /// description cached without an entry here is the still's.
     pub described: std::collections::HashMap<usize, FrameKey>,
+    /// Somebody wants a description, with a question or without one, and the photo it's about isn't on screen yet.
+    pub(crate) describe_soon: Option<Option<String>>,
 }
 
 /// A picture, by what a library calls it, its file (or its archive's) and its name.

@@ -236,6 +236,11 @@ impl AppCore {
             }
             // Never auto-describe a playing video/animation frame by frame (#81).
             let reading = asked(Tool::Text) && self.text_scan.is_some();
+            if !asked(Tool::Describe) {
+                self.frame_capture.describe_soon = None;
+            } else if let Some(question) = self.frame_capture.describe_soon.take() {
+                self.ensure_describe_scan(question);
+            }
             if asked(Tool::Describe)
                 && !reading
                 && self.describes_by_itself()

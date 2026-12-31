@@ -156,6 +156,13 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return;
         };
+        // A folder or an archive has just been opened: the last photo is still on screen, and this would be about the first one in there, which nobody has seen.
+        // That matters most with a service somewhere else. It begins once it's there (`tick_tools`).
+        if self.target_pending() && self.next_not_shown_yet() && !self.source.remote() {
+            self.frame_capture.describe_soon = Some(prompt_override);
+            return;
+        }
+        self.frame_capture.describe_soon = None;
         if !self.library_photo_is_up() || self.waits_for_model(item).is_some() {
             return;
         }
@@ -1057,6 +1064,62 @@ mod tests {
         later(&mut core);
         assert!(host.looks.load(Ordering::Relaxed) > before);
         assert!(waits(&core).is_some());
+    }
+
+    /// D, or a question, right after a folder was opened: its first photo isn't on screen yet, and the last one still is. Nothing leaves the computer about a
+    /// photo nobody has seen. It begins by itself once that's there, and not at all if the tool has been closed by then.
+    #[test]
+    fn nothing_is_described_before_its_on_screen() {
+        use crate::tools::{Shown, Tool};
+        let opened = || {
+            let (mut core, host) = asked_too_early(DescribeBackend::AppleOnDevice);
+            core.describe_wait = None;
+            host.is(Ok(()), None);
+            core.target_item = Some(0);
+            core.displayed_item = Some(0);
+            (core.current, core.presented_epoch) = (None, None);
+            core.native_inspector = true;
+            core
+        };
+        let comes_up = |core: &mut AppCore| {
+            core.current = Some(crate::meta::PhotoMeta {
+                rel: "a.jpg".into(),
+                w: 100,
+                h: 80,
+                size: None,
+                codec: "PNG",
+                animated: None,
+                pages: None,
+                model: None,
+                recovered: None,
+                taken: None,
+                song: None,
+                karaoke: false,
+            });
+            core.mark_resolved(0);
+        };
+        for question in [None, Some("Who is that?".to_string())] {
+            let mut core = opened();
+            core.ensure_describe_scan(question.clone());
+            assert!(core.describe_scan.is_none() && core.describe_wait.is_none());
+            assert!(!core.descriptions.contains_key(&0));
+            assert_eq!(core.frame_capture.describe_soon, Some(question.clone()));
+            core.present_tools(&[(Tool::Describe, Shown::ByCommand)]);
+            core.tick_tools(false);
+            assert!(core.describe_scan.is_none(), "still not there");
+            comes_up(&mut core);
+            core.tick_tools(false);
+            assert!(core.frame_capture.describe_soon.is_none());
+            let begun = core.describe_scan.is_some() || core.descriptions.contains_key(&0);
+            assert!(begun, "{question:?}");
+        }
+        let mut core = opened();
+        core.ensure_describe_scan(None);
+        comes_up(&mut core);
+        core.present_tools(&[(Tool::Details, Shown::ByCommand)]);
+        core.tick_tools(false);
+        assert!(core.frame_capture.describe_soon.is_none());
+        assert!(core.describe_scan.is_none(), "nobody wants it any more");
     }
 
     /// Someone turns Apple Intelligence off for good, or this Mac can't.
