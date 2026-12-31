@@ -460,8 +460,11 @@ impl AppCore {
     /// Refresh: somebody wants to see what's there now, and the sizes and counts of folders as well.
     pub fn browse_refresh(&mut self) {
         // In an archive that isn't the same any more there's nothing to read again but all of it.
-        if self.browse.packed().is_some() && self.open_changed_archive() {
-            return;
+        if self.browse.packed().is_some() {
+            if self.open_changed_archive() {
+                return;
+            }
+            self.still_there.archive.refresh();
         }
         self.browse.counts.look_again();
         self.browse.sizes.refresh();
@@ -1704,7 +1707,7 @@ impl AppCore {
             let row = self.browse_spot(at).map(|s| s.id);
             if row == Some(path_id(&archive)) {
                 self.browse_focus(at);
-                if !self.open_changed_archive() {
+                if !self.go_into_changed_archive() {
                     self.browse_to(archive);
                 }
                 return true;

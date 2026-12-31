@@ -23,11 +23,19 @@ pub struct ArchiveNews {
     /// It was another file, and it's looked at once more then.
     another: Option<(FileStamp, Instant)>,
     changed: bool,
+    /// Somebody has pressed Refresh, so they've asked for the new one already and it's opened at once.
+    refreshes: bool,
 }
 
 impl ArchiveNews {
     pub(super) fn look_again(&mut self) {
         self.look = !self.changed;
+    }
+
+    /// Refresh. Blaze may have been in front all the time, as with a download, and then nobody has looked.
+    pub(super) fn refresh(&mut self) {
+        self.refreshes = true;
+        self.look_again();
     }
 
     #[cfg(test)]
@@ -55,6 +63,16 @@ impl AppCore {
         };
         self.open_to_look(vec![archive]);
         true
+    }
+
+    /// The same for somebody who goes into it from the folder that it's in. The viewer has the same archive afterwards, as far as its path says, and Browse would stay outside.
+    pub(super) fn go_into_changed_archive(&mut self) -> bool {
+        let opens = self.open_changed_archive();
+        if opens {
+            self.browse.strayed = false;
+            self.browse.viewing = Default::default();
+        }
+        opens
     }
 
     /// Look at its file when there's reason to, and take in what a look has found. When to come back.
@@ -85,6 +103,7 @@ impl AppCore {
             let was = *news.was.get_or_insert(stamp);
             let before = news.another.take();
             if was.looks_like(stamp) {
+                news.refreshes = false;
                 return None;
             }
             if !before.is_some_and(|(before, _)| before.looks_like(stamp)) {
@@ -92,8 +111,12 @@ impl AppCore {
                 return Some(now + HOLDS_STILL);
             }
             news.changed = true;
+            let refreshes = news.refreshes;
             // Its table of contents may have come from the new one already.
             self.browse.names = None;
+            if refreshes && self.open_changed_archive() {
+                return None;
+            }
             let name = crate::engine::file_name_of(&path.to_string_lossy());
             let name = crate::browse_picks::short(&name);
             self.show_toast(&format!(
