@@ -232,7 +232,7 @@ impl LyricsDesk {
         let gone = left.clone();
         std::thread::spawn(move || {
             if let Some(song) = song() {
-                let mut tell = |lyrics| !gone.load(Ordering::Relaxed) && tell.send(lyrics).is_ok();
+                let tell = |lyrics| !gone.load(Ordering::Relaxed) && tell.send(lyrics).is_ok();
                 match cfg!(target_os = "macos") {
                     true => read(&song, crate::image_text::lines_in, tell),
                     false => _ = tell(read_shapes(&song)),
