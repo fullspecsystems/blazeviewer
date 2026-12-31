@@ -21,6 +21,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - **Folders inside archives:** Browse shows an open archive like a folder. No file commands in there. A compressed tar shows only what Blaze can open.
 - **Disc images:** .iso, and .bin with a disc's raw sectors. Long names (Joliet, Rock Ridge) are used. UDF-only and Mac (HFS) images say that they can't be opened. Music tracks
   on a disc image don't play yet.
+- **Screen readers on Windows** read the questions, Settings, the panels, the playback controls and the lines of a transcript or of lyrics. Not claimed for Linux yet: nobody has listened with Orca.
 - **The archive card** lists what's at the top of an archive, folders first, and grays out what Blaze can't show. Encrypted names are said to be so. One that can't be read says that it may be damaged or still being copied. There's no Open button when Blaze can show nothing in it. **In Browse, one click shows the card,** and Return, P or a double-click opens the archive. TAR.GZ and its relatives keep the plain card.
 - **Guides affected:** audio, archives, supported formats. **Pictures:** every picture with the card of an archive. JD's own song "Copilot" (graphics in the public blaze-cdg repo) may be used for a karaoke picture.
 - **Checks still owed:** by ear on a real computer, and a real old disc image.

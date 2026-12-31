@@ -3054,8 +3054,8 @@
       {
         "id": 416,
         "title": "Windows and Linux: screen readers can't read what Blaze draws itself (AccessKit)",
-        "description": "Ember, 2026-12-31, while building the native toolbar: egui-winit's AccessKit adapter is never initialised, so Narrator, NVDA and Orca find nothing in the toolbar, the panels, Help, Settings and the dialogs, and that includes the questions before something is deleted. hud-panels-plan.md planned it (\"Enable the bundled AccessKit\") and nobody did it. The native parts of Browse on Windows and the whole Mac app aren't affected. First the dialogs, with a name, a role and the default button, then Settings, then the panels and the toolbar. Check what it costs: egui builds a tree with every frame once an assistive program is connected, and it must cost nothing without one. Icons without text need names (blaze-ui has the tooltips). Test with Narrator on the ARM64 VM, or through UI Automation without sound, and with Orca in the desktop container.",
-        "status": "pending",
+        "description": "Ember, 2026-12-31, while building the native toolbar: egui-winit's AccessKit adapter is never initialised, so Narrator, NVDA and Orca find nothing in the toolbar, the panels, Help, Settings and the dialogs, and that includes the questions before something is deleted. hud-panels-plan.md planned it (\"Enable the bundled AccessKit\") and nobody did it. The native parts of Browse on Windows and the whole Mac app aren't affected. First the dialogs, with a name, a role and the default button, then Settings, then the panels and the toolbar. Check what it costs: egui builds a tree with every frame once an assistive program is connected, and it must cost nothing without one. Icons without text need names (blaze-ui has the tooltips). Test with Narrator on the ARM64 VM, or through UI Automation without sound, and with Orca in the desktop container. State on 2026-12-31: the questions, Settings, the panels and the playback bar are built and read on Windows. Open: somebody listens with Orca on Linux.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -3269,8 +3269,8 @@
           {
             "id": 4,
             "title": "Pressing a line goes there, and the playback bar has names",
-            "description": "Armin with a screen reader, 2026-12-31: the panels read well, but pressing a line does nothing yet. Nothing in the playback bar has a name, and the slider without one is the volume.",
-            "status": "pending"
+            "description": "Armin with a screen reader, 2026-12-31: the panels read well, but pressing a line does nothing yet. Nothing in the playback bar has a name, and the slider without one is the volume. Built by Ember, 9f45eb0b, with tests. Armin still has to try it.",
+            "status": "review"
           }
         ]
       },

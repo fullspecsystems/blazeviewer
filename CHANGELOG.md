@@ -81,6 +81,8 @@ with any pre-release suffix carried only by the tag.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
 - Browse is open when Blaze is new on a computer. After that, it opens again with the first folder you open, or when you start Blaze with
   nothing to open, if you left it open. Double-clicking a photo shows just the photo.
+- On Windows, screen readers such as Narrator can read Blaze's questions, Settings, the panels and the playback controls. In the Transcript tab they read each line with its time, and
+  choosing a line goes there.
 
 ### Changed
 
@@ -137,6 +139,7 @@ with any pre-release suffix carried only by the tag.
 - Linux: the menus say Show in File Manager, not Show in File Explorer.
 - Several folders opened or dropped together all open, as one set, also with files among them. Before, only the first folder opened, or only the files.
 - On the Mac, View > Hide Toolbar says Show Toolbar when the toolbar is hidden.
+- On Windows and Linux, Tab leaves the search field in the Transcript tab. Before, the field kept the keyboard.
 - On the Mac, Edit > Redo is gray when there's nothing to redo. Before, it could always be chosen and did nothing.
 - On the Mac, the edges of the panels can be grabbed every time, and the pointer always shows it.
 - A video whose drive is disconnected stops and says why. On the Mac it stood still while its time ran on. Photos that couldn't be read come back by
