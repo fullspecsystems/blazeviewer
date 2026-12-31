@@ -67,6 +67,7 @@ pub(super) fn is_gone(path: &Path) -> bool {
 impl AppCore {
     /// Blaze's window is in front again. Browse reads its folder anew, and what's in the viewer may be gone.
     pub fn came_to_front(&mut self) {
+        self.browse.sizes.came_back();
         if self.browse_on_screen() {
             self.browse_reads_again();
         }

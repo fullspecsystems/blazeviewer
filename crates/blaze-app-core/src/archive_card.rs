@@ -87,6 +87,15 @@ impl Inside {
             .iter()
             .map(|f| (f.name.replace('\\', "/"), f.size, media(&f.name)))
             .collect();
+        // A song and its karaoke graphics are one song, as everywhere else (Fabio, 2026-12-31).
+        let stem = |name: &str| name.rsplit_once('.').map(|(stem, _)| stem.to_lowercase());
+        let songs = names.iter().filter(|n| crate::karaoke::is_song(&n.0));
+        let songs: std::collections::HashSet<_> = songs.filter_map(|n| stem(&n.0)).collect();
+        let theirs = |name: &str| {
+            crate::karaoke::is_graphics(name) && stem(name).is_some_and(|s| songs.contains(&s))
+        };
+        let graphics: Vec<usize> = (0..names.len()).filter(|&i| theirs(&names[i].0)).collect();
+        graphics.into_iter().for_each(|i| names[i].2 = None);
         // Most are packed as one folder, which says nothing that the archive's own name doesn't. So it begins with what's in there.
         while let Some(only) = only_folder(&names) {
             names.iter_mut().for_each(|n| _ = n.0.drain(..only));
@@ -239,6 +248,26 @@ mod tests {
             ]
         );
         assert_eq!(i.fit(LINES).1, "");
+    }
+
+    /// Two karaoke songs said "4 songs". Graphics without a song play by themselves, so those count.
+    #[test]
+    fn a_song_and_its_graphics_are_one() {
+        let _on = crate::audio::force(true);
+        let i = inside(&[
+            ("One.mp3", 1),
+            ("One.cdg", 1),
+            ("in/Two.flac", 1),
+            ("in/TWO.CDG", 1),
+        ]);
+        assert_eq!(i.what, "2 songs");
+        assert!(
+            lines(&i).contains(&"Folder in 1 item".to_string()),
+            "{:?}",
+            lines(&i)
+        );
+        let some = [("One.mp3", 1), ("Two.mp3", 1), ("Alone.cdg", 1)];
+        assert_eq!(inside(&some).what, "3 songs");
     }
 
     /// Most archives are one folder, and its name says nothing new.

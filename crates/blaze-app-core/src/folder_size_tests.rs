@@ -223,3 +223,18 @@ fn refresh_doesnt_wait() {
     sizes.look_again();
     assert!(!sizes.is_old(folder, sizes.now(1), start), "and only once");
 }
+
+/// Blaze comes to the front again. A folder is added up once more, and what somebody had calculated on a share stays, as Blaze never does that by itself.
+#[test]
+fn coming_back_looks_again_and_forgets_nothing() {
+    let (mut sizes, start) = (FolderSizes::default(), Instant::now());
+    let folder = Path::new("/a");
+    let took = (start, Duration::ZERO);
+    let later = start + Duration::from_secs(2);
+    sizes.learn(folder.into(), sizes.now(1), Some(whole(5)), took);
+    assert!(!sizes.is_old(folder, sizes.now(1), later));
+    sizes.came_back();
+    assert!(sizes.is_old(folder, sizes.now(1), later));
+    sizes.learn(folder.into(), sizes.now(1), None, took);
+    assert_eq!(sizes.of(folder), Some(5));
+}

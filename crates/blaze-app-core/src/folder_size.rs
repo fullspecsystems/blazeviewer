@@ -325,6 +325,7 @@ pub(crate) struct FolderSizes {
     /// When one of them can be added up again.
     pub due: Option<Instant>,
     again: u64,
+    came_back: u64,
     /// Another number whenever a size is another one.
     pub told: u64,
     /// What `told` was when the rows were last put in the order of their sizes.
@@ -363,7 +364,14 @@ impl FolderSizes {
     }
 
     pub fn now(&self, listing: u64) -> (u64, u64) {
-        (listing, self.again)
+        // Coming back to Blaze is as good as another listing.
+        (listing.wrapping_add(self.came_back << 32), self.again)
+    }
+
+    /// Blaze is in front again, and another program may have written something deep in a folder, which nobody hears of. What somebody had calculated on a share stays.
+    pub fn came_back(&mut self) {
+        self.came_back += 1;
+        self.planned = None;
     }
 
     /// Whether this one should be added up. If only later, that's noted.

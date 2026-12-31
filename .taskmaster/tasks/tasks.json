@@ -2523,8 +2523,8 @@
           {
             "id": 3,
             "title": "Try it in the app on all three systems",
-            "description": "No permission question on the Mac, a share, a disc, a OneDrive and an iCloud folder, a folder in which something is written all the time, and photos flying by meanwhile.",
-            "status": "pending"
+            "description": "No permission question on the Mac, a share, a disc, a OneDrive and an iCloud folder, a folder in which something is written all the time, and photos flying by meanwhile. Tried on Windows (Armin, ARM64: links, compression, streams, a cloud drive of his own, a share, a held key) and on macOS 15 (Fabio: links, hard links count per name, guarded folders without a question, an exFAT image). Still to try: iCloud Drive and OneDrive for real.",
+            "status": "in-progress"
           }
         ]
       },
@@ -3322,6 +3322,15 @@
         "id": 430,
         "title": "An archive's empty folders in Browse",
         "description": "On a disk an empty folder has its row, and in an archive it has none, as the table of contents is read without its folders (Fabio, 2026-12-31). After 0.12. Look at each format: ZIP, 7z, tar and RAR name them, a disc image does too.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 431,
+        "title": "A film that another program replaces while it plays",
+        "description": "The old one stays, also after going to the next photo and back, and P plays the old one again. View > Refresh shows the new one (Fabio, macOS 15, 2026-12-31). While it plays that's meant so, but after it has been left its file should be looked at like a photo's. The poster, the parked session and what the player has kept have to go together.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],
