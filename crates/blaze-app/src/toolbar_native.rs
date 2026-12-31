@@ -17,10 +17,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
     DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, InvalidateRect, SelectObject, SetBkMode,
-    SetGraphicsMode, SetTextColor, SetWorldTransform, CLEARTYPE_QUALITY, DEFAULT_CHARSET,
-    DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FONT_CLIP_PRECISION,
-    FONT_OUTPUT_PRECISION, FW_NORMAL, GM_ADVANCED, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
-    XFORM,
+    SetGraphicsMode, SetTextColor, SetWorldTransform, ANTIALIASED_QUALITY, CLEARTYPE_QUALITY,
+    DEFAULT_CHARSET, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
+    FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FW_NORMAL, GM_ADVANCED, HDC, HGDIOBJ, PAINTSTRUCT,
+    SRCCOPY, TRANSPARENT, XFORM,
 };
 use windows::Win32::UI::Controls::{TOOLTIP_FLAGS, TTTOOLINFOW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -47,11 +47,12 @@ pub fn wanted() -> bool {
     })
 }
 
-/// Whether the two-tone icons have their part in the accent: `BLAZE_TOOLBAR_DETAILS=off` leaves them plain, to compare.
+/// Whether the two-tone icons have their part in the accent. Off: JD found the light shade on white outlines didn't look
+/// good, and thought the dark one might; `BLAZE_TOOLBAR_DETAILS=on` shows that, to compare.
 fn details() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        !std::env::var("BLAZE_TOOLBAR_DETAILS").is_ok_and(|v| v.eq_ignore_ascii_case("off"))
+        std::env::var("BLAZE_TOOLBAR_DETAILS").is_ok_and(|v| v.eq_ignore_ascii_case("on"))
     })
 }
 
@@ -241,8 +242,9 @@ struct Shared {
     pressed: Option<usize>,
     /// For the app's next turn.
     actions: Vec<PanelAction>,
-    /// Narrator's stand-in for each button ([`sync_proxies`]), and whether it's one that's on or off.
-    proxies: Vec<(isize, bool)>,
+    /// Narrator's stand-in for each button ([`sync_proxies`]), whether it's one that's on or off, and what it last said:
+    /// where it was, its words, whether it was on and could be used.
+    proxies: Vec<Proxy>,
     icons: isize,
     words: isize,
     small: isize,
@@ -419,7 +421,9 @@ fn fonts(s: &mut Shared, scale: f64) {
                 let _ = DeleteObject(HGDIOBJ(f as *mut _));
             }
         }
-        let font = |name: PCWSTR, points: f64| {
+        // Icons in grey smoothing, as Explorer draws them: ClearType's coloured edges on their thin strokes made them look
+        // purple on the light theme. Words in ClearType, as Windows' own text.
+        let font = |name: PCWSTR, points: f64, quality| {
             CreateFontW(
                 -((points * scale).round() as i32),
                 0,
@@ -432,7 +436,7 @@ fn fonts(s: &mut Shared, scale: f64) {
                 DEFAULT_CHARSET,
                 FONT_OUTPUT_PRECISION(0),
                 FONT_CLIP_PRECISION(0),
-                CLEARTYPE_QUALITY,
+                quality,
                 0,
                 name,
             )
@@ -440,17 +444,17 @@ fn fonts(s: &mut Shared, scale: f64) {
         };
         // Windows 11's icons, or Windows 10's, which have the same code points for these.
         s.icons = if has_font("Segoe Fluent Icons") {
-            font(w!("Segoe Fluent Icons"), ICON)
+            font(w!("Segoe Fluent Icons"), ICON, ANTIALIASED_QUALITY)
         } else {
-            font(w!("Segoe MDL2 Assets"), ICON)
+            font(w!("Segoe MDL2 Assets"), ICON, ANTIALIASED_QUALITY)
         };
         let text = if has_font("Segoe UI Variable Text") {
             w!("Segoe UI Variable Text")
         } else {
             w!("Segoe UI")
         };
-        s.words = font(text, 13.0);
-        s.small = font(text, 12.0);
+        s.words = font(text, 13.0, CLEARTYPE_QUALITY);
+        s.small = font(text, 12.0, CLEARTYPE_QUALITY);
     }
 }
 
@@ -674,7 +678,7 @@ fn place(
         Button {
             on: st.info_basic,
             ..button(
-                0xEA37,
+                0xE90E,
                 Does::Click(Action::Info),
                 tip("Info line", Action::Info),
             )
@@ -775,6 +779,24 @@ fn used(does: Does, actions: &mut Vec<PanelAction>) {
     }
 }
 
+/// A stand-in, and what it said last.
+struct Proxy {
+    hwnd: isize,
+    toggle: bool,
+    said: Option<(RECT, String, bool, bool)>,
+}
+
+/// The system told that a stand-in's name or state changed, so that Narrator says it anew.
+fn changed(h: HWND, event: u32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn NotifyWinEvent(event: u32, hwnd: HWND, id_object: i32, id_child: i32);
+    }
+    const OBJID_CLIENT: i32 = -4;
+    // SAFETY: a plain notification about a window of ours.
+    unsafe { NotifyWinEvent(event, h, OBJID_CLIENT, 0) };
+}
+
 /// Narrator's view of the strip (Rowan: it mustn't lose that against the egui one, which Narrator can't read at all): on
 /// each button lies a real button control, which draws nothing and lets the mouse through to the strip, so the strip
 /// still draws and handles everything itself. It has the button's words with its key, says whether it can be used, and a
@@ -782,18 +804,17 @@ fn used(does: Does, actions: &mut Vec<PanelAction>) {
 fn sync_proxies(s: &mut Shared) {
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::Shell::SetWindowSubclass;
-    use windows::Win32::UI::WindowsAndMessaging::{SetWindowTextW, WS_EX_TRANSPARENT, WS_VISIBLE};
+    use windows::Win32::UI::WindowsAndMessaging::{WS_EX_TRANSPARENT, WS_VISIBLE};
     const BS_PUSHBUTTON: u32 = 0x0;
     const BS_AUTOCHECKBOX: u32 = 0x3;
     const BS_PUSHLIKE: u32 = 0x1000;
-    const BM_SETCHECK: u32 = 0x00F1;
     let parent = HWND(s.hwnd as *mut _);
     let kinds: Vec<bool> = s.buttons.iter().map(toggles).collect();
     // SAFETY: child windows of our own toolbar, made, changed and destroyed on its thread.
     unsafe {
-        if s.proxies.iter().map(|(_, t)| *t).ne(kinds.iter().copied()) {
-            for (h, _) in s.proxies.drain(..) {
-                let _ = DestroyWindow(HWND(h as *mut _));
+        if s.proxies.iter().map(|p| p.toggle).ne(kinds.iter().copied()) {
+            for p in s.proxies.drain(..) {
+                let _ = DestroyWindow(HWND(p.hwnd as *mut _));
             }
             for (i, &toggle) in kinds.iter().enumerate() {
                 let style = if toggle {
@@ -818,31 +839,47 @@ fn sync_proxies(s: &mut Shared) {
                     continue;
                 };
                 let _ = SetWindowSubclass(h, Some(proxy_proc), 0x5450, i);
-                s.proxies.push((h.0 as isize, toggle));
+                s.proxies.push(Proxy {
+                    hwnd: h.0 as isize,
+                    toggle,
+                    said: None,
+                });
             }
         }
-        for ((h, _), b) in s.proxies.iter().zip(&s.buttons) {
-            let h = HWND(*h as *mut _);
-            let words = wide(&b.tip);
-            let _ = SetWindowTextW(h, PCWSTR(words.as_ptr()));
+        // Nothing is set on a stand-in: a button control draws itself whenever its words or its check are set, and the
+        // slideshow's showed "Slideshow (S)" in large black letters on white for a moment at each step (JD). It answers
+        // from the strip instead ([`proxy_proc`]); here it's only moved, enabled, and the system told what changed.
+        const EVENT_OBJECT_STATECHANGE: u32 = 0x800A;
+        const EVENT_OBJECT_NAMECHANGE: u32 = 0x800C;
+        let Shared {
+            proxies, buttons, ..
+        } = s;
+        for (p, b) in proxies.iter_mut().zip(buttons.iter()) {
+            let h = HWND(p.hwnd as *mut _);
+            let now = (b.rect, b.tip.clone(), b.on, b.enabled);
+            let before = p.said.replace(now.clone());
             let r = b.rect;
-            let _ = SetWindowPos(
-                h,
-                None,
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-            let _ = EnableWindow(h, b.enabled);
-            if toggles(b) {
-                SendMessageW(
+            if before.as_ref().map(|w| w.0) != Some(r) {
+                let _ = SetWindowPos(
                     h,
-                    BM_SETCHECK,
-                    Some(WPARAM(usize::from(b.on))),
-                    Some(LPARAM(0)),
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
                 );
+            }
+            if before.as_ref().map(|w| w.3) != Some(b.enabled) {
+                let _ = EnableWindow(h, b.enabled);
+            }
+            if let Some(before) = before {
+                if before.1 != now.1 {
+                    changed(h, EVENT_OBJECT_NAMECHANGE);
+                }
+                if (before.2, before.3) != (now.2, now.3) {
+                    changed(h, EVENT_OBJECT_STATECHANGE);
+                }
             }
         }
     }
@@ -860,9 +897,47 @@ unsafe extern "system" fn proxy_proc(
     use windows::Win32::UI::WindowsAndMessaging::WM_NCHITTEST;
     const HTTRANSPARENT: isize = -1;
     const BM_CLICK: u32 = 0x00F5;
+    const WM_SETTEXT: u32 = 0x000C;
+    const WM_GETTEXT: u32 = 0x000D;
+    const WM_GETTEXTLENGTH: u32 = 0x000E;
+    const WM_ENABLE: u32 = 0x000A;
+    const WM_KILLFOCUS: u32 = 0x0008;
+    const WM_UPDATEUISTATE: u32 = 0x0128;
+    const BM_GETCHECK: u32 = 0x00F0;
+    const BM_SETCHECK: u32 = 0x00F1;
+    const BM_GETSTATE: u32 = 0x00F2;
+    const BM_SETSTATE: u32 = 0x00F3;
+    let button =
+        |f: &dyn Fn(&Button) -> isize| SHARED.with(|s| s.borrow().buttons.get(index).map_or(0, f));
     match msg {
         WM_NCHITTEST => return LRESULT(HTTRANSPARENT),
         WM_ERASEBKGND => return LRESULT(1),
+        // Its words and whether it's on are the strip's, asked for when wanted: nothing is ever set on it, so it never
+        // draws itself.
+        WM_GETTEXTLENGTH => return LRESULT(button(&|b| b.tip.encode_utf16().count() as isize)),
+        WM_GETTEXT => {
+            let room = wp.0;
+            let out = lp.0 as *mut u16;
+            if room == 0 || out.is_null() {
+                return LRESULT(0);
+            }
+            let words: Vec<u16> = SHARED.with(|s| {
+                s.borrow()
+                    .buttons
+                    .get(index)
+                    .map(|b| b.tip.encode_utf16().collect())
+                    .unwrap_or_default()
+            });
+            let n = words.len().min(room - 1);
+            std::ptr::copy_nonoverlapping(words.as_ptr(), out, n);
+            *out.add(n) = 0;
+            return LRESULT(n as isize);
+        }
+        BM_GETCHECK | BM_GETSTATE => return LRESULT(button(&|b| isize::from(b.on))),
+        WM_SETTEXT => return LRESULT(1),
+        BM_SETCHECK | BM_SETSTATE | WM_ENABLE | WM_KILLFOCUS | WM_UPDATEUISTATE => {
+            return LRESULT(0)
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let _ = BeginPaint(h, &mut ps);
@@ -1342,8 +1417,9 @@ unsafe fn glyph(dc: HDC, font: isize, r: RECT, c: char, mirror: bool) {
 
 /// Windows' accent in the shade its own apps use for a glyph on this theme: a lighter one on dark, a darker one on light, so
 /// that any accent stays readable. Blaze's own accent if Windows doesn't say.
-fn detail_colour(dark: bool) -> u32 {
-    crate::accent::system_accent_shade(dark)
+fn detail_colour(_dark: bool) -> u32 {
+    // The dark shade on both themes (JD: the light one on white outlines didn't look good).
+    crate::accent::system_accent_shade(false)
         .map(|[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
         .unwrap_or_else(accent)
 }
