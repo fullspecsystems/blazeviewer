@@ -1,6 +1,9 @@
 //! **The words of a karaoke song as text** (task #425, JD's idea). On the disc they're only pictures. [`blaze_cdg`] finds each finished screen of words and knows when every column of it changes
 //! colour, which is when it's sung. A text reader says what's written there, and here the two come together: lines with a time for every word.
 //!
+//! On the Mac the text reader is Apple's, which takes any lettering and about two seconds for a song. Elsewhere it's the crate's own, which knows the letters of karaoke discs by their
+//! shapes and takes a tenth of a second. It says how much it could read, and too little isn't shown.
+//!
 //! It runs on a worker, one screen after the other, so the first lines are there long before the last. Nothing is kept on a disk.
 
 use std::collections::HashMap;
@@ -44,17 +47,52 @@ pub struct Found {
 /// How much larger a screen is for the reader. With this Apple's got every word of the demo song, and at its own size it reads next to nothing.
 const BIGGER: usize = 3;
 
-/// Whether there's a reader for this lettering on this system.
-pub fn can_be_read() -> bool {
-    cfg!(any(target_os = "macos", test))
+/// How much of a song the crate's reader has to have read. Below that its words are too often wrong: of 154 songs it gets 144 this well, and with most of the others something is amiss
+/// (Rach, 2026-12-31).
+const ENOUGH: f64 = 0.95;
+
+/// Read the words with the crate's own reader, all at once. No lines when it knows too little of the lettering.
+pub fn read_shapes(song: &Song) -> Lyrics {
+    let screens: Vec<f64> = song.pages().iter().map(Page::seconds).collect();
+    shapes(song.lyrics(), &screens)
 }
 
-/// Read the words of a song, screen by screen. `tell` gets all lines so far, in the order they're sung, and says whether to go on. `read` is the reader.
+fn shapes(read: blaze_cdg::Lyrics, screens: &[f64]) -> Lyrics {
+    let time = |seconds: f64| Duration::from_secs_f64(seconds.max(0.0));
+    let enough = read.share_read >= ENOUGH;
+    let whole = |l: &&blaze_cdg::LyricLine| {
+        // A gap is better than a word with a hole in it.
+        enough && !l.words.is_empty() && l.words.iter().all(|w| w.is_whole())
+    };
+    let lines = read.lines.iter().filter(whole).map(|line| SungLine {
+        words: (line.words.iter())
+            .map(|w| SungWord {
+                at: time(w.start),
+                text: w.text.clone(),
+            })
+            .collect(),
+        end: time(line.end()),
+        // It's written a moment before it's sung.
+        screen: screens.partition_point(|&s| s <= line.start()),
+    });
+    Lyrics {
+        lines: lines.collect(),
+        all: true,
+        timed: read.is_timed,
+    }
+}
+
+/// Read the words of a song with a text reader, screen by screen. `tell` gets what there is so far, in the order it's sung, and says whether to go on.
 pub fn read(
     song: &Song,
     read: impl Fn(&[u8], u32, u32) -> Vec<Found>,
-    mut tell: impl FnMut(Vec<SungLine>) -> bool,
+    mut tell: impl FnMut(Lyrics) -> bool,
 ) {
+    let so_far = |lines: Vec<SungLine>, timed: bool| Lyrics {
+        lines: lines.into(),
+        all: false,
+        timed,
+    };
     let pages = song.pages();
     let (mut sung, mut unsung): (Vec<SungLine>, Vec<SungLine>) = Default::default();
     for (screen, page) in pages.iter().enumerate() {
@@ -68,13 +106,13 @@ pub fn read(
         }
         // Screens overlap: a disc may replace the lines at the top while those below are still sung.
         sung.sort_by_key(SungLine::start);
-        if !tell(sung.clone()) {
+        if !tell(so_far(sung.clone(), true)) {
             return;
         }
     }
     // A song in which nothing changes colour has no titles to tell apart from words, and only the time of each screen.
     if sung.is_empty() && !unsung.is_empty() {
-        tell(unsung);
+        tell(so_far(unsung, false));
     }
 }
 
@@ -154,11 +192,13 @@ pub struct Lyrics {
     pub lines: Arc<[SungLine]>,
     /// All of it has been read. With no lines, there are no words or they can't be read.
     pub all: bool,
+    /// The times are when each word is sung. Otherwise nothing on this disc changes colour, and they're only when each screen was up.
+    pub timed: bool,
 }
 
 struct Reading {
     of: (u64, usize),
-    lines: Receiver<Vec<SungLine>>,
+    lines: Receiver<Lyrics>,
     left: Arc<AtomicBool>,
 }
 
@@ -192,10 +232,11 @@ impl LyricsDesk {
         let gone = left.clone();
         std::thread::spawn(move || {
             if let Some(song) = song() {
-                let go_on = || !gone.load(Ordering::Relaxed);
-                read(&song, crate::image_text::lines_in, |lines| {
-                    go_on() && tell.send(lines).is_ok()
-                });
+                let mut tell = |lyrics| !gone.load(Ordering::Relaxed) && tell.send(lyrics).is_ok();
+                match cfg!(target_os = "macos") {
+                    true => read(&song, crate::image_text::lines_in, tell),
+                    false => _ = tell(read_shapes(&song)),
+                }
             }
         });
         self.known.insert(which, Lyrics::default());
@@ -231,7 +272,7 @@ impl LyricsDesk {
         let (mut new, mut all) = (None, false);
         loop {
             match r.lines.try_recv() {
-                Ok(lines) => new = Some(lines),
+                Ok(lyrics) => new = Some(lyrics),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     all = true;
@@ -240,8 +281,11 @@ impl LyricsDesk {
             }
         }
         let known = self.known.entry(r.of).or_default();
-        if let Some(lines) = new {
-            known.lines = lines.into();
+        if let Some(lyrics) = new {
+            *known = Lyrics {
+                all: false,
+                ..lyrics
+            };
         }
         if all {
             known.all = true;

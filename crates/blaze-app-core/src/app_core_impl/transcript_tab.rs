@@ -156,9 +156,9 @@ impl AppCore {
         self.subtitle_catalog(item)
     }
 
-    /// Whether it's a karaoke song whose words can be read here.
+    /// Whether it's a karaoke song, which has its words in its pictures.
     fn has_lyrics(&self, item: usize) -> bool {
-        self.is_karaoke(item) && crate::karaoke_lyrics::can_be_read()
+        self.is_karaoke(item)
     }
 
     /// Where the text of `item` comes from.
@@ -472,9 +472,14 @@ impl AppCore {
             .or_else(|| self.transcribed_spans().1)
     }
 
-    /// The sentence that's heard now: its paragraph, and from where to where in that, in bytes.
+    /// The sentence that's heard now: its paragraph, and from where to where in that, in bytes. None in a karaoke song whose words never change colour, as the disc doesn't say
+    /// which one it is.
     pub fn transcript_here(&self) -> Option<(usize, usize, usize)> {
-        let (_, heard) = self.heard_now()?;
+        let (item, heard) = self.heard_now()?;
+        let lyrics = self.reading.lyrics.of((self.details_gen, item));
+        if self.shows_lyrics() && lyrics.is_some_and(|l| !l.timed) {
+            return None;
+        }
         let (paragraph, sentence) = self.reading.page.at(heard)?;
         let sentences = &self.reading.page.paragraphs[paragraph].sentences;
         let from: usize = sentences[..sentence].iter().map(|s| s.text.len()).sum();

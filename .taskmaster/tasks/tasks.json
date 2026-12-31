@@ -3212,7 +3212,13 @@
           {
             "id": 2,
             "title": "Linux and Windows: the reader in blaze-cdg 0.4.0",
-            "description": "Song::lyrics(). Shown from share_read 0.95 on, without the lines that have a letter it couldn't read (LyricWord::is_whole). Not timed (is_timed false): no word is highlighted. Waits for the tag v0.4.0 and its CI on Windows and Ubuntu.",
+            "description": "Song::lyrics(). Shown from share_read 0.95 on, without the lines that have a letter it couldn't read (LyricWord::is_whole). Not timed (is_timed false): no word is highlighted. Waits for the tag v0.4.0 and its CI on Windows and Ubuntu. Built on v0.4.0. On a real song it reads exactly what Apple's reader does (39 lines, 173 words). The demo song has no lyrics there, as its font isn't from a disc.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "See it on Windows and Linux",
+            "description": "The tab with a real disc's lettering, the highlighted line while it plays, a click on a word, Copy. Armin or Ember on Windows. No real song in the repository.",
             "status": "pending"
           }
         ]

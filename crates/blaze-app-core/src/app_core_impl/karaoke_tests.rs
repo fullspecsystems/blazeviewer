@@ -524,6 +524,7 @@ fn the_transcript_of_a_karaoke_song_is_what_the_disc_shows() {
     let lyrics = |lines: &[SungLine]| Lyrics {
         lines: lines.into(),
         all: true,
+        timed: true,
     };
     core.reading.lyrics.learn(song, lyrics(&lines));
     assert!(core.inspector_tabs().contains(&InspectorTab::Transcript));
@@ -551,6 +552,12 @@ fn the_transcript_of_a_karaoke_song_is_what_the_disc_shows() {
         "Read from the picture, so a few words may be wrong"
     );
     assert_eq!(core.transcript_progress(), None, "it's all there");
+    // A disc on which nothing changes colour doesn't say which line it is.
+    let mut untimed = lyrics(&lines);
+    untimed.timed = false;
+    core.reading.lyrics.learn(song, untimed);
+    core.tick();
+    assert_eq!(core.transcript_here(), None);
     // Copied as somebody would write it down.
     effects(&mut core);
     core.copy_transcript();
