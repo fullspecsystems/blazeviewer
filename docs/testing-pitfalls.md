@@ -251,6 +251,8 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   folder there: name the made-up folders one by one. After any command that walks folders, take a picture of the screen before the next key. If a
   question is up, leave it unanswered and put the machine back to its snapshot. (Hit 2026-12-31: a check that an archive had written nothing ran `find`
   over `~/Pictures`, and the question stood for four minutes before a picture showed it.)
+- **The same with a network drive that's connected in a virtual Mac:** even an `ls` of it through the tool that runs your commands hangs, and macOS asks whether that tool may
+  "access files on a network volume". Don't read a share from in there. Send the files in from the host instead, as a `tar` over the command channel. (Hit 2026-12-31.)
 
 ## When something only appears after a click
 
