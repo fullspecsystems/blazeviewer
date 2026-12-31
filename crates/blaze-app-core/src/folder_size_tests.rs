@@ -154,7 +154,7 @@ fn a_large_folder_rests_for_a_while() {
     let folder = Path::new("/a");
     assert!(sizes.is_old(folder, (1, 0), start));
     let took = (start, Duration::from_secs(2));
-    sizes.learn(folder.into(), (1, 0), Some(5), took);
+    sizes.learn(folder.into(), (1, 0), Some(whole(5)), took);
     assert_eq!((sizes.of(folder), sizes.told), (Some(5), 1));
     assert!(!sizes.is_old(folder, (1, 0), start) && sizes.due.is_none());
     let later = |s| start + Duration::from_secs(s);
@@ -180,4 +180,46 @@ fn adds_up_a_real_folder() {
         let added = up(&folder, by);
         eprintln!("{by:?}: {added:?} in {:?}", began.elapsed());
     }
+}
+
+fn whole(bytes: u64) -> Sum {
+    Sum {
+        bytes,
+        ..Sum::default()
+    }
+}
+
+/// Some of it couldn't be read. The number says so, and what's only in the cloud has none: "0 KB" is an empty folder's (Armin, 2026-12-31).
+#[test]
+fn a_size_that_isnt_all_of_it_says_so() {
+    let (mut sizes, start) = (FolderSizes::default(), Instant::now());
+    let took = (start, Duration::ZERO);
+    let (some, cloud, empty) = (Path::new("/some"), Path::new("/cloud"), Path::new("/empty"));
+    let part = |bytes| Sum {
+        more: true,
+        ..whole(bytes)
+    };
+    sizes.learn(some.into(), (1, 0), Some(part(9)), took);
+    sizes.learn(cloud.into(), (1, 0), Some(part(0)), took);
+    sizes.learn(empty.into(), (1, 0), Some(whole(0)), took);
+    assert_eq!((sizes.of(some), sizes.is_more(some)), (Some(9), true));
+    assert_eq!((sizes.of(cloud), sizes.is_more(cloud)), (None, false));
+    assert_eq!((sizes.of(empty), sizes.is_more(empty)), (Some(0), false));
+}
+
+/// Refresh: somebody wants to see what's there now, and doesn't wait until a large folder has rested.
+#[test]
+fn refresh_doesnt_wait() {
+    let (mut sizes, start) = (FolderSizes::default(), Instant::now());
+    let folder = Path::new("/a");
+    let took = (start, Duration::from_secs(5));
+    sizes.learn(folder.into(), (1, 0), Some(whole(5)), took);
+    sizes.look_again();
+    assert!(!sizes.is_old(folder, sizes.now(1), start));
+    sizes.refresh();
+    assert!(sizes.is_old(folder, sizes.now(1), start));
+    assert_eq!(sizes.of(folder), Some(5), "the old one stays until then");
+    sizes.learn(folder.into(), sizes.now(1), Some(whole(6)), took);
+    sizes.look_again();
+    assert!(!sizes.is_old(folder, sizes.now(1), start), "and only once");
 }

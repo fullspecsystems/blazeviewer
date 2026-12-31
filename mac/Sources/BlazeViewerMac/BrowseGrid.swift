@@ -536,7 +536,7 @@ struct BrowseGrid: NSViewRepresentable {
             let pixels = Int(now.size * (table.window?.backingScaleFactor ?? 2))
             guard last >= first, seen == nil || seen! != (now.version, first, last, pixels) else { return }
             seen = (now.version, first, last, pixels)
-            model.inView(first, last, pixels: pixels)
+            model.inView(first, last, pixels: pixels, sizes: false)
         }
 
         /// The items whose tiles a box in the table's coordinates touches: the picture and the name, not the room around them.

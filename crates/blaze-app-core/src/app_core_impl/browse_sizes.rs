@@ -25,6 +25,11 @@ impl AppCore {
         folder.size.or_else(|| self.browse.sizes.of(folder.at()))
     }
 
+    /// The host says whether its list shows sizes at all: there's a Size column, and room for it.
+    pub fn browse_sizes_in_sight(&mut self, are: bool) {
+        self.browse.sizes.out_of_sight = !are;
+    }
+
     /// Take in the sizes there are, and add up the folders in view that have none. Whether there's a new one.
     pub(super) fn tick_browse_sizes(&mut self) -> bool {
         let held = self.held_nav().is_some();
@@ -55,7 +60,7 @@ impl AppCore {
                             adding.total.bytes = adding.total.bytes.saturating_add(sum.bytes);
                             adding.total.files += sum.files;
                             adding.total.more |= sum.more;
-                            sizes.learn(at, adding.when, Some(sum.bytes), (now, took));
+                            sizes.learn(at, adding.when, Some(sum), (now, took));
                         }
                         Added::OutOfTime if !adding.slow => _ = sizes.slow.insert(at),
                         Added::OutOfTime | Added::Unknown => {
@@ -110,6 +115,9 @@ impl AppCore {
         let sizes = &mut b.sizes;
         let now = sizes.now(b.tiles.listing);
         let all = b.sort.by == SortBy::Size;
+        if sizes.out_of_sight && !all {
+            return;
+        }
         let plan = (version, view.first, view.last, now, all);
         if sizes.planned == Some(plan) && sizes.due.is_none_or(|due| clock < due) {
             return;
@@ -229,6 +237,11 @@ fn calculated(all: &[PathBuf], sum: Sum) -> String {
         n => format!("{} files", crate::words::number(n)),
     };
     let size = crate::words::size(sum.bytes);
+    if sum.more && sum.bytes == 0 {
+        return format!(
+            "{what}: the size isn't known. It couldn't be read, or it's only in the cloud."
+        );
+    }
     match sum.more {
         true => format!("{what}: at least {size} in {files}. Some of it couldn't be read."),
         false => format!("{what}: {size} in {files}"),

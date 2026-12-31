@@ -291,14 +291,21 @@ impl Drop for Adding {
 struct Known {
     when: (u64, u64),
     size: Option<u64>,
+    /// Some of it couldn't be read, or is only in the cloud, so it's larger than that.
+    more: bool,
     at: Instant,
     took: Duration,
+    /// Somebody has pressed Refresh since, and doesn't wait for the time below.
+    asked_again: bool,
 }
 
 impl Known {
     /// A folder in which something changes all the time isn't added up all the time: 20 times as long as that takes, nobody does it again.
     fn rests_until(&self) -> Instant {
-        self.at + (self.took * 20).max(Duration::from_secs(1))
+        match self.asked_again {
+            true => self.at,
+            false => self.at + (self.took * 20).max(Duration::from_secs(1)),
+        }
     }
 }
 
@@ -323,6 +330,8 @@ pub(crate) struct FolderSizes {
     /// What `told` was when the rows were last put in the order of their sizes.
     pub sorted: u64,
     pub so_far: u64,
+    /// The list has no room for its Size column, or shows only pictures. Then nobody sees a size, and none is added up.
+    pub out_of_sight: bool,
     /// Threads of their own, as a click never waits for these.
     pub readers: Readers,
 }
@@ -335,7 +344,14 @@ impl FolderSizes {
         let running = running.map(|(_, r)| r.so_far.load(Ordering::Relaxed));
         running
             .filter(|&bytes| bytes > 0)
-            .or(self.known.get(folder)?.size)
+            .or_else(|| self.known.get(folder)?.size)
+    }
+
+    /// Whether it's more than that.
+    pub fn is_more(&self, folder: &Path) -> bool {
+        let running = self.adding.as_ref().filter(|a| a.by == By::Somebody);
+        let running = running.is_some_and(|a| a.about.iter().any(|(f, _)| f == folder));
+        !running && self.known.get(folder).is_some_and(|k| k.more)
     }
 
     /// All that are known, for sorting.
@@ -370,7 +386,7 @@ impl FolderSizes {
         &mut self,
         folder: PathBuf,
         now: (u64, u64),
-        size: Option<u64>,
+        sum: Option<Sum>,
         (at, took): (Instant, Duration),
     ) {
         if self.known.len() >= MOST {
@@ -378,14 +394,20 @@ impl FolderSizes {
         }
         self.slow.remove(&folder);
         let before = self.known.get(&folder);
-        let stays = before.filter(|k| k.when.1 == now.1).and_then(|k| k.size);
-        let size = size.or(stays);
-        self.told += u64::from(before.and_then(|k| k.size) != size);
+        let is = |k: &Known| (k.size, k.more);
+        let stays = before.filter(|k| k.when.1 == now.1).map(is);
+        // Nothing of it could be read: that's no size at all, and "0 KB" would be an empty folder's.
+        let sum = sum.filter(|sum| sum.bytes > 0 || !sum.more);
+        let sum = sum.map(|sum| (Some(sum.bytes), sum.more));
+        let (size, more) = sum.or(stays).unwrap_or_default();
+        self.told += u64::from(before.map(is).unwrap_or_default() != (size, more));
         let known = Known {
             when: now,
             size,
+            more,
             at,
             took,
+            asked_again: false,
         };
         self.known.insert(folder, known);
     }
@@ -394,6 +416,13 @@ impl FolderSizes {
     pub fn look_again(&mut self) {
         self.again += 1;
         self.planned = None;
+    }
+
+    /// Somebody wants to see what's there now.
+    pub fn refresh(&mut self) {
+        let known = self.known.values_mut();
+        known.for_each(|k| k.asked_again = true);
+        self.look_again();
     }
 }
 

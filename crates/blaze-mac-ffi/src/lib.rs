@@ -7182,8 +7182,10 @@ mod ffi {
         is_open: bool,
         // Others are packed in it. It has an icon and no picture.
         is_archive: bool,
-        // -1: not known, or a folder.
+        // -1: not known.
         size: i64,
+        // A folder of which not everything could be read: it's larger than that.
+        more: bool,
         // How much somebody would see in this folder. -1: not known, or a file.
         count: i64,
         // Seconds since 1970, or 0.
@@ -7955,6 +7957,7 @@ mod ffi {
         fn browse_tile_height(&self, row: usize) -> u32;
         fn browse_tile_rgba(&self, row: usize) -> Vec<u8>;
         fn browse_in_view(&mut self, version: u64, first: usize, last: usize, pixels: u32);
+        fn browse_sizes_in_sight(&mut self, are: bool);
         fn browse_set_filter(&mut self, text: &str);
         fn browse_type_count(&self) -> usize;
         fn browse_type_name(&self, number: usize) -> String;

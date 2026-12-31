@@ -892,7 +892,7 @@ struct BrowseList: NSViewRepresentable {
         private var shown: BrowseState?
         private var width: CGFloat = 0
         /// What was said last about the rows in sight.
-        private var seen: (version: UInt64, first: Int, last: Int, pixels: Int)?
+        private var seen: (version: UInt64, first: Int, last: Int, pixels: Int, sizes: Bool)?
         private var size: CGFloat = 0
         private let place = BrowseHold()
         /// Setting the table to what the core says isn't somebody sorting it.
@@ -1081,6 +1081,7 @@ struct BrowseList: NSViewRepresentable {
             let others = chosen.filter { $0 != c }
             chosen = others.count < chosen.count ? others : [c] + others
             fit(to: width)
+            scrolled()
         }
 
         /// Files from several folders are viewed together, and Browse lists them: each says which folder it's from.
@@ -1235,9 +1236,10 @@ struct BrowseList: NSViewRepresentable {
             let (first, last) = (rows.location, min(rows.location + rows.length, now.rows) - 1)
             place.scrolled(scroll)
             let pixels = Int(BrowseNameCell.picture(now.size).width * (table.window?.backingScaleFactor ?? 2))
-            guard last >= first, seen == nil || seen! != (now.version, first, last, pixels) else { return }
-            seen = (now.version, first, last, pixels)
-            model.inView(first, last, pixels: pixels)
+            let sizes = table.tableColumn(withIdentifier: Column.size.id).map { !$0.isHidden } ?? false
+            guard last >= first, seen == nil || seen! != (now.version, first, last, pixels, sizes) else { return }
+            seen = (now.version, first, last, pixels, sizes)
+            model.inView(first, last, pixels: pixels, sizes: sizes)
         }
 
         // MARK: Rows
@@ -1298,9 +1300,10 @@ struct BrowseList: NSViewRepresentable {
             path.map { ($0 as NSString).deletingLastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
         }
 
-        /// "92 KB" and "--", as Finder writes them. `formatted(.byteCount)` would say "92 kB".
+        /// "92 KB" and "--", as Finder writes them, and "92 KB+" for a folder that's larger than that. `formatted(.byteCount)` would say "92 kB".
         static func size(_ row: BrowseRow) -> String {
-            row.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "--"
+            let size = row.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+            return size.map { row.more ? $0 + "+" : $0 } ?? "--"
         }
 
         /// "Yesterday at 11:12 PM" and "Jun 15, 2025 at 9:06 AM", as Finder says it.

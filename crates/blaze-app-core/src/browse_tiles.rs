@@ -58,6 +58,8 @@ pub(crate) struct Pixels {
 pub struct Facts {
     /// `None` for a folder: that would mean looking through all of it.
     pub size: Option<u64>,
+    /// Some of a folder couldn't be read, so it's larger than that. Written as "9 KB+".
+    pub more: bool,
     pub modified: Option<SystemTime>,
     /// The drive's own number for it, so that a command is about the very one that somebody saw in the list. `None`: the listing didn't say.
     pub number: Option<u64>,
@@ -88,6 +90,7 @@ impl From<&std::fs::Metadata> for Facts {
         let number = None;
         Facts {
             size,
+            more: false,
             modified,
             number,
         }

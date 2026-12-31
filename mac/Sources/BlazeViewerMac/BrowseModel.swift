@@ -15,8 +15,10 @@ struct BrowseRow: Equatable {
     let checked: Bool
     /// It's the one on screen, or the one playing.
     let here: Bool
-    /// `nil` until it's known, and for a folder.
+    /// `nil` until it's known.
     let size: Int64?
+    /// A folder that's larger than that: some of it couldn't be read.
+    var more = false
     let modified: Date?
     /// How many open folders it's in, and whether it's one itself.
     var depth = 0
@@ -329,7 +331,7 @@ final class BrowseModel {
         let r = core.browse_row(UInt(i))
         return BrowseRow(
             name: r.name.toString(), isFolder: r.is_folder, folder: r.folder.toString(), checked: r.checked, here: r.here,
-            size: r.size < 0 ? nil : r.size, modified: r.modified > 0 ? Date(timeIntervalSince1970: r.modified) : nil,
+            size: r.size < 0 ? nil : r.size, more: r.more, modified: r.modified > 0 ? Date(timeIntervalSince1970: r.modified) : nil,
             depth: Int(r.depth), isOpen: r.is_open, isArchive: r.is_archive, selected: r.selected,
             count: r.count < 0 ? nil : Int(r.count))
     }
@@ -367,8 +369,9 @@ final class BrowseModel {
         return image
     }
 
-    /// The rows in sight, with how many pixels their pictures have on the longer side.
-    func inView(_ first: Int, _ last: Int, pixels: Int) {
+    /// The rows in sight, with how many pixels their pictures have on the longer side. `sizes`: there's a Size column. Folders are only added up for one.
+    func inView(_ first: Int, _ last: Int, pixels: Int, sizes: Bool) {
+        core.browse_sizes_in_sight(sizes)
         core.browse_in_view(state.version, UInt(first), UInt(last), UInt32(pixels))
         core.browse_scrolled(state.version, UInt(first))
         pump()

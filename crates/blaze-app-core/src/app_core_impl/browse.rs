@@ -457,8 +457,15 @@ impl AppCore {
         true
     }
 
-    /// Read the folder again.
+    /// Refresh: somebody wants to see what's there now, and the sizes and counts of folders as well.
     pub fn browse_refresh(&mut self) {
+        self.browse.counts.look_again();
+        self.browse.sizes.refresh();
+        self.browse_reads_again();
+    }
+
+    /// Read the folder again.
+    pub(super) fn browse_reads_again(&mut self) {
         self.browse.stale = true;
         self.browse.trouble = None;
         self.read_for_browse();
@@ -703,9 +710,8 @@ impl AppCore {
                 Some(path) => Facts::of(path),
                 // An archive says how large what's in it is.
                 None => Facts {
-                    number: None,
                     size: (listing.item(entry)).and_then(|i| listing.files.size_hint(i)),
-                    modified: None,
+                    ..Facts::default()
                 },
             };
             let all = (0..listing.len()).take_while(|_| !stop.load(Ordering::Relaxed));

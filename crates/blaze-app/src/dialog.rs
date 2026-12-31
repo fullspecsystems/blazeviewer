@@ -836,6 +836,7 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
                 "Another program is using it.",
                 3,
                 9,
+                false,
             );
             rename_question(
                 ctx,

@@ -618,6 +618,14 @@ pub fn date_text(t: std::time::SystemTime) -> String {
     }
 }
 
+/// "9 KB+": a folder of which not everything could be read.
+pub fn at_least(size: String, more: bool) -> String {
+    match more {
+        true => size + "+",
+        false => size,
+    }
+}
+
 /// A size as Explorer writes it in its Details view: in KB, rounded up, with the system's digit grouping.
 pub fn explorer_kb(bytes: u64) -> String {
     let kb = bytes.div_ceil(1024);

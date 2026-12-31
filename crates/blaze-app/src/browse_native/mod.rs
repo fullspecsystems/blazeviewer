@@ -3567,8 +3567,8 @@ impl NativePane {
                 .map(short_date)
                 .unwrap_or_default();
             let size = facts
-                .and_then(|f| f.size)
-                .map(explorer_size)
+                .and_then(|f| Some((f.size?, f.more)))
+                .map(|(size, more)| browse_pane::at_least(explorer_size(size), more))
                 .unwrap_or_default();
             let r = core.browse_row(row);
             let (folder, key, icon) = SHARED.with(|s| {

@@ -167,3 +167,30 @@ fn what_the_message_says() {
     );
     assert_eq!(more, at_least);
 }
+
+/// The list has no room for its Size column, or shows only pictures. Nobody sees a size, so none is added up, unless the rows go by it.
+#[test]
+fn nothing_is_added_up_that_nobody_sees() {
+    let (_dir, mut core) = trip();
+    core.browse_sizes_in_sight(false);
+    let wait = |core: &mut AppCore| {
+        for _ in 0..40 {
+            settle(core);
+            let view = core.browse_view();
+            let at = |row| crate::browse::At {
+                version: view.version,
+                row,
+            };
+            core.browse_in_view(at(0), at(view.rows.saturating_sub(1)), 64);
+            core.now = Instant::now();
+            core.tick_browse(core.now);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    wait(&mut core);
+    assert!(core.browse.sizes.adding.is_none());
+    assert!(sizes(&core)[..3].iter().all(|(_, size)| size.is_none()));
+    core.browse_sizes_in_sight(true);
+    added_up(&mut core);
+    assert!(sizes(&core)[..3].iter().all(|(_, size)| size.is_some()));
+}

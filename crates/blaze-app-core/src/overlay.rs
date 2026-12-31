@@ -296,7 +296,7 @@ impl Toast {
     /// takes longer to read than the name of a folder.
     pub fn hold_for(message: &str) -> Duration {
         let more = message.chars().count().saturating_sub(24) as u32;
-        (Self::HOLD + Duration::from_millis(60) * more).min(Duration::from_secs(4))
+        (Self::HOLD + Duration::from_millis(60) * more).min(Duration::from_secs(6))
     }
 
     /// The toast's alpha at `now`, or `None` once it has fully expired.
@@ -321,7 +321,7 @@ mod tests {
         assert_eq!(Toast::hold_for("Keepers"), Toast::HOLD);
         let why = Toast::hold_for("That file has changed. Nothing was deleted.");
         assert!(why >= Duration::from_secs(2), "{why:?}");
-        assert_eq!(Toast::hold_for(&"x".repeat(500)), Duration::from_secs(4));
+        assert_eq!(Toast::hold_for(&"x".repeat(500)), Duration::from_secs(6));
     }
 
     #[test]

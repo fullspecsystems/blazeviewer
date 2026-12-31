@@ -235,6 +235,7 @@ impl AppCoreHandle {
             .size
             .map_or(-1, |s| i64::try_from(s).unwrap_or(i64::MAX));
         let modified = modified.map_or(0.0, |t| t.as_secs_f64());
+        let more = facts.more;
         let count = self.core.browse_count(row);
         let count = count.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX));
         match self.core.browse_row(row) {
@@ -249,6 +250,7 @@ impl AppCoreHandle {
                 is_archive: row.is_archive,
                 selected: row.selected,
                 size,
+                more,
                 count,
                 modified,
             },
@@ -263,6 +265,7 @@ impl AppCoreHandle {
                 selected: false,
                 is_archive: false,
                 size: -1,
+                more: false,
                 count: -1,
                 modified: 0.0,
             },
@@ -285,6 +288,10 @@ impl AppCoreHandle {
     pub(crate) fn browse_tile_rgba(&self, row: usize) -> Vec<u8> {
         let tile = self.core.browse_tile(row);
         tile.map_or(Vec::new(), |t| t.rgba.to_vec())
+    }
+
+    pub(crate) fn browse_sizes_in_sight(&mut self, are: bool) {
+        self.core.browse_sizes_in_sight(are);
     }
 
     pub(crate) fn browse_in_view(&mut self, version: u64, first: usize, last: usize, pixels: u32) {

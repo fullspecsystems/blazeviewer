@@ -1724,7 +1724,9 @@ impl AppCore {
             self.draw();
         }
         if std::mem::take(&mut self.settings.load_notice) {
-            self.show_toast("Some settings couldn't be read, so they're at their defaults");
+            self.show_toast(
+                "Some settings couldn't be read, so they're at their defaults. The old file is kept as settings.toml.bad.",
+            );
         }
         // 0. Deferred delete-advance: once the trash icon has shown for a beat, drop the
         // item. In the core (not the host) so every host that drives `Tick` gets it —

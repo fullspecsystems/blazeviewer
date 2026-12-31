@@ -1,0 +1,150 @@
+# Blaze Viewer keymap (preferences only, never viewing data)
+version = 2
+
+[keys]
+about = []
+add_selected_to_album = []
+add_to_album = []
+ask_image = ["Shift+D"]
+audio_next = ["A"]
+audio_prev = ["Shift+A"]
+cancel_scan = []
+chapter_next = ["Ctrl+Shift+Right"]
+chapter_prev = ["Ctrl+Shift+Left"]
+compare_pin = ["Shift+Y"]
+compare_toggle = ["Y"]
+copy = ["Ctrl+C"]
+copy_description = []
+copy_gen_data = []
+copy_gen_prompt = []
+copy_image_details = []
+copy_path = ["Ctrl+Shift+C"]
+copy_text = []
+delete = ["Delete"]
+delete_permanent = ["Shift+Delete"]
+delete_selected = []
+describe = ["D"]
+deselect_all = ["Ctrl+Shift+A"]
+documentation = []
+export = [
+    "Ctrl+Enter",
+    "Ctrl+NumpadEnter",
+]
+export_mode = ["E"]
+favorite_selected = []
+folder_tree = ["Shift+F"]
+frame_next = ["."]
+frame_prev = [","]
+full_exif = ["Shift+I"]
+fullscreen = [
+    "F",
+    "F11",
+    "Alt+Enter",
+]
+go_to_first = ["Home"]
+go_to_page = ["Ctrl+G"]
+help = [
+    "/",
+    "Shift+/",
+]
+info = ["I"]
+mute_live_audio = ["M"]
+new_album = []
+next = ["Space"]
+next_folder = [
+    "Alt+Right",
+    "PageDown",
+]
+open_file = ["O"]
+open_folder = ["Shift+O"]
+open_parent = ["Alt+Up"]
+pan_down = ["Down"]
+pan_left = [
+    "Left",
+    "Shift+Left",
+]
+pan_right = [
+    "Right",
+    "Shift+Right",
+]
+pan_up = ["Up"]
+play_folder = []
+play_pause = [
+    "P",
+    "Enter",
+    "Cmd+Down",
+    "Alt+Down",
+    "NumpadEnter",
+]
+prev = ["Backspace"]
+prev_folder = [
+    "Alt+Left",
+    "PageUp",
+]
+quick_sort_1 = ["1"]
+quick_sort_10 = ["Shift+3"]
+quick_sort_11 = ["Shift+4"]
+quick_sort_12 = ["Shift+5"]
+quick_sort_13 = ["Shift+6"]
+quick_sort_14 = ["Shift+7"]
+quick_sort_15 = []
+quick_sort_16 = []
+quick_sort_2 = ["2"]
+quick_sort_3 = ["3"]
+quick_sort_4 = ["4"]
+quick_sort_5 = ["5"]
+quick_sort_6 = ["6"]
+quick_sort_7 = ["7"]
+quick_sort_8 = ["Shift+1"]
+quick_sort_9 = ["Shift+2"]
+quit = ["Esc"]
+random = ["X"]
+random_prev = [
+    "Z",
+    "Shift+X",
+]
+recursive = ["Ctrl+R"]
+refresh = ["F5"]
+remove_from_album = []
+remove_selected_from_album = []
+rename_album = []
+reveal = []
+reveal_last_export = []
+rotate_ccw = ["Shift+R"]
+rotate_cw = ["R"]
+save_rotation = ["Ctrl+S"]
+scale_fill = ["9"]
+scale_fit = ["8"]
+scale_original = []
+select_all = ["Ctrl+A"]
+settings = ["Ctrl+,"]
+show_archives = []
+show_audio = []
+show_selected = ["Shift+V"]
+show_text = ["T"]
+show_transcript = ["W"]
+skip_next = ["Shift+Space"]
+slideshow = ["S"]
+slideshow_faster = ["["]
+slideshow_slower = ["]"]
+speed_faster = ["Shift+."]
+speed_normal = []
+speed_slower = ["Shift+,"]
+subtitle_cycle = ["Shift+C"]
+thumbnails = ["Shift+T"]
+toggle_favorite = []
+toggle_original = ["0"]
+toggle_panels = ["Tab"]
+toggle_selected = ["V"]
+toggle_subtitles = ["C"]
+toggle_toolbar = []
+undo = ["Ctrl+Z"]
+zoom_in = [
+    "=",
+    "Shift+=",
+    "NumpadAdd",
+]
+zoom_out = [
+    "-",
+    "NumpadSubtract",
+]

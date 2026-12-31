@@ -77,7 +77,7 @@ impl AppCore {
         }
         self.browse.watch.due = None;
         self.browse.watch.reads = true;
-        self.browse_refresh();
+        self.browse_reads_again();
         None
     }
 

@@ -2295,7 +2295,7 @@ fn rows(
                             cell.center().y,
                         ),
                         Align2::RIGHT_CENTER,
-                        browse_pane::explorer_kb(size),
+                        browse_pane::at_least(browse_pane::explorer_kb(size), f.more),
                         font,
                         p.text_secondary,
                     );

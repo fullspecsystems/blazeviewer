@@ -67,7 +67,7 @@ impl AppCore {
     /// Blaze's window is in front again. Browse reads its folder anew, and what's in the viewer may be gone.
     pub fn came_to_front(&mut self) {
         if self.browse_on_screen() {
-            self.browse_refresh();
+            self.browse_reads_again();
         }
         self.still_there.news.look_again();
         let Some(path) = self.viewed_on_disk() else {
@@ -122,7 +122,7 @@ impl AppCore {
             self.details_come_up(item);
         }
         if (self.browse_view().folder).is_some_and(|f| f.starts_with(drive)) {
-            self.browse_refresh();
+            self.browse_reads_again();
         }
         self.emit_panels_changed();
     }
@@ -239,7 +239,7 @@ impl AppCore {
             .viewed_from(item)
             .and_then(|p| Some(p.parent()?.to_path_buf()));
         if first && folder.is_some() && self.browse_view().folder == folder {
-            self.browse_refresh(); // its rows aren't there, either
+            self.browse_reads_again(); // its rows aren't there, either
         }
         if self.slideshow.on && !looked.others {
             self.slideshow.toggle();
@@ -265,7 +265,7 @@ impl AppCore {
             self.presented_epoch = None;
         }
         self.request_prefetch();
-        self.browse_refresh();
+        self.browse_reads_again();
         self.draw();
     }
 

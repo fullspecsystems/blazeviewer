@@ -498,7 +498,9 @@ pub struct Keymap {
 
 /// What `keymap.toml` says it is. 1, or nothing: before 0.11.1, when a key that a later Blaze added could be missing. 2: before 0.12, when nothing about looking at a
 /// photo had a combination with Command or Ctrl.
-const VERSION: i64 = 3;
+///
+/// 4: those with a combination that only works beside the photo so far, as `V` and `O`, got theirs in saved files, too.
+const VERSION: i64 = 4;
 
 impl Keymap {
     /// The built-in defaults (today's hardcoded bindings). Always valid.
@@ -540,6 +542,9 @@ impl Keymap {
         }
         if version.unwrap_or(1) < 3 {
             km.migrate_combinations();
+        }
+        if version.unwrap_or(1) < 4 {
+            km.migrate_what_the_list_needs();
         }
         (km, warnings)
     }
@@ -607,8 +612,30 @@ impl Keymap {
         ];
         let quit: (&[Action], &[&[&str]]) = (&[Action::Quit], &[&["Esc"]]);
         self.migrate_quick_sort();
+        self.give_new_keys(before.into_iter().chain([quit]));
+    }
+
+    /// Those that had only a bare key before 0.12, which Browse's list takes for the beginning of a name. A profile from 0.11.2 in which somebody had changed any one key kept
+    /// them like that, so that Ctrl+O and Ctrl+K did nothing (Armin, 2026-12-31).
+    fn migrate_what_the_list_needs(&mut self) {
+        let before: [(&[Action], &[&[&str]]); 6] = [
+            (&[Action::OpenFile], &[&["O"]]),
+            (&[Action::OpenFolder], &[&["Shift+O"]]),
+            (&[Action::ExportMode], &[&["E"]]),
+            (&[Action::FullExif], &[&["Shift+I"]]),
+            (&[Action::Help], &[&["/", "Shift+/"]]),
+            (&[Action::ToggleSelected], &[&["V"]]),
+        ];
+        self.give_new_keys(before);
+    }
+
+    /// Those that still have the keys they had `before` get today's, as far as nothing else has them.
+    fn give_new_keys<'a>(
+        &mut self,
+        before: impl IntoIterator<Item = (&'a [Action], &'a [&'a [&'a str]])>,
+    ) {
         let now = Keymap::defaults();
-        for (actions, old) in before.into_iter().chain([quit]) {
+        for (actions, old) in before {
             let untouched = actions.iter().zip(old).all(|(&action, old)| {
                 let old: Option<Vec<_>> = old.iter().map(|s| KeyChord::parse(s)).collect();
                 old.is_some_and(|old| self.bindings_for(action) == old)
@@ -1603,6 +1630,45 @@ mod tests {
             km.clear_slot(Action::Next, 0);
         }
         assert_eq!(km.menu_hint(Action::PlayPause, true), KeyChord::parse("P"));
+    }
+
+    /// The file that 0.11.2 saves when somebody has changed one key there. Nobody chose the others, so they're today's afterwards: every single one.
+    #[test]
+    fn a_file_from_0_11_2_gets_all_of_todays_keys() {
+        let file = match cfg!(target_os = "macos") {
+            true => include_str!("../tests/fixtures/keymap-0.11.2-mac.toml"),
+            false => include_str!("../tests/fixtures/keymap-0.11.2-windows.toml"),
+        };
+        let (km, warnings) = Keymap::from_config(file);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let now = Keymap::defaults();
+        let keys = |km: &Keymap| -> std::collections::BTreeMap<String, String> {
+            let keys = |a: &Action| format!("{:?}", km.bindings_for(*a));
+            let all = now.by_action.keys();
+            all.map(|a| (format!("{a:?}"), keys(a))).collect()
+        };
+        assert_eq!(keys(&km), keys(&now));
+        // What somebody chose stays, and nothing takes it away: here Ctrl+K, or Command-K, is for the first photo.
+        let main = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        let chosen = format!("go_to_first = [\"{main}+K\"]");
+        let own = file.replace("go_to_first = [\"Home\"]", &chosen);
+        let own = own.replace("export_mode = [\"E\"]", "export_mode = [\"F9\"]");
+        assert_ne!(own, file);
+        let (km, _) = Keymap::from_config(&own);
+        let of = |s: &str| km.action_for(&KeyChord::parse(s).unwrap());
+        assert_eq!(of(&format!("{main}+K")), Some(Action::GoToFirst));
+        assert_eq!(of("V"), Some(Action::ToggleSelected));
+        assert_eq!((of("F9"), of("E")), (Some(Action::ExportMode), None));
+        // On the Mac the menu bar has that one.
+        let open = (!cfg!(target_os = "macos")).then_some(Action::OpenFile);
+        assert_eq!(of(&format!("{main}+O")), open);
+        // And a file from after that isn't changed any more, as when somebody takes one of them off.
+        let text = km.to_toml();
+        assert_eq!(keys(&Keymap::from_config(&text).0), keys(&km));
     }
 
     /// A `keymap.toml` saved before Shift+Left/Right became defaults wipes those

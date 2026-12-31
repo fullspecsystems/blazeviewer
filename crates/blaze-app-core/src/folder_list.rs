@@ -215,6 +215,7 @@ pub(crate) mod numbered {
             .close(closed);
         let facts = Facts {
             size: (!folder_too).then_some(info.EndOfFile as u64),
+            more: false,
             modified: time(info.LastWriteTime),
             number: Some(info.FileId as u64).filter(|n| *n != 0 && *n != u64::MAX),
         };
@@ -463,6 +464,7 @@ mod bulk {
         let entry = Entry::of(path, 1, kind == FILE, kind == FOLDER);
         let facts = Facts {
             size,
+            more: false,
             modified,
             number,
         };

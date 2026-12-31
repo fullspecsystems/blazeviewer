@@ -460,6 +460,9 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowseList.Coordinator.size(row("a.jpg", false, 92_000)), "92 KB")
         XCTAssertEqual(BrowseList.Coordinator.size(row("a.mp4", false, 15_100_000)), "15.1 MB")
         XCTAssertEqual(BrowseList.Coordinator.size(row("Trip", true, nil)), "--")
+        var part = row("Trip", true, 92_000)
+        part.more = true
+        XCTAssertEqual(BrowseList.Coordinator.size(part), "92 KB+")
         XCTAssertEqual(BrowseIcon.kind(row("a.JPG", false, 1)), "JPEG image")
         let old = BrowseRow(
             name: "a.jpg", isFolder: false, folder: "", checked: false, here: false, size: 1,

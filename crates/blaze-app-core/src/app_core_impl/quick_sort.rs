@@ -411,6 +411,12 @@ impl AppCore {
         let keys = self.shortcut_for(action);
         if set && ours && !keys.is_empty() {
             self.show_toast(&format!("Quick Sort is {keys} now"));
+        } else if set && keys.is_empty() {
+            // Its new key is used for something else, so it has none (Fabio, 2026-12-31).
+            let n = slot + 1;
+            self.show_toast(&format!(
+                "Quick Sort {n} has no key. You can set one in Settings."
+            ));
         }
     }
 
@@ -1049,6 +1055,15 @@ mod tests {
         said(&mut core);
         press_with(&mut core, BlazeKey::Digit2, false);
         assert!(!said(&mut core).unwrap_or_default().contains("Quick Sort"));
+        // The slot's new key is somebody's own for something else, so it has none.
+        core.keymap.reset_to_defaults();
+        let new = core.keymap.bindings_for(Action::QuickSort(1)).to_vec();
+        core.keymap.set_slot(Action::MuteLiveAudio, 1, new[0]);
+        assert!(core.keymap.bindings_for(Action::QuickSort(1)).is_empty());
+        said(&mut core);
+        press_with(&mut core, BlazeKey::Digit2, false);
+        let now = said(&mut core).unwrap_or_default();
+        assert!(now.starts_with("Quick Sort 2 has no key."), "{now}");
         core.keymap.reset_to_defaults();
         // And a bare digit that does something else says nothing.
         let own = crate::KeyChord::parse("2").unwrap();

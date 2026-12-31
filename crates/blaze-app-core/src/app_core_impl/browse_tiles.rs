@@ -81,11 +81,14 @@ impl AppCore {
             Some(*facts)
         };
         let facts = listing.facts_of(entry).or_else(asked);
-        let size = listing.folder(entry).and_then(|f| self.folder_size(f));
+        let folder = listing.folder(entry);
+        let size = folder.and_then(|f| self.folder_size(f));
+        let more = folder.is_some_and(|f| f.size.is_none() && self.browse.sizes.is_more(f.at()));
         match size {
             None => facts,
             size => Some(Facts {
                 size,
+                more,
                 ..facts.unwrap_or_default()
             }),
         }
@@ -311,9 +314,8 @@ impl AppCore {
                         tiles.learn(
                             number,
                             Facts {
-                                number: None,
                                 size,
-                                modified: None,
+                                ..Facts::default()
                             },
                         );
                         tiles.told += 1;
