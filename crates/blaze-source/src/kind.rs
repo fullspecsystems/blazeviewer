@@ -99,6 +99,11 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
         "rar" | "cbr" => ArchiveKind::Rar,
         "tar" => ArchiveKind::Tar,
         "iso" => ArchiveKind::Disc,
+        // Once somebody has looked into it.
+        "bin" => match crate::RawBin::known(path)? {
+            crate::RawBin::Disc => ArchiveKind::Disc,
+            crate::RawBin::Song(_) => return None,
+        },
         "tgz" => ArchiveKind::TarGz,
         "tbz2" | "tbz" => ArchiveKind::TarBz2,
         "tzst" => ArchiveKind::TarZst,

@@ -153,6 +153,15 @@ fn a_damaged_song_plays_at_once_and_gets_better() {
 fn real_songs() {
     let list = std::fs::read_to_string(std::env::var("BLAZE_KARAOKE_LIST").unwrap()).unwrap();
     let songs: Vec<std::path::PathBuf> = list.lines().map(Into::into).collect();
+    let _on = crate::audio::force(true);
+    for song in &songs {
+        let t = std::time::Instant::now();
+        look_into_bin(song);
+        if let Some(bin) = blaze_source::RawBin::known(song) {
+            let what = matches!(bin, blaze_source::RawBin::Song(_));
+            println!("a raw song: {what}, after {:.1?}", t.elapsed());
+        }
+    }
     let source = FsSource::new(songs.clone());
     let (mut found, mut empty, mut damaged, mut lost) = (0, 0, 0, 0);
     let (mut reading, mut ready, mut first) = (vec![], vec![], vec![]);

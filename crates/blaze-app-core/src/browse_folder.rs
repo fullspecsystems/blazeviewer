@@ -336,7 +336,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
                 folders.push((Folder { path, name }, facts));
             }
         } else if entry.is_item() {
-            if crate::scan::admits_library_file(entry.path(), shown) {
+            if crate::scan::lets_in(entry.path(), shown) {
                 files.push((entry.into_path(), facts));
             } else if crate::scan::admits_library_file(entry.path(), Shown::ALL) {
                 left_out += usize::from(!entry.is_hidden());

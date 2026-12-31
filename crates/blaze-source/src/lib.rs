@@ -67,6 +67,7 @@ pub mod order;
 mod rar;
 mod rar4;
 mod rar_crypt;
+mod raw_bin;
 mod shared;
 mod tar_source;
 
@@ -78,6 +79,7 @@ pub use rar::fuzz as rar_fuzz;
 pub use rar::RarSource;
 #[cfg(feature = "fuzz-internals")]
 pub use rar4::fuzz as rar4_fuzz;
+pub use raw_bin::{RawBin, RawSong};
 #[cfg(feature = "fuzz-internals")]
 pub use tar_source::fuzz;
 pub use tar_source::TarSource;
@@ -349,8 +351,8 @@ pub struct FsSource {
     /// Byte size, resolved at construction for **archives only** — see
     /// [`size_hint`](FsSource::size_hint). `None` for everything else.
     sizes: Vec<Option<u64>>,
-    /// For each ZIP the song in it, once that's known. By its number among the paths.
-    songs: HashMap<usize, OnceLock<Arc<PackedSong>>>,
+    /// For each ZIP and each `.bin` the song in it, once that's known. By its number among the paths.
+    songs: HashMap<usize, OnceLock<Arc<dyn ItemSource>>>,
 }
 
 impl FsSource {
@@ -453,9 +455,14 @@ impl FsSource {
                 size(p)
             })
             .collect();
-        let zip = |p: &PathBuf| kind::archive_kind(p) == Some(ArchiveKind::Zip);
-        let zips = (0..paths.len()).filter(|&i| zip(&paths[i]));
-        let songs = zips.map(|i| (i, OnceLock::new())).collect();
+        let may_be = |p: &PathBuf| {
+            let ending = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            ["zip", "bin"]
+                .iter()
+                .any(|e| ending.eq_ignore_ascii_case(e))
+        };
+        let songs = (0..paths.len()).filter(|&i| may_be(&paths[i]));
+        let songs = songs.map(|i| (i, OnceLock::new())).collect();
         Self {
             songs,
             passwords: Default::default(),
@@ -482,9 +489,14 @@ impl ItemSource for FsSource {
     fn song_inside(&self, i: usize) -> Option<&dyn ItemSource> {
         let slot = self.songs.get(&i.checked_sub(self.features.len())?)?;
         if slot.get().is_none() {
-            let _ = slot.set(PackedSong::known(self.path(i)?)?);
+            let path = self.path(i)?;
+            let song: Arc<dyn ItemSource> = match RawBin::known(path) {
+                Some(RawBin::Song(song)) => song,
+                _ => PackedSong::known(path)?,
+            };
+            let _ = slot.set(song);
         }
-        slot.get().map(|song| &**song as &dyn ItemSource)
+        slot.get().map(|song| &**song)
     }
 
     fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {

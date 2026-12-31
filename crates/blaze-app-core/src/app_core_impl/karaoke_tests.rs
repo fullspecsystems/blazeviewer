@@ -202,3 +202,44 @@ fn a_zip_in_the_cloud_is_left_alone() {
     let source = blaze_source::FsSource::new(vec![song]);
     assert!(!crate::engine::is_packed_song(&source, 0));
 }
+
+/// A song as a CD drive reads it: sound and graphics in turn, in one file.
+fn rip(graphics: &[u8]) -> Vec<u8> {
+    let sectors = graphics.chunks_exact(96);
+    sectors.flat_map(|g| [&[0; 2352][..], g].concat()).collect()
+}
+
+/// A `.bin` can be anything. Listing a folder finds out which ones are a song or a disc, and leaves the others out (tasks #420 and #421).
+#[test]
+fn a_folder_lists_the_bins_that_it_knows() {
+    use crate::video::{item_kind, LibraryItemKind};
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+    let mut disc = vec![0; 2352 * 30];
+    disc[1..11].fill(255);
+    disc[15] = 1;
+    file("a disc.bin", &disc);
+    file("firmware.bin", &vec![7; 2448 * 90]);
+    file("song.bin", &rip(&made_up(60, 120)));
+    // Without a disc's parity it isn't known to be graphics.
+    file("without.bin", &rip(&vec![9; 24 * 300 * 5]));
+    let mut found = Vec::new();
+    let all = crate::scan::Shown::ALL;
+    crate::scan::collect_images(dir.path(), false, all, None, &mut found);
+    found.sort();
+    let source = blaze_source::FsSource::new(found);
+    let kinds: Vec<_> = (0..source.len())
+        .map(|i| (source.name(i).to_string(), item_kind(&source, i)))
+        .collect();
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    let disc = LibraryItemKind::Archive(blaze_source::ArchiveKind::Disc);
+    assert_eq!(kinds[0], ("a disc.bin".to_string(), disc));
+    assert!(matches!(kinds[1].1, LibraryItemKind::Audio(_)));
+    let title = crate::karaoke::still(SongFile::new(&source, 1), "WAV", true).unwrap();
+    assert!(title.karaoke);
+    // Everybody else calls it what it is, too.
+    let known = |name: &str| crate::video::classify_library_file(&dir.path().join(name));
+    assert_eq!(known("song.bin"), Some(kinds[1].1));
+    assert_eq!(known("firmware.bin"), None);
+}

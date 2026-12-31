@@ -8,6 +8,7 @@ use blaze_cdg::{
 };
 use blaze_decode::{ColorTransform, DecodedImage, PixelFormat};
 use blaze_source::Listed;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
@@ -51,6 +52,21 @@ fn graphics_of<'a>(name: &str, beside: &'a [String]) -> Option<&'a str> {
 
 fn is_song(name: &str) -> bool {
     crate::audio::container_of(name).is_some()
+}
+
+/// Looks into a `.bin` whether it's a raw karaoke song, or a disc with files. For whoever lists a folder, on a worker. Nothing is downloaded for it.
+pub fn look_into_bin(path: &Path) {
+    let bin = path.extension().and_then(|e| e.to_str());
+    if !bin.is_some_and(|e| e.eq_ignore_ascii_case("bin"))
+        || crate::browse_counts::only_in_the_cloud(path)
+    {
+        return;
+    }
+    // The disc's own parity tells graphics from anything else.
+    blaze_source::RawBin::look(path, |bytes| {
+        let present = |s: &Song| s.report().parity == blaze_cdg::Parity::Present;
+        crate::audio::enabled() && song(bytes).as_ref().is_some_and(present)
+    });
 }
 
 /// Whether a file with this name may be a karaoke song in a ZIP of its own. Comics are ZIPs as well (`.cbz`), but not of songs.

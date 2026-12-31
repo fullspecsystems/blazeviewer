@@ -207,6 +207,12 @@ fn is_audio(p: &Path) -> bool {
     )
 }
 
+/// [`admits_library_file`] for whoever lists a folder: what a `.bin` is, only a look into it can say, and here's where that's done. On a worker.
+pub(crate) fn lets_in(p: &Path, shown: Shown) -> bool {
+    crate::karaoke::look_into_bin(p);
+    admits_library_file(p, shown)
+}
+
 /// The scanner's admission test: images and videos always pass, an archive "door" or a song only
 /// when it's [`Shown`]. This is the one gate the
 /// deck builders + the folder-skip probe consult, so hiding them is uniform — the
@@ -537,7 +543,7 @@ pub fn dir_has_image(
         // Honors Show Archives (task #104): with archives hidden, a folder of only
         // archives reads as empty here too, so ⌘←/→ skips it instead of dead-ending
         // on a deck that would show nothing.
-        if entry.is_item() && admits_library_file(entry.path(), shown) {
+        if entry.is_item() && lets_in(entry.path(), shown) {
             return Probe::Found;
         }
     }
@@ -583,7 +589,7 @@ pub fn collect_images(
             if let Some(p) = progress {
                 p.set_current(rel_display(entry.path(), dir));
             }
-        } else if entry.is_item() && admits_library_file(entry.path(), shown) {
+        } else if entry.is_item() && lets_in(entry.path(), shown) {
             if let Some(p) = progress {
                 p.incr_found();
             }
@@ -640,7 +646,7 @@ pub fn resolve_source(
                 let mut paths = Vec::new();
                 for r in &roots {
                     if together && !r.is_dir() {
-                        let shows = admits_library_file(r, shown.with_audio());
+                        let shows = lets_in(r, shown.with_audio());
                         paths.extend(shows.then(|| r.clone()));
                         continue;
                     }
@@ -847,7 +853,7 @@ pub fn stream_scan(
     'outer: while let Some(r) = roots.next().or_else(|| disc_assets.take()) {
         if together && !r.is_dir() {
             // A file among folders. Somebody has chosen this one, so it may be a song.
-            if admits_library_file(&r, shown.with_audio()) {
+            if lets_in(&r, shown.with_audio()) {
                 for p in filter.push(r) {
                     progress.incr_found();
                     paths.push(p);
@@ -965,7 +971,7 @@ pub fn stream_scan(
                         last_emit = Instant::now();
                     }
                 }
-            } else if entry.is_item() && admits_library_file(entry.path(), shown) {
+            } else if entry.is_item() && lets_in(entry.path(), shown) {
                 // Leave an explicitly requested stream accessible.
                 if (assets
                     || r.file_name()
@@ -1005,7 +1011,7 @@ pub fn stream_scan(
                 }
             } else if paths.is_empty()
                 && entry.is_item()
-                && admits_library_file(entry.path(), shown.with_audio())
+                && lets_in(entry.path(), shown.with_audio())
             {
                 songs.push(entry.into_path());
             }
