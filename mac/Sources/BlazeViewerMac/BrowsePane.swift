@@ -102,7 +102,9 @@ struct BrowsePane: View {
         .clipped()
         .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
         // A `Divider` in an overlay lies down.
-        .overlay(alignment: .trailing) { Color(nsColor: .separatorColor).frame(width: 1).ignoresSafeArea() }
+        // Up to the toolbar and not behind it: its buttons are glass, and a line that shows through them flickers while the window is resized and they pass over it (the
+        // owner, 2026-12-31). Up there the two grounds meet without one.
+        .overlay(alignment: .trailing) { Color(nsColor: .separatorColor).frame(width: 1).ignoresSafeArea(edges: .bottom) }
         .overlay(alignment: .trailing) {
             ResizeHandle(
                 model: model,
