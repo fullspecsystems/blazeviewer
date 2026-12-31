@@ -3070,6 +3070,46 @@
           412
         ],
         "subtasks": []
+      },
+      {
+        "id": 418,
+        "title": "Karaoke with graphics: play CD+G files with their audio",
+        "description": "JD, 2026-12-31, for 0.12: a .cdg with its audio beside it, in any format though mostly MP3, and the same pair inside an archive, mostly ZIP. Read and repaired by JD's own crate blaze-cdg, together with Rach. Plan: .taskmaster/docs/cdg-plan.md",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Find the pair and read it with a limit",
+            "description": "Pure rules over names, for a folder and for an archive. A picture for a moment.",
+            "status": "in-progress"
+          },
+          {
+            "id": 2,
+            "title": "Show it, still and with the music",
+            "description": "The whole photo area, from the song's own clock.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Everything around it",
+            "description": "Opening a .cdg, thumbnails, the list, Details, files that go along, Delete.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Mac, Windows and Linux, file types, guides",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "Try it with real files",
+            "description": "Read only, with Rach's hard cases. No names or pictures of songs in the repo.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
