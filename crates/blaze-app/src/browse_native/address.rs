@@ -11,10 +11,10 @@ use std::path::PathBuf;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    GetTextExtentPoint32W, InvalidateRect, RoundRect, SelectObject, SetBkMode, SetTextColor,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH,
-    HDC, HGDIOBJ, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    BeginPaint, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
+    GetTextExtentPoint32W, InvalidateRect, SelectObject, SetBkMode, SetTextColor, DT_CENTER,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
+    HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::UI::Shell::DefSubclassProc;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -85,17 +85,7 @@ unsafe fn draw(hdc: HDC, text: &str, r: &mut RECT, flags: u32) {
 }
 
 unsafe fn round_rect(hdc: HDC, r: RECT, fill: u32, edge: u32, round: i32) {
-    let brush = CreateSolidBrush(rgb(fill));
-    let pen = CreatePen(PS_SOLID, 1, rgb(edge));
-    let (ob, op) = (
-        SelectObject(hdc, HGDIOBJ(brush.0)),
-        SelectObject(hdc, HGDIOBJ(pen.0)),
-    );
-    let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, round, round);
-    SelectObject(hdc, ob);
-    SelectObject(hdc, op);
-    let _ = DeleteObject(HGDIOBJ(brush.0));
-    let _ = DeleteObject(HGDIOBJ(pen.0));
+    super::smooth_round_rect(hdc, r, round / 2, fill, Some(edge));
 }
 
 /// The bar's measures, in points (the owner, 2026-12-30, as the Mac has them): room at the edges, the folder in front and
