@@ -3121,7 +3121,7 @@
         "id": 419,
         "title": "The card of an archive lists what's inside",
         "description": "JD, 2026-12-31: when it can, for instance not when the names are encrypted. Perhaps only the top level, nested folders if that's easy. From the table of contents alone, on a worker, never unpacking anything. It shares that look with karaoke ZIPs (#418). A mock-up first, as it's new on screen. Solid 7z and RAR have a table of contents as well, a .tar.gz has none and keeps the plain card. The same for disc images (#421). JD likes the mock-up (2026-12-31): small picture beside the name, what's inside and its size, the top level with folders and their number of items, what Blaze can't show in grey, Open below. When the names are encrypted it says so.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -3168,8 +3168,8 @@
       {
         "id": 422,
         "title": "Archives in the browser: folders to open, and the files Blaze can't show",
-        "description": "An open archive is one flat list today: every file that Blaze can show, with its folder beside the name. JD, 2026-12-31: \"can we still peruse the contents in the browser? Presumably the answer is yes, which makes this a pretty useful application for exploring archives.\" So: its folders as rows, open them with the triangle or by going in, the address bar and Up inside, and with All Files on everything else as well. Together with #249 (extract) and #419 (the card). For ZIP, tar, RAR and disc images the listing is there. 7z has names for all files, but only keeps those it can show.",
-        "status": "pending",
+        "description": "An open archive is one flat list today: every file that Blaze can show, with its folder beside the name. JD, 2026-12-31: \"can we still peruse the contents in the browser? Presumably the answer is yes, which makes this a pretty useful application for exploring archives.\" So: its folders as rows, open them with the triangle or by going in, the address bar and Up inside, and with All Files on everything else as well. Together with #249 (extract) and #419 (the card). For ZIP, tar, RAR and disc images the listing is there. 7z has names for all files, but only keeps those it can show. JD's go for 0.12: 2026-12-31, \"Yes, blaze viewer is quickly becoming the application of choice for reading old hard drives\".",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           419
@@ -3192,6 +3192,17 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": []
+      },
+      {
+        "id": 425,
+        "title": "Karaoke lyrics as text in the Transcript tab",
+        "description": "JD's idea, through Rach on 2026-12-31: the words of a karaoke song as text, in the info panel or the transcript. The Transcript tab fits, since it takes timed words, follows the sound and jumps on a click. Rach is writing Song::pages() in blaze-cdg: each finished screen of words with its picture and the time any rectangle is sung. Blaze reads them with the OCR in image_text.rs, or the crate reads the letters by their shapes, which would work on Linux, too. Apple's reader got 298 of 302 words of the demo song (accurate mode, drawn at 3x). To say in the app that the words were read from the picture. Waits for a new version of blaze-cdg, and for JD's word on which release.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          418
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {
