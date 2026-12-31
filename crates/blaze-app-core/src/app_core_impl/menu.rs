@@ -39,6 +39,7 @@ impl AppCore {
         compare_pin: Option<usize>,
     ) -> contract::MenuState {
         contract::MenuState {
+            trashed: None, // the host sets it
             scale: match scale {
                 ScaleMode::Fit => contract::ScaleMode::Fit,
                 ScaleMode::Fill => contract::ScaleMode::Fill,

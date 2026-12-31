@@ -94,6 +94,7 @@ mod toast;
 mod tools;
 pub mod transcript_tab;
 pub mod transcription;
+pub(crate) mod trashed;
 mod tree;
 mod undo;
 mod vector_detail;
@@ -409,6 +410,7 @@ impl AppCore {
             archive_pdf: None,
             pdf_text: Default::default(),
             pending_delete: None,
+            trashed: Default::default(),
             pending_confirm_delete: None,
             info_line: false,
             info_line_shown: false,
@@ -627,6 +629,7 @@ impl AppCore {
             || self.opening.is_some()
             // Somebody looks which files a question is about, and then it comes up.
             || self.selection.question.is_some()
+            || self.trashed_busy()
             // A thumbnail derive in flight (task #83) keeps the loop polling so
             // `tick` lands it into the strip promptly.
             || self.thumbs.working()
@@ -971,6 +974,7 @@ impl AppCore {
                 self.delete_from_library(false);
             }
             Action::DeletePermanent => self.request_delete_confirm(),
+            Action::DeleteTrashed => self.delete_trashed(),
             // Quick Sort (task #136): file the photo into slot `i`'s folder. The press itself
             // does no I/O — see `quick_sort_to_slot`.
             Action::QuickSort(i) => self.quick_sort_to_slot(i),
@@ -1725,6 +1729,7 @@ impl AppCore {
         // the user's first sort spawns the worker.
         self.poll_quick_sort();
         self.tick_delete_question();
+        self.tick_trashed();
         self.poll_renaming();
         // 0'''. Image export (task #89): open the save dialog once a name suggestion lands, and
         // land finished writes (toast + remembered folder). No-op until the first export.

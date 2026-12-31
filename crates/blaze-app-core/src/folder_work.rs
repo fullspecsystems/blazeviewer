@@ -61,6 +61,8 @@ pub(crate) struct Done {
     pub at: PathBuf,
     /// The one in the Trash, if it can be brought back.
     pub handle: Option<RestoreHandle>,
+    /// Which one it is there. Only for one that somebody has thrown away.
+    pub noted: Option<Box<crate::trashed::Noted>>,
     /// It was to be moved to another drive, and the first one couldn't go to the Trash. Now there are two.
     pub stayed: bool,
     /// Its drive had no Trash after all, and it's gone.
@@ -129,6 +131,7 @@ impl Done {
         Self {
             at,
             handle: None,
+            noted: None,
             stayed: false,
             for_good: false,
             copied: false,
@@ -136,10 +139,16 @@ impl Done {
         }
     }
 
-    fn gone(at: PathBuf, binned: Binned) -> Self {
+    /// `before`: what it was, just before it went.
+    fn gone(at: PathBuf, binned: Binned, before: Option<FileStamp>) -> Self {
         let for_good = matches!(binned, Binned::ForGood);
+        let handle = binned.handle();
         Self {
-            handle: binned.handle(),
+            noted: handle
+                .as_ref()
+                .and_then(|h| crate::delete::note(h, before))
+                .map(Box::new),
+            handle,
             for_good,
             ..Self::at(at)
         }
@@ -260,11 +269,12 @@ impl FolderWork {
                 a_folder(at)?;
                 no_library(at, stop)?;
                 expects.met_by(at, stop)?;
+                let before = FileStamp::of(at);
                 let binned = trash(at).map_err(|e| match e {
                     NotTrashed::NoBin(e) | NotTrashed::Stopped(e) => format!("{STAYS} {e}"),
                     NotTrashed::Failed(e) => e,
                 })?;
-                Ok(Done::gone(at.clone(), binned))
+                Ok(Done::gone(at.clone(), binned, before))
             }
             Self::Restore { at, handle } => {
                 crate::delete::restore(handle.clone())?;

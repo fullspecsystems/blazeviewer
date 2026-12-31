@@ -130,6 +130,16 @@ impl Contents {
         });
     }
 
+    pub fn size(&self) -> u64 {
+        self.all.iter().map(|one| one.len).sum()
+    }
+
+    /// All of it could be looked at.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn is_known(&self) -> bool {
+        !self.unknown
+    }
+
     pub fn sorted(mut self) -> Self {
         self.all.sort_unstable();
         self.all.shrink_to_fit();

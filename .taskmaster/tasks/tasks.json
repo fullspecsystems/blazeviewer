@@ -2645,7 +2645,7 @@
         "title": "Mac: Empty Trash from Blaze",
         "description": "The owner, 2026-12-29: 'Can we also empty the trash (and get the sound for it using the typical keyboard shortcut)?' File menu, Shift-Command-Backspace as in Finder. Blaze can't look into the Trash itself without Full Disk Access, which it never asks for, so it asks Finder to do it; macOS asks once whether Blaze may control Finder. It empties everything, also what other apps put there, so it always asks first. To find out in the test Mac: whether Finder asks once more by itself, and whether its sound comes with it. Never tried with anybody's own Trash by an agent.",
         "details": "Owner decision, 2026-12-30. Superseded by #412. Remove the Finder command before 0.12. Drop the outstanding question and sound checks for emptying the entire Trash. Keep the sounds for ordinary Trash and Undo.",
-        "status": "in-progress",
+        "status": "cancelled",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2768,7 +2768,8 @@
         "status": "in-progress",
         "priority": "high",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " 2026-12-30: a server that freezes and never answers is tried as well (scripts/silent-server.sh, 135 commands): the window goes on. Owed: a USB stick pulled out during a copy, and a share whose computer goes to sleep, by hand."
       },
       {
         "id": 392,
@@ -2895,10 +2896,11 @@
         "id": 403,
         "title": "File commands: ask a drive nothing on the app's own thread",
         "description": "Whether a drive has a Recycle Bin is asked once for each folder before a delete, on the app's thread. With a share that has stopped answering the window would wait. It belongs on the worker, with the question coming when the answer is there. From the review of the file commands, 2026-12-30.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Done 2026-12-30: the window's thread asks no drive anything, on all systems. The question comes once a thread has looked. asks_no_drive.rs keeps it so, and PB_STALL_DIAG=1 on Windows writes down where the window stands still."
       },
       {
         "id": 404,
@@ -2979,10 +2981,10 @@
         "id": 412,
         "title": "Permanently delete only the items the user trashed in Blaze this session",
         "description": "Owner decision, 2026-12-30. Replaces #379. Let someone review files with Undo available, then explicitly finish deleting just those discards. Remove global Empty Trash from the Mac before 0.12 even if the replacement needs more time. Keep Move to Trash, Delete Immediately and Undo. Never empty the system Trash or Recycle Bin, even as a fallback.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [],
-        "details": "Rowan to coordinate. See the #412 handoff in .taskmaster/docs/browse-plan.md. File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace on Mac). Show the count, total size when known, scope and loss of Undo. Cancel by default. Track successful explicit trash operations in RAM only. Freeze the confirmed set, verify each exact Trash entry again on a worker and skip anything uncertain. Exclude internal moves, copy cleanup, other apps, previous sessions and restored items. Report partial results and prune Undo per item. No deletion on quit. Prove each platform separately.",
+        "details": "Rowan to coordinate. See the #412 handoff in .taskmaster/docs/browse-plan.md. File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace on Mac). Show the count, total size when known, scope and loss of Undo. Cancel by default. Track successful explicit trash operations in RAM only. Freeze the confirmed set, verify each exact Trash entry again on a worker and skip anything uncertain. Exclude internal moves, copy cleanup, other apps, previous sessions and restored items. Report partial results and prune Undo per item. No deletion on quit. Prove each platform separately. 2026-12-30: the shared part and the Mac are built, with tests on a pretend Trash. Owed: the real Trash on the test Mac, Windows (Ember, by handle on NTFS and ReFS), then Armin in the VM's test account. Not on Linux.",
         "testStrategy": "Start with failing tests using a fake Trash. Mix other apps’ items with discards from several folders, a Live Photo pair, Undo, a cross-drive move, a same-name replacement with identical size and date, a late delete after confirmation and an unavailable drive. Check cancellation, partial success, remaining Undo, an empty set after relaunch and no new history writes. Use disposable accounts or VMs with synthetic files for real OS checks. Never empty a real user's Trash.",
         "subtasks": []
       }

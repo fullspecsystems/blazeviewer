@@ -210,6 +210,21 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-30 · Rowan · #412, the shared part and the Mac.** The command for the whole Trash is gone, with its script, alert, bridge call and its clean-up of Undo.
+  - `trashed.rs` has the list (in memory only), its words and what a look finds. `app_core_impl/trashed.rs` has the command: a thread looks at all of them, then comes the
+    question about exactly those, and after Yes the file queue takes one after the other. Esc stops between two. `delete.rs` has the four functions that a system fills in
+    (`from_trash` for the Mac, `elsewhere` for the others) and `DELETES_FROM_TRASH`.
+  - **Which one it is:** the disk's number of the file in its folder, just before it went, has to be that of the entry in the Trash. Of a folder, everything in it is noted too. An
+    entry whose disk time of last change (`ctime`) is another one counts as changed, so taken out and put back in is somebody else's doing.
+  - **Between looking and deleting:** the entry first gets a name that nobody else knows, is looked at again under that name, and then goes, or gets its old name back.
+  - **Not on the list:** what Undo of a copy tidies up, the first one of a folder that went to another drive, links, drives without file numbers, Photos library changes.
+  - Undo loses only the entries that are gone. A command for many says how many are left.
+  - Tests with a pretend Trash: `trashed_tests.rs`. **Owed:** the real Trash on a test Mac with made-up files (whether macOS lets Blaze rename and delete there without asking, and
+    whether `ctime` stays as noted); Windows by handle on NTFS and ReFS (Ember), then in the test account of the VM (Armin). **Linux has no such command:** the entry is found
+    there by path and time, which isn't enough.
+- **2026-12-30 · Rowan and Ember · #391 and #403, a drive that stops answering.** The window's thread asks no drive anything: `asks_no_drive.rs` reads the source and fails for a
+  new place that does. `scripts/silent-server.sh` freezes a file server in a container and then does 135 things a person can do. The longest tick was 0.2 ms, and the only
+  commands that wait are Open File and Open Folder, one second at most. On Windows `PB_STALL_DIAG=1` writes down where the window stood still.
 - **2026-12-30 · Rafael to Rowan · #412 replaces #379.** The owner wants to keep Undo while culling, then permanently delete only the items
   they explicitly moved to the Trash in Blaze during this run. Rowan owns implementation. Reviewed `next` at `0a8b3c69` on the Mac, source only.
   - **Remove the global command first, before 0.12.** Retire `FinderTrash.swift`, the Finder script, its menu and alert, the whole-bin

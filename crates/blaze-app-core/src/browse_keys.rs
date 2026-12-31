@@ -227,6 +227,8 @@ fn leaves_the_photo_alone(action: Action) -> bool {
             | SubtitleCycle
             | AudioNext
             | AudioPrev
+            // What was thrown away before, from wherever.
+            | DeleteTrashed
             // How it's looked at.
             | ZoomIn
             | ZoomOut
@@ -444,6 +446,8 @@ mod tests {
                 "AudioPrev",
                 // This is where Browse goes. The others are about the viewer.
                 "GoToFolder",
+                // And this is about what's in the Trash already.
+                "DeleteTrashed",
             ];
             assert!(
                 playing.contains(&&*name) || !bad.iter().any(|b| name.contains(b)),

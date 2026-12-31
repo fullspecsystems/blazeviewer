@@ -16,6 +16,8 @@
 //! two photos, then `Ctrl+Z` three times (undelete, undelete, undo-rotate) and every entry is
 //! still valid — none was collateral damage of the deletes' rebuilds.
 
+use crate::trashed::Key;
+use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
@@ -82,9 +84,10 @@ impl UndoStack {
         Some(self.done.remove(at))
     }
 
-    /// The Trash has been emptied, so what was in it can't come back. An entry for many goes if all of it was there.
-    pub(crate) fn trash_is_empty(&mut self) {
-        while self.take(UndoAction::is_in_the_trash).is_some() {}
+    /// These entries of the Trash are gone for good. What Undo would have done with them goes, and the rest stays.
+    pub(crate) fn forget(&mut self, gone: &HashSet<Key>) {
+        self.done.iter_mut().for_each(|a| a.forget(gone));
+        while self.take(|a| a.is_nothing(gone)).is_some() {}
     }
 
     /// The deck is another one now, so no place in it means anything to what was done before.
@@ -323,21 +326,53 @@ impl UndoAction {
         }
     }
 
+    /// Whether all of it was about entries of the Trash that are gone.
+    fn is_nothing(&self, gone: &HashSet<Key>) -> bool {
+        use crate::folder_work::FolderWork;
+        match self {
+            UndoAction::Deletion { handle, .. } => gone.contains(&handle.key()),
+            UndoAction::Folder(back) => match &back.work {
+                FolderWork::Restore { handle, .. } => gone.contains(&handle.key()),
+                _ => false,
+            },
+            UndoAction::Batch { entries, .. } => entries.is_empty(),
+            UndoAction::Again(action) => action.is_nothing(gone),
+            _ => false,
+        }
+    }
+
+    /// Take those out of it. What's left of a command for many says how many that is.
+    fn forget(&mut self, gone: &HashSet<Key>) {
+        match self {
+            UndoAction::Deletion { movie, .. } => {
+                movie.take_if(|m| gone.contains(&m.key()));
+            }
+            UndoAction::Batch {
+                title,
+                photos,
+                entries,
+                ..
+            } => {
+                let before = entries.len();
+                entries.iter_mut().for_each(|e| e.forget(gone));
+                entries.retain(|e| !e.is_nothing(gone));
+                let deleted = entries
+                    .iter()
+                    .all(|e| matches!(e, UndoAction::Deletion { .. }));
+                if entries.len() < before && deleted {
+                    *title = format!("Delete {}", crate::batch::titled(entries.len(), *photos));
+                }
+            }
+            UndoAction::Again(action) => action.forget(gone),
+            _ => {}
+        }
+    }
+
     /// The dynamic Edit-menu title for this action, naming the specific file so the menu shows
     /// *exactly* what the next undo will reverse (e.g. "Undo Delete a.jpg"). A long file name is
     /// middle-elided (`elide_name`) so the menu item stays a sane width on both shells; both the
     /// winit menu (muda) and the macOS `NSMenuItem` take an arbitrary title string, so this is
     /// portable. Returns an owned `String` because the file name is per-entry, not static.
-    fn is_in_the_trash(&self) -> bool {
-        use crate::folder_work::FolderWork;
-        match self {
-            UndoAction::Deletion { .. } => true,
-            UndoAction::Folder(back) => matches!(back.work, FolderWork::Restore { .. }),
-            UndoAction::Batch { entries, .. } => entries.iter().all(Self::is_in_the_trash),
-            _ => false,
-        }
-    }
-
     pub fn menu_label(&self) -> String {
         match self {
             UndoAction::SaveRotation { path, .. } => {

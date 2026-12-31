@@ -35,6 +35,7 @@ use crate::batch::BatchId;
 use crate::copying::Command;
 use crate::delete::{not_in_a_photo_library, RestoreHandle, IN_PHOTO_LIBRARY};
 use crate::export_worker::{commit_no_clobber, temp_path};
+use crate::trashed::{Discard, Key, Noted, Stays};
 use crate::undo::{folder_is_there, UndoAction};
 
 /// How many quick-sort slots exist.
@@ -1121,6 +1122,30 @@ pub(crate) struct TrashJob {
     pub batch: u64,
 }
 
+pub(crate) struct PurgeJob {
+    pub what: Discard,
+    pub batch: u64,
+}
+
+impl PurgeJob {
+    /// All its parts, or none of them if one isn't what it was.
+    fn run(&self, stop: &std::sync::atomic::AtomicBool) -> (Result<(), Stays>, Vec<Key>) {
+        let mut gone = Vec::new();
+        for part in &self.what.parts {
+            if let Err(stays) = crate::delete::still_in_trash(part, stop) {
+                return (Err(stays), gone);
+            }
+        }
+        for part in &self.what.parts {
+            if let Err(stays) = crate::delete::delete_from_trash(part, stop) {
+                return (Err(stays), gone);
+            }
+            gone.push(part.handle.key());
+        }
+        (Ok(()), gone)
+    }
+}
+
 /// A photo's file gets its rotation, or its old one back.
 pub(crate) struct TurnJob {
     pub path: PathBuf,
@@ -1228,6 +1253,8 @@ pub(crate) struct Trashed {
     pub movie: Option<RestoreHandle>,
     /// It has a movie that couldn't be deleted with it.
     pub movie_stayed: bool,
+    /// It and its movie, where they are now in the Trash.
+    pub noted: Vec<Noted>,
 }
 
 /// All edits share the same FIFO, including Undo. Otherwise undo can race
@@ -1245,6 +1272,8 @@ pub(crate) enum SortWork {
         batch: BatchId,
     },
     Trash(TrashJob),
+    /// One of the things that somebody has thrown away goes for good (task #412).
+    Purge(Box<PurgeJob>),
     Turn(TurnJob),
     Folder(FolderJob),
     Restore {
@@ -1272,8 +1301,10 @@ pub(crate) enum SortDone {
         batch: BatchId,
     },
     Trashed(TrashJob, Result<Trashed, String>),
+    /// And which entries of the Trash are gone: of a Live Photo it can be only one.
+    Purged(Box<PurgeJob>, Result<(), Stays>, Vec<Key>),
     /// And the photo as it is now, if it's on screen.
-    Turned(TurnJob, Result<Turned, NotTurned>, Option<Again>),
+    Turned(TurnJob, Result<Turned, NotTurned>, Option<Box<Again>>),
     /// Where the folder is now, or was.
     Folder(FolderJob, Result<crate::folder_work::Done, String>),
     Restored {
@@ -1284,6 +1315,8 @@ pub(crate) enum SortDone {
         movie_stayed: bool,
         result: Result<(), String>,
         again: Option<Box<UndoAction>>,
+        /// The entries of the Trash that are out of it again.
+        out: Vec<Key>,
     },
 }
 
@@ -1293,7 +1326,9 @@ impl SortDone {
             Self::Filed(_, result) => result.as_mut().err(),
             Self::Trashed(_, result) => result.as_mut().err(),
             Self::Folder(_, result) => result.as_mut().err(),
-            Self::Undone { .. } | Self::Restored { .. } | Self::Turned(..) => None,
+            Self::Undone { .. } | Self::Restored { .. } | Self::Turned(..) | Self::Purged(..) => {
+                None
+            }
         }
     }
 }
@@ -1316,6 +1351,7 @@ impl SortWork {
         match self {
             Self::File(job) => Some(job.command()),
             Self::Trash(job) => Some(Command::Batch(job.batch)),
+            Self::Purge(job) => Some(Command::Batch(job.batch)),
             Self::Folder(job) => Some(Command::Batch(job.batch)),
             Self::Undo { .. } | Self::Restore { .. } | Self::Turn(_) => None,
         }
@@ -1330,7 +1366,7 @@ impl SortWork {
                 FolderWork::Move { from, .. } | FolderWork::Copy { from, .. } => Some(from),
                 _ => None,
             },
-            Self::Undo { .. } | Self::Restore { .. } | Self::Turn(_) => None,
+            Self::Undo { .. } | Self::Restore { .. } | Self::Turn(_) | Self::Purge(_) => None,
         }
     }
 
@@ -1354,6 +1390,7 @@ impl SortWork {
         match self {
             Self::File(job) => SortDone::Filed(job, Err(why())),
             Self::Trash(job) => SortDone::Trashed(job, Err(why())),
+            Self::Purge(job) => SortDone::Purged(job, Err(Stays::Stopped), Vec::new()),
             Self::Folder(job) => SortDone::Folder(job, Err(why())),
             Self::Undo { .. } | Self::Restore { .. } | Self::Turn(_) => {
                 unreachable!("they aren't stopped")
@@ -1363,10 +1400,14 @@ impl SortWork {
 
     fn run(self, stop: &std::sync::atomic::AtomicBool) -> SortDone {
         match self {
+            Self::Purge(job) => {
+                let (result, gone) = job.run(stop);
+                SortDone::Purged(job, result, gone)
+            }
             Self::Turn(job) => {
                 let result = job.run();
                 let again = match &result {
-                    Ok(_) => job.on_screen.as_ref().map(|p| p.read()),
+                    Ok(_) => job.on_screen.as_ref().map(|p| Box::new(p.read())),
                     Err(_) => None,
                 };
                 SortDone::Turned(job, result, again)
@@ -1452,6 +1493,7 @@ impl SortWork {
                 batch,
             } => {
                 let result = crate::delete::restore(handle.clone());
+                let mut out: Vec<Key> = result.iter().map(|()| handle.key()).collect();
                 let again = (result.is_err() && !folder_is_there(&path)).then(|| {
                     Box::new(UndoAction::Deletion {
                         index,
@@ -1463,9 +1505,13 @@ impl SortWork {
                 });
                 let mut movie_stayed = false;
                 if let (Ok(()), Some(movie)) = (&result, movie) {
-                    if let Err(e) = crate::delete::restore(movie) {
-                        eprintln!("undo: a Live Photo's movie stayed in the Trash: {e}");
-                        movie_stayed = true;
+                    let key = movie.key();
+                    match crate::delete::restore(movie) {
+                        Ok(()) => out.push(key),
+                        Err(e) => {
+                            eprintln!("undo: a Live Photo's movie stayed in the Trash: {e}");
+                            movie_stayed = true;
+                        }
                     }
                 }
                 SortDone::Restored {
@@ -1475,6 +1521,7 @@ impl SortWork {
                     movie_stayed,
                     result,
                     again,
+                    out,
                 }
             }
         }
@@ -1516,13 +1563,14 @@ fn trash_photo(
         false => FileStamp::changed(path, seen),
     };
     let mut tries = if job.held { 8 } else { 0 };
-    let binned = loop {
+    let (binned, before) = loop {
+        let before = FileStamp::of(&job.path);
         // Another program can have put something else there, a folder even. Look every time.
         if another(&job.path, job.seen) || job.path.is_dir() {
             return Err(CHANGED.into());
         }
         match remove(&job.path) {
-            Ok(binned) => break binned,
+            Ok(binned) => break (binned, before),
             Err(_) if tries > 0 => {
                 tries -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(250));
@@ -1537,15 +1585,26 @@ fn trash_photo(
             Err(e) => return Err(format!("{NO_TRASH} {e}")),
         }
     };
+    // Which one it is there: the very one that was here a moment ago.
+    let handle = |b: Binned, before| b.handle().map(|h| (crate::delete::note(&h, before), h));
+    let for_good = !job.permanent && matches!(binned, Binned::ForGood);
+    let binned = handle(binned, before);
+    let before = job.movie.as_ref().and_then(|(m, _)| FileStamp::of(m));
     let movie = match &job.movie {
         Some((movie, stamp)) if !another(movie, *stamp) => remove(movie).map(Some),
         _ => Ok(None),
     };
+    let movie_stayed = movie.is_err();
+    let movie = movie.ok().flatten().and_then(|m| handle(m, before));
+    // Both of a Live Photo, or nobody could say later what belongs together.
+    let noted = [&binned, &movie].into_iter().flatten().map(|b| b.0.clone());
+    let noted: Option<Vec<Noted>> = noted.collect();
     Ok(Trashed {
-        for_good: !job.permanent && matches!(binned, Binned::ForGood),
-        handle: binned.handle(),
-        movie_stayed: movie.is_err(),
-        movie: movie.ok().flatten().and_then(Binned::handle),
+        for_good,
+        noted: noted.unwrap_or_default(),
+        handle: binned.map(|b| b.1),
+        movie_stayed,
+        movie: movie.map(|b| b.1),
     })
 }
 
@@ -1630,7 +1689,10 @@ impl SortQueue {
                             None => job.seen = FileStamp::of(&job.path),
                         },
                         SortWork::Folder(job) => job.note(),
-                        SortWork::Undo { .. } | SortWork::Restore { .. } | SortWork::Turn(_) => {}
+                        SortWork::Undo { .. }
+                        | SortWork::Restore { .. }
+                        | SortWork::Turn(_)
+                        | SortWork::Purge(_) => {}
                     }
                     if noted.send((deck, work)).is_err() {
                         break;
@@ -1762,7 +1824,7 @@ impl SortQueue {
                     self.alone.retain(|one| one.command != job.command());
                 }
                 match &done {
-                    SortDone::Turned(..) => false,
+                    SortDone::Turned(..) | SortDone::Purged(..) => false,
                     SortDone::Filed(job, _) => self.leaving.remove(&job.src),
                     SortDone::Trashed(job, _) => self.leaving.remove(&job.path),
                     SortDone::Undone { .. } | SortDone::Restored { .. } | SortDone::Folder(..) => {

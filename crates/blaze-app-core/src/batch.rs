@@ -63,6 +63,8 @@ pub(crate) struct Batch {
     pub names: bool,
     /// The photo on screen is deleted, by itself. It stays there until it's done.
     pub photo: bool,
+    /// Things that were thrown away before go for good (task #412), and how it went with each.
+    pub purged: Option<Vec<crate::app_core_impl::trashed::Purged>>,
     pub what: What,
     pub total: usize,
     pub left: usize,
@@ -599,8 +601,7 @@ impl Batch {
 
     /// For the Edit menu, after "Undo".
     pub fn title(&self) -> String {
-        let n = count(self.done(), self.photos);
-        let n = n.replace("photo", "Photo").replace("item", "Item");
+        let n = titled(self.done(), self.photos);
         match &self.what {
             What::Trash | What::Delete => format!("Delete {n}"),
             What::File { mode, .. } => match mode {
@@ -614,6 +615,12 @@ impl Batch {
     }
 }
 
+/// "3 Photos", in a menu's title.
+pub(crate) fn titled(n: usize, photos: bool) -> String {
+    let n = count(n, photos);
+    n.replace("photo", "Photo").replace("item", "Item")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,6 +631,7 @@ mod tests {
             show: Show::First,
             names: false,
             photo: false,
+            purged: None,
             what,
             total,
             left: 0,
