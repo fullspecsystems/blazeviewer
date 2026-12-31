@@ -398,6 +398,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   add the feature to its own `Cargo.toml` or declare the call by hand. The compiler names the gating feature (`the item is gated behind`).
   (Hit 2026-12-31.)
 
+- **Two builds that should differ in Browse's small pictures come out the same.** While Browse lists the folder that the viewer has open, it takes the pictures from the viewer's own
+  strip, and what's measured is the strip. To see Browse make its own, view a photo in one folder and list another one, by its row in the sidebar or the address bar. The same
+  goes for black or empty tiles that one person sees and another doesn't. (Hit 2026-12-31.)
+
 ## Comparing pictures with a reference
 
 - **Nearly every picture matches its reference, and real files still come out wrong.** Three things together hid that most labels were
