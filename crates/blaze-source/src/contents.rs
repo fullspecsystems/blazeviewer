@@ -173,7 +173,8 @@ mod tests {
         let list = contents(&path, ArchiveKind::Zip, &progress).unwrap();
         let mut list: Vec<&str> = list.iter().map(|f| &*f.name).collect();
         let mut shown: Vec<&str> = (0..viewer.len()).map(|i| viewer.name(i)).collect();
-        (list.sort_unstable(), shown.sort_unstable());
+        list.sort_unstable();
+        shown.sort_unstable();
         assert_eq!(list, shown);
         assert!(
             list.contains(&"win/dir/p.jpg") && list.contains(&"abs.jpg"),
