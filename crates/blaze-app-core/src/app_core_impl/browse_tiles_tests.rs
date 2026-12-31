@@ -482,3 +482,67 @@ fn a_karaoke_zip_gets_its_title() {
     assert_eq!(archives(&core), [false, true]);
     assert_eq!(has_tile(&core)[1..], [true, false]);
 }
+
+/// On Windows a film's quick preview is only a flat placeholder, and Browse kept that: black boxes in the grid. It asks for the real picture there, and for two films
+/// at a time, as each takes a decoder of the system. A film that has none keeps its icon.
+#[test]
+fn films_have_their_picture_in_browse() {
+    let mut names: Vec<String> = (0..5).map(|n| format!("trip/film {n}.mp4")).collect();
+    names.extend(["trip/no picture.mp4".into(), "trip/photo.jpg".into()]);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (_dir, root) = tree(&names);
+    let (mut core, _) = browsing(&root);
+    let at_once = Arc::new(Mutex::new((0, 0)));
+    let quick = Arc::new(Mutex::new(Vec::new()));
+    let (count, log) = (at_once.clone(), quick.clone());
+    let decode = move |source: &dyn ItemSource,
+                       item: usize,
+                       fit: Option<FitBox>,
+                       preview: bool,
+                       purpose: Purpose,
+                       _: &AtomicBool| {
+        let name = source.name(item).to_string();
+        let film = name.ends_with(".mp4");
+        if purpose == Purpose::Thumb && film {
+            log.lock().unwrap().push(preview);
+        }
+        if film && preview && crate::engine::poster_select_supported()
+            || name.contains("no picture")
+        {
+            return Ok(crate::engine::video_placeholder(
+                crate::video::VideoContainer::Mp4,
+            ));
+        }
+        if film {
+            let mut n = count.lock().unwrap();
+            n.0 += 1;
+            n.1 = n.1.max(n.0);
+            drop(n);
+            std::thread::sleep(Duration::from_millis(20));
+            count.lock().unwrap().0 -= 1;
+        }
+        let edge = fit.map_or(8, |f| f.max_width);
+        Ok(picture(edge, edge / 2))
+    };
+    (core.pool, core.results) = DecodePool::new(4, 1 << 30, Arc::new(decode));
+    look(&mut core, 0..=6, 256);
+    let there: Vec<_> = rows(&core).into_iter().zip(has_tile(&core)).collect();
+    let windows = crate::engine::poster_select_supported();
+    for (name, tile) in there {
+        // Elsewhere the viewer's strip has the flat one by then, and Browse takes that.
+        if windows || !name.contains("no picture") {
+            assert_eq!(tile, !name.contains("no picture"), "{name}");
+        }
+    }
+    assert!(quick
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|&preview| preview != windows));
+    if windows {
+        assert_eq!(
+            at_once.lock().unwrap().1,
+            crate::browse_tiles::FILMS_AT_ONCE
+        );
+    }
+}

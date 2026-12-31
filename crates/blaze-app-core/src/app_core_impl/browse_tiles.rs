@@ -269,7 +269,15 @@ impl AppCore {
             max_width: view.edge,
             max_height: view.edge,
         };
-        let wants: Vec<_> = plan.iter().map(|n| Want::thumb(item_of[n], fit)).collect();
+        let mut films = 0;
+        let now = |n: &&usize| {
+            let film = crate::engine::poster_select_supported()
+                && crate::browse_tiles::is_film(listing.files.as_ref(), item_of[*n]);
+            films += usize::from(film);
+            !film || films <= crate::browse_tiles::FILMS_AT_ONCE
+        };
+        let wants = plan.iter().filter(now);
+        let wants: Vec<_> = wants.map(|n| Want::thumb(item_of[n], fit)).collect();
         #[cfg(test)]
         if tiles.first_order.is_empty() {
             let name = |n| listing.files.name(item_of[n]).to_string();
