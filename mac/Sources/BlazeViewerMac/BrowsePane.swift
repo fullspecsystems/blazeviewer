@@ -45,9 +45,10 @@ struct BrowsePane: View {
             endsBy: browse.listIsChosen ? nil : gap)
     }
 
-    /// How wide the list gets when its edge is dragged. In the toolbar's gap it catches.
-    static func dragged(_ list: CGFloat, tree: CGFloat, gap: CGFloat?) -> CGFloat {
-        guard let gap, abs(tree + list - gap) <= 8, gap - tree >= leastList else { return list }
+    /// How wide the list gets when its edge is dragged. In the toolbar's gap it catches, unless the drag began there: that one follows the pointer from
+    /// the first point on (Fabio, 2026-12-31: it did nothing for 8 points and then jumped).
+    static func dragged(_ list: CGFloat, from: CGFloat, tree: CGFloat, gap: CGFloat?) -> CGFloat {
+        guard let gap, abs(tree + list - gap) <= 8, abs(tree + from - gap) > 8, gap - tree >= leastList else { return list }
         return gap - tree
     }
     private var hasTree: Bool { widths.tree != nil }
@@ -106,10 +107,9 @@ struct BrowsePane: View {
             ResizeHandle(
                 model: model,
                 // What's dragged is the list with the hidden sidebar's room in it. The list's own width is what's kept.
-                width: Binding(
-                    get: { list },
-                    set: { browse.listWidth = Self.dragged($0, tree: hasTree ? tree + 1 : 0, gap: gap) - widths.extra }),
-                minWidth: Self.leastList, maxWidth: max(Self.leastList, room - (hasTree ? tree : 0)), sign: 1)
+                width: Binding(get: { list }, set: { browse.listWidth = $0 - widths.extra }),
+                minWidth: Self.leastList, maxWidth: max(Self.leastList, room - (hasTree ? tree : 0)), sign: 1,
+                catches: { Self.dragged($1, from: $0, tree: hasTree ? tree + 1 : 0, gap: gap) })
         }
         .arrowCursorOnHover()
     }

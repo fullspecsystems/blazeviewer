@@ -3658,11 +3658,56 @@ final class BrowseTests: XCTestCase {
         for window in stride(from: CGFloat(1400), to: 900, by: -1) {
             XCTAssertLessThanOrEqual(abs(pane(window, true) - pane(window - 1, true)), 1, "\(window)")
         }
-        // Dragged, it catches in the gap, and nowhere else.
-        XCTAssertEqual(BrowsePane.dragged(310, tree: 161, gap: 465), 304)
-        XCTAssertEqual(BrowsePane.dragged(298, tree: 161, gap: 465), 304)
-        XCTAssertEqual(BrowsePane.dragged(320, tree: 161, gap: 465), 320)
-        XCTAssertEqual(BrowsePane.dragged(310, tree: 161, gap: nil), 310)
+        // Dragged from elsewhere, it catches in the gap.
+        XCTAssertEqual(BrowsePane.dragged(310, from: 400, tree: 161, gap: 465), 304)
+        XCTAssertEqual(BrowsePane.dragged(298, from: 250, tree: 161, gap: 465), 304)
+        XCTAssertEqual(BrowsePane.dragged(320, from: 400, tree: 161, gap: 465), 320)
+        XCTAssertEqual(BrowsePane.dragged(310, from: 400, tree: 161, gap: nil), 310)
+    }
+
+    /// The first drag of all, in a small window, begins in the gap. The edge follows the pointer from the first point on, both ways. One that comes from
+    /// elsewhere catches there.
+    func testADragThatBeginsInTheGapFollowsThePointer() throws {
+        open("Iceland")
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        let (window, room) = (CGFloat(1097), CGFloat(1097 - 360))
+        let pane = BrowsePane(model: model, browse: browse, room: room, gap: window - 632)
+        // As wide as the room there is, or the window would shrink to the pane and leave the edge nowhere to go.
+        let view = NSHostingView(rootView: pane.frame(width: room, height: 400, alignment: .leading))
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: room, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        host.contentView = view
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); view.layoutSubtreeIfNeeded() }
+        settle()
+        func all(_ v: NSView) -> [ResizeEdge] { (v as? ResizeEdge).map { [$0] } ?? v.subviews.flatMap(all) }
+        func edge() throws -> ResizeEdge { try XCTUnwrap(all(view).max { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }) }
+        func line() throws -> CGFloat { try edge().convert(edge().bounds, to: nil).minX + ResizeEdge.inside }
+        func press(_ type: NSEvent.EventType, _ x: CGFloat) throws {
+            let event = NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: x, y: 100), modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1)
+            XCTAssertTrue(try edge().takes(try XCTUnwrap(event)))
+            settle()
+        }
+        XCTAssertFalse(browse.listIsChosen)
+        let began = try line()
+        XCTAssertEqual(began, 465, accuracy: 1, "in the gap")
+        try press(.leftMouseDown, began)
+        for by in Array(1...14) + Array((-14)...13).reversed() {
+            try press(.leftMouseDragged, began + CGFloat(by))
+            XCTAssertEqual(try line(), began + CGFloat(by), accuracy: 0.6, "\(by) points from where it began")
+        }
+        try press(.leftMouseDragged, began + 60)
+        try press(.leftMouseUp, began + 60)
+        XCTAssertTrue(browse.listIsChosen)
+        XCTAssertEqual(try line(), began + 60, accuracy: 0.6)
+        // Back from there.
+        try press(.leftMouseDown, began + 60)
+        try press(.leftMouseDragged, began + 9)
+        XCTAssertEqual(try line(), began + 9, accuracy: 0.6)
+        try press(.leftMouseDragged, began + 5)
+        XCTAssertEqual(try line(), 465, accuracy: 0.6, "it catches")
+        try press(.leftMouseUp, began + 5)
     }
 
     /// Dragged once, a width stays what it is, also the next time.

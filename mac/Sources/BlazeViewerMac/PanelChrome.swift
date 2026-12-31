@@ -246,9 +246,11 @@ struct ResizeHandle: View {
     let minWidth: CGFloat
     let maxWidth: CGFloat
     let sign: CGFloat
+    /// Where a drag that began at the first width ends up when the pointer asks for the second one.
+    var catches: (_ began: CGFloat, _ asks: CGFloat) -> CGFloat = { $1 }
 
     var body: some View {
-        Strip(model: model, width: $width, minWidth: minWidth, maxWidth: maxWidth, sign: sign)
+        Strip(model: model, width: $width, minWidth: minWidth, maxWidth: maxWidth, sign: sign, catches: catches)
             .frame(width: ResizeEdge.inside + ResizeEdge.outside)
             .offset(x: sign * ResizeEdge.outside)
             .accessibilityHidden(true)
@@ -260,6 +262,7 @@ struct ResizeHandle: View {
         let minWidth: CGFloat
         let maxWidth: CGFloat
         let sign: CGFloat
+        let catches: (CGFloat, CGFloat) -> CGFloat
 
         func makeNSView(context: Context) -> ResizeEdge { ResizeEdge() }
 
@@ -271,7 +274,7 @@ struct ResizeHandle: View {
                 return !offers.bounds.contains(offers.convert(event.locationInWindow, from: nil))
             }
             view.width = { width }
-            view.resize = { from, by in width = min(max(from + sign * by, minWidth), maxWidth) }
+            view.resize = { from, by in width = min(max(catches(from, from + sign * by), minWidth), maxWidth) }
         }
 
         static func dismantleNSView(_ view: ResizeEdge, coordinator: ()) { view.end() }
