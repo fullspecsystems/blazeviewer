@@ -428,6 +428,9 @@ final class MenuBar: NSObject {
         items["deselect_all"]?.isEnabled = s.selected_count > 0
         canSortSelected = s.selected_files
         syncDelete()
+        let trashed = s.trashed.toString()
+        items["delete_trashed"]?.isEnabled = !trashed.isEmpty
+        items["delete_trashed"]?.title = trashed.isEmpty ? "Permanently Delete Trashed Items…" : trashed
         fileUndo = (s.undo_enabled, s.undo_label.toString())
         refreshUndo()
         // Contextual: only offered while a video is in playback (task #94).
@@ -535,23 +538,6 @@ final class MenuBar: NSObject {
         item.isEnabled = false
         newFolder = item
         return item
-    }
-
-    /// Finder's command and Finder's key for it (the owner, 2026-12-29).
-    private func emptyTrashItem() -> NSMenuItem {
-        let item = NSMenuItem(title: "Empty Trash…", action: #selector(emptyTrash), keyEquivalent: "\u{8}")
-        item.keyEquivalentModifierMask = [.command, .shift]
-        item.target = self
-        return item
-    }
-
-    @objc private func emptyTrash() {
-        // While somebody types, the key is the text's, like Command-Backspace.
-        if let event = NSApp.currentEvent, event.type == .keyDown {
-            if let text = TextFocus.view, text.isEditable { return text.keyDown(with: event) }
-            if event.isARepeat { return }
-        }
-        model?.emptyTrash()
     }
 
     private var newFolder: NSMenuItem?
@@ -824,12 +810,13 @@ final class MenuBar: NSObject {
             item("rename", "Rename…", enabled: false),
             item("advanced_rename", "Advanced Rename…", enabled: false),
             sep(),
-            // Finder idioms: Move to Trash = ⌘⌫, Delete Immediately = ⌥⌘⌫ (⇧⌘⌫ is
-            // Finder's Empty Trash). ⌘-chords, so no double-fire vs the bare Del keys.
+            // Finder idioms: Move to Trash = ⌘⌫, Delete Immediately = ⌥⌘⌫.
+            // ⌘-chords, so no double-fire vs the bare Del keys.
             item("delete", "Move to Trash", key: backspace),
             item("delete_selected", "Move Checked to Trash", enabled: false),
             item("delete_permanent", "Delete Immediately…", key: backspace, mods: [.command, .option]),
-            emptyTrashItem(),
+            // Only what was thrown away in Blaze, in this session (task #412). Where Finder has Empty Trash.
+            item("delete_trashed", "Permanently Delete Trashed Items…", key: backspace, mods: [.command, .shift], enabled: false),
         ]))
 
         fileMenu = main.items.last?.submenu

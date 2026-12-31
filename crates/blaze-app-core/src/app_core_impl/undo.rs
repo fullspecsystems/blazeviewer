@@ -144,12 +144,6 @@ impl AppCore {
         }
     }
 
-    /// Finder has emptied the Trash for Blaze. Undo is about what was done before that and can still be undone.
-    pub fn trash_was_emptied(&mut self) {
-        self.undo_stack.trash_is_empty();
-        self.show_toast_icon("Trash emptied", ToastIcon::Delete);
-    }
-
     /// These files are in their folder again, or never left it, and the deck has been another one since. The viewer
     /// doesn't go to them. If they belong to what's open, it's read again, and so is the folder that Browse lists.
     pub(super) fn files_came_back(&mut self, paths: &[PathBuf]) {

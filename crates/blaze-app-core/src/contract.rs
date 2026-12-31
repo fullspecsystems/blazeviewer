@@ -253,6 +253,8 @@ pub struct MenuState {
     /// stack: `None` = nothing to undo (disabled, shown as the bare "Undo"); `Some(label)`
     /// = enabled, the item titled with `label` — which now names the specific file (e.g.
     /// "Undo Delete a.jpg", long names middle-elided). Built by [`crate::undo::UndoAction::menu_label`].
+    /// What File > Permanently Delete Trashed Items says, or `None` when there's nothing (task #412).
+    pub trashed: Option<String>,
     pub undo: Option<String>,
     /// macOS only: whether native (Spaces) full-screen is engaged, so the shell can
     /// flip the item's "Enter/Exit Full Screen" label. Always `false` on Windows.
@@ -621,6 +623,9 @@ pub enum CoreEffect {
         /// Only to the Trash, from where Undo brings them back. Otherwise it's for good.
         to_trash: bool,
     },
+    /// What was thrown away in this session is to go for good (task #412). `title` is the question, and `text` goes below it. Buttons: Cancel, the default, and Delete
+    /// Permanently. The answer comes back as for [`ShowDeleteConfirm`](Self::ShowDeleteConfirm).
+    ShowDeleteTrashed { title: String, text: String },
     /// While many files are renamed (task #369), one can't be. Buttons: Skip This File, the default, Try Again and Stop Renaming, with a box "Skip others
     /// with the same problem". The answer goes to [`AppCore::rename_answer`](crate::AppCore::rename_answer), and the renaming waits for it.
     ShowRenameQuestion { title: String, text: String },

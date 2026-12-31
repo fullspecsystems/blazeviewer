@@ -165,6 +165,7 @@ pub mod selection;
 pub mod settings;
 mod settings_text;
 pub mod tools;
+pub mod trashed;
 // Sidecar subtitle discovery (task #90.1): pure matching rules over a list of sibling
 // names, so one implementation serves both loose files and archive entries.
 // Which key a press with Command or Ctrl counts as (task #343), the one rule for both shells.

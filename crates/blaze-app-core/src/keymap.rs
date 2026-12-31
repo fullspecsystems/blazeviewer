@@ -420,6 +420,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::RevealLastExport,
             Action::Delete,
             Action::DeletePermanent,
+            Action::DeleteTrashed,
             Action::Rename,
             Action::AdvancedRename,
             Action::ToggleSelected,
@@ -1106,6 +1107,11 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
             },
         ),
         (Action::DeleteSelected, vec![]),
+        // Where Finder has Empty Trash. Nobody presses that by accident.
+        #[cfg(target_os = "macos")]
+        one(Action::DeleteTrashed, "Shift+Cmd+Backspace"),
+        #[cfg(not(target_os = "macos"))]
+        (Action::DeleteTrashed, vec![]),
         // Explorer's key everywhere, and one without Fn on the Mac is Browse's own (the owner, 2026-12-29).
         one(Action::Rename, "F2"),
         (Action::AdvancedRename, vec![]),
@@ -2313,6 +2319,7 @@ mod quick_sort_binding_tests {
                     Action::QuickSort(_)
                         | Action::Delete
                         | Action::DeletePermanent
+                        | Action::DeleteTrashed
                         | Action::DeleteSelected
                         | Action::Rename
                         | Action::AdvancedRename

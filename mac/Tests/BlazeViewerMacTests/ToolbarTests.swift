@@ -15,7 +15,7 @@ final class ToolbarTests: XCTestCase {
             compare_pin_enabled: false, compare_pinned_here: false, compare_toggle_enabled: false,
             save_rotation_enabled: false, export_enabled: false, reveal_last_export_enabled: false,
             reveal_enabled: false, go_to_page_enabled: false, file_actions_enabled: false,
-            cancel_scan_enabled: false, undo_enabled: false, undo_label: "".intoRustString(),
+            cancel_scan_enabled: false, undo_enabled: false, undo_label: "".intoRustString(), trashed: "".intoRustString(),
             space_toggles_video: false, export_mode: false, step_keys: 0, selected_count: 0,
             selected_here: false, selected_only: false, selected_files: false)
         change(&s)

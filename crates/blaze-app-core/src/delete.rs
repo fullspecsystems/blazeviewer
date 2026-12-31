@@ -163,6 +163,11 @@ pub struct RestoreHandle(trash::TrashItem);
 
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 impl RestoreHandle {
+    /// Which entry of the bin that is.
+    pub(crate) fn key(&self) -> crate::trashed::Key {
+        crate::trashed::Key(format!("{:?}", self.0.id))
+    }
+
     /// The folder it goes back to has another name.
     pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
         m.follow(&mut self.0.original_parent);
@@ -581,6 +586,11 @@ pub struct RestoreHandle {
 
 #[cfg(target_os = "macos")]
 impl RestoreHandle {
+    /// Which entry of the Trash that is.
+    pub(crate) fn key(&self) -> crate::trashed::Key {
+        crate::trashed::Key(self.trashed.to_string_lossy().into_owned())
+    }
+
     /// The folder it goes back to has another name. The Trash itself never has, but the tests' own is beside the file.
     pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
         m.follow(&mut self.original);
@@ -610,6 +620,157 @@ pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
 pub fn restore(handle: RestoreHandle) -> Result<(), String> {
     // The Trash lives on the deleted file's own volume, so this is a same-volume atomic rename.
     crate::rename::rename_no_replace(&handle.trashed, &handle.original).map_err(|e| e.to_string())
+}
+
+/// Whether Blaze can delete one entry of the Trash for good, and be sure that it's that one (task #412). Where it can't, there's no such command.
+pub const DELETES_FROM_TRASH: bool = cfg!(target_os = "macos");
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) use elsewhere::*;
+#[cfg(target_os = "macos")]
+pub(crate) use from_trash::*;
+
+/// Not proven there yet: the bin's entries aren't told apart for sure.
+#[cfg(not(target_os = "macos"))]
+mod elsewhere {
+    use super::RestoreHandle;
+    use crate::file_stamp::FileStamp;
+    use crate::trashed::{Noted, Stays};
+    use std::sync::atomic::AtomicBool;
+
+    /// `before`: what it was in its folder, just before it went to the bin. It has to be that one.
+    pub(crate) fn note(_: &RestoreHandle, _before: Option<FileStamp>) -> Option<Noted> {
+        None
+    }
+
+    pub(crate) fn note_contents(noted: Noted, _: &AtomicBool) -> Option<Noted> {
+        Some(noted)
+    }
+
+    pub(crate) fn still_in_trash(_: &Noted, _: &AtomicBool) -> Result<(), Stays> {
+        Err(Stays::Failed)
+    }
+
+    pub(crate) fn delete_from_trash(_: &Noted, _: &AtomicBool) -> Result<(), Stays> {
+        Err(Stays::Failed)
+    }
+}
+
+/// Deleting single entries of the Trash (task #412). Everything here asks a drive, so it's for a thread.
+#[cfg(target_os = "macos")]
+mod from_trash {
+    use super::RestoreHandle;
+    use crate::file_stamp::FileStamp;
+    use crate::folder_contents::Contents;
+    use crate::trashed::{Noted, Stays};
+    use std::io::ErrorKind;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// The entry itself, and never what a link leads to.
+    fn look_at(at: &Path) -> std::io::Result<std::fs::Metadata> {
+        at.symlink_metadata()
+    }
+
+    fn changed(about: &std::fs::Metadata) -> Option<(i64, i64)> {
+        Some((about.ctime(), about.ctime_nsec()))
+    }
+
+    /// What has just been put into the Trash. `before`: what it was in its folder, just before that, and it has to be that one. `None` for a link, or on a drive that
+    /// doesn't say which file is which.
+    pub(crate) fn note(handle: &RestoreHandle, before: Option<FileStamp>) -> Option<Noted> {
+        let about = look_at(&handle.trashed).ok().filter(|m| !m.is_symlink())?;
+        if !FileStamp::is_the_very_one(&handle.trashed, before) {
+            return None;
+        }
+        let stamp = FileStamp::of(&handle.trashed).filter(|s| s.has_number())?;
+        Some(Noted {
+            handle: handle.clone(),
+            stamp,
+            changed: changed(&about),
+            holds: None,
+        })
+    }
+
+    /// For a folder also what's in it, which can take a while.
+    pub(crate) fn note_contents(mut noted: Noted, stop: &AtomicBool) -> Option<Noted> {
+        if noted.stamp.is_folder() {
+            let holds = Contents::of(&noted.handle.trashed, stop);
+            noted.holds = Some(holds).filter(Contents::is_known);
+            noted.holds.as_ref()?;
+        }
+        Some(noted)
+    }
+
+    /// Whether what's at `at` is that one, with everything in it as it was.
+    fn is_the_same(noted: &Noted, at: &Path, stop: &AtomicBool) -> bool {
+        FileStamp::is_the_very_one(at, Some(noted.stamp))
+            && match &noted.holds {
+                Some(holds) => holds.is_like(&Contents::of(at, stop)),
+                None => !noted.stamp.is_folder(),
+            }
+    }
+
+    pub(crate) fn still_in_trash(noted: &Noted, stop: &AtomicBool) -> Result<(), Stays> {
+        let at = &noted.handle.trashed;
+        let about = match look_at(at) {
+            Ok(about) => about,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let bin = at.parent().is_some_and(|p| look_at(p).is_ok());
+                return Err(if bin { Stays::Another } else { Stays::Away });
+            }
+            Err(_) => return Err(Stays::Away),
+        };
+        // Taken out and put back in, by somebody else: that's their doing, and the disk remembers.
+        let same = !about.is_symlink() && changed(&about) == noted.changed;
+        let same = same && is_the_same(noted, at, stop);
+        match same {
+            true => Ok(()),
+            _ if stop.load(Ordering::Relaxed) => Err(Stays::Stopped),
+            _ => Err(Stays::Another),
+        }
+    }
+
+    /// Delete it for good. It gets a name first that nobody else knows, and then it's looked at once more: whatever another program does at its old place from then on,
+    /// or has done a moment before, it's this one that goes, or none.
+    pub(crate) fn delete_from_trash(noted: &Noted, stop: &AtomicBool) -> Result<(), Stays> {
+        still_in_trash(noted, stop)?;
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let at = &noted.handle.trashed;
+        let (id, n) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let own = at.with_file_name(format!("Blaze Viewer is deleting this ({id}-{n})"));
+        let why = |e: std::io::Error| {
+            eprintln!(
+                "an item stays in the Trash: {}",
+                crate::console::reason(&e.to_string())
+            );
+            Stays::Failed
+        };
+        crate::rename::rename_no_replace(at, &own).map_err(why)?;
+        let back = |stays: Stays| {
+            if let Err(e) = crate::rename::rename_no_replace(&own, at) {
+                eprintln!("an item in the Trash has another name now: {e}");
+            }
+            stays
+        };
+        let link = look_at(&own).map_or(true, |m| m.is_symlink());
+        if link || !is_the_same(noted, &own, stop) {
+            let stopped = stop.load(Ordering::Relaxed);
+            return Err(back(if stopped {
+                Stays::Stopped
+            } else {
+                Stays::Another
+            }));
+        }
+        let gone = match noted.stamp.is_folder() {
+            // It never follows a link in there.
+            true => std::fs::remove_dir_all(&own),
+            false => std::fs::remove_file(&own),
+        };
+        gone.map_err(|e| back(why(e)))
+    }
 }
 
 #[cfg(target_os = "macos")]

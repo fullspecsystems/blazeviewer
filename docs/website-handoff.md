@@ -120,13 +120,21 @@ Folder, Undo, deleting or moving files.
 - **Rename, one file:** the small dialog has the name selected and not its ending. Without an ending the file keeps its old one; typing another one that Blaze knows
   changes it (`.jpeg` to `.jpg`).
 
+**Unreleased · Rowan · Permanently delete what was trashed in this session (Mac so far, task #412)**
+
+- **File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace).** Deletes for good what somebody has moved to the Trash in Blaze since it was started. Everything
+  else in the Trash stays, whichever program put it there. It's gray while there's nothing.
+- It asks first, with the number and the size. Cancel is what Return and Esc do. There's no Undo for it, and Undo goes on with whatever is left.
+- What was brought back isn't in it. Neither is a photo deleted from the Apple Photos library, nor anything from an earlier session: the list is only in memory, and quitting deletes
+  nothing.
+- An item that was changed, replaced, or taken out of the Trash and put back since then is left alone, and Blaze says so. A Live Photo goes with its video, or both stay.
+- Don't call it secure erasure. Windows: being built. Linux: not there, since its Trash doesn't say for sure which item is which.
+- There's no command for the whole Trash. If a draft mentions Empty Trash in Blaze, it never shipped.
+
 **Unreleased · Rowan · A sound for the Trash (Mac)**
 
 - Moving something to the Trash makes the Mac's own sound for that, and undoing it makes another one, as in Finder: once for a command, however many files.
   Delete Immediately has none.
-- **Empty Trash… (File menu, Shift-Command-Backspace)** is Finder's command. It empties everything in the Trash, not only what was deleted in Blaze, so it always asks.
-  Finder does the work, and the first time macOS asks whether Blaze may control Finder. After a no, it's under Privacy & Security > Automation. Not tried by hand yet:
-  whether Finder asks a second time, and whether its own sound comes with it.
 - It follows System Settings > Sound > Play user interface sound effects, and it's off while Blaze is muted. There's no setting of its own. Windows and Linux have no such
   sound.
 

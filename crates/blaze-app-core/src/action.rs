@@ -162,6 +162,7 @@ pub enum Action {
     Rename,
     /// The dialog with patterns and metadata, for the same files.
     AdvancedRename,
+    DeleteTrashed,
     /// Choose an album of the Mac's Photos library for the photo on screen (task #258).
     AddToAlbum,
     AddSelectedToAlbum,
@@ -321,6 +322,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::DeleteSelected,
     Action::Rename,
     Action::AdvancedRename,
+    Action::DeleteTrashed,
     Action::AddToAlbum,
     Action::AddSelectedToAlbum,
     Action::NewAlbum,
@@ -508,6 +510,7 @@ impl Action {
             Action::DeleteSelected => "delete_selected",
             Action::Rename => "rename",
             Action::AdvancedRename => "advanced_rename",
+            Action::DeleteTrashed => "delete_trashed",
             Action::AddToAlbum => "add_to_album",
             Action::NewAlbum => "new_album",
             Action::RenameAlbum => "rename_album",
@@ -654,6 +657,7 @@ impl Action {
             Action::DeleteSelected => "Move checked to Trash",
             Action::Rename => "Rename",
             Action::AdvancedRename => "Advanced rename",
+            Action::DeleteTrashed => "Permanently delete trashed items",
             Action::AddToAlbum => "Add to album",
             Action::NewAlbum => "New album",
             Action::RenameAlbum => "Rename album",

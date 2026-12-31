@@ -2674,7 +2674,8 @@ final class CoreModel {
         case "settings":
             openSettingsAction?()
         case "confirm":
-            presentConfirmAlert(core.dialog_message().toString(), toTrash: core.dialog_confirm_to_trash())
+            presentConfirmAlert(
+                core.dialog_message().toString(), toTrash: core.dialog_confirm_to_trash(), trashed: core.dialog_confirm_trashed())
         case "message":
             presentMessageAlert(core.dialog_message().toString())
         case "photos_denied", "photos_restricted":
@@ -2811,7 +2812,26 @@ final class CoreModel {
     /// `dialog_confirm_answered` and the core runs (or forgets) the armed delete.
     ///
     /// Several files on their way to the Trash are asked about, too, but Undo brings those back.
-    private func presentConfirmAlert(_ message: String, toTrash: Bool) {
+    ///
+    /// What was thrown away in this session goes for good only on a click on its button (task #412): Return and Esc both cancel that.
+    private func presentConfirmAlert(_ message: String, toTrash: Bool, trashed: Bool = false) {
+        if trashed {
+            let alert = Self.trashedAlert(message)
+            let cancel = alert.buttons[0]
+            // Return cancels as well: made the default button, Cancel would lose Esc.
+            let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.window === cancel.window, ["\r", "\u{3}"].contains(event.charactersIgnoringModifiers ?? "") else { return event }
+                cancel.performClick(nil)
+                return nil
+            }
+            return presentAlert(alert) { [weak self] response in
+                if let keys { NSEvent.removeMonitor(keys) }
+                guard let self else { return }
+                self.core.dialog_confirm_answered(response == .alertSecondButtonReturn)
+                self.kick()
+                self.drainEffects()
+            }
+        }
         let alert = NSAlert()
         let lines = message.split(separator: "\n", maxSplits: 1)
         alert.messageText = lines.first.map(String.init) ?? message
@@ -2829,30 +2849,16 @@ final class CoreModel {
         }
     }
 
-    /// File > Empty Trash… (task #379). It's about everything in the Trash, also what other apps have put there, and nobody can take it back. So it always
-    /// asks.
-    func emptyTrash() {
-        guard !alertUp, activeSheet == nil else { return }
+    static func trashedAlert(_ message: String) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = "Are you sure you want to empty the Trash?"
-        alert.informativeText = "Everything in it will be deleted, not only what you deleted in Blaze. You can’t undo this action."
+        let lines = message.split(separator: "\n", maxSplits: 1)
+        alert.messageText = lines.first.map(String.init) ?? message
+        if lines.count > 1 { alert.informativeText = String(lines[1]) }
         alert.alertStyle = .critical
-        alert.addButton(withTitle: "Empty Trash").hasDestructiveAction = true
+        // It has Esc because of its title, and then AppKit gives it no Return (`returnCancels`).
         alert.addButton(withTitle: "Cancel")
-        presentAlert(alert) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            Task { [weak self] in
-                let outcome = await FinderTrash.empty()
-                guard let self else { return }
-                switch outcome {
-                case .emptied: self.core.trash_was_emptied()
-                case .failed(let why): self.core.toast(why)
-                case .cancelled: return
-                }
-                self.kick()
-                self.drainEffects()
-            }
-        }
+        alert.addButton(withTitle: "Delete Permanently").hasDestructiveAction = true
+        return alert
     }
 
     /// Esc in full screen (task #244). Return quits. Esc closes the question, so pressing it

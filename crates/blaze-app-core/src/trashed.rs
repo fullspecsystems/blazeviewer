@@ -1,0 +1,253 @@
+//! What somebody has thrown away in Blaze since it was started, and deleting just that for good (task #412): a photographer sorts out for an hour, can undo all
+//! of it, and then gets rid of it at one go. What other programs have put in the Trash is left alone, and there's no command for all of it.
+//!
+//! The list is only ever in memory, and closing Blaze forgets it and deletes nothing. Something is on it only if somebody has asked for exactly that: not the
+//! first one of a folder that went to another drive, nor a copy that an Undo has taken back.
+//!
+//! **Nothing is deleted that isn't surely the same.** Each entry is noted where it lies in the Trash, as soon as it's there: which file it is by the disk's own
+//! number, and what's in it if it's a folder. Before the question and once more right before it goes, on a thread, it's looked at again
+//! ([`crate::delete::delete_from_trash`]).
+
+use crate::delete::RestoreHandle;
+use crate::file_stamp::FileStamp;
+use crate::folder_contents::Contents;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+/// Which entry of the Trash that is, for comparing.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct Key(pub String);
+
+/// One file or folder in the Trash, as it was when Blaze had put it there.
+#[derive(Clone)]
+pub(crate) struct Noted {
+    pub handle: RestoreHandle,
+    pub stamp: FileStamp,
+    /// When its disk last changed anything about it. Somebody can have taken it out of the Trash and put it back in, and then it's their doing.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub changed: Option<(i64, i64)>,
+    /// What's in it, for a folder.
+    pub holds: Option<Contents>,
+}
+
+impl Noted {
+    pub fn size(&self) -> u64 {
+        self.holds
+            .as_ref()
+            .map_or(self.stamp.size(), Contents::size)
+    }
+}
+
+/// One thing that somebody has thrown away: a file, a Live Photo with its movie, or a folder.
+#[derive(Clone)]
+pub(crate) struct Discard {
+    pub number: u64,
+    pub name: String,
+    /// The photo first. Without a note there's no telling, so it stays in the Trash.
+    pub parts: Vec<Noted>,
+}
+
+impl Discard {
+    pub fn size(&self) -> u64 {
+        self.parts.iter().map(Noted::size).sum()
+    }
+
+    pub fn has(&self, key: &Key) -> bool {
+        self.parts.iter().any(|p| p.handle.key() == *key)
+    }
+}
+
+/// Why one stays in the Trash.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Stays {
+    /// It isn't there any more, or it's another one, or something in it has changed. It's not on the list any longer.
+    Another,
+    /// Its drive isn't there.
+    Away,
+    /// It was that one, and the system didn't let go of it.
+    Failed,
+    Stopped,
+}
+
+/// All of them, the oldest first. In memory only.
+#[derive(Default)]
+pub struct Trashed {
+    list: Vec<Discard>,
+    next: u64,
+    /// Folders, while somebody notes what's in them.
+    pub(crate) noting: Vec<(String, std::sync::mpsc::Receiver<Vec<Noted>>)>,
+    /// Somebody looks at them, before the question.
+    pub(crate) looking: Option<Looking>,
+    /// The ones that the question on screen is about. Whatever is thrown away after it came up isn't.
+    pub(crate) asked: Option<Vec<Discard>>,
+}
+
+pub(crate) struct Looking {
+    pub answer: std::sync::mpsc::Receiver<Looked>,
+    pub stop: std::sync::Arc<AtomicBool>,
+    pub since: std::time::Instant,
+    pub told: bool,
+}
+
+/// What a look has found.
+#[derive(Default)]
+pub(crate) struct Looked {
+    pub there: Vec<Discard>,
+    /// They're others by now, so they leave the list.
+    pub others: Vec<u64>,
+    pub away: usize,
+}
+
+impl Trashed {
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub(crate) fn all(&self) -> Vec<Discard> {
+        self.list.clone()
+    }
+
+    pub(crate) fn add(&mut self, name: String, parts: Vec<Noted>) {
+        if parts.is_empty() {
+            return;
+        }
+        self.next += 1;
+        self.list.push(Discard {
+            number: self.next,
+            name,
+            parts,
+        });
+    }
+
+    /// It has been brought back, or it's gone for good.
+    pub(crate) fn forget(&mut self, key: &Key) {
+        self.list.retain(|d| !d.has(key));
+    }
+
+    pub(crate) fn drop_numbers(&mut self, numbers: &[u64]) {
+        self.list.retain(|d| !numbers.contains(&d.number));
+    }
+
+    /// `File > Permanently Delete 37 Trashed Items…`, or `None` when there's nothing.
+    pub fn menu_words(&self) -> Option<String> {
+        match self.len() {
+            0 => None,
+            1 => Some("Permanently Delete 1 Trashed Item…".into()),
+            n => Some(format!(
+                "Permanently Delete {} Trashed Items…",
+                crate::words::number(n)
+            )),
+        }
+    }
+}
+
+/// Look at all of them where they lie. **On a thread**: it asks their drives, and goes through the folders among them.
+pub(crate) fn look(all: Vec<Discard>, stop: &AtomicBool) -> Looked {
+    let mut looked = Looked::default();
+    for one in all {
+        // Both parts of a Live Photo, or it isn't what somebody has thrown away.
+        let stays = one
+            .parts
+            .iter()
+            .find_map(|p| crate::delete::still_in_trash(p, stop).err());
+        match stays {
+            None => looked.there.push(one),
+            Some(Stays::Another) => looked.others.push(one.number),
+            Some(_) => looked.away += 1,
+        }
+    }
+    looked
+}
+
+const TRASH: &str = if cfg!(target_os = "windows") {
+    "Recycle Bin"
+} else {
+    "Trash"
+};
+
+/// The question: its first line, and what's below it. `away`: so many are on a drive that isn't there.
+pub(crate) fn question(there: &[Discard], away: usize) -> (String, String) {
+    let app = crate::APP_NAME;
+    let number = crate::words::number;
+    let size = crate::words::size(there.iter().map(Discard::size).sum());
+    let (title, what) = match there {
+        [one] => (
+            format!("Permanently delete “{}”?", one.name),
+            format!("You moved it to the {TRASH} in {app} during this session. Its size is {size}."),
+        ),
+        all => (
+            format!("Permanently delete {} items?", number(all.len())),
+            format!("You moved these items to the {TRASH} in {app} during this session. They total {size}."),
+        ),
+    };
+    let away = match away {
+        0 => String::new(),
+        1 => " One more is on a drive that isn’t connected, so it stays.".into(),
+        n => format!(
+            " {} more are on a drive that isn’t connected, so they stay.",
+            number(n)
+        ),
+    };
+    let text = format!(
+        "{what}{away} Other items in the {TRASH} will be left alone. You can’t undo this action."
+    );
+    (title, text)
+}
+
+/// What's said when it's done: so many are gone, and why the others aren't.
+pub(crate) fn done(gone: usize, stay: &[Stays]) -> String {
+    let number = crate::words::number;
+    let count = |why: Stays| stay.iter().filter(|s| **s == why).count();
+    let items = |n: usize| match n {
+        1 => "1 item".to_string(),
+        n => format!("{} items", number(n)),
+    };
+    let mut all = match gone {
+        0 => "Nothing was deleted".to_string(),
+        n => format!("{} permanently deleted", items(n)),
+    };
+    let left = [
+        (
+            Stays::Another,
+            "changed since, so it was left alone",
+            "changed since, so they were left alone",
+        ),
+        (
+            Stays::Away,
+            "is on a drive that isn’t there",
+            "are on a drive that isn’t there",
+        ),
+        (Stays::Failed, "couldn’t be deleted", "couldn’t be deleted"),
+        (
+            Stays::Stopped,
+            "is still in the Trash",
+            "are still in the Trash",
+        ),
+    ];
+    for (why, one, many) in left {
+        match count(why) {
+            0 => {}
+            1 => all += &format!(". 1 {one}"),
+            n => all += &format!(". {} {many}", number(n)),
+        }
+    }
+    all.replace("the Trash", &format!("the {TRASH}"))
+}
+
+/// Nothing is on the list. The menu's command is gray then, but a key may be given to it.
+pub(crate) fn nothing() -> String {
+    format!("Nothing from this session is in the {TRASH}")
+}
+
+pub(crate) fn checking() -> String {
+    format!("Checking what’s in the {TRASH}…")
+}
+
+/// A file's name, for the question.
+pub(crate) fn called(path: &Path) -> String {
+    crate::engine::file_name_of(&path.to_string_lossy())
+}

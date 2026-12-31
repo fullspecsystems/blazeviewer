@@ -1,0 +1,265 @@
+use super::super::batch::tests::{rig, Rig};
+use super::*;
+
+const ABCDE: [&str; 5] = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"];
+
+/// Delete this one, by itself, and go on.
+fn throw_away(r: &mut Rig, name: &str) {
+    let index = r.deck().iter().position(|n| n == name).unwrap();
+    let path = r.core.source.path(index).unwrap().to_path_buf();
+    r.core.delete_photo(index, &path, false, None);
+    r.settle();
+    r.core.flush_pending_delete();
+    r.shown();
+}
+
+/// The question that's up: its first line, and the rest.
+fn asked(r: &mut Rig) -> Option<(String, String)> {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while r.core.trashed_busy() {
+        assert!(std::time::Instant::now() < end, "it never came back");
+        r.core.tick_trashed();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    r.core.effects.drain(..).find_map(|e| match e {
+        contract::CoreEffect::ShowDeleteTrashed { title, text } => Some((title, text)),
+        _ => None,
+    })
+}
+
+fn ask(r: &mut Rig) -> Option<(String, String)> {
+    r.core.effects.clear();
+    r.core.dispatch_action(Action::DeleteTrashed);
+    asked(r)
+}
+
+fn answer(r: &mut Rig, yes: bool) {
+    r.core.dialog_open = false;
+    r.core.handle(contract::CoreEvent::DialogResolved(
+        contract::DialogResult::ConfirmAnswered(yes),
+    ));
+    r.settle();
+}
+
+fn bin(r: &Rig) -> Vec<String> {
+    r.files("photos/.test-trash")
+}
+
+/// Somebody sorts out, undoes one, and gets rid of the rest. What another program has thrown away stays, and so does whatever is thrown away while the question is up.
+#[test]
+fn only_what_was_thrown_away_here_goes() {
+    let mut r = rig("discards", &ABCDE);
+    let said = |r: &Rig| r.core.delete_trashed_words();
+    assert_eq!((said(&r), ask(&mut r)), (None, None));
+    throw_away(&mut r, "a.jpg");
+    std::fs::write(r.dir.0.join("photos/.test-trash/other app.txt"), "keep").unwrap();
+    r.select(&["b.jpg", "c.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    assert_eq!(
+        said(&r).as_deref(),
+        Some("Permanently Delete 3 Trashed Items…")
+    );
+    r.core.undo();
+    r.settle();
+    assert_eq!(
+        said(&r).as_deref(),
+        Some("Permanently Delete 1 Trashed Item…")
+    );
+    throw_away(&mut r, "d.jpg");
+    let (title, text) = ask(&mut r).unwrap();
+    assert_eq!(title, "Permanently delete 2 items?");
+    assert!(
+        text.starts_with(
+            "You moved these items to the Trash in Blaze Viewer during this session. They total "
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("Other items in the Trash will be left alone. You can’t undo this action."),
+        "{text}"
+    );
+    // Cancel leaves it all as it is.
+    answer(&mut r, false);
+    assert_eq!(bin(&r), ["a.jpg", "d.jpg", "other app.txt"]);
+    assert_eq!(r.undo_title().as_deref(), Some("Undo Delete d.jpg"));
+
+    ask(&mut r).unwrap();
+    r.core.dialog_open = false;
+    throw_away(&mut r, "e.jpg"); // it isn't in the question
+    answer(&mut r, true);
+    assert_eq!(r.said(), "2 items permanently deleted");
+    assert_eq!(bin(&r), ["e.jpg", "other app.txt"]);
+    assert_eq!(
+        said(&r).as_deref(),
+        Some("Permanently Delete 1 Trashed Item…")
+    );
+    // Undo is left with what can still come back.
+    assert_eq!(r.undo_title().as_deref(), Some("Undo Delete e.jpg"));
+    r.core.undo();
+    r.settle();
+    assert_eq!((said(&r), r.undo_title()), (None, None));
+    assert_eq!(r.files("photos"), ["b.jpg", "c.jpg", "e.jpg"]);
+}
+
+/// Another file has its name, size and date in the Trash by now, or it's been edited there, taken out and put back in, or is a link. None of them goes.
+#[test]
+fn an_entry_that_isnt_the_same_stays() {
+    type Change = (&'static str, fn(&Path));
+    let changes: [Change; 5] = [
+        ("another file, just as large and old", |at| {
+            let old = crate::file_stamp::FileStamp::of(at).unwrap();
+            std::fs::rename(at, at.with_file_name("kept")).unwrap();
+            std::fs::copy(at.with_file_name("kept"), at).unwrap();
+            old.give_time_to(at);
+        }),
+        ("edited", |at| {
+            std::fs::write(at, "somebody works on it").unwrap()
+        }),
+        ("taken out and put back in", |at| {
+            let out = at.with_file_name("out");
+            std::fs::rename(at, &out).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+            std::fs::rename(&out, at).unwrap();
+        }),
+        ("a link to somebody's file", |at| {
+            let kept = at.with_file_name("kept");
+            std::fs::rename(at, &kept).unwrap();
+            std::os::unix::fs::symlink(&kept, at).unwrap();
+        }),
+        ("gone", |at| std::fs::remove_file(at).unwrap()),
+    ];
+    // Before the question, and after it.
+    for ((what, change), late) in changes.into_iter().flat_map(|c| [(c, false), (c, true)]) {
+        let mut r = rig("others", &ABCDE);
+        throw_away(&mut r, "a.jpg");
+        throw_away(&mut r, "b.jpg");
+        let at = r.dir.0.join("photos/.test-trash/a.jpg");
+        if !late {
+            change(&at);
+            let (title, _) = ask(&mut r).unwrap();
+            assert_eq!(title, "Permanently delete “b.jpg”?", "{what}");
+            answer(&mut r, false);
+        } else {
+            ask(&mut r).unwrap();
+            change(&at);
+            let before = bin(&r);
+            answer(&mut r, true);
+            assert_eq!(
+                r.said(),
+                "1 item permanently deleted. 1 changed since, so it was left alone",
+                "{what}"
+            );
+            let left: Vec<_> = before.into_iter().filter(|n| n != "b.jpg").collect();
+            assert_eq!(
+                bin(&r),
+                left,
+                "{what}: nothing else is touched, or has a strange name"
+            );
+            assert_eq!(r.core.delete_trashed_words(), None, "{what}");
+        }
+    }
+}
+
+/// A whole folder goes only if it's as it was, and Undo of a copy, or the first folder of a move to another drive, are never on the list.
+#[test]
+fn folders_go_as_they_were_and_nothing_that_blaze_tidies_up() {
+    use crate::app_core_impl::browse_put::Put;
+    for touched in [false, true] {
+        let mut r = rig("folder_discards", &ABCDE);
+        let photos = r.dir.0.join("photos");
+        let trip = photos.join("trip/in");
+        std::fs::create_dir_all(&trip).unwrap();
+        std::fs::write(trip.join("x.jpg"), "0123456789").unwrap();
+        // A copy that's taken back goes to the Trash by itself.
+        r.core
+            .browse_put(vec![photos.join("e.jpg")], &trip, Put::Copy);
+        r.settle();
+        r.core.undo();
+        r.settle();
+        assert_eq!(
+            r.core.delete_trashed_words(),
+            None,
+            "nobody has thrown that away"
+        );
+        r.core.trash_all(Vec::new(), vec![photos.join("trip")]);
+        r.settle();
+        assert!(asked(&mut r).is_none());
+        assert!(r.core.delete_trashed_words().is_some());
+        let there = photos.join(".test-trash/trip");
+        assert!(there.is_dir());
+        if touched {
+            std::fs::write(there.join("in/new.txt"), "somebody's").unwrap();
+            assert_eq!(ask(&mut r), None);
+            assert_eq!(r.said(), "Nothing was deleted");
+            assert!(there.join("in/new.txt").is_file());
+            continue;
+        }
+        let (title, text) = ask(&mut r).unwrap();
+        assert_eq!(title, "Permanently delete “trip”?");
+        assert!(text.contains("Its size is 10 bytes."), "{text}");
+        answer(&mut r, true);
+        assert!(!there.exists() && r.undo_title().is_none(), "{}", r.said());
+    }
+}
+
+/// A Live Photo is one thing with two files. If one of them has changed, both stay.
+#[test]
+fn a_live_photo_goes_with_its_movie_or_stays() {
+    let (still, movie) = crate::live_pair::tests::pair("01234567-89AB-CDEF-0123-456789ABCDEF");
+    for touched in [false, true] {
+        let mut r = rig("live_discards", &["a.jpg", "b.jpg"]);
+        let photos = r.dir.0.join("photos");
+        std::fs::write(photos.join("a.jpg"), &still).unwrap();
+        std::fs::write(photos.join("a.mov"), &movie).unwrap();
+        throw_away(&mut r, "a.jpg");
+        assert_eq!(bin(&r), ["a.jpg", "a.mov"]);
+        assert_eq!(
+            r.core.delete_trashed_words().as_deref(),
+            Some("Permanently Delete 1 Trashed Item…")
+        );
+        ask(&mut r).unwrap();
+        if touched {
+            std::fs::write(photos.join(".test-trash/a.mov"), "somebody works on it").unwrap();
+        }
+        answer(&mut r, true);
+        assert_eq!(bin(&r).len(), if touched { 2 } else { 0 }, "{}", r.said());
+        assert_eq!(r.undo_title().is_some(), touched);
+    }
+}
+
+/// Several were deleted by one command, and one of them can't go: Undo brings back that one.
+#[test]
+fn undo_keeps_what_stayed() {
+    let mut r = rig("partly", &ABCDE);
+    r.select(&["a.jpg", "b.jpg", "c.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    ask(&mut r).unwrap();
+    std::fs::write(r.dir.0.join("photos/.test-trash/b.jpg"), "edited there").unwrap();
+    answer(&mut r, true);
+    assert_eq!(
+        r.said(),
+        "2 items permanently deleted. 1 changed since, so it was left alone"
+    );
+    assert_eq!(r.undo_title().as_deref(), Some("Undo Delete 1 Photo"));
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("photos"), ["b.jpg", "d.jpg", "e.jpg"]);
+}
+
+/// What's in the Trash under the name that the system has said has to be what was in the folder a moment before.
+#[test]
+fn only_the_very_one_is_noted() {
+    let r = rig("the_very_one", &["a.jpg", "b.jpg"]);
+    let photos = r.dir.0.join("photos");
+    let stamp = |name: &str| crate::file_stamp::FileStamp::of(&photos.join(name));
+    let (a, b) = (stamp("a.jpg"), stamp("b.jpg"));
+    let handle = crate::delete::test_trash(&photos.join("a.jpg"))
+        .unwrap()
+        .unwrap();
+    assert!(crate::delete::note(&handle, a).is_some());
+    for other in [b, None] {
+        assert!(crate::delete::note(&handle, other).is_none());
+    }
+}

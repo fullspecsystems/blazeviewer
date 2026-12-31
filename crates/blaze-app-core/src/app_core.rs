@@ -866,6 +866,8 @@ pub struct AppCore {
     /// photo stays on screen with its icon until `fire_at`, then the playlist drops the item and
     /// advances (`do_delete` sets it; `flush_pending_delete` fires it). RAM-only (privacy #2).
     pub pending_delete: Option<(Instant, usize)>,
+    /// What somebody has thrown away since Blaze was started (task #412). In memory only.
+    pub trashed: crate::trashed::Trashed,
     /// The file awaiting a permanent-delete confirmation: set when the (themed egui) confirm
     /// dialog opens, consumed when it answers Yes. The dialog itself stays shell-owned.
     /// A path, never an index: the deck can change while the question is on screen, and the

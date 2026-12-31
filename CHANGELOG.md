@@ -63,8 +63,6 @@ with any pre-release suffix carried only by the tag.
 - Capitals writes the new names in lowercase, UPPERCASE, Every Word or First word. Extension makes the endings lowercase, or gives them the common form:
   .jpeg becomes .jpg. Each works by itself, too.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
-- On the Mac, Empty Trash is in the File menu, with Finder's shortcut, Shift-Command-Backspace. Blaze asks Finder to do it, so macOS asks once
-  whether Blaze may control Finder.
 - Browse is open when Blaze is new on a computer. After that, it opens again with the first folder you open, or when you start Blaze with
   nothing to open, if you left it open. Double-clicking a photo shows just the photo.
 
@@ -72,6 +70,9 @@ with any pre-release suffix carried only by the tag.
 
 - Names with accents are sorted beside their letters, as in Finder and Explorer: Äpfel comes after apfel, and not after zebra. That's also the order in which
   photos follow each other.
+- On the Mac, File > Permanently Delete Trashed Items deletes for good what you moved to the Trash in Blaze since you opened it, and
+  nothing else in the Trash. Sort through your photos with Undo at hand, then free the space in one go. Blaze shows how many items there are
+  and how large they are, and asks first. The list is never saved, and quitting deletes nothing. The shortcut is Shift-Command-Backspace.
 - On the Mac, moving something to the Trash has a sound, and undoing that has another one, as in Finder. It follows Play user interface sound effects
   in System Settings, and Mute in Blaze.
 - Photos with a checkmark are called checked now, and selected are the highlighted rows in Browse. The menus say so, too: Check, Show Checked and Uncheck

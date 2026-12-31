@@ -514,6 +514,7 @@ impl AppCore {
             show: Show::First,
             names: matches!(what, What::Rename | What::NewFolder),
             photo: false,
+            purged: None,
             what,
             total,
             left: total,
@@ -608,11 +609,32 @@ impl AppCore {
             SortDone::Restored { batch, .. } => Some(*batch),
             SortDone::Folder(job, _) => Some(job.batch),
             SortDone::Turned(..) => None,
+            SortDone::Purged(job, ..) => Some(job.batch),
         };
         let Some(id) = id else {
             return Some(done);
         };
+        // What came back isn't thrown away any more.
+        let out = match &done {
+            SortDone::Restored { out, .. } => out.clone(),
+            SortDone::Folder(job, Ok(_)) => match &job.work {
+                FolderWork::Restore { handle, .. } => vec![handle.key()],
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        out.iter().for_each(|key| self.trashed.forget(key));
         let b = self.selection.batches.iter_mut().find(|b| b.id == id)?;
+        // Only what somebody has asked for by name goes on the list, and not what Blaze tidies up.
+        let discard = match &done {
+            _ if b.what != What::Trash => None,
+            SortDone::Trashed(job, Ok(trashed)) => Some((job.path.clone(), trashed.noted.clone())),
+            SortDone::Folder(job, Ok(done)) => match &job.work {
+                FolderWork::Trash { at } => done.noted.clone().map(|n| (at.clone(), vec![*n])),
+                _ => None,
+            },
+            _ => None,
+        };
         b.left = b.left.saturating_sub(1);
         b.elsewhere |= !current;
         match &done {
@@ -627,11 +649,15 @@ impl AppCore {
             SortDone::Trashed(job, _) => b.touches(&job.path),
             SortDone::Restored { path, .. } => b.touches(path),
             SortDone::Folder(job, _) => b.touches(&job.work.path()),
-            SortDone::Filed(_, Err(_)) | SortDone::Turned(..) => {}
+            SortDone::Filed(_, Err(_)) | SortDone::Turned(..) | SortDone::Purged(..) => {}
         }
         let name = |p: &Path| crate::engine::file_name_of(&p.to_string_lossy());
         match done {
             SortDone::Turned(..) => {}
+            SortDone::Purged(job, result, gone) => {
+                let went = (job.what.number, gone, result);
+                b.purged.get_or_insert_default().push(went);
+            }
             SortDone::Filed(job, Ok(outcome)) if outcome.along => {
                 if job.mode == SortMode::Move {
                     b.gone.push(job.src);
@@ -741,6 +767,9 @@ impl AppCore {
                 }
             },
         }
+        if let Some((path, noted)) = discard {
+            self.note_discard(&path, noted);
+        }
         self.batch_ended(id);
         None
     }
@@ -762,6 +791,9 @@ impl AppCore {
             let doing = b.working();
             let doing = doing.trim_end_matches(['…', '.']);
             eprintln!("{doing} failed: {file}: {why}");
+        }
+        if let Some(purged) = b.purged.take() {
+            return self.trashed_went(b.undo_place, purged);
         }
         if b.photo {
             return self.photo_went(b);
@@ -1156,7 +1188,7 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "batch_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 /// How the question names one file: "IMG_1.jpg", or "IMG_1.jpg + IMG_1.mov" for a Live Photo.
 pub(super) fn refused_name(one: &Path, movie: Option<&Path>) -> String {

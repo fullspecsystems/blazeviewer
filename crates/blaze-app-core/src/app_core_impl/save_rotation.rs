@@ -147,7 +147,7 @@ impl AppCore {
         &mut self,
         job: TurnJob,
         result: Result<Turned, NotTurned>,
-        again: Option<Again>,
+        again: Option<Box<Again>>,
     ) {
         let TurnJob { path, how, .. } = job;
         // The deck may have changed since.
@@ -200,7 +200,7 @@ impl AppCore {
                 // Motion on screen shows the old orientation: stop it before the reload.
                 self.stop_playback();
                 if let Some(again) = again {
-                    self.show_decoded(item, again);
+                    self.show_decoded(item, *again);
                 }
             }
             self.target_item = self.playlist.current();

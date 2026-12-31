@@ -6,7 +6,7 @@ use crate::file_stamp::FileStamp;
 use crate::quick_sort::QuickSortSlot;
 use std::collections::BTreeMap;
 
-struct Folder(PathBuf);
+pub(in crate::app_core_impl) struct Folder(pub PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -14,14 +14,14 @@ impl Drop for Folder {
     }
 }
 
-struct Rig {
-    core: AppCore,
-    dir: Folder,
+pub(in crate::app_core_impl) struct Rig {
+    pub core: AppCore,
+    pub dir: Folder,
 }
 
 /// `names` open as a deck, the first one on screen. Slot 1 moves to "keepers", slot 2 copies to
 /// "prints".
-fn rig(test: &str, names: &[&str]) -> Rig {
+pub(in crate::app_core_impl) fn rig(test: &str, names: &[&str]) -> Rig {
     let dir = std::env::temp_dir().join(format!("blaze_batch_{test}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let photos = dir.join("photos");
@@ -53,7 +53,7 @@ fn rig(test: &str, names: &[&str]) -> Rig {
 }
 
 impl Rig {
-    fn shown(&mut self) {
+    pub(in crate::app_core_impl) fn shown(&mut self) {
         self.core.displayed_item = self.core.playlist.current();
         self.core.target_item = self.core.displayed_item;
         self.core.presented_epoch = Some(self.core.epoch);
@@ -85,7 +85,7 @@ impl Rig {
 
     /// Delete one as Del does, with the tests' own Trash, and let it leave the deck.
     #[cfg(target_os = "macos")]
-    fn trash_one(&mut self, name: &str) {
+    pub(in crate::app_core_impl) fn trash_one(&mut self, name: &str) {
         let index = self.deck().iter().position(|n| n == name).unwrap();
         let path = self.core.source.path(index).unwrap().to_path_buf();
         let handle = crate::delete::test_trash(&path).unwrap().unwrap();
@@ -100,7 +100,7 @@ impl Rig {
         self.shown();
     }
 
-    fn select(&mut self, names: &[&str]) {
+    pub(in crate::app_core_impl) fn select(&mut self, names: &[&str]) {
         for name in names {
             let item = self.deck().iter().position(|n| n == name).unwrap();
             if !self.core.is_selected(item) {
@@ -110,7 +110,7 @@ impl Rig {
     }
 
     /// Until every file is done.
-    fn settle(&mut self) {
+    pub(in crate::app_core_impl) fn settle(&mut self) {
         let end = Instant::now() + Duration::from_secs(20);
         while self.core.batch_running() {
             self.core.poll_quick_sort();
@@ -137,7 +137,7 @@ impl Rig {
         self.shown();
     }
 
-    fn deck(&self) -> Vec<String> {
+    pub(in crate::app_core_impl) fn deck(&self) -> Vec<String> {
         let s = &self.core.source;
         let name = |i| {
             s.path(i)
@@ -166,7 +166,7 @@ impl Rig {
     }
 
     /// What's in a folder, sorted. Every file still holds its first name.
-    fn files(&self, folder: &str) -> Vec<String> {
+    pub(in crate::app_core_impl) fn files(&self, folder: &str) -> Vec<String> {
         let Ok(dir) = std::fs::read_dir(self.dir.0.join(folder)) else {
             return Vec::new();
         };
@@ -178,14 +178,14 @@ impl Rig {
         names
     }
 
-    fn said(&self) -> &str {
+    pub(in crate::app_core_impl) fn said(&self) -> &str {
         self.core
             .toast_native
             .as_ref()
             .map_or("", |t| t.message.as_str())
     }
 
-    fn undo_title(&self) -> Option<String> {
+    pub(in crate::app_core_impl) fn undo_title(&self) -> Option<String> {
         self.core.undo_stack.last().map(UndoAction::menu_label)
     }
 
@@ -254,27 +254,6 @@ fn a_copy_leaves_the_photos_where_they_are() {
     r.settle();
     assert_eq!((r.files("prints").len(), r.files("photos").len()), (0, 5));
     assert_eq!(r.deck(), ABCDE);
-}
-
-/// What was in the Trash can't come back once it's empty, and Undo goes on with what can.
-#[test]
-#[cfg(target_os = "macos")]
-fn an_empty_trash_leaves_undo_what_it_can_do() {
-    let mut r = rig("emptied", &ABCDE);
-    let a = r.core.source.path(0).unwrap().to_path_buf();
-    r.core.rename_file(&a, "z.jpg").unwrap();
-    r.settle();
-    r.trash_one("b.jpg");
-    r.select(&["c.jpg", "d.jpg"]);
-    r.core.dispatch_action(Action::DeleteSelected);
-    r.settle();
-    assert_eq!(r.undo_title().unwrap(), "Undo Delete 2 Photos");
-    r.core.trash_was_emptied();
-    assert_eq!(r.undo_title().unwrap(), "Undo Rename");
-    r.core.undo();
-    r.settle();
-    assert!(r.files("photos").contains(&"a.jpg".to_string()));
-    assert_eq!(r.undo_title(), None);
 }
 
 /// The Mac's sound for the Trash: once for a command, however many files it's about. Undoing it has another one.

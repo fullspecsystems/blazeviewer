@@ -1302,6 +1302,7 @@ impl App {
             archive_pdf: None,
             pdf_text: Default::default(),
             pending_delete: None,
+            trashed: Default::default(),
             pending_confirm_delete: None,
             info_line: false,
             info_line_shown: false,
@@ -4069,6 +4070,7 @@ impl App {
             self.core.displayed_item,
             self.core.compare_pin,
         );
+        state.trashed = self.core.delete_trashed_words();
         // File ▸ Export… (task #89): set here, like `space_toggles_video`.
         state.export_enabled = self.core.export_menu_enabled();
         state.hide_panels_enabled |= self.core.bar_stays();
@@ -5245,6 +5247,10 @@ impl App {
                         to_trash,
                     } => {
                         self.open_confirm_delete(&name, many, to_trash);
+                    }
+                    // What was thrown away in this session goes for good (task #412). Only asked where `delete::DELETES_FROM_TRASH` is true, which isn't so here yet.
+                    contract::CoreEffect::ShowDeleteTrashed { .. } => {
+                        self.core.dialog_open = false;
                     }
                     // Renaming many files (task #369): one can't be renamed, or an earlier renaming was interrupted.
                     contract::CoreEffect::ShowRenameQuestion { title, text } => {

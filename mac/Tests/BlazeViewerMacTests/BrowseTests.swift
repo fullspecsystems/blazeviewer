@@ -230,6 +230,17 @@ final class BrowseTests: XCTestCase {
         wait("as before") { names() == ["Papers", "Fountain.jpg"] }
     }
 
+    /// What was thrown away in this session goes for good only on a click (task #412).
+    func testTheQuestionAboutTrashedItems() {
+        let alert = CoreModel.trashedAlert("Permanently delete 37 items?\nThey total 4.2 GB. You can’t undo this action.")
+        XCTAssertEqual(alert.messageText, "Permanently delete 37 items?")
+        XCTAssertEqual(alert.informativeText, "They total 4.2 GB. You can’t undo this action.")
+        XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", "Delete Permanently"])
+        alert.layout()
+        XCTAssertEqual(alert.buttons.map(\.keyEquivalent), ["\u{1b}", ""], "Esc cancels, and nothing on the keyboard deletes")
+        XCTAssertTrue(alert.buttons[1].hasDestructiveAction)
+    }
+
     /// The Mac doesn't let Blaze look into a folder. The pane knows that it's this, and not a folder that's gone.
     func testAFolderThatIsntAllowed() throws {
         let shut = root.appending(path: "Shut")

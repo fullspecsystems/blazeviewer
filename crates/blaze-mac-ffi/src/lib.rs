@@ -115,6 +115,8 @@ pub struct AppCoreHandle {
     dialog_message: String,
     /// The question about deleting is only about the Trash, and not for good.
     confirm_to_trash: bool,
+    /// The confirm is about what was thrown away in this session (task #412).
+    confirm_trashed: bool,
     /// The albums in the list that's up.
     album_choices: Vec<blaze_app_core::library_change::AlbumChoice>,
     /// The inline error under the password field after a wrong attempt ("" = none) —
@@ -397,6 +399,7 @@ impl AppCoreHandle {
             shown_dialog: None,
             dialog_message: String::new(),
             confirm_to_trash: false,
+            confirm_trashed: false,
             album_choices: Vec::new(),
             password_error: String::new(),
             keymap_draft: None,
@@ -1990,11 +1993,6 @@ impl AppCoreHandle {
 
     /// Show a HUD toast — the host's feedback line after it executes a platform op
     /// (clipboard written, etc.), mirroring the winit shell's post-write toasts.
-    fn trash_was_emptied(&mut self) {
-        self.core.now = Instant::now();
-        self.core.trash_was_emptied();
-    }
-
     fn toast(&mut self, msg: &str) {
         self.core.show_toast(msg);
     }
@@ -2433,6 +2431,7 @@ impl AppCoreHandle {
             cancel_scan_enabled: s.cancel_scan_enabled,
             undo_enabled: s.undo.is_some(),
             undo_label: s.undo.as_deref().unwrap_or("Undo").to_string(),
+            trashed: s.trashed.clone().unwrap_or_default(),
             space_toggles_video: s.space_toggles_video,
             export_mode: s.export_mode,
             step_keys: s.step_keys.code(),
@@ -2523,6 +2522,10 @@ impl AppCoreHandle {
     /// The text payload of the most recent `ShowDialog` (pull right after the marker).
     fn dialog_confirm_to_trash(&self) -> bool {
         self.confirm_to_trash
+    }
+
+    fn dialog_confirm_trashed(&self) -> bool {
+        self.confirm_trashed
     }
 
     fn dialog_message(&self) -> String {
@@ -4631,6 +4634,7 @@ impl AppCoreHandle {
             self.core.displayed_item,
             self.core.compare_pin,
         );
+        next.trashed = self.core.delete_trashed_words();
         // File ▸ Export… (task #89): set here, like `space_toggles_video`.
         next.export_enabled = self.core.export_menu_enabled();
         next.hide_panels_enabled |= self.core.bar_stays();
@@ -4832,13 +4836,20 @@ impl AppCoreHandle {
                 } => {
                     self.dialog_message =
                         format!("Are you sure you want to move {name} to the Trash?");
-                    self.confirm_to_trash = true;
+                    (self.confirm_to_trash, self.confirm_trashed) = (true, false);
+                    self.shown_dialog = Some(contract::DialogKind::Confirm);
+                    self.core.dialog_open = true;
+                    return Some(map_effect(C::ShowDialog(contract::DialogKind::Confirm)));
+                }
+                C::ShowDeleteTrashed { title, text } => {
+                    (self.confirm_to_trash, self.confirm_trashed) = (false, true);
+                    self.dialog_message = format!("{title}\n{text}");
                     self.shown_dialog = Some(contract::DialogKind::Confirm);
                     self.core.dialog_open = true;
                     return Some(map_effect(C::ShowDialog(contract::DialogKind::Confirm)));
                 }
                 C::ShowDeleteConfirm { name, many, .. } => {
-                    self.confirm_to_trash = false;
+                    (self.confirm_to_trash, self.confirm_trashed) = (false, false);
                     // Finder's exact delete-immediately wording (owner request): headline on
                     // the first line, the informative sentence after the newline — the host
                     // splits them into NSAlert's messageText/informativeText.
@@ -7411,6 +7422,8 @@ mod ffi {
         cancel_scan_enabled: bool,
         undo_enabled: bool,
         undo_label: String,
+        // What File > Permanently Delete Trashed Items says. Empty: there's nothing, so it's gray.
+        trashed: String,
         space_toggles_video: bool,
         /// View ▸ Export Mode (task #89).
         export_mode: bool,
@@ -7520,7 +7533,6 @@ mod ffi {
         fn work_pending(&self) -> bool;
         fn toast(&mut self, msg: &str);
         // Finder has emptied the Trash for Blaze: nothing in it can be undone any more.
-        fn trash_was_emptied(&mut self);
         fn album_title(&self) -> String;
         fn archive_title(&self) -> String;
         fn current_photo_path(&self) -> String;
@@ -8069,6 +8081,7 @@ mod ffi {
         fn dialog_message(&self) -> String;
         // Whether the "confirm" question is about the Trash, where Undo reaches, or for good.
         fn dialog_confirm_to_trash(&self) -> bool;
+        fn dialog_confirm_trashed(&self) -> bool;
         fn dialog_password_error(&self) -> String;
         fn dialog_dismissed(&mut self);
         fn dialog_closed(&mut self);
