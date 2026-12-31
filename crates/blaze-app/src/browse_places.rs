@@ -2,9 +2,10 @@
 //! has them. Explorer's Home, Desktop, Downloads, Documents, Pictures, Music and Videos, and its drives; on Linux the
 //! home folder and the XDG user folders, and the mounted drives.
 //!
-//! Nothing here asks a drive anything: the folders come from the system's settings (the shell's known folders, or
-//! `user-dirs.dirs`), and the drives from the list of drive letters and their kinds (or `/proc/self/mounts`). Whether a
-//! folder is still there is found out when somebody goes to it, off the UI thread, as for any other folder.
+//! The thread that draws asks no drive anything: the folders come from the system's settings (the shell's known folders,
+//! or `user-dirs.dirs`), and the drives from the list of drive letters (or `/proc/self/mounts`). A drive's kind and name
+//! are asked on a thread of their own (task #403). Whether a folder is still there is found out when somebody goes to it,
+//! off the UI thread, as for any other folder.
 
 use std::path::PathBuf;
 
@@ -42,14 +43,29 @@ pub fn drives_changed() {
     platform::drives_changed();
 }
 
+/// What wakes the app's loop when the survey's thread has learnt something of the drives, so that the sidebar shows it
+/// without waiting for somebody to move the mouse. Set once.
+static WAKE: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+pub fn wake_with(wake: impl Fn() + Send + Sync + 'static) {
+    let _ = WAKE.set(Box::new(wake));
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wake() {
+    if let Some(wake) = WAKE.get() {
+        wake();
+    }
+}
+
 /// Another number whenever what's known of the drives changed (a card put in, a name read): the sidebar is drawn again.
-#[cfg(windows)]
 pub fn drives_version() -> u64 {
     platform::drives_version()
 }
 
 /// The drives in this computer, where the address bar may offer folders before somebody has gone there (task #380): the
-/// fixed ones only. A network drive or a USB stick isn't woken by somebody typing.
+/// fixed ones only. A network drive or a USB stick isn't woken by somebody typing. On Windows the drives are known once
+/// the survey has asked: tell the core again when [`drives_version`] moves.
 pub fn own_drives() -> Vec<std::path::PathBuf> {
     let mut own: Vec<std::path::PathBuf> = drives()
         .into_iter()
@@ -67,7 +83,7 @@ mod platform {
     use super::{Kind, Place};
     use std::path::PathBuf;
     use windows::core::GUID;
-    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDriveStringsW};
+    use windows::Win32::Storage::FileSystem::GetLogicalDriveStringsW;
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{
         FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
@@ -131,12 +147,11 @@ mod platform {
             .split(|&c| c == 0)
             .filter(|s| !s.is_empty())
             .filter_map(|root| {
-                let mut z = root.to_vec();
-                z.push(0);
-                // SAFETY: a root such as `C:\`, ending in a nul. Only the kind of drive, not what's on it.
-                let kind = unsafe { GetDriveTypeW(windows::core::PCWSTR(z.as_ptr())) };
-                roots.push((String::from_utf16_lossy(root), kind == DRIVE_REMOTE));
                 let root = String::from_utf16_lossy(root);
+                roots.push(root.clone());
+                // The kind of drive, as the survey's thread asked it: a drive isn't listed before it's known, which takes
+                // a moment at the first look.
+                let kind = survey::kind(&root)?;
                 let letter = root.trim_end_matches('\\').to_string();
                 let (words, kind) = match kind {
                     DRIVE_FIXED => ("Local Disk", Kind::Drive),
@@ -180,7 +195,7 @@ mod platform {
         use std::collections::HashMap;
         use std::sync::Mutex;
         use std::time::{Duration, Instant};
-        use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
+        use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW};
 
         // kernel32's own, declared here rather than with another feature of the windows crate for one call.
         #[link(name = "kernel32")]
@@ -194,6 +209,8 @@ mod platform {
         struct Survey {
             /// By root: `Some(label)` with something in it (the label may be empty), `None` when it's empty.
             seen: HashMap<String, Option<String>>,
+            /// By root: the kind of drive (`GetDriveTypeW`).
+            kinds: HashMap<String, u32>,
             version: u64,
             asking: bool,
             asked: Option<Instant>,
@@ -203,6 +220,11 @@ mod platform {
 
         /// Asked again at most this often, while the sidebar is drawn: a card put in shows up in a few seconds.
         const AGAIN: Duration = Duration::from_secs(5);
+
+        pub fn kind(root: &str) -> Option<u32> {
+            let s = SURVEY.lock().ok()?;
+            s.as_ref()?.kinds.get(root).copied()
+        }
 
         pub fn seen(root: &str) -> Option<Option<String>> {
             let s = SURVEY.lock().ok()?;
@@ -226,8 +248,9 @@ mod platform {
                 .unwrap_or(0)
         }
 
-        /// These drives (root and whether a network drive) asked on a thread, unless that's being done or was just done.
-        pub fn ask_soon(roots: &[(String, bool)]) {
+        /// These drives asked on a thread, unless that's being done or was just done: each one's kind, and what's in the
+        /// ones that aren't network drives.
+        pub fn ask_soon(roots: &[String]) {
             {
                 let Ok(mut s) = SURVEY.lock() else {
                     return;
@@ -238,29 +261,36 @@ mod platform {
                 }
                 s.asking = true;
             }
-            let roots: Vec<String> = roots
-                .iter()
-                .filter(|(_, network)| !network)
-                .map(|(root, _)| root.clone())
-                .collect();
+            let roots = roots.to_vec();
             let started = std::thread::Builder::new()
                 .name("drive-survey".into())
                 .spawn(move || {
-                    let seen: HashMap<String, Option<String>> = roots
+                    let kinds: HashMap<String, u32> = roots
                         .into_iter()
                         .map(|root| {
-                            let label = label_of(&root);
-                            (root, label)
+                            let kind = kind_of(&root);
+                            (root, kind)
                         })
                         .collect();
+                    let seen: HashMap<String, Option<String>> = kinds
+                        .iter()
+                        .filter(|(_, kind)| **kind != super::DRIVE_REMOTE)
+                        .map(|(root, _)| (root.clone(), label_of(root)))
+                        .collect();
+                    let mut learnt = false;
                     if let Ok(mut s) = SURVEY.lock() {
                         let s = s.get_or_insert_with(Survey::default);
-                        if s.seen != seen {
+                        if s.seen != seen || s.kinds != kinds {
                             s.seen = seen;
+                            s.kinds = kinds;
                             s.version += 1;
+                            learnt = true;
                         }
                         s.asking = false;
                         s.asked = Some(Instant::now());
+                    }
+                    if learnt {
+                        crate::browse_places::wake();
                     }
                 });
             if started.is_err() {
@@ -270,6 +300,13 @@ mod platform {
                     }
                 }
             }
+        }
+
+        /// The kind of drive. Only its kind, not what's on it.
+        fn kind_of(root: &str) -> u32 {
+            let wide: Vec<u16> = root.encode_utf16().chain([0]).collect();
+            // SAFETY: a root such as `C:\`, ending in a nul.
+            unsafe { GetDriveTypeW(windows::core::PCWSTR(wide.as_ptr())) }
         }
 
         /// The drive's name, or `None` when there's nothing in it. No "Insert a disk" box.
@@ -311,6 +348,11 @@ mod platform {
     }
 
     pub fn drives_changed() {}
+
+    /// Nothing is asked on a thread here: the mounts are read as they are.
+    pub fn drives_version() -> u64 {
+        0
+    }
 
     pub fn drives() -> Vec<Place> {
         let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();

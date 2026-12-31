@@ -120,7 +120,12 @@ fn how(keys: MODIFIERKEYS_FLAGS) -> Put {
 /// file, though the shell calls it a folder too: it's a stream as well.
 pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
     // Only a plain list of files (CF_HDROP), as Blaze itself puts on the clipboard, isn't a shell item array on every
-    // Windows: the call failed, and Blaze couldn't paste what it had copied (Armin). Then the list itself is read.
+    // Windows: the call failed, and Blaze couldn't paste what it had copied (Armin). Then the list itself is read. And
+    // the shell is only asked for the items the data has itself (Explorer's): the items of a plain list would come from
+    // its paths, each asked of its drive while the window waits, and a share that's gone takes half a minute (#403).
+    if !offers_shell_items(data) {
+        return dropped_files(data);
+    }
     let Ok(items) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(data) else {
         return dropped_files(data);
     };
@@ -142,6 +147,20 @@ pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
             })
         })
         .collect()
+}
+
+/// Whether the data holds the shell's own items for what's dragged ("Shell IDList Array"), as Explorer gives them.
+unsafe fn offers_shell_items(data: &IDataObject) -> bool {
+    use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+    let format = FORMATETC {
+        cfFormat: RegisterClipboardFormatW(windows::core::w!("Shell IDList Array")) as u16,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    data.QueryGetData(&format) == windows::Win32::Foundation::S_OK
 }
 
 /// The files of a plain list (CF_HDROP), as they're written there. Which are folders isn't known without asking the
@@ -565,6 +584,21 @@ mod tests {
             unsafe { files_of(&data) },
             files,
             "by way of the shell, or the list"
+        );
+    }
+
+    /// A plain list is read as it's written, even with a share in it that doesn't answer (#403): an address nobody has.
+    #[test]
+    fn a_plain_list_asks_no_drive() {
+        let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
+        let files = vec![PathBuf::from(r"\\192.0.2.1\nobody\a.jpg")];
+        let data = unsafe { plain_list(&files) };
+        let asked = std::time::Instant::now();
+        assert_eq!(unsafe { files_of(&data) }, files);
+        assert!(
+            asked.elapsed() < std::time::Duration::from_millis(500),
+            "{:?}",
+            asked.elapsed()
         );
     }
 

@@ -2,23 +2,52 @@
 //! directly so both Open and Save can opt out of Recent Items. Linux uses GTK.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
-    #[cfg(windows)]
-    return native_open(start, None)?.pop();
-    #[cfg(not(windows))]
-    {
-        let mut dialog = rfd::FileDialog::new();
-        if let Some(dir) = start {
-            dialog = dialog.set_directory(dir);
-        }
-        dialog.pick_folder()
+/// How long the window may wait to hear whether the folder a dialog begins in is there, as the core waits (`is_there`).
+const LONG_ENOUGH: Duration = Duration::from_secs(1);
+
+/// The folder a dialog begins in: the one wanted when it answers within a second, otherwise the usual safe one
+/// (Pictures, then home). Never none: without a folder Windows opens at the place it remembers, which can show somebody's
+/// last folder in spite of a pinned one. The dialog's own look at the folder can't wait for a share that's gone either,
+/// as nothing draws while it does (task #403).
+fn start_that_answers(wanted: Option<&Path>) -> PathBuf {
+    let answers = |dir: &Path| folder_answers(dir, LONG_ENOUGH);
+    match wanted.filter(|dir| !dir.as_os_str().is_empty() && answers(dir)) {
+        Some(dir) => dir.to_path_buf(),
+        None => blaze_app_core::engine::default_picker_dir(answers),
     }
 }
 
-pub fn pick_files(start: &Path, extensions: &[&str]) -> Option<Vec<PathBuf>> {
+/// Whether this is a folder, asked on a thread of its own and waited for no longer than `most`. The disk this computer
+/// started from is asked at once, as the core asks it.
+fn folder_answers(dir: &Path, most: Duration) -> bool {
+    use blaze_app_core::readers::Place;
+    if Place::of(dir) == Place::Here {
+        return dir.is_dir();
+    }
+    let (tell, answer) = std::sync::mpsc::channel();
+    let dir = dir.to_path_buf();
+    let asked = std::thread::Builder::new()
+        .name("start folder".into())
+        .spawn(move || {
+            let _ = tell.send(dir.is_dir());
+        });
+    asked.is_ok() && answer.recv_timeout(most).unwrap_or(false)
+}
+
+pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
+    let start = start_that_answers(start);
     #[cfg(windows)]
-    return native_open(Some(start), Some(extensions));
+    return native_open(&start, None)?.pop();
+    #[cfg(not(windows))]
+    rfd::FileDialog::new().set_directory(&start).pick_folder()
+}
+
+pub fn pick_files(start: &Path, extensions: &[&str]) -> Option<Vec<PathBuf>> {
+    let start = start_that_answers(Some(start));
+    #[cfg(windows)]
+    return native_open(&start, Some(extensions));
     #[cfg(not(windows))]
     rfd::FileDialog::new()
         .add_filter(
@@ -26,7 +55,7 @@ pub fn pick_files(start: &Path, extensions: &[&str]) -> Option<Vec<PathBuf>> {
             &extensions.iter().map(|e| any_case(e)).collect::<Vec<_>>(),
         )
         .add_filter("All files", &["*"])
-        .set_directory(start)
+        .set_directory(&start)
         .pick_files()
 }
 
@@ -70,7 +99,7 @@ fn open_options(
 /// None for extensions selects a single directory. Keep the picker in its
 /// own client scope and opt out of Recent Items before showing it.
 #[cfg(windows)]
-fn native_open(start: Option<&Path>, extensions: Option<&[&str]>) -> Option<Vec<PathBuf>> {
+fn native_open(start: &Path, extensions: Option<&[&str]>) -> Option<Vec<PathBuf>> {
     use windows::core::{w, GUID, HSTRING, PCWSTR};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -112,13 +141,11 @@ fn native_open(start: Option<&Path>, extensions: Option<&[&str]>) -> Option<Vec<
                     ])
                     .ok()?;
             }
-            if let Some(dir) = start {
-                if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
-                    &HSTRING::from(dir.as_os_str()),
-                    None,
-                ) {
-                    let _ = dialog.SetFolder(&item);
-                }
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                &HSTRING::from(start.as_os_str()),
+                None,
+            ) {
+                let _ = dialog.SetFolder(&item);
             }
             let shown = dialog.Show(None);
             // Best effort on both accept and cancel. Windows 11 can return
@@ -183,6 +210,7 @@ pub fn save_export(
         FOS_STRICTFILETYPES, SIGDN_FILESYSPATH,
     };
 
+    let start_dir = &start_that_answers(Some(start_dir));
     // SAFETY: standard COM usage on the UI thread; every interface is released by its
     // wrapper's Drop, the returned PWSTR is freed with CoTaskMemFree, and COM is balanced.
     unsafe {
@@ -244,7 +272,7 @@ pub fn save_export(
     let (kind, title) = kind_of(extension);
     rfd::FileDialog::new()
         .set_title(title)
-        .set_directory(start_dir)
+        .set_directory(start_that_answers(Some(start_dir)))
         .set_file_name(suggested_name)
         .add_filter(kind, &[extension])
         .save_file()
@@ -265,4 +293,23 @@ fn open_dialog_keeps_defaults_and_excludes_files_and_folders_from_recent_items()
         assert_eq!(flags.contains(FOS_PICKFOLDERS), folder);
         assert_eq!(flags.contains(FOS_ALLOWMULTISELECT), !folder);
     }
+}
+
+/// A dialog doesn't wait for a share that's gone to begin there, and doesn't open where Windows remembers either: at the
+/// usual folder (#403). An address nobody has stands for the share.
+#[cfg(all(test, windows))]
+#[test]
+fn a_dialog_begins_elsewhere_when_its_folder_does_not_answer() {
+    let gone = Path::new(r"\\192.0.2.1\nobody\photos");
+    let asked = std::time::Instant::now();
+    let start = start_that_answers(Some(gone));
+    assert!(asked.elapsed() < LONG_ENOUGH * 3, "{:?}", asked.elapsed());
+    assert_ne!(start, gone);
+    assert!(!start.as_os_str().is_empty());
+    let here = std::env::temp_dir();
+    assert_eq!(
+        start_that_answers(Some(&here)),
+        here,
+        "a folder that answers is kept"
+    );
 }
