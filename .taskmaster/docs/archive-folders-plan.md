@@ -46,3 +46,7 @@ archive that's open, in memory, instead of from the disk.
 - **31 December · Rowan.** Steps 2 to 4 are built, and most of 5. The place is `Place::Packed`, a kind of its own, and not `Place::Folder` as the plan said: some thirty places took that for a folder on a disk.
   A row's folder says whether it's on a disk (`Folder::on_disk`, `Folder::at`), so a command can't get a made-up path by mistake. `browse_packed_tests.rs` tries every file command. Seen on Linux with a real ZIP.
   Open: a look at the Mac and at Windows' own list, the number of items at a folder nobody has opened yet, and taking files out (#249).
+- **31 December · Rowan, Ember, Armin.** Seen on the Mac (macOS 27), on Linux and on Windows ARM64, by keyboard and mouse. Ember has read the native list on Windows through: nothing there hands a made-up path to the system.
+  **What Armin found:** a folder called `C:` in an archive led to the real drive on Windows, because joining `C:` to a path begins anew. A colon and a backslash have stand-ins in the made-up path now
+  (`packed_folder::as_part`), and a row in an archive leads into the archive or nowhere (`go_into`). Whoever joins a name from an archive to a path anywhere else has to think of that.
+  Open: the number of items at a folder nobody has opened yet, dragging with a real mouse, and taking files out (#249).
