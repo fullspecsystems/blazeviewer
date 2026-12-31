@@ -51,7 +51,10 @@ fn added_up(core: &mut AppCore) {
         let sorted = b.sort.by != SortBy::Size || b.sizes.sorted == b.sizes.told;
         // Asked for the new order isn't there yet: the rows come from a thread, a moment later.
         let answered = !core.browse_view().pending;
-        if b.sizes.adding.is_none() && planned && sorted && b.rows_match() && answered {
+        // One that has just been added up rests, the longer the more work it was, and on a busy computer that's more than a second (the Mac, 2026-12-31).
+        let none_rests = b.sizes.due.is_none();
+        let quiet = b.sizes.adding.is_none() && none_rests;
+        if quiet && planned && sorted && b.rows_match() && answered {
             return;
         }
         assert!(Instant::now() < end, "it never ends");
@@ -147,7 +150,6 @@ fn a_change_is_added_up() {
         .join("trip/Small/new.jpg");
     std::fs::write(&new, vec![0; 50]).unwrap();
     core.browse_hears_of(std::slice::from_ref(&new));
-    std::thread::sleep(Duration::from_millis(1100));
     added_up(&mut core);
     assert_eq!(sizes(&core)[2], is("Small", 51));
 }
