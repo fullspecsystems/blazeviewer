@@ -180,8 +180,8 @@ pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
 pub struct RestoreHandle {
     item: trash::TrashItem,
     number: u64,
-    /// Which one it was, just before it went. Windows doesn't need that: it says which item it has made.
-    #[cfg(not(windows))]
+    /// Which one it was: just before it went, or on Windows the bin's own file just after (the shell says which it made). Undo
+    /// brings back only that one: a name in the bin that's used again for another file never brings back a stranger's.
     is: Option<crate::file_stamp::FileStamp>,
 }
 
@@ -192,7 +192,6 @@ impl RestoreHandle {
         Self {
             item,
             number: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            #[cfg(not(windows))]
             is: None,
         }
     }
@@ -529,7 +528,26 @@ mod windows_bin {
             original_parent: parent.to_path_buf(),
             time_deleted: deleted,
         };
-        Ok(Some(RecycleOutcome::Recycled(RestoreHandle::new(item))))
+        let mut handle = RestoreHandle::new(item);
+        // The bin's own file, just made: Undo brings back this one and no other that gets its name later.
+        handle.is = super::elsewhere::entry_path(&handle)
+            .and_then(|at| crate::file_stamp::FileStamp::of(&at));
+        Ok(Some(RecycleOutcome::Recycled(handle)))
+    }
+
+    /// Explorer told that a file came out of the bin, so that an open Recycle Bin window shows no entry that's gone.
+    pub(super) fn told_moved(from: &Path, to: &Path) {
+        use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_RENAMEITEM, SHCNF_PATHW};
+        let (from, to) = (shell_path(from), shell_path(to));
+        // SAFETY: two paths that end in a nul and outlive the call.
+        unsafe {
+            SHChangeNotify(
+                SHCNE_RENAMEITEM,
+                SHCNF_PATHW,
+                Some(from.as_ptr().cast()),
+                Some(to.as_ptr().cast()),
+            );
+        }
     }
 }
 
@@ -537,17 +555,24 @@ mod windows_bin {
 /// occupies that path (`RestoreCollision`) or the item can't be restored.
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 pub fn restore(handle: RestoreHandle) -> Result<(), String> {
-    // The tests' own bin is a folder beside the file.
-    #[cfg(all(test, windows))]
-    if let Some(at) = elsewhere::entry_path(&handle)
-        .filter(|p| p.parent().is_some_and(|f| f.ends_with(".test-trash")))
-    {
+    // Windows: the bin's own file is moved back, and never over anything. The shell's restore (and `trash::restore_all`)
+    // looks whether the name is free and then moves with FOF_NO_UI, which answers yes to replacing: a file that a program
+    // put back in between was replaced, for good. Here the file system refuses if the name is taken, in the same step.
+    #[cfg(windows)]
+    if let Some(at) = elsewhere::entry_path(&handle) {
+        if let Some(is) = handle.is {
+            if !crate::file_stamp::FileStamp::of(&at).is_some_and(|now| is.is_the_one(now)) {
+                return Err(crate::quick_sort::NOT_IN_TRASH.into());
+            }
+        }
         let home = handle.item.original_parent.join(&handle.item.name);
         crate::rename::rename_no_replace(&at, &home).map_err(|e| e.to_string())?;
-        // The real bin leaves the `$I` there and gives the next delete another random name (Armin, 2026-12-31). Here that would get this name again, so it goes.
+        // Its record goes too, so that the bin shows no entry without a file. The tests' bin would otherwise give the next
+        // delete this name again.
         if let Some(info) = crate::bin_entry::info_path(&at) {
             let _ = std::fs::remove_file(info);
         }
+        windows_bin::told_moved(&at, &home);
         return Ok(());
     }
     // Somebody can have taken it out, and thrown away another one that has got its name in the Trash.
@@ -704,13 +729,19 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
         std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         std::fs::write(&info, path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
     }
+    // And its stamp, as the real bin's file has it.
     #[cfg(windows)]
-    return Ok(Some(RestoreHandle::new(trash::TrashItem {
-        id: to.into_os_string(),
-        name: name.to_os_string(),
-        original_parent: path.parent().ok_or("no folder")?.to_path_buf(),
-        time_deleted: 0,
-    })));
+    #[allow(clippy::needless_return)] // the Linux part follows on that platform
+    {
+        let mut handle = RestoreHandle::new(trash::TrashItem {
+            id: to.clone().into_os_string(),
+            name: name.to_os_string(),
+            original_parent: path.parent().ok_or("no folder")?.to_path_buf(),
+            time_deleted: 0,
+        });
+        handle.is = crate::file_stamp::FileStamp::of(&to);
+        return Ok(Some(handle));
+    }
     // With an info file of its own, as the Trash on Linux has one for each entry.
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -1594,5 +1625,64 @@ mod tests {
         // Policy present but not nuking → defer to the volume.
         assert!(recycle_decision(Some(false), None));
         assert!(!recycle_decision(Some(false), Some(true)));
+    }
+}
+
+/// Undo from the Recycle Bin on Windows, against the tests' own bin (the real one is for the ARM64 VM).
+#[cfg(all(test, windows))]
+mod undo_tests {
+    use super::{restore, test_trash};
+
+    fn bin_file(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+        dir.join(".test-trash").join(name)
+    }
+
+    /// A file that came back under the name while it was in the bin is never replaced: Undo says no, and both are kept.
+    /// The shell's restore looked first and then moved with FOF_NO_UI, which answers yes to replacing.
+    #[test]
+    fn undo_never_replaces_what_came_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.jpg");
+        std::fs::write(&file, b"ours").unwrap();
+        let handle = test_trash(&file).unwrap().unwrap();
+        std::fs::write(&file, b"theirs, synced back").unwrap();
+        assert!(restore(handle).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"theirs, synced back");
+        assert_eq!(
+            std::fs::read(bin_file(dir.path(), "a.jpg")).unwrap(),
+            b"ours"
+        );
+    }
+
+    /// A name in the bin that's used again for another file: Undo brings back nothing of a stranger's.
+    #[test]
+    fn undo_brings_back_only_its_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.jpg");
+        std::fs::write(&file, b"ours").unwrap();
+        let handle = test_trash(&file).unwrap().unwrap();
+        let entry = bin_file(dir.path(), "a.jpg");
+        std::fs::remove_file(&entry).unwrap();
+        std::fs::write(&entry, b"a stranger's").unwrap();
+        assert_eq!(
+            restore(handle).unwrap_err(),
+            crate::quick_sort::NOT_IN_TRASH
+        );
+        assert!(!file.exists());
+    }
+
+    /// Brought back with its own content, and its record in the bin goes with it.
+    #[test]
+    fn undo_brings_it_back_and_its_record_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.jpg");
+        std::fs::write(&file, b"ours").unwrap();
+        let handle = test_trash(&file).unwrap().unwrap();
+        let info = dir.path().join(".test-trash-info").join("a.jpg");
+        assert!(info.is_file());
+        restore(handle).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"ours");
+        assert!(!bin_file(dir.path(), "a.jpg").exists());
+        assert!(!info.exists());
     }
 }
