@@ -67,3 +67,6 @@ they're called. Two or more pairs are an ordinary archive, in which each pair go
   looked (`PackedSong::look`, the table of contents only, 64 entries at most, never a file that's only in the cloud). `SongFile` goes through it, so everything about the music follows. For everything done with
   files the item stays the ZIP. Seen on Windows by Ember (playing from a folder), and the words still to be compared with real sound. **Next:** a `.cdg` opened by itself, Delete for both files, raw `.bin` rips
   (#420), then disc images (#421).
+- **31 December · Rowan.** Raw `.bin` rips play (#420), and `.iso` images and `.bin` with raw sectors open like archives (#421). Whoever lists a folder looks into a `.bin` once (`scan::lets_in`), and `RawBin::known`
+  answers everybody else without a disk. A rip is served as a WAV and a `.cdg`, so nothing else had to learn about it. **Next:** a `.cdg` opened by itself, Delete for both files, the lists in the Open dialogs
+  (`.iso`, `.bin`, `.cdg`), changelog and website, then the card with the contents (#419).
