@@ -167,20 +167,24 @@ final class MenuBar: NSObject {
 
     /// Gray while the menu is open and a question is up.
     private var heldBack: [NSMenuItem] = []
+    private var holding = false
 
     func holdBack() {
-        func gray(_ menu: NSMenu) {
-            for item in menu.items {
-                if let sub = item.submenu { gray(sub) }
-                guard item.isEnabled, item.target === self, item.action != nil, !Self.mayAct(item.representedObject as? String, asking: true) else { continue }
-                item.isEnabled = false
-                heldBack.append(item)
-            }
-        }
+        holding = true
         if let menu { gray(menu) }
     }
 
+    private func gray(_ menu: NSMenu) {
+        for item in menu.items {
+            if let sub = item.submenu { gray(sub) }
+            guard item.isEnabled, item.target === self, item.action != nil, !Self.mayAct(item.representedObject as? String, asking: true) else { continue }
+            item.isEnabled = false
+            heldBack.append(item)
+        }
+    }
+
     func letGo() {
+        holding = false
         for item in heldBack { item.isEnabled = true }
         heldBack = []
     }
@@ -1070,6 +1074,12 @@ extension MenuBar: NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        fill(menu)
+        // It has just said anew what can be done.
+        if holding { gray(menu) }
+    }
+
+    private func fill(_ menu: NSMenu) {
         if menu === fileMenu {
             model?.syncAlbumCommands() // whether the photo on screen is a favorite
             syncFileCommands()
