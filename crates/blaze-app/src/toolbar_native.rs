@@ -71,7 +71,9 @@ const RADIUS: f64 = 4.0;
 const SEPARATOR_H: f64 = 20.0;
 
 /// Windows 11's command bar, light and dark: the layer behind it, the subtle fills under the pointer and while pressed, the
-/// text, the quieter text, text that can't be used, the lines between groups and below the strip.
+/// text, the quieter text, text that can't be used, the lines between groups and below the strip, and the text on a fill
+/// under the pointer. A button that's on has the accent, and white on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Look {
     back: u32,
     hover: u32,
@@ -80,6 +82,11 @@ struct Look {
     quiet: u32,
     off: u32,
     line: u32,
+    hover_ink: u32,
+    on: u32,
+    on_ink: u32,
+    /// The two-tone icons' part in the accent, and the slideshow's darker rest: colours of our own.
+    ours: bool,
 }
 
 const DARK: Look = Look {
@@ -90,6 +97,10 @@ const DARK: Look = Look {
     quiet: 0xC5C5C5,
     off: 0x6E6E6E,
     line: 0x333333,
+    hover_ink: 0xFFFFFF,
+    on: 0,
+    on_ink: 0xFFFFFF,
+    ours: true,
 };
 const LIGHT: Look = Look {
     back: 0xF3F3F3,
@@ -99,7 +110,93 @@ const LIGHT: Look = Look {
     quiet: 0x5D5D5D,
     off: 0x9D9D9D,
     line: 0xE0E0E0,
+    hover_ink: 0x1A1A1A,
+    on: 0,
+    on_ink: 0xFFFFFF,
+    ours: true,
 };
+
+/// A high-contrast theme's colours, as `0xRRGGBB`: the window, its text, the highlight and its text, and text that can't
+/// be used.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Contrast {
+    window: u32,
+    text: u32,
+    highlight: u32,
+    highlight_text: u32,
+    gray: u32,
+}
+
+/// What the strip is drawn with. In a high-contrast theme every colour is Windows' own, so that none of ours wins (Rowan):
+/// the highlight under the pointer and for a button that's on, and neither the accent nor the two-tone parts.
+fn look(dark: bool, contrast: Option<Contrast>, accent: u32) -> Look {
+    match contrast {
+        Some(c) => Look {
+            back: c.window,
+            hover: c.highlight,
+            pressed: c.highlight,
+            text: c.text,
+            quiet: c.highlight_text,
+            off: c.gray,
+            line: c.text,
+            hover_ink: c.highlight_text,
+            on: c.highlight,
+            on_ink: c.highlight_text,
+            ours: false,
+        },
+        None => Look {
+            on: accent,
+            ..if dark { DARK } else { LIGHT }
+        },
+    }
+}
+
+/// The high-contrast theme's colours while one is on.
+fn high_contrast() -> Option<Contrast> {
+    use windows::Win32::Graphics::Gdi::{
+        GetSysColor, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW,
+        COLOR_WINDOWTEXT,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    // HIGHCONTRASTW, without the crate's accessibility feature for one struct.
+    #[repr(C)]
+    struct HighContrast {
+        size: u32,
+        flags: u32,
+        scheme: *mut u16,
+    }
+    const HCF_HIGHCONTRASTON: u32 = 0x1;
+    let mut hc = HighContrast {
+        size: std::mem::size_of::<HighContrast>() as u32,
+        flags: 0,
+        scheme: std::ptr::null_mut(),
+    };
+    // SAFETY: a plain query into a struct of ours, sized as it says.
+    let on = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            hc.size,
+            Some(&mut hc as *mut _ as *mut core::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_ok()
+        && hc.flags & HCF_HIGHCONTRASTON != 0;
+    // SAFETY: plain queries of the system's colours, which GDI gives as 0x00BBGGRR.
+    let sys = |i| {
+        let c = unsafe { GetSysColor(i) };
+        ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
+    };
+    on.then(|| Contrast {
+        window: sys(COLOR_WINDOW),
+        text: sys(COLOR_WINDOWTEXT),
+        highlight: sys(COLOR_HIGHLIGHT),
+        highlight_text: sys(COLOR_HIGHLIGHTTEXT),
+        gray: sys(COLOR_GRAYTEXT),
+    })
+}
 
 /// What a button does when it's used.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1002,7 +1099,7 @@ unsafe fn fill(dc: HDC, r: RECT, color: u32) {
 }
 
 unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
-    let look = if s.dark { &DARK } else { &LIGHT };
+    let look = look(s.dark, high_contrast(), accent());
     let px = |points: f64| (points * s.scale).round() as i32;
     fill(dc, all, look.back);
     // The line below the strip, between it and what's under it, as below Explorer's command bar.
@@ -1029,16 +1126,16 @@ unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
             look.line,
         );
     }
-    let accent = accent();
+    let accent = look.on;
     SetBkMode(dc, TRANSPARENT);
     for (i, b) in s.buttons.iter().enumerate() {
         let hovered = s.hover == Some(i) && b.enabled;
         let pressed = s.pressed == Some(i) && s.hover == Some(i);
         let back = match (b.on, pressed, hovered) {
             // On: the accent, a shade lighter under the pointer and darker pressed, as WinUI's toggle buttons.
-            (true, true, _) => Some(shade(accent, 0x000000, 0.14)),
-            (true, false, true) => Some(shade(accent, 0xFFFFFF, 0.10)),
-            (true, false, false) => Some(accent),
+            (true, true, _) if look.ours => Some(shade(accent, 0x000000, 0.14)),
+            (true, false, true) if look.ours => Some(shade(accent, 0xFFFFFF, 0.10)),
+            (true, _, _) => Some(accent),
             (false, true, _) => Some(look.pressed),
             (false, false, true) => Some(look.hover),
             _ => None,
@@ -1050,12 +1147,14 @@ unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
                 .and_then(|_| glide_part(s))
                 .filter(|_| b.on);
             // The slideshow's button: the part that's gone by in the full accent, the rest a shade darker.
-            let rest = if fill_part.is_some() {
-                shade(back, 0x000000, 0.24)
-            } else {
-                back
-            };
-            smooth_round_rect(dc, b.rect, px(RADIUS), rest, None);
+            // In high contrast the rest is the window's colour inside a line of the highlight.
+            match (fill_part.is_some(), look.ours) {
+                (true, true) => {
+                    smooth_round_rect(dc, b.rect, px(RADIUS), shade(back, 0x000000, 0.24), None)
+                }
+                (true, false) => smooth_round_rect(dc, b.rect, px(RADIUS), look.back, Some(back)),
+                _ => smooth_round_rect(dc, b.rect, px(RADIUS), back, None),
+            }
             if let Some(part) = fill_part {
                 let done = ((b.rect.right - b.rect.left) as f32 * part).round() as i32;
                 if done > 0 {
@@ -1073,8 +1172,11 @@ unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
         }
         let ink = match (b.enabled, b.on) {
             (false, _) => look.off,
-            (true, true) => 0xFFFFFF,
+            // On a slideshow's button half filled in high contrast, the highlight's text would vanish in the window colour.
+            (true, true) if !look.ours && b.label.is_some() && glide_part(s).is_some() => look.text,
+            (true, true) => look.on_ink,
             (true, false) if pressed => look.quiet,
+            (true, false) if hovered => look.hover_ink,
             _ => look.text,
         };
         SetTextColor(dc, rgb(ink));
@@ -1083,7 +1185,7 @@ unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
             ..b.rect
         };
         // Its part in the accent first, under the outline: not while it's on (it would vanish in the fill) or can't be used.
-        if let (Some(part), true, false, true) = (b.fill, b.enabled, b.on, details()) {
+        if let (Some(part), true, false, true) = (b.fill, b.enabled, b.on, details() && look.ours) {
             SetTextColor(dc, rgb(s.detail));
             glyph(dc, s.icons, glyph_box, part, b.mirror);
         }
@@ -1108,7 +1210,7 @@ unsafe fn draw(dc: HDC, all: RECT, s: &Shared) {
     }
     if let Some((words, mut at)) = s.counter.clone() {
         let old = SelectObject(dc, HGDIOBJ(s.words as *mut _));
-        SetTextColor(dc, rgb(look.quiet));
+        SetTextColor(dc, rgb(if look.ours { look.quiet } else { look.text }));
         let mut text = wide(&words);
         let n = text.len() - 1;
         DrawTextW(
@@ -1215,6 +1317,40 @@ mod tests {
             browse: Some(true),
             can_delete: true,
         }
+    }
+
+    /// In a high-contrast theme every colour is the theme's: the highlight for a button that's on and under the pointer,
+    /// and nothing of ours, neither the accent nor the two-tone parts (Rowan). Otherwise the command bar's, with the accent.
+    #[test]
+    fn high_contrast_takes_the_themes_colours() {
+        let c = Contrast {
+            window: 0x000000,
+            text: 0xFFFFFF,
+            highlight: 0x1AEBFF,
+            highlight_text: 0x000000,
+            gray: 0x3FF23F,
+        };
+        let hc = look(true, Some(c), 0xFF7A1A);
+        assert!(!hc.ours);
+        assert_eq!((hc.back, hc.text, hc.off), (c.window, c.text, c.gray));
+        assert_eq!((hc.on, hc.on_ink), (c.highlight, c.highlight_text));
+        assert_eq!((hc.hover, hc.hover_ink), (c.highlight, c.highlight_text));
+        let used = [
+            hc.back,
+            hc.hover,
+            hc.pressed,
+            hc.text,
+            hc.quiet,
+            hc.off,
+            hc.line,
+            hc.hover_ink,
+            hc.on,
+            hc.on_ink,
+        ];
+        assert!(!used.contains(&0xFF7A1A), "the accent is nowhere");
+        let plain = look(false, None, 0xFF7A1A);
+        assert!(plain.ours);
+        assert_eq!((plain.on, plain.back), (0xFF7A1A, LIGHT.back));
     }
 
     /// Narrator's press: a held button goes once, the others as their click; the panels and Play are on or off.
