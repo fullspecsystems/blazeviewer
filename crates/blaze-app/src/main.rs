@@ -7880,17 +7880,9 @@ fn main() {
         return;
     }
 
-    // Velopack: installer lifecycle hooks + background auto-update. `velopack_startup` MUST run
-    // before anything else — on an install/update/uninstall invocation it does its work and
-    // exits. `start_background_check` kicks off a self-gating background update check (a no-op
-    // for a dev run / not-yet-installed build); a downloaded update installs on quit.
+    // Velopack's installer lifecycle hooks. They MUST run before anything else: on an install,
+    // update or uninstall invocation this does its work and exits.
     update::velopack_startup();
-    // The speech models and components out of Velopack's install folder (task #338), before anything looks for them.
-    #[cfg(windows)]
-    if let Some(local) = blaze_app_core::data_folders::local() {
-        blaze_app_core::data_folders::move_in(&local);
-    }
-    update::start_background_check();
 
     // A panic in the PDF text reader (#182) is a hostile file's doing and is caught there, but the
     // hook still prints its message, which can quote the file. That thread's never reach stderr:
@@ -8055,6 +8047,15 @@ fn main() {
             single_instance::Elected::Standalone => None,
         }
     };
+
+    // From here on it's a Blaze that stays, and not one that only hands its photo over to another (Armin, 2026-12-30: each double-click in Explorer moved folders and
+    // asked for updates first). The speech models and components come out of Velopack's install folder (task #338), before anything looks for them.
+    #[cfg(windows)]
+    if let Some(local) = blaze_app_core::data_folders::local() {
+        blaze_app_core::data_folders::move_in(&local);
+    }
+    // A no-op for a dev run or a build that isn't installed. A downloaded update installs on quit.
+    update::start_background_check();
 
     // Every entry point (CLI, double-click via association, drag-drop, picker) funnels through
     // `AppCore::open_paths`. A bare launch opens the empty state (nothing is auto-opened). A folder
