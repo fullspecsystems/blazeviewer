@@ -113,6 +113,19 @@ jobs:
           ./scripts/hdr/check.ps1 --self-test
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The tests make their folders in the temporary folder, and those of the file browser read what's around them as well. The account's own one is never emptied, and two tests
+      # took 22 and 29 s of their 30 in every run, until several gave up (2026-12-31). RUNNER_TEMP is emptied for each job. Only the number is printed: this log is public.
+      - name: A fresh temporary folder for the tests
+        shell: pwsh
+        run: |
+          $time = [Diagnostics.Stopwatch]::StartNew()
+          $n = 0
+          foreach ($one in [IO.Directory]::EnumerateFileSystemEntries([IO.Path]::GetTempPath())) { $n++ }
+          Write-Host "The account's own temporary folder has $n entries, read in $($time.ElapsedMilliseconds) ms"
+          $new = Join-Path $env:RUNNER_TEMP 'tests'
+          New-Item -ItemType Directory -Force $new | Out-Null
+          Add-Content $env:GITHUB_ENV "TEMP=$new"
+          Add-Content $env:GITHUB_ENV "TMP=$new"
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
       # A system codec failure must fail the job, but the independent native
