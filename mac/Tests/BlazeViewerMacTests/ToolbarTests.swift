@@ -55,6 +55,25 @@ final class ToolbarTests: XCTestCase {
         XCTAssertEqual(gaps[0], gaps[1], accuracy: 1, "\(gaps)")
     }
 
+    /// Somebody takes Browse's button out of the toolbar, or puts it at the end: there's no gap to go by any more, and Browse hears of it.
+    func testACustomizedToolbarMayHaveNoGap() throws {
+        let (controller, toolbar) = try installed()
+        XCTAssertTrue(controller.browseHasNeighbor)
+        var heard = 0
+        controller.itemsChanged = { heard += 1 }
+        toolbar.removeItem(at: try XCTUnwrap(toolbar.items.firstIndex { $0.itemIdentifier == .browse }))
+        XCTAssertFalse(controller.browseHasNeighbor)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(heard, 1, "also when one goes")
+        toolbar.insertItem(withItemIdentifier: .browse, at: toolbar.items.count)
+        XCTAssertFalse(controller.browseHasNeighbor, "nothing comes after it")
+        toolbar.insertItem(withItemIdentifier: .flexibleSpace, at: toolbar.items.count)
+        XCTAssertFalse(controller.browseHasNeighbor, "a space is no button")
+        toolbar.removeItem(at: try XCTUnwrap(toolbar.items.firstIndex { $0.itemIdentifier == .browse }))
+        toolbar.insertItem(withItemIdentifier: .browse, at: 0)
+        XCTAssertTrue(controller.browseHasNeighbor)
+    }
+
     /// In a narrow window, items move into the toolbar's » menu. Previous and Next, and the two Random buttons, are
     /// views that take the mouse themselves, and a view can't go into a menu: they were there under their names,
     /// "Navigate" and "Random", and choosing them did nothing. Now each opens its two commands, named as in the Go menu.

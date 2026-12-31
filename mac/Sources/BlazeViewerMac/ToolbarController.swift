@@ -61,7 +61,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     }
 
     /// How far from the window's right edge the middle between Browse's button and the next one is. That's the same for every width of the window, as the title
-    /// takes the room that's left. `nil`: they aren't beside each other, or not there.
+    /// takes the room that's left. `nil`: it can't be measured now, as in full screen, or with the button behind the » of a very small window.
     func gapAfterBrowse() -> CGFloat? {
         guard toolbar.isVisible, let shown = toolbar.visibleItems,
             let at = shown.firstIndex(where: { $0.itemIdentifier == .browse }), let button = shown[at].view,
@@ -73,12 +73,18 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         return window.frame.width - (ends + begins) / 2
     }
 
+    /// Whether there's such a gap at all, the way somebody has arranged the buttons (View > Customize Toolbar): Browse's is there, and another one comes after it.
+    var browseHasNeighbor: Bool {
+        let ids = toolbar.items.map(\.itemIdentifier).filter { ![.space, .flexibleSpace].contains($0) }
+        return ids.firstIndex(of: .browse).map { $0 + 1 < ids.count } ?? false
+    }
+
     /// Items that are finished before the toolbar goes on the window.
     private var ready: [NSToolbarItem.Identifier: NSToolbarItem] = [:]
     /// How many had to be made while it did.
     private(set) var madeLate = 0
 
-    /// Called a moment after items were added, for the model to tell the toolbar the state again (`sync`).
+    /// Called a moment after items were added or taken out, for the model to tell the toolbar the state again (`sync`).
     var itemsChanged: () -> Void = {}
     private var itemsChangedIsDue = false
 
@@ -86,7 +92,10 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// still. `sync` only reaches items that are in the toolbar, and the model only syncs when something changes, so
     /// one dragged in from the Customize sheet stayed that way until then. The item isn't among the toolbar's yet
     /// when this is called, hence the next turn of the main queue. Once for however many come together.
-    func toolbarWillAddItem(_ notification: Notification) {
+    func toolbarWillAddItem(_ notification: Notification) { someChanged() }
+    func toolbarDidRemoveItem(_ notification: Notification) { someChanged() }
+
+    private func someChanged() {
         guard !itemsChangedIsDue else { return }
         itemsChangedIsDue = true
         DispatchQueue.main.async { [weak self] in

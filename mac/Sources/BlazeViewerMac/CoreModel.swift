@@ -1486,7 +1486,11 @@ final class CoreModel {
         toolbarWindow = window
         // A new one for each window: a viewer that's closed while Settings is open may come back as another window.
         let tc = ToolbarController(model: self)
-        tc.itemsChanged = { [weak self] in self?.syncToolbar() }
+        tc.itemsChanged = { [weak self] in
+            self?.syncToolbar()
+            // Once the others have moved up.
+            DispatchQueue.main.async { self?.findToolbarGap() }
+        }
         toolbarController = tc
         // Defer the `window.toolbar =` assignment off the window-realization callstack.
         // `installToolbarIfNeeded` runs inside `attachCanvas` ← `viewDidMoveToWindow` ←
@@ -1505,9 +1509,15 @@ final class CoreModel {
         }
     }
 
-    /// Where Browse ends if nobody has dragged its edge. While the toolbar isn't there, as in full screen, it stays as it was.
+    /// Where Browse ends if nobody has dragged its edge. While the toolbar isn't there, as in full screen, it stays as it was. Without a gap in the toolbar
+    /// that somebody has arranged, Browse has its usual width.
     func findToolbarGap() {
-        guard toolbarInstalled, let gap = toolbarController?.gapAfterBrowse() else { return }
+        guard toolbarInstalled, let toolbar = toolbarController else { return }
+        guard toolbar.browseHasNeighbor else {
+            if browse.toolbarGap != nil { browse.toolbarGap = nil }
+            return
+        }
+        guard let gap = toolbar.gapAfterBrowse() else { return }
         if abs(gap - (browse.toolbarGap ?? 0)) > 0.5 { browse.toolbarGap = gap }
     }
 
