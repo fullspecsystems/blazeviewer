@@ -2895,6 +2895,10 @@ impl App {
                 }
                 // No layer, no highlight: a present held for one may go.
                 self.core.pdf_text_overlay_drawn(None);
+                // And nothing of the panels for a screen reader, as no frame will say so.
+                if let Some(o) = self.egui_overlay.as_mut() {
+                    o.nothing_shown();
+                }
                 self.overlay_active = false;
                 self.overlay_dirty = false;
                 if let Some(w) = self.window.as_ref() {

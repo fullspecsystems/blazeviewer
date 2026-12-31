@@ -118,6 +118,21 @@ impl Access {
         }
     }
 
+    /// Nothing of egui's is shown any more, and no frame will say so: the system is given a tree with only the window, so
+    /// that a screen reader doesn't go on finding panels that were hidden (Armin: their lines stayed, and did nothing).
+    pub fn nothing_shown(&mut self) {
+        if !self.building {
+            return;
+        }
+        use egui::accesskit::{NodeBuilder, NodeId, Role, Tree};
+        let root = NodeId(egui::accesskit_root_id().value());
+        self.adapter.update_if_active(|| TreeUpdate {
+            nodes: vec![(root, NodeBuilder::new(Role::Window).build())],
+            tree: Some(Tree::new(root)),
+            focus: root,
+        });
+    }
+
     /// After a frame: its tree to the system, if one is connected.
     pub fn after_frame(&mut self, output: &mut egui::PlatformOutput) {
         if let Some(update) = output.accesskit_update.take() {

@@ -203,6 +203,13 @@ impl EguiOverlay {
     }
 
     /// The pending timed-repaint deadline (an in-flight egui animation), for the wake calc.
+    /// No panel is shown any more: screen readers are told (task #427).
+    pub fn nothing_shown(&mut self) {
+        if let Some(access) = self.access.as_mut() {
+            access.nothing_shown();
+        }
+    }
+
     /// A screen reader asked for the panels or for something to be done in them: they're drawn at the next turn.
     pub fn screen_reader_waits(&self) -> bool {
         self.access.as_ref().is_some_and(|a| a.owes_frame())
