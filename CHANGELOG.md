@@ -123,6 +123,8 @@ with any pre-release suffix carried only by the tag.
 - Quitting a second time while a large file is copied no longer leaves half of the file behind.
 - A file moved to another drive with a Quick Sort key leaves its old place only while its copy is still there and is really its copy. Before, the only copy
   could be lost if another program, such as one that syncs folders, took it away or replaced it at that moment.
+- On a network folder or another drive without a Recycle Bin, Blaze no longer offers to move several files to one before it says that they'd be
+  deleted permanently.
 - Undo of a Quick Sort copy on a drive without a Trash or Recycle Bin only deletes the very file that Blaze made.
 - A drive or server that has stopped answering no longer freezes the window when you delete the photo you're looking at, save its rotation, undo, export, or
   on Windows paste or drop files.

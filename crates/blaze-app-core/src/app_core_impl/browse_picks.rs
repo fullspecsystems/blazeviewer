@@ -320,6 +320,10 @@ impl AppCore {
                     folders.is_empty() && files.iter().all(|f| crate::batch::is_picture(f));
                 let name = crate::batch::count(n, photos);
                 self.forget_delete_question();
+                let asked = match folders.is_empty() {
+                    true => self.about_to_trash(&files, Some(asked)),
+                    false => asked,
+                };
                 self.browse.to_trash = Some((files, folders, asked.clone()));
                 let question = contract::CoreEffect::ShowDeleteConfirm {
                     name,

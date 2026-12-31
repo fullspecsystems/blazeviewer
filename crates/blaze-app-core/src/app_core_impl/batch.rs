@@ -57,20 +57,10 @@ impl AppCore {
             return;
         }
         let files: Vec<PathBuf> = files.into_iter().map(|(_, path)| path).collect();
-        let folders: HashSet<&Path> = files.iter().filter_map(|f| f.parent()).collect();
-        let photos = files.iter().all(|f| is_picture(f));
-        let name = match (&files[..], folders.len()) {
-            ([one], _) => crate::engine::file_name_of(&one.to_string_lossy()),
-            (all, 1) => count(all.len(), photos),
-            (all, n) => format!(
-                "{} in {} folders",
-                count(all.len(), photos),
-                crate::words::number(n)
-            ),
-        };
+        let name = how_many(&files, true);
         self.forget_delete_question();
         let many = files.len() > 1;
-        let asked = Asked::about(files.clone(), false, self.listed());
+        let asked = self.about_to_trash(&files, None);
         self.selection.to_trash = Some((files, asked.clone()));
         let question = contract::CoreEffect::ShowDeleteConfirm {
             name,
@@ -131,6 +121,11 @@ impl AppCore {
         }
         match q.then {
             Then::Ask(question) => {
+                let Some(question) = self.only_with_a_bin(question, &q.asked) else {
+                    // The honest question comes at once: they'd be gone for good.
+                    let _ = self.answer_browse_trash(true) || self.answer_trash_checked(true);
+                    return;
+                };
                 self.dialog_open = true;
                 self.effects.push(question);
             }
@@ -143,6 +138,45 @@ impl AppCore {
             }
             Then::Trash { .. } => {}
         }
+    }
+
+    /// Before several are asked about: what they are, and on Windows which of them have a Recycle Bin. `first`: somebody has looked at them already.
+    pub(super) fn about_to_trash(&self, files: &[PathBuf], first: Option<Asked>) -> Asked {
+        match cfg!(any(windows, test)) {
+            true => Asked::about_bins(files.to_vec(), first, self.listed()),
+            false => first.unwrap_or_else(|| Asked::about(files.to_vec(), false, self.listed())),
+        }
+    }
+
+    /// "Move 3 photos to the Recycle Bin? Undo brings them back" is only true for those whose drive has one (Armin, 2026-12-31: a share has none). The others are asked
+    /// about after that. `None`: none of them has one.
+    fn only_with_a_bin(
+        &self,
+        question: contract::CoreEffect,
+        asked: &Asked,
+    ) -> Option<contract::CoreEffect> {
+        let here = self.browse.to_trash.as_ref();
+        let here = here.map(|(files, folders, _)| (files, folders.is_empty(), false));
+        let elsewhere = self.selection.to_trash.as_ref().map(|t| (&t.0, true, true));
+        let Some((files, true, folders)) = here.or(elsewhere) else {
+            return Some(question);
+        };
+        let contract::CoreEffect::ShowDeleteConfirm { to_trash: true, .. } = question else {
+            return Some(question);
+        };
+        let bin: Vec<PathBuf> = files
+            .iter()
+            .filter(|f| !asked.was(f).no_bin)
+            .cloned()
+            .collect();
+        if bin.len() == files.len() {
+            return Some(question);
+        }
+        (!bin.is_empty()).then(|| contract::CoreEffect::ShowDeleteConfirm {
+            name: how_many(&bin, folders),
+            many: bin.len() > 1,
+            to_trash: true,
+        })
     }
 
     /// With one there's no question, since Undo brings it back.
@@ -746,6 +780,9 @@ impl AppCore {
                 Err(e) => {
                     let file = (index, from);
                     let why = match (&e, mode) {
+                        (UndoError::Changed | UndoError::OnlyOne, SortMode::Copy) => {
+                            crate::batch::COPY_KEPT.to_string()
+                        }
                         (UndoError::Failed(why), SortMode::Copy) if again.is_some() => {
                             eprintln!("undo: a copy stays: {}", crate::console::reason(why));
                             crate::batch::COPY_STAYS.to_string()
@@ -1190,6 +1227,21 @@ impl AppCore {
             self.show_toast("Stopping…");
         }
         any
+    }
+}
+
+/// "3 photos in 2 folders", or the name of a single one. `folders`: say how many, if there are several.
+fn how_many(files: &[PathBuf], folders: bool) -> String {
+    let within: HashSet<&Path> = files.iter().filter_map(|f| f.parent()).collect();
+    let photos = files.iter().all(|f| is_picture(f));
+    match (files, within.len()) {
+        ([one], _) => crate::engine::file_name_of(&one.to_string_lossy()),
+        (all, n) if folders && n > 1 => format!(
+            "{} in {} folders",
+            count(all.len(), photos),
+            crate::words::number(n)
+        ),
+        (all, _) => count(all.len(), photos),
     }
 }
 

@@ -157,6 +157,9 @@ pub(crate) fn one_is_at(to: &str, mode: SortMode, bytes: u64, of: u64) -> String
 /// Why an undo couldn't take back a copy that's still where it was put.
 pub(crate) const COPY_STAYS: &str = "The copy is still there.";
 
+/// Nor may it: something in it, or in the original, has changed. So it may be the only one of its kind.
+pub(crate) const COPY_KEPT: &str = "It or its original has changed since.";
+
 const NOT_THERE: &str = "The folder isn't there right now, so Undo will try once more";
 
 /// A file or folder that stayed where it was because somebody has stopped the command.
@@ -571,6 +574,14 @@ impl Batch {
             some => format!("{} of {of}", number(some)),
         };
         let what = self.was();
+        if self.failed.iter().all(|(_, why)| why == COPY_KEPT) {
+            let all = self.failed.len();
+            let (it, or) = match all {
+                1 => ("copy stays", "It or its original has changed since"),
+                _ => ("copies stay", "They or their originals have changed since"),
+            };
+            return Some(format!("{} {it}. {or}", number(all)));
+        }
         if self.copies_stay() {
             let copies = if self.total == 1 { "copy" } else { "copies" };
             let n = match self.failed.len() {

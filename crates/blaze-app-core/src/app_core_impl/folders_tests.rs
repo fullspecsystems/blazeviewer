@@ -1369,3 +1369,102 @@ fn a_command_that_was_refused_works_the_next_time() {
     done(&mut core);
     assert!(!a.exists(), "{}", said(&core));
 }
+
+/// On a drive without a Recycle Bin nothing can be moved to one, and Undo brings nothing back. So the first question is the honest one, and if some of them do have one,
+/// only those are in it (Armin, 2026-12-31).
+#[test]
+fn nobody_is_promised_a_bin_that_isnt_there() {
+    let asks = |core: &mut AppCore| {
+        done(core);
+        core.effects.drain(..).find_map(|e| match e {
+            contract::CoreEffect::ShowDeleteConfirm { name, to_trash, .. } => {
+                Some((name, to_trash))
+            }
+            _ => None,
+        })
+    };
+    let (_dir, root, mut core) = start("trip");
+    let trip = root.join("trip");
+    for name in [
+        "x-nobin.jpg",
+        "y-nobin.jpg",
+        "z-nobin.jpg",
+        "k.jpg",
+        "l.jpg",
+    ] {
+        std::fs::write(trip.join(name), name).unwrap();
+    }
+    core.browse_refresh();
+    settle(&mut core);
+    core.browse_focus(at(&core, "x-nobin.jpg", 0));
+    for name in ["y-nobin.jpg", "z-nobin.jpg"] {
+        core.browse_pick(at(&core, name, 0), crate::browse_picks::Pick::Toggle);
+    }
+    core.effects.clear();
+    core.browse_trash_picked();
+    assert_eq!(asks(&mut core), Some(("3 photos".into(), false)));
+    core.dialog_open = false;
+    core.answer_delete_confirm(false);
+    done(&mut core);
+    assert!(trip.join("x-nobin.jpg").exists());
+
+    for name in ["k.jpg", "l.jpg"] {
+        core.browse_pick(at(&core, name, 0), crate::browse_picks::Pick::Toggle);
+    }
+    core.effects.clear();
+    core.browse_trash_picked();
+    assert_eq!(
+        asks(&mut core),
+        Some(("2 photos".into(), true)),
+        "those that Undo can bring back"
+    );
+    core.dialog_open = false;
+    core.answer_delete_confirm(true);
+    assert_eq!(asks(&mut core), Some(("3 photos".into(), false)));
+    core.dialog_open = false;
+    core.answer_delete_confirm(true);
+    done(&mut core);
+    let left = |name: &str| trip.join(name).exists();
+    assert!(![
+        "x-nobin.jpg",
+        "y-nobin.jpg",
+        "z-nobin.jpg",
+        "k.jpg",
+        "l.jpg"
+    ]
+    .into_iter()
+    .any(left));
+}
+
+/// A copy that somebody has worked on stays, and the message is about the copy.
+#[test]
+fn undoing_a_copy_that_was_edited_says_that_it_stays() {
+    let (_dir, root, mut core) = start("trip");
+    core.native_toast = true;
+    let out = root.join("trip/out");
+    for name in ["b.jpg", "c.jpg"] {
+        std::fs::write(root.join("trip").join(name), name).unwrap();
+    }
+    for (names, says) in [
+        (
+            vec!["a.jpg"],
+            "1 copy stays. It or its original has changed since",
+        ),
+        (
+            vec!["b.jpg", "c.jpg"],
+            "2 copies stay. They or their originals have changed since",
+        ),
+    ] {
+        let files: Vec<_> = names.iter().map(|n| root.join("trip").join(n)).collect();
+        assert!(files.iter().all(|f| f.is_file()));
+        assert!(core.browse_put(files, &out, Put::Copy));
+        done(&mut core);
+        for name in &names {
+            std::fs::write(out.join(name), "somebody works on it").unwrap();
+        }
+        core.undo();
+        done(&mut core);
+        assert!(names.iter().all(|n| out.join(n).is_file()));
+        assert_eq!(said(&core), says);
+    }
+}
