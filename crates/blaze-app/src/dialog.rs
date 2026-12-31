@@ -1363,7 +1363,7 @@ impl DialogWindow {
 
     /// Feed a winit event to egui; returns whether egui wants a repaint.
     pub fn on_event(&mut self, event: &WindowEvent) -> bool {
-        if held_answer(event, self.egui_state.egui_ctx().wants_keyboard_input()) {
+        if held_answer(event, typing(self.egui_state.egui_ctx())) {
             return false;
         }
         self.egui_state.on_window_event(&self.window, event).repaint
@@ -2019,6 +2019,14 @@ pub(crate) fn held_answer(event: &WindowEvent, typing: bool) -> bool {
         } => held_key(*code, *repeat, typing),
         _ => false,
     }
+}
+
+/// Whether a text field has the keyboard, so that Space, letters and digits are typing. Not a focused button: egui's
+/// `wants_keyboard_input` says yes for any focus, and the questions focus their Delete button, so a held Space went through
+/// and answered them (Armin). A field keeps a text field's state under its id; a button has none.
+pub(crate) fn typing(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused())
+        .is_some_and(|id| egui::text_edit::TextEditState::load(ctx, id).is_some())
 }
 
 /// Return presses the focused or default button, Space a focused one, and a letter or a digit may answer too. Space,
@@ -5672,5 +5680,82 @@ mod held_key_tests {
         for key in [K::Escape, K::Tab, K::ArrowLeft] {
             assert!(!held_key(key, true, false), "{key:?}");
         }
+    }
+
+    /// The delete question itself, through egui, with its Delete button focused as it opens (Armin: a held Space answered
+    /// it, because a focused button counted as typing). The keys come as the window would pass them on: a repeat only if
+    /// `held_key` lets it through, with `typing` found out from egui, not told. 40 repeats of Space or Return held since
+    /// before leave it unanswered; let go and pressed again, it's yes. In a text field Space still types.
+    #[test]
+    fn a_held_key_never_answers_the_delete_question() {
+        use super::{confirm_dialog, typing};
+        for (code, key) in [(K::Space, egui::Key::Space), (K::Enter, egui::Key::Enter)] {
+            let ctx = egui::Context::default();
+            let answer = std::cell::Cell::new(None);
+            let frame = |events: Vec<egui::Event>| {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(480.0, 220.0),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw, |ctx| {
+                    if let Some(a) = confirm_dialog(ctx, "Delete 3 files permanently?", false) {
+                        answer.set(Some(a));
+                    }
+                });
+            };
+            let press = |repeat: bool| egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(Vec::new());
+            frame(Vec::new());
+            assert!(
+                ctx.memory(|m| m.focused()).is_some(),
+                "Delete has the focus"
+            );
+            assert!(!typing(&ctx), "a focused button isn't typing");
+            // Held since before it opened: the window sees only repeats. Each goes to egui only if it isn't held back.
+            for _ in 0..40 {
+                let passes = !held_key(code, true, typing(&ctx));
+                frame(if passes {
+                    vec![press(true)]
+                } else {
+                    Vec::new()
+                });
+            }
+            assert_eq!(answer.get(), None, "{key:?} held answered the question");
+            // Let go, and pressed again in the question: yes.
+            let up = egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![up]);
+            assert!(!held_key(code, false, typing(&ctx)));
+            frame(vec![press(false)]);
+            assert_eq!(answer.get(), Some(true), "{key:?} pressed");
+        }
+        // A text field with the keyboard is typing, so Space and letters may repeat there.
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        for _ in 0..2 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let field = ui.text_edit_singleline(&mut text);
+                    field.request_focus();
+                });
+            });
+        }
+        assert!(typing(&ctx));
+        assert!(!held_key(K::Space, true, typing(&ctx)));
     }
 }
