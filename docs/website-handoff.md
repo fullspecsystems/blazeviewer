@@ -91,7 +91,8 @@ Folder, Undo, deleting or moving files.
 - **Browse on Linux:** the edge between the browser and the picture can be dragged, and Ctrl+click and Shift+click select several rows, as on the Mac and Windows.
 - **Several folders viewed together** are rows of the list, open, with their files below. The grid has all of their pictures side by side.
 - **Check in the menus** shows Command-K (Ctrl+K on Windows), because that works beside the photo and in the list. V still checks beside the photo, and is in Settings and Help.
-- **Checked:** always the last entry in Favorites, with the number of checked files. It lists them from all folders, with a column that says which. Shift-V leads there,
+- **Checked** (moved on 2026-12-31): a row above the part of the sidebar that scrolls, below Viewing, with the number of checked files and an x that unchecks them all (Undo brings them
+  back). It's there while something is checked. New pictures of the sidebar need it there and not in Favorites. On the Mac so far, Windows and Linux to follow. It lists them from all folders, with a column that says which. Shift-V leads there,
   and a second time back. Command-A selects them all for a command. The x under the pointer, or Uncheck All, takes the checks away, and Undo brings them back.
   Checks are never saved. Files on disk only: what's checked in an archive, a PDF or the Photos library is in the Thumbnails panel.
 - **What the commands mean (changed with task #414, see its entry above):** Rename, Advanced Rename and Delete are about the photo or the highlighted rows, never about

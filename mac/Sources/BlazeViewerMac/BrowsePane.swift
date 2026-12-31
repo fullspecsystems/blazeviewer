@@ -47,8 +47,8 @@ struct BrowsePane: View {
             HStack(spacing: 0) {
                 if hasTree {
                     VStack(spacing: 0) {
-                        if let viewing = browse.viewing {
-                            BrowseViewingRow(viewing: viewing, list: { browse.showViewing() }, close: { browse.closeViewing() })
+                        if BrowsePinnedRows.count(viewing: browse.viewing, checked: browse.checkedFiles) > 0 {
+                            BrowsePinnedRows(viewing: browse.viewing, checked: browse.checkedFiles, model: browse)
                             Divider()
                         }
                         BrowseSidebar(model: browse)

@@ -38,7 +38,7 @@ with any pre-release suffix carried only by the tag.
 - Move or copy all the files you've checked into the folder you're in, or into the one you've selected, from the File menu or by right-clicking.
 - The top of Browse shows the path. Click a folder in it to go there. Click beside the names, or press Shift-Command-G (Ctrl+L on Windows and Linux), to
   type or paste a path: folders are suggested as you type, and the path to a photo opens its folder with that photo on screen.
-- All the files you've checked with V are together under Checked in the sidebar, whichever folders they're in. Shift-V leads there from anywhere. Select
+- All the files you've checked with V are together under Checked at the top of the sidebar, whichever folders they're in. Shift-V leads there from anywhere. Select
   them there to rename, move or delete them. Point at the entry and click the x to uncheck them all.
 - Type the first letters of a name in Browse's list to go to that file or folder, as in Finder and Explorer. The line below the list shows what you've typed. Beside
   the photo, letters are shortcuts as before. Space and Backspace go to the next and the previous photo in both. Return hands the keys to the photo you've selected, and Command-K (Ctrl+K on Windows and Linux) checks files in both places.
