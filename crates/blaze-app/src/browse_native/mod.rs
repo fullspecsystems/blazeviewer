@@ -930,6 +930,8 @@ fn rename_items(picked: Option<(usize, bool)>, flags: u32) -> Vec<(usize, String
 
 const RENAME: usize = 6;
 const RENAME_MANY: usize = 7;
+/// "Calculate size", after the renaming items, when folders on a disk are among what the menu is about (task #365).
+const CALCULATE: usize = 10;
 const SELECT_CHECKED: usize = 8;
 const CHECK: usize = 9;
 const PUT_MOVE: usize = 30;
@@ -1091,6 +1093,10 @@ pub(super) fn folder_menu(
             .iter()
             .map(|(id, label, flags)| (*id, label.as_str(), *flags)),
     );
+    // In the list, where a right-click selects what it's about; the tree's folders aren't a selection.
+    if at.is_some() {
+        items.push((CALCULATE, "Calculate size", 0));
+    }
     items.extend([
         (0, "", 0),
         (SHOW, "Show in File Explorer", 0),
@@ -1140,6 +1146,7 @@ pub(super) fn folder_menu(
             None => Event::NameTreeFolder(path.to_path_buf()),
         }),
         RENAME_MANY => push(Event::RenameMany),
+        CALCULATE => push(Event::CalculateSize),
         SELECT_CHECKED => push(Event::SelectChecked),
         PIN if pinned => push(Event::Unpin(path.to_path_buf())),
         PIN => push(Event::Pin(path.to_path_buf())),
@@ -1173,6 +1180,10 @@ fn file_menu(
             .iter()
             .map(|(id, label, flags)| (*id, label.as_str(), *flags)),
     );
+    // Several selected with folders among them: their sizes, and the files' (task #365).
+    if picked.1 {
+        items.push((CALCULATE, "Calculate size", 0));
+    }
     items.extend([
         (0, "", 0),
         (SHOW, "Show in File Explorer", on),
@@ -1196,6 +1207,7 @@ fn file_menu(
         (CHECK, Some(_)) => push(Event::CheckPicked),
         (RENAME, Some(_)) => push(Event::NamePicked),
         (RENAME_MANY, Some(_)) => push(Event::RenameMany),
+        (CALCULATE, _) => push(Event::CalculateSize),
         (SHOW, Some(path)) => show_in_explorer(path),
         (COPY, Some(path)) => copy_path(owner, path),
         _ => {}

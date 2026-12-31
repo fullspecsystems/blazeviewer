@@ -48,10 +48,13 @@ fn one_by_one(folder: &Path, off: &AtomicBool) -> io::Result<Vec<Listed>> {
             use std::os::windows::fs::MetadataExt;
             const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
             let about = entry.metadata().ok();
-            let hidden = |m: &std::fs::Metadata| m.file_attributes() & HIDDEN_OR_SYSTEM != 0;
-            let hidden = about.as_ref().is_some_and(hidden);
+            let attributes = about.as_ref().map_or(0, |m| m.file_attributes());
+            let hidden = attributes & HIDDEN_OR_SYSTEM != 0;
+            // The tag isn't said here: only whether its contents are away.
+            let closed = attributes & numbered::AWAY != 0;
             let facts = about.as_ref().map(Facts::from);
-            all.push((Entry::new(entry.path(), 1, kind).hide(hidden), facts));
+            let entry = Entry::new(entry.path(), 1, kind).hide(hidden).close(closed);
+            all.push((entry, facts));
         }
         #[cfg(not(windows))]
         all.push((Entry::new(entry.path(), 1, kind), None));
@@ -85,9 +88,43 @@ pub(crate) mod numbered {
     const ATTRIBUTE_DIRECTORY: u32 = 0x10;
     const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
-    const TAG_SYMLINK: u32 = 0xA000_000C;
-    const TAG_MOUNT_POINT: u32 = 0xA000_0003;
     const NO_MORE_FILES: i32 = 18;
+    /// A tag that stands for another place (IsReparseTagNameSurrogate): a link, a junction, a drive mounted in a folder,
+    /// WSL's links, and whatever comes. Never followed.
+    const NAME_SURROGATE: u32 = 0x2000_0000;
+    /// Its contents aren't on this computer (OFFLINE, RECALL_ON_OPEN): a OneDrive folder that's only in the cloud, whose
+    /// listing would be fetched if anybody went in.
+    pub(super) const AWAY: u32 = 0x1000 | 0x4_0000;
+
+    /// Tags of what's a plain file or folder here, only stored another way: Windows' compression (WOF), deduplication,
+    /// an app's alias, OneDrive and its kin (CLOUD, any of its 16 kinds), ProjFS, Azure File Sync, HSM, a socket.
+    fn plain(tag: u32) -> bool {
+        const CLOUD: u32 = 0x9000_001A;
+        matches!(
+            tag,
+            0x8000_0017
+                | 0x8000_0013
+                | 0x8000_001B
+                | 0x9000_001C
+                | 0x8000_001E
+                | 0xC000_0004
+                | 0x8000_0006
+                | 0x8000_0023
+        ) || tag & !0xF000 == CLOUD
+    }
+
+    /// What the listing says it is, from its attributes and, for a reparse point, its tag (which comes in EaSize):
+    /// `(file, folder, closed)`. A link is neither, and a folder is closed when its contents are away or behind a tag
+    /// nobody knows (Rowan, task #365).
+    pub(super) fn kind_of(attributes: u32, tag: u32) -> (bool, bool, bool) {
+        let reparse = attributes & ATTRIBUTE_REPARSE_POINT != 0;
+        if reparse && tag & NAME_SURROGATE != 0 {
+            return (false, false, false);
+        }
+        let folder = attributes & ATTRIBUTE_DIRECTORY != 0;
+        let closed = folder && (attributes & AWAY != 0 || (reparse && !plain(tag)));
+        (!folder, folder, closed)
+    }
 
     /// The drive doesn't list a folder this way: `ERROR_INVALID_FUNCTION`, `ERROR_NOT_SUPPORTED`, `ERROR_INVALID_PARAMETER`.
     pub(super) fn not_asked_that_way(e: &io::Error) -> bool {
@@ -171,15 +208,11 @@ pub(crate) mod numbered {
         }
         let path = folder.join(std::ffi::OsString::from_wide(name));
         let attributes = info.FileAttributes;
-        // A link or a junction is neither a file nor a folder here, as `read_dir` says (the tag comes in EaSize).
-        let link = attributes & ATTRIBUTE_REPARSE_POINT != 0
-            && matches!(info.EaSize, TAG_SYMLINK | TAG_MOUNT_POINT);
         let folder_too = attributes & ATTRIBUTE_DIRECTORY != 0;
-        let (is_file, is_folder) = match link {
-            true => (false, false),
-            false => (!folder_too, folder_too),
-        };
-        let entry = Entry::of(path, 1, is_file, is_folder).hide(attributes & HIDDEN_OR_SYSTEM != 0);
+        let (is_file, is_folder, closed) = kind_of(attributes, info.EaSize);
+        let entry = Entry::of(path, 1, is_file, is_folder)
+            .hide(attributes & HIDDEN_OR_SYSTEM != 0)
+            .close(closed);
         let facts = Facts {
             size: (!folder_too).then_some(info.EndOfFile as u64),
             modified: time(info.LastWriteTime),
@@ -193,6 +226,50 @@ pub(crate) mod numbered {
         use super::*;
 
         static GO: AtomicBool = AtomicBool::new(false);
+
+        /// Links of every kind are neither file nor folder; compressed, deduplicated and OneDrive folders are plain;
+        /// one whose contents are away, or behind a tag nobody knows, is a closed folder (task #365).
+        #[test]
+        fn what_a_reparse_point_is() {
+            const DIR: u32 = 0x10;
+            const RP: u32 = 0x400;
+            const RECALL_ON_OPEN: u32 = 0x4_0000;
+            for link in [0xA000_000C, 0xA000_0003, 0xA000_001D, 0xA000_0FFF] {
+                assert_eq!(kind_of(DIR | RP, link), (false, false, false), "{link:#x}");
+                assert_eq!(kind_of(RP, link), (false, false, false), "{link:#x}");
+            }
+            for tag in [
+                0x8000_0017,
+                0x8000_0013,
+                0x9000_001A,
+                0x9000_301A,
+                0x9000_001C,
+            ] {
+                assert_eq!(kind_of(DIR | RP, tag), (false, true, false), "{tag:#x}");
+                assert_eq!(kind_of(RP, tag), (true, false, false), "{tag:#x}");
+            }
+            assert_eq!(
+                kind_of(DIR | RP | RECALL_ON_OPEN, 0x9000_001A),
+                (false, true, true),
+                "in the cloud"
+            );
+            assert_eq!(
+                kind_of(DIR | RP, 0x8000_0999),
+                (false, true, true),
+                "a tag nobody knows"
+            );
+            assert_eq!(
+                kind_of(RP, 0x8000_0999),
+                (true, false, false),
+                "a file is counted as it's listed"
+            );
+            assert_eq!(
+                kind_of(DIR, 0x1234),
+                (false, true, false),
+                "EaSize is no tag without the attribute"
+            );
+            assert_eq!(kind_of(0x20, 0), (true, false, false));
+        }
 
         /// The same entries as one by one, with the same facts, and each one's number as the file itself says it.
         #[test]
