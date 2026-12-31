@@ -870,7 +870,10 @@ fn popup(owner: HWND, x: i32, y: i32, items: &[(usize, &str, u32)]) -> usize {
         let _ = ClientToScreen(owner, &mut at);
         let flags = TRACK_POPUP_MENU_FLAGS(TPM_RETURNCMD | TPM_RIGHTBUTTON);
         free_to_call("TrackPopupMenu");
+        // A slideshow waits while it's open (`menu_loop`).
+        crate::menu_loop::opened();
         let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, owner, None).0;
+        crate::menu_loop::closed();
         let _ = DestroyMenu(menu);
         chosen.max(0) as usize
     }
@@ -976,7 +979,13 @@ impl MenuAsk {
 /// The menu asked for, with Move and Copy Checked Files called `put` (`None`: there's nothing for them to do, and they're
 /// grey). `listed`: a folder on disk is listed, which New folder goes into. `trash`: what the row's Delete is about, from
 /// now (`AppCore::browse_to_trash`); `None`: it has no Delete.
-pub fn show_menu(ask: &MenuAsk, put: Option<[String; 2]>, listed: bool, trash: Option<ToTrash>) {
+/// `put`: Move and Copy Checked Files as the core calls them, and for the list's empty part the folder they name.
+pub fn show_menu(
+    ask: &MenuAsk,
+    (put, to): (Option<[String; 2]>, Option<PathBuf>),
+    listed: bool,
+    trash: Option<ToTrash>,
+) {
     match ask {
         MenuAsk::Folder {
             owner,
@@ -997,7 +1006,7 @@ pub fn show_menu(ask: &MenuAsk, put: Option<[String; 2]>, listed: bool, trash: O
             Some(put),
             trash,
         ),
-        MenuAsk::Empty { owner, x, y } => view_menu(hwnd(*owner), *x, *y, put, listed),
+        MenuAsk::Empty { owner, x, y } => view_menu(hwnd(*owner), *x, *y, (put, to), listed),
         MenuAsk::File {
             owner,
             x,
@@ -6210,7 +6219,13 @@ unsafe fn list_proc_body(
 }
 
 /// A right-click beside the rows, as Explorer's View: three sizes of icons, or the details.
-fn view_menu(list: HWND, x: i32, y: i32, put: Option<[String; 2]>, listed: bool) {
+fn view_menu(
+    list: HWND,
+    x: i32,
+    y: i32,
+    (put, to): (Option<[String; 2]>, Option<PathBuf>),
+    listed: bool,
+) {
     const DETAILS: usize = 10;
     let (grid, size) = SHARED.with(|s| (s.borrow().grid, s.borrow().size));
     let mut items: Vec<_> = PRESETS
@@ -6231,8 +6246,9 @@ fn view_menu(list: HWND, x: i32, y: i32, put: Option<[String; 2]>, listed: bool)
     items.extend(puts.iter().map(|(id, w, f)| (*id, w.as_str(), *f)));
     select_checked_item(&mut items, true);
     match popup(list, x, y, &items) {
+        // Into the folder the words named when the menu opened, even if it has gone meanwhile (Rowan).
         n @ (PUT_MOVE | PUT_COPY) => push(Event::PutChecked {
-            into: None,
+            into: to,
             moving: n == PUT_MOVE,
         }),
         DETAILS => push(Event::Layout(Layout::List)),
