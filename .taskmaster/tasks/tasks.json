@@ -3044,10 +3044,10 @@
       },
       {
         "id": 415,
-        "title": "Windows: holding Space shows fewer photos when nothing keeps the loop awake",
-        "description": "Ember, 2026-12-31, on Gremlin over Remote Desktop, release build, Space held through 200 photos: 27 photos per second without a toolbar with a median of 33 ms between frames, 30 with the egui toolbar (15 ms), 27 with a native one. The egui toolbar is drawn again for every photo, and that keeps the loop at the display's rate. Without it, winit's WaitUntil seems to sleep about two of Windows' default timer steps (15.6 ms each). PB_WAKE_DIAG logs what was asked for against when it woke. To confirm on the real display, then wake in time while a key is held or something plays, without a finer timer for the whole system while Blaze is idle. Measure held Space, a slideshow, GIFs and subtitles before and after, and the power it costs at rest. The Mac and Linux are probably not affected.",
+        "title": "Windows: with nothing else drawing, holding Space shows 3 to 4 % fewer photos",
+        "description": "Ember, 2026-12-31, on Gremlin over Remote Desktop, release build, Space held through 200 photos: 27 photos per second without a toolbar with a median of 33 ms between frames, 30 with the egui toolbar (15 ms), 27 with a native one. The egui toolbar is drawn again for every photo, and that keeps the loop at the display's rate. Without it, winit's WaitUntil seems to sleep about two of Windows' default timer steps (15.6 ms each). PB_WAKE_DIAG logs what was asked for against when it woke. To confirm on the real display, then wake in time while a key is held or something plays, without a finer timer for the whole system while Blaze is idle. Measure held Space, a slideshow, GIFs and subtitles before and after, and the power it costs at rest. The Mac and Linux are probably not affected. RESULT, 2026-12-31, on the real display (7680x2160, 120 Hz), three rounds alternating: it was Remote Desktop. The loop wakes on time, 0.3 ms late in the median and under 1.2 ms at p99, as winit waits on a high-resolution timer already. 53 to 55 photos per second without a toolbar, 56 with the egui one and 56 to 57 with a native one. What's left is that small, steady difference: with nothing else drawing there's a frame only for each new photo, and the advance may miss one now and then. A native toolbar costs nothing.",
         "status": "pending",
-        "priority": "high",
+        "priority": "low",
         "dependencies": [],
         "subtasks": []
       }
