@@ -66,7 +66,7 @@ impl AppCore {
         let now = self.now;
         let shown = self.displayed_item.map(|item| (self.content_gen, item));
         // A deleted photo is on screen until the next one is ready, and the deck goes there by itself.
-        let leaving = self.pending_delete.is_some() || self.pending_delete_retry.is_some();
+        let leaving = self.pending_delete.is_some() || self.deleting_photo();
         if leaving || self.slides.here.is_some_and(|s| Some(s.key) != shown) {
             self.slides.here = None;
         }

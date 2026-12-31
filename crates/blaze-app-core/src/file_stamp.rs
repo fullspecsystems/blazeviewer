@@ -166,6 +166,21 @@ pub(crate) struct Was {
     pub seen: Option<FileStamp>,
     /// Its Live Photo's movie.
     pub movie: Option<(PathBuf, Option<FileStamp>)>,
+    /// Its drive has no Recycle Bin, as Windows says beforehand: it would be gone for good.
+    pub no_bin: bool,
+    /// It's in a photo library, perhaps by way of a link, and Blaze changes nothing there.
+    pub in_library: bool,
+}
+
+/// What somebody looks for beside which file it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Also {
+    Nothing,
+    Movies,
+    /// Whether there's a Recycle Bin, and the movies of those without one.
+    Bins,
+    /// Its movie, and whether it's in a photo library.
+    All,
 }
 
 /// What files and folders were when somebody was asked about them, or began to type a name for them.
@@ -191,26 +206,47 @@ impl Eq for Asked {}
 impl Asked {
     /// Look at them now. `movies`: also which Live Photo's movie each of them has.
     pub(crate) fn about(paths: Vec<PathBuf>, movies: bool) -> Self {
-        Self::look(paths, movies, None)
+        let also = if movies { Also::Movies } else { Also::Nothing };
+        Self::look(paths, also, None)
     }
 
-    /// Somebody has said yes, and now there's another question about the same ones, whether they may go for good. It's still about what they were at the first.
-    pub(crate) fn once_more(paths: Vec<PathBuf>, first: Option<Asked>) -> Self {
-        Self::look(paths, true, first)
+    /// The photo on screen, before somebody is asked whether it may go for good.
+    pub(crate) fn about_photo(path: PathBuf) -> Self {
+        Self::look(vec![path], Also::All, None)
     }
 
-    fn look(paths: Vec<PathBuf>, movies: bool, first: Option<Asked>) -> Self {
+    /// Before they go to the Recycle Bin. `first`: somebody has said yes to it already, and then they're what they were at that question.
+    pub(crate) fn about_bins(paths: Vec<PathBuf>, first: Option<Asked>) -> Self {
+        Self::look(paths, Also::Bins, first)
+    }
+
+    fn look(paths: Vec<PathBuf>, also: Also, first: Option<Asked>) -> Self {
         let asked = Self(Default::default(), Default::default(), paths.len());
         let (cell, looked) = (asked.0.clone(), asked.1.clone());
         let look = move || {
-            let was = |path: &PathBuf| Was {
-                seen: match &first {
+            // All files of a folder are on one drive, and asking thousands of times about that takes a while.
+            let mut known: HashMap<PathBuf, bool> = HashMap::new();
+            let mut no_bin = |path: &Path| {
+                let ask = || !crate::delete::will_recycle(path);
+                match path.parent().filter(|_| !cfg!(test)) {
+                    Some(folder) => *known.entry(folder.to_path_buf()).or_insert_with(ask),
+                    None => ask(),
+                }
+            };
+            let mut was = |path: &PathBuf| {
+                let seen = match &first {
                     Some(first) => first.was(path).seen,
                     None => FileStamp::of(path),
-                },
-                movie: movies
-                    .then(|| crate::live_pair::live_photo_movie(path))
-                    .flatten(),
+                };
+                let no_bin = also == Also::Bins && no_bin(path);
+                let movies = no_bin || matches!(also, Also::Movies | Also::All);
+                let movie = movies.then(|| crate::live_pair::live_photo_movie(path));
+                Was {
+                    seen,
+                    movie: movie.flatten(),
+                    no_bin,
+                    in_library: also == Also::All && crate::delete::in_a_photo_library(path),
+                }
             };
             let all = paths.iter().map(|p| {
                 let was = was(p);
@@ -240,7 +276,11 @@ impl Asked {
     pub(crate) fn now(paths: impl IntoIterator<Item = PathBuf>) -> Self {
         Self::known(paths.into_iter().map(|path| {
             let seen = FileStamp::of(&path);
-            (path, Was { seen, movie: None })
+            let was = Was {
+                seen,
+                ..Default::default()
+            };
+            (path, was)
         }))
     }
 

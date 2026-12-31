@@ -120,6 +120,8 @@ with any pre-release suffix carried only by the tag.
 - A file moved to another drive with a Quick Sort key leaves its old place only while its copy is still there. Before, the only copy could be lost if
   another program, such as one that syncs folders, took it away at that moment.
 - Undo of a Quick Sort copy on a drive without a Trash or Recycle Bin only deletes the very file that Blaze made.
+- A drive or server that has stopped answering no longer freezes the window when you delete the photo you're looking at, save its rotation, undo, export, or
+  on Windows paste or drop files.
 - The Details panel shows the year of WMA, WavPack, Monkey's Audio and TTA files that were made with FFmpeg.
 - On Windows, Blaze no longer opens as a white window when it was last closed on a monitor plugged into the computer's
   built-in graphics while it draws on a graphics card. Before, the picture and toolbar didn't appear there until the window

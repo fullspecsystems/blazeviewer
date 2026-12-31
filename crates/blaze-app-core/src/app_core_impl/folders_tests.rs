@@ -1012,3 +1012,97 @@ fn other_files_can_be_checked_and_deleted() {
     let said = said(&core);
     assert!(!said.is_empty() && !said.contains("ouldn"), "{said}");
 }
+
+/// Back leads to where somebody was, whatever they've done: names in the path, Up, folders with nothing in them, photos clicked in between, and without waiting for a
+/// folder to be read (the owner, 2026-12-30: the arrow did nothing after a click in the path, once).
+#[test]
+fn back_leads_back_from_everywhere() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut any = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as usize % n
+    };
+    let (_dir, root) = tree(&[
+        "trip/a.jpg",
+        "trip/in/x.jpg",
+        "trip/in/deep/y.jpg",
+        "trip/papers/notes.txt",
+        "trip/papers/none/.hidden",
+        "other/z.jpg",
+    ]);
+    let folders = [
+        "",
+        "trip",
+        "trip/in",
+        "trip/in/deep",
+        "trip/papers",
+        "trip/papers/none",
+        "other",
+    ];
+    let (rounds, steps) = (60, 40);
+    for round in 0..rounds {
+        let mut core = viewing(&root, folders[any(4)], 0);
+        core.persist_prefs = false;
+        let place = |core: &AppCore| core.browse.place.on_disk().map(Path::to_path_buf);
+        let (mut back, mut forward) = (Vec::new(), Vec::new());
+        let mut did = Vec::new();
+        for _ in 0..steps {
+            let before = place(&core);
+            let step = any(8);
+            match step {
+                0 | 1 => core.browse_to(root.join(folders[any(folders.len())])),
+                2 | 3 => {
+                    // Not above the made-up folders.
+                    let steps = core.browse_crumbs();
+                    let inside: Vec<_> =
+                        steps.iter().filter(|s| s.path.starts_with(&root)).collect();
+                    if !inside.is_empty() {
+                        let to = inside[any(inside.len())].path.clone();
+                        core.browse_to_above(to);
+                    }
+                }
+                4 if before.as_ref().is_some_and(|p| *p != root) => _ = core.browse_up(),
+                5 => {
+                    let view = core.browse_view();
+                    if view.rows > 0 {
+                        let row = any(view.rows);
+                        core.browse_click(crate::browse::At {
+                            version: view.version,
+                            row,
+                        });
+                    }
+                }
+                6 | 7 => {
+                    let there = core.browse_view().can_go_back;
+                    assert_eq!(there, !back.is_empty(), "round {round}: {did:?}");
+                    if core.browse_back() {
+                        let to: Option<PathBuf> = back.pop().unwrap();
+                        forward.push(before.clone());
+                        did.push((step, place(&core)));
+                        assert_eq!(place(&core), to, "round {round}: {did:?}");
+                        if any(2) == 0 {
+                            settle(&mut core);
+                            assert_eq!(place(&core), to, "round {round}, later: {did:?}");
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let now = place(&core);
+            did.push((step, now.clone()));
+            if now != before {
+                back.push(before);
+                forward.clear();
+            }
+            if any(3) == 0 {
+                settle(&mut core);
+                assert_eq!(place(&core), now, "round {round}: it stays: {did:?}");
+            } else {
+                core.tick();
+            }
+        }
+    }
+}

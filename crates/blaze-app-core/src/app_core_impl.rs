@@ -498,7 +498,6 @@ impl AppCore {
             video_diag_last: None,
             speeds: Default::default(),
             video_seek_last: None,
-            pending_delete_retry: None,
             quick_sort_queue: None,
             quit_waits: Default::default(),
             quit_failures: Vec::new(),
@@ -661,7 +660,6 @@ impl AppCore {
                 .and_then(|v| v.as_native())
                 .is_some_and(|p| p.reading)
             // A delete waiting out a retiring video reader (bounded retry).
-            || self.pending_delete_retry.is_some()
             || self.quick_sort_queue.as_ref().is_some_and(|q| q.busy())
             || self.rename_many.busy()
             // A tree-io job (the folder tree's read_dir derivation / a Go sibling
@@ -1720,7 +1718,6 @@ impl AppCore {
             self.flush_pending_delete();
         }
         // 0'. A delete blocked by a retiring video reader retries here (bounded).
-        self.poll_delete_retry();
         // 0''. Quick Sort (task #136): land any move/copy the worker finished — the undo entry
         // is recorded here, and a failure puts the item back in the deck. Cheap no-op until
         // the user's first sort spawns the worker.
@@ -5347,6 +5344,15 @@ impl AppCore {
         // decoders; see the `[profile.dev]` note in the workspace Cargo.toml.)
         let decoded = decode_first(self.source.as_ref(), idx, self.decode_fit());
         self.metrics.record("decode", t0.elapsed());
+        self.show_decoded(idx, decoded);
+    }
+
+    /// Put a photo on screen that has just been decoded by itself, here or on a thread.
+    pub(super) fn show_decoded(
+        &mut self,
+        idx: usize,
+        decoded: Result<blaze_decode::DecodedImage, blaze_decode::DecodeError>,
+    ) {
         match decoded {
             Ok(mut img) => {
                 if sharp_diag() && img.is_preview {

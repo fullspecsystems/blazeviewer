@@ -144,8 +144,11 @@ impl AppCore {
         };
         let dest = export::ensure_extension(path.clone(), request.settings.extension());
         // The dialog approved replacing the file that was at `path` as it closed, and no other. An
-        // appended extension makes a new path. (One `stat` in the folder it was just showing.)
-        let replaces = (dest == path).then(|| FileStamp::of(&dest)).flatten();
+        // appended extension makes a new path. A folder that doesn't answer has none to replace, and then nothing is.
+        let replaces = (dest == path)
+            .then(|| self.ask_within(&dest, FileStamp::of))
+            .flatten()
+            .flatten();
         if self.export.pending_destinations().contains(&dest) {
             self.show_toast("Another export is already writing that file");
             return;

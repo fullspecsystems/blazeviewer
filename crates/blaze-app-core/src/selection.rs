@@ -40,10 +40,22 @@ impl Deck {
     }
 }
 
-/// A question about deleting, and what it waits for.
+/// What happens once somebody has looked at the files.
+pub(crate) enum Then {
+    Ask(crate::contract::CoreEffect),
+    /// Whether the photo on screen may go for good.
+    AskAboutPhoto(PathBuf),
+    /// They go to the Recycle Bin, and somebody is asked first about those whose drive has none. `for_rows`: [`Selection::for_rows`] as it was for this command.
+    Trash {
+        files: Vec<PathBuf>,
+        for_rows: bool,
+    },
+}
+
+/// A command for deleting that waits until somebody has looked at its files.
 pub(crate) struct Question {
     pub asked: crate::file_stamp::Asked,
-    pub question: crate::contract::CoreEffect,
+    pub then: Then,
     /// How many files somebody has looked at, and since when it's that many.
     pub looked: usize,
     pub since: std::time::Instant,
@@ -94,6 +106,8 @@ pub struct Selection {
     pub(crate) pointed: bool,
     /// What couldn't go to the Trash. The question on screen is whether to delete it for good.
     pub(crate) refused: Vec<PathBuf>,
+    /// The photo whose file is getting its rotation right now, and which one.
+    pub(crate) turning: Option<(PathBuf, blaze_render::Rotation)>,
     /// A question about deleting that comes up as soon as somebody has looked which files it's about.
     pub(crate) question: Option<Question>,
     /// What those and the ones below were when the question was asked.

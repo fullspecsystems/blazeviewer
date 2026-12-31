@@ -61,6 +61,8 @@ pub(crate) struct Batch {
     pub show: Show,
     /// A file gets another name by it.
     pub names: bool,
+    /// The photo on screen is deleted, by itself. It stays there until it's done.
+    pub photo: bool,
     pub what: What,
     pub total: usize,
     pub left: usize,
@@ -621,6 +623,7 @@ mod tests {
             id: 1,
             show: Show::First,
             names: false,
+            photo: false,
             what,
             total,
             left: 0,

@@ -326,7 +326,7 @@ impl AppCore {
                     many: true,
                     to_trash: true,
                 };
-                self.ask_once_known(asked, question);
+                self.ask_once_known(asked, crate::selection::Then::Ask(question));
             }
         }
     }

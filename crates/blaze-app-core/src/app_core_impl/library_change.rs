@@ -455,7 +455,10 @@ impl AppCore {
     pub(super) fn unsaved_rotation(&self, item: usize) -> Rotation {
         let ours = self.rotations.get(&item).copied().unwrap_or_default();
         let Some((view, id)) = self.library_view.as_ref().zip(self.source.stable_id(item)) else {
-            return ours;
+            // What's just being written into the file counts as saved.
+            let coming = self.selection.turning.as_ref();
+            let coming = coming.filter(|t| self.source.path(item) == Some(&t.0));
+            return coming.map_or(ours, |t| ours.without(t.1));
         };
         let saved = view.turned.iter().filter(|t| *t.photo == *id);
         let coming = self.library_changes.iter().filter(|a| a.undoing.is_none());
