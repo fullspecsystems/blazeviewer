@@ -306,7 +306,7 @@ fn nothing_in_an_archive_is_a_file_on_a_disk() {
     for name in ["Rome", "c.jpg"] {
         let at = o.row(name);
         assert!(o.core.browse_focus(at));
-        assert_eq!(o.core.browse_picked(), [PathBuf::new(); 0], "{name}");
+        assert!(o.core.browse_picked().is_empty(), "{name}");
         assert!(o.core.browse_to_trash(at).is_none(), "{name}");
         assert_eq!(o.core.browse_trash_count(), 0, "{name}");
         o.core.browse_trash_picked();
