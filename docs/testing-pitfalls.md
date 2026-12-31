@@ -122,6 +122,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A posted Ctrl+letter sometimes does nothing:** Ctrl isn't really down, and another window's keys can put the borrowed key
   state back in between. Look whether the command had its effect, and send it through the menu otherwise. (Hit 2026-12-31:
   Browse stayed closed, and all that followed looked wrong.)
+- **After a change of Windows' theme, Blaze is one step behind, or half light and half dark:** the script wrote `AppsUseLightTheme` and sent
+  `WM_SETTINGCHANGE` once. The answer that programs ask Windows for (`ShouldAppsUseDarkMode`) can be the old one at that moment. Switch it as a
+  person does: choose Light or Dark in the box "Choose your mode" of Windows' Settings, through UI Automation. Three rounds of that were right in
+  every part of the window. (Hit 2026-12-31.)
+- **Words typed into the rename window arrive with letters missing, or its tabs ignore a click:** posted ones only. With `SendInput` every letter
+  arrived, also with 5 ms between them. (Hit 2026-12-31.)
 
 ## Updates (Velopack)
 
