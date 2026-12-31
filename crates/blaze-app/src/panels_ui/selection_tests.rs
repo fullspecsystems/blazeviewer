@@ -424,6 +424,13 @@ fn the_x_is_on_the_left() {
 /// Every checked file is in another folder (Rowan, #414): the foot stays, says so, and its commands are about them.
 #[test]
 fn the_foot_stays_when_all_checked_files_are_in_another_folder() {
+    // Three, and one alone (Armin: with a single checked file elsewhere the strip had no trash button).
+    for checked in [&[1, 2, 5][..], &[2][..]] {
+        foot_with_checks_elsewhere(checked);
+    }
+}
+
+fn foot_with_checks_elsewhere(checked: &[usize]) {
     // Checks go along from folder to folder for files on a disk, which have whole paths. Nothing is read.
     let root = std::env::temp_dir().join("blaze-foot-elsewhere");
     let deck = |folder: &str, name: &str, n: usize| {
@@ -436,10 +443,10 @@ fn the_foot_stays_when_all_checked_files_are_in_another_folder() {
         scale_factor: 1.0,
     });
     core.rebuild_playlist(deck("Summer", "Puffin", 8), "Summer".into(), None, false, 1);
-    for item in [1, 2, 5] {
+    for &item in checked {
         core.click_selected(item, false);
     }
-    assert_eq!(core.checked_count(), 3);
+    assert_eq!(core.checked_count(), checked.len());
     core.rebuild_playlist(deck("Winter", "Hare", 4), "Winter".into(), None, false, 1);
     core.playlist.jump_to(0);
     core.displayed_item = Some(0);
@@ -447,8 +454,13 @@ fn the_foot_stays_when_all_checked_files_are_in_another_folder() {
         core.selection.is_empty(),
         "nothing of this folder is checked"
     );
-    assert_eq!(core.checked_count(), 3);
-    assert_eq!(core.checked_elsewhere_words(), "In other folders");
+    assert_eq!(core.checked_count(), checked.len());
+    let words = if checked.len() == 1 {
+        "In another folder"
+    } else {
+        "In other folders"
+    };
+    assert_eq!(core.checked_elsewhere_words(), words);
     let mut w = Window::new(core, TALL, TREE_WIDTH);
     assert!(
         Foot::Wide.height(&w.core) > HEAD_H,

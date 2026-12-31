@@ -1363,6 +1363,9 @@ impl DialogWindow {
 
     /// Feed a winit event to egui; returns whether egui wants a repaint.
     pub fn on_event(&mut self, event: &WindowEvent) -> bool {
+        if held_answer(event, self.egui_state.egui_ctx().wants_keyboard_input()) {
+            return false;
+        }
         self.egui_state.on_window_event(&self.window, event).repaint
     }
 
@@ -1998,6 +2001,76 @@ fn button_bar(ctx: &egui::Context, id: &'static str, add: impl FnOnce(&mut egui:
 /// Delete, `Some(false)` on Cancel, else `None`. (Esc / the window close button also
 /// cancel it, from the event router.) The shared `DIALOG_PAD` margin balances the
 /// spacing around the text and around the buttons (equal to the divider + edges).
+/// A held key never answers a question (Armin: Return held in the File menu reached "Move 3 Files to the Recycle Bin?",
+/// and its repeats said yes before anybody had read it). egui takes a repeat as a press, and so is the first press a
+/// window sees, even when the key went down elsewhere. So the keys that can answer never reach egui while they repeat: a
+/// dialog answers only to a key that went down in it, and one held since before it opened counts once it has been let go.
+pub(crate) fn held_answer(event: &WindowEvent, typing: bool) -> bool {
+    match event {
+        WindowEvent::KeyboardInput {
+            event:
+                KeyEvent {
+                    physical_key: PhysicalKey::Code(code),
+                    state: ElementState::Pressed,
+                    repeat,
+                    ..
+                },
+            ..
+        } => held_key(*code, *repeat, typing),
+        _ => false,
+    }
+}
+
+/// Return presses the focused or default button, Space a focused one, and a letter or a digit may answer too. Space,
+/// letters and digits still repeat while somebody is typing in a field. Esc only ever cancels, so it may repeat.
+fn held_key(code: KeyCode, repeat: bool, typing: bool) -> bool {
+    use KeyCode as K;
+    if !repeat {
+        return false;
+    }
+    let types = matches!(
+        code,
+        K::Space
+            | K::KeyA
+            | K::KeyB
+            | K::KeyC
+            | K::KeyD
+            | K::KeyE
+            | K::KeyF
+            | K::KeyG
+            | K::KeyH
+            | K::KeyI
+            | K::KeyJ
+            | K::KeyK
+            | K::KeyL
+            | K::KeyM
+            | K::KeyN
+            | K::KeyO
+            | K::KeyP
+            | K::KeyQ
+            | K::KeyR
+            | K::KeyS
+            | K::KeyT
+            | K::KeyU
+            | K::KeyV
+            | K::KeyW
+            | K::KeyX
+            | K::KeyY
+            | K::KeyZ
+            | K::Digit0
+            | K::Digit1
+            | K::Digit2
+            | K::Digit3
+            | K::Digit4
+            | K::Digit5
+            | K::Digit6
+            | K::Digit7
+            | K::Digit8
+            | K::Digit9
+    );
+    matches!(code, K::Enter | K::NumpadEnter) || types && !typing
+}
+
 fn confirm_dialog(ctx: &egui::Context, message: &str, undoable: bool) -> Option<bool> {
     let mut result = None;
     let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
@@ -5568,5 +5641,36 @@ mod when_tests {
             "{earlier} / {older}"
         );
         assert_ne!(earlier.split(", ").next(), older.split(", ").next());
+    }
+}
+
+#[cfg(test)]
+mod held_key_tests {
+    use super::held_key;
+    use winit::keyboard::KeyCode as K;
+
+    /// A question's first Return can come as a repeat, the key having gone down elsewhere and being held: it doesn't
+    /// answer. Nor does a repeat after a fresh press somewhere else. A fresh press does.
+    #[test]
+    fn a_held_key_never_answers_a_question() {
+        for key in [
+            K::Enter,
+            K::NumpadEnter,
+            K::Space,
+            K::KeyY,
+            K::KeyD,
+            K::Digit1,
+        ] {
+            assert!(held_key(key, true, false), "{key:?} held");
+            assert!(!held_key(key, false, false), "{key:?} pressed");
+        }
+        // In a field, Space and letters repeat as typing does; Return still never answers.
+        assert!(!held_key(K::Space, true, true));
+        assert!(!held_key(K::KeyY, true, true));
+        assert!(held_key(K::Enter, true, true));
+        // Esc only ever cancels, and arrows and Tab move between buttons.
+        for key in [K::Escape, K::Tab, K::ArrowLeft] {
+            assert!(!held_key(key, true, false), "{key:?}");
+        }
     }
 }
