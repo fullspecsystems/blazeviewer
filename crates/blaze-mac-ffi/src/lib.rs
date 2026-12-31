@@ -4866,7 +4866,12 @@ impl AppCoreHandle {
                     self.core.dialog_open = true;
                     return Some(map_effect(C::ShowDialog(contract::DialogKind::Confirm)));
                 }
-                C::ShowDeleteConfirm { name, many, .. } => {
+                C::ShowDeleteConfirm {
+                    name,
+                    many,
+                    no_trash,
+                    ..
+                } => {
                     (self.confirm_to_trash, self.confirm_trashed) = (false, false);
                     // Finder's exact delete-immediately wording (owner request): headline on
                     // the first line, the informative sentence after the newline — the host
@@ -4875,10 +4880,17 @@ impl AppCoreHandle {
                         true => (name, "These items"),
                         false => (format!("\u{201c}{name}\u{201d}"), "This item"),
                     };
-                    self.dialog_message = format!(
-                        "Are you sure you want to delete {what}?\n\
-                         {these} will be deleted immediately. You can\u{2019}t undo this action."
-                    );
+                    self.dialog_message = match no_trash {
+                        // Nobody has asked for that, so it says why.
+                        true => format!(
+                            "{}\nYou can\u{2019}t undo this action.",
+                            blaze_app_core::batch::not_to_trash(&what, many)
+                        ),
+                        false => format!(
+                            "Are you sure you want to delete {what}?\n\
+                             {these} will be deleted immediately. You can\u{2019}t undo this action."
+                        ),
+                    };
                     self.shown_dialog = Some(contract::DialogKind::Confirm);
                     self.core.dialog_open = true;
                     return Some(map_effect(C::ShowDialog(contract::DialogKind::Confirm)));

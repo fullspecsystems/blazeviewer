@@ -766,6 +766,53 @@ fn undo_never_reaches_past_a_delete_that_has_only_begun() {
     }
 }
 
+/// After a plain Delete nobody expects a question about deleting for good, so it says why it's asked (Armin, 2026-12-31). Whoever has chosen that isn't told.
+#[test]
+fn a_refusal_says_so_in_the_question() {
+    let (_dir, root) = tree(&[
+        "trip/a.jpg",
+        "trip/b-stuck.jpg",
+        "trip/c-nobin.jpg",
+        "trip/d.jpg",
+    ]);
+    let says = |photo: usize, from_list: bool, action: Action| {
+        let mut core = viewing(&root, "trip", photo);
+        core.browse_focus(at(&core, ["a.jpg", "b-stuck.jpg", "c-nobin.jpg"][photo], 0));
+        core.browse_take_keys(from_list);
+        core.effects.clear();
+        core.handle(CoreEvent::MenuAction(action));
+        done(&mut core);
+        std::mem::take(&mut core.effects)
+            .into_iter()
+            .find_map(|e| match e {
+                CoreEffect::ShowDeleteConfirm {
+                    to_trash, no_trash, ..
+                } => Some((to_trash, no_trash)),
+                _ => None,
+            })
+    };
+    for photo in [1, 2] {
+        for from_list in [true, false] {
+            let what = format!("{photo}, from the list: {from_list}");
+            assert_eq!(
+                says(photo, from_list, Action::Delete),
+                Some((false, true)),
+                "{what}"
+            );
+        }
+        assert_eq!(
+            says(photo, false, Action::DeletePermanent),
+            Some((false, false))
+        );
+    }
+    let words = crate::batch::not_to_trash("3 photos", true);
+    assert!(
+        words.starts_with("3 photos can\u{2019}t be moved to the "),
+        "{words}"
+    );
+    assert!(words.contains(". Delete them "), "{words}");
+}
+
 /// R8. Whoever has gone on to another photo before the Trash refuses isn't taken back.
 #[test]
 fn a_refusal_takes_nobody_back() {

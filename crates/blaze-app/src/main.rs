@@ -4582,12 +4582,17 @@ impl App {
     /// The actual deletion happens when the dialog answers Yes (see `dialog_event`),
     /// acting on `pending_confirm_delete`.
     /// `to_trash`: several files go to the Recycle Bin, from where Undo brings them back.
-    fn open_confirm_delete(&mut self, name: &str, many: bool, to_trash: bool) {
+    /// `no_trash`: they were to go there, and can't.
+    fn open_confirm_delete(&mut self, name: &str, many: bool, to_trash: bool, no_trash: bool) {
         let bin = blaze_app_core::batch::TRASH;
         // The line below says what Undo brings back: one, or several (Armin and Fabio).
         let back = if many { "them" } else { "it" };
         let msg = match many {
             _ if to_trash => format!("Move {name} to the {bin}?\nUndo brings {back} back."),
+            true if no_trash => blaze_app_core::batch::not_to_trash(name, true),
+            false if no_trash => {
+                blaze_app_core::batch::not_to_trash(&format!("\u{2018}{name}\u{2019}"), false)
+            }
             true => format!("Permanently delete {name}?"),
             false => format!("Permanently delete \u{2018}{name}\u{2019}?"),
         };
@@ -5327,8 +5332,9 @@ impl App {
                         name,
                         many,
                         to_trash,
+                        no_trash,
                     } => {
-                        self.open_confirm_delete(&name, many, to_trash);
+                        self.open_confirm_delete(&name, many, to_trash, no_trash);
                     }
                     // Whether another program may open a file Blaze can't show (task #411). Windows is asked about its
                     // ending only, and the program kept by its class.

@@ -622,6 +622,9 @@ pub enum CoreEffect {
         many: bool,
         /// Only to the Trash, from where Undo brings them back. Otherwise it's for good.
         to_trash: bool,
+        /// They were to go to the Trash, and it won't take them or there's none. The question says so, as nobody has asked for more than that:
+        /// [`not_to_trash`](crate::batch::not_to_trash) has the words.
+        no_trash: bool,
     },
     /// Somebody has opened a file in Browse that Blaze can't show (task #411). Ask the system which program opens a name with this ending, **without touching
     /// the file**, then [`AppCore::elsewhere_question`](crate::AppCore::elsewhere_question) for the words, and show it with its buttons. The answer goes to

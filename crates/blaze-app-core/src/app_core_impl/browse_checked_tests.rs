@@ -185,6 +185,7 @@ fn asked(core: &mut AppCore) -> Option<(String, bool, bool)> {
             name,
             many,
             to_trash,
+            ..
         } => Some((name, many, to_trash)),
         _ => None,
     })

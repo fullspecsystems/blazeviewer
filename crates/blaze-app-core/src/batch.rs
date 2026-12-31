@@ -207,6 +207,16 @@ pub const TRASH: &str = if cfg!(target_os = "windows") {
     "Trash"
 };
 
+/// The question when something was to go to the Trash and can't. `what`: a name in the host's quotation marks, or how many.
+pub fn not_to_trash(what: &str, many: bool) -> String {
+    let it = if many { "them" } else { "it" };
+    let how = match cfg!(target_os = "macos") {
+        true => "immediately",
+        false => "permanently",
+    };
+    format!("{what} can\u{2019}t be moved to the {TRASH}. Delete {it} {how}?")
+}
+
 impl Batch {
     /// One of its folders is done: what the viewer has to know, what there is to say, and how it's undone.
     pub(crate) fn folder_done(&mut self, work: FolderWork, done: Done) {

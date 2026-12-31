@@ -56,6 +56,7 @@ impl AppCore {
             name,
             many,
             to_trash: true,
+            no_trash: false,
         };
         self.ask_once_known(asked, Then::Ask(question));
     }
@@ -124,7 +125,7 @@ impl AppCore {
                 if was.in_library {
                     return self.show_toast(crate::delete::IN_PHOTO_LIBRARY);
                 }
-                self.ask_about_photo(path, was.seen, was.movie);
+                self.ask_about_photo(path, was.seen, was.movie, false);
             }
             Then::Trash { .. } => {}
         }
@@ -168,6 +169,7 @@ impl AppCore {
             name: how_many(&bin, folders),
             many: bin.len() > 1,
             to_trash: true,
+            no_trash: false,
         })
     }
 
@@ -316,6 +318,7 @@ impl AppCore {
             name,
             many,
             to_trash: false,
+            no_trash: true,
         };
         self.ask_once_known(asked, Then::Ask(question));
     }
@@ -1009,6 +1012,7 @@ impl AppCore {
                 name,
                 many,
                 to_trash: false,
+                no_trash: true,
             });
             let all = b.failed.len();
             b.failed.retain(|(_, why)| !why.starts_with(NO_TRASH));

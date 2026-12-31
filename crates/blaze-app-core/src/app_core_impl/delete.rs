@@ -85,12 +85,13 @@ impl AppCore {
         self.ask_once_known(asked, Then::AskAboutPhoto(path));
     }
 
-    /// The question itself. Both files of a Live Photo go, so it names both.
+    /// The question itself. Both files of a Live Photo go, so it names both. `no_trash`: it was only to go to the Trash.
     pub(super) fn ask_about_photo(
         &mut self,
         path: PathBuf,
         stamp: Option<FileStamp>,
         movie: Option<(PathBuf, Option<FileStamp>)>,
+        no_trash: bool,
     ) {
         let name = super::batch::refused_name(&path, movie.as_ref().map(|m| &*m.0));
         self.forget_delete_question();
@@ -99,6 +100,7 @@ impl AppCore {
             name,
             many: false,
             to_trash: false,
+            no_trash,
         });
     }
 
@@ -263,7 +265,7 @@ impl AppCore {
         // A drive without a Trash, as most shares have none on a Mac. Offer the only thing that's left, but never on top of something else.
         if let Some(it) = refused.filter(|_| why.starts_with(NO_TRASH)) {
             if !self.dialog_open && !self.quitting() {
-                self.ask_about_photo(it.path, it.seen, it.movie);
+                self.ask_about_photo(it.path, it.seen, it.movie, true);
             }
             return;
         }

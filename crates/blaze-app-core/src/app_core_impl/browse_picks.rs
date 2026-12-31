@@ -330,6 +330,7 @@ impl AppCore {
                     name,
                     many: true,
                     to_trash: true,
+                    no_trash: false,
                 };
                 self.ask_once_known(asked, crate::selection::Then::Ask(question));
             }
