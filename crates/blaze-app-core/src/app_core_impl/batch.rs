@@ -417,8 +417,9 @@ impl AppCore {
         let alone = given
             .or(self.selection.exact)
             .unwrap_or_else(|| self.sees_all_files());
+        let on_screen = on_screen.map(Path::to_path_buf);
         let show = match self.selection.for_rows {
-            true => Show::OnScreen(on_screen.map(Path::to_path_buf)),
+            true => Show::OnScreen(on_screen.clone()),
             false => Show::First,
         };
         if let Some(b) = self.selection.batches.last_mut() {
@@ -500,10 +501,20 @@ impl AppCore {
             if !here.is_empty() {
                 self.stop_playback();
                 self.take_out(here);
+                let now = self.path_on_screen();
+                let batch = self.selection.batches.iter_mut().find(|b| b.id == id);
+                if let (Some(b), Some(was)) = (batch, on_screen) {
+                    b.left_screen = Some((was, now));
+                }
             }
         }
         self.selection_changed();
         self.batch_ended(id); // when nothing could be handed over
+    }
+
+    fn path_on_screen(&self) -> Option<PathBuf> {
+        let here = self.playlist.current().and_then(|i| self.source.path(i));
+        here.map(Path::to_path_buf)
     }
 
     /// Whether a file on disk is checked, be it in the viewer or in a folder that this isn't in.
@@ -537,6 +548,7 @@ impl AppCore {
             left: total,
             photos,
             taken: Vec::new(),
+            left_screen: None,
             undo: Vec::new(),
             later: Vec::new(),
             again: false,
@@ -958,7 +970,13 @@ impl AppCore {
                     Show::First => first(),
                     Show::OnScreen(photo) => photo.filter(|p| back.iter().any(|b| b.1 == *p)),
                 };
-                self.reinsert(back, show.as_deref().filter(|_| undoing));
+                // It wasn't moved or deleted after all. Whoever hasn't gone on meanwhile is back at it: the next try would have been about the next photo (Fabio, 2026-12-31).
+                let now = self.path_on_screen();
+                let stayed = b.left_screen.take().filter(|(was, then)| {
+                    !undoing && *then == now && back.iter().any(|b| b.1 == *was)
+                });
+                let show = show.filter(|_| undoing).or(stayed.map(|(was, _)| was));
+                self.reinsert(back, show.as_deref());
             }
             self.selection_arrives();
             self.selection_changed();

@@ -267,7 +267,7 @@ impl AppCore {
             }
             return;
         }
-        let away = [SOURCE_GONE, DRIVE_GONE];
+        let away = [SOURCE_GONE, DRIVE_GONE, crate::quick_sort::LOCKED];
         let away = away.into_iter().find(|w| why.starts_with(w));
         self.show_toast(away.unwrap_or("Delete failed"));
     }

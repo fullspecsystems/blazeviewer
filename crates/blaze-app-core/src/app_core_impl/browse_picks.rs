@@ -463,6 +463,9 @@ impl AppCore {
         let view = self.browse_view();
         let one = self.browse.focus.as_ref().filter(|_| view.selected == 1);
         match one.map(|f| f.id.clone()) {
+            Some(_) if !self.selected_row_is_on_disk() => {
+                self.show_toast("Only files and folders can be renamed");
+            }
             Some(id) => {
                 self.browse.name_wanted = Some(id);
                 self.emit_panels_changed();

@@ -72,6 +72,9 @@ pub(crate) struct Batch {
     pub photos: bool,
     /// The places in the deck that were taken out for this. None for a copy.
     pub taken: Vec<usize>,
+    /// The photo that was on screen and was taken out, and the one that came up instead, if any. When it stays after all, the viewer goes back to it, unless somebody
+    /// has gone on meanwhile.
+    pub left_screen: Option<(PathBuf, Option<PathBuf>)>,
     /// How to take each one back.
     pub undo: Vec<UndoAction>,
     /// For an undo: what failed because its folder wasn't there, and can be tried once more. Not when this was that.
@@ -654,6 +657,7 @@ mod tests {
             left: 0,
             photos: true,
             taken: Vec::new(),
+            left_screen: None,
             undo: Vec::new(),
             later: Vec::new(),
             again: false,

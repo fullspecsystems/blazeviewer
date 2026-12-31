@@ -716,7 +716,7 @@ pub(crate) const NOT_IN_TRASH: &str = "It isn't in the Trash anymore.";
 const COPY_GONE: &str = "Another program took the copy away or changed it, so the original stays.";
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 21] = [
+const REASONS: [&str; 22] = [
     COPY_GONE,
     NOT_IN_TRASH,
     crate::folder_work::TOO_MUCH,
@@ -737,9 +737,12 @@ const REASONS: [&str; 21] = [
     GONE,
     NO_FOLDER,
     NO_TRASH,
+    LOCKED,
     IN_PHOTO_LIBRARY,
 ];
 pub(crate) const TAKEN: &str = "That name is taken.";
+/// Somebody has checked "Locked" in Finder's Get Info. The system changes nothing about such a file, and deletes it for nobody, so there's no point in asking.
+pub(crate) const LOCKED: &str = "A file that's locked in Finder can't be changed.";
 pub(crate) const THERE_ALREADY: &str = "It's in that folder already.";
 const DISK_FULL: &str = "The disk is full.";
 pub(crate) const CHANGED: &str = "Another program has changed it.";
@@ -775,7 +778,12 @@ fn gone_meanwhile(
     let now = which_is_gone(folders, |f| lost.contains(f));
     // The file alone, or its drive, where that leaves an empty folder.
     let alone = || source.is_some_and(|s| !s.exists()).then_some(GONE);
-    now.or_else(alone).map(|now| (now, lost))
+    // Somebody has locked it, and the system says no more than "Operation not permitted".
+    let locked = || {
+        let no = reason(why).is_none() && why.contains("(os error 1)");
+        (no && source.is_some_and(crate::delete::is_locked)).then_some(LOCKED)
+    };
+    now.or_else(alone).or_else(locked).map(|now| (now, lost))
 }
 
 /// The part of a sort's error that the person can use, if there is one.
@@ -1696,6 +1704,7 @@ fn trash_photo(
                 let what = if folder { GONE } else { SOURCE_GONE };
                 return Err(format!("{what} {e}"));
             }
+            Err(e) if crate::delete::is_locked(&job.path) => return Err(format!("{LOCKED} {e}")),
             Err(e) if job.permanent => return Err(e),
             Err(e) => return Err(format!("{NO_TRASH} {e}")),
         }
@@ -1854,7 +1863,7 @@ impl SortQueue {
                                 gone_meanwhile(why, &folders, source.as_deref())
                             {
                                 let before = crate::console::reason(why);
-                                eprintln!("something has gone meanwhile: {before}");
+                                eprintln!("something has gone, or is locked: {before}");
                                 *why = now.into();
                                 gone.extend(lost.into_iter().map(|f| (command, f)));
                             }

@@ -603,6 +603,23 @@ fn pick_trashed(entries: &[(PathBuf, i64)], places: &[PathBuf]) -> Option<usize>
     last.next().filter(|_| last.next().is_none())
 }
 
+/// Whether somebody has locked this very file in Finder. **Asks the drive.**
+pub(crate) fn is_locked(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const LOCKS: u32 =
+            libc::UF_IMMUTABLE | libc::UF_APPEND | libc::SF_IMMUTABLE | libc::SF_APPEND;
+        let about = path.symlink_metadata();
+        about.is_ok_and(|m| m.st_flags() & LOCKS != 0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// Where tests put what they trash: a folder beside the file. The real Trash is not for tests. A file
 /// with "stuck" in its path is on a drive without one.
 #[cfg(test)]

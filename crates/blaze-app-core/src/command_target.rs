@@ -17,7 +17,7 @@ pub const NOTHING_CHECKED: &str = "Nothing is checked";
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rows {
     pub selected: usize,
-    /// How many files and folders that is for a command: what's in a selected folder goes along with it.
+    /// How many files and folders on a disk that is for a command: what's in a selected folder goes along with it. None for pages of a PDF or photos in an archive.
     pub items: usize,
     pub folders: bool,
     /// How many of them are files, which can be checked, and whether all of those are.
@@ -113,9 +113,9 @@ pub fn file_commands(facts: &Facts) -> FileCommands {
     let (rename, advanced) = match facts.rows {
         Some(rows) if rows.selected > 1 => {
             let words = crate::rename_words::rename(rows.items.max(2), rows.folders);
-            (command(&format!("{words}…"), true), "")
+            (command(&format!("{words}…"), rows.items > 0), "")
         }
-        Some(rows) => (command("Rename", rows.selected == 1), "Advanced Rename…"),
+        Some(rows) => (command("Rename", rows.items > 0), "Advanced Rename…"),
         None => (command("Rename…", facts.file), "Advanced Rename…"),
     };
     let names_checked = format!("Rename {}…", checked_files(facts.checked));
@@ -155,7 +155,7 @@ pub fn file_commands(facts: &Facts) -> FileCommands {
     };
     match (facts.rows, facts.library) {
         (Some(rows), _) => {
-            all.trash.enabled = rows.selected > 0;
+            all.trash.enabled = rows.items > 0;
             all.delete.enabled = false;
         }
         // They're never grey there: a grey item swallows its key without a word, and the photo may only be on its way.

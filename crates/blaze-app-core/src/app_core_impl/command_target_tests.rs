@@ -609,17 +609,23 @@ fn checked_files_are_there_with_an_archive_open_too() {
     assert_eq!(says(&core), four);
     core.handle(CoreEvent::MenuAction(Action::RenameChecked));
     assert_eq!(offered(&mut core).len(), 4);
+    // With a page checked as well. The menu and the bar are both about the four on the disk, and the question says so.
     core.click_selected(0, false);
-    let page = [
-        ("Rename Checked Files…".into(), false),
-        ("Uncheck All".into(), true),
-    ];
+    let page = [four[0].clone(), ("Uncheck All".into(), true)];
     assert_eq!(says(&core), page);
-    core.handle(CoreEvent::MenuAction(Action::DeleteSelected));
-    assert_eq!(
-        (asks(&mut core), said(&core)),
-        (None, "Only files can be moved or deleted".into())
-    );
+    for bar in [false, true] {
+        match bar {
+            true => core.browse_trash_checked(),
+            false => core.handle(CoreEvent::MenuAction(Action::DeleteSelected)),
+        }
+        assert_eq!(asks(&mut core).as_deref(), Some("4 photos in 2 folders"));
+        core.dialog_open = false;
+        core.handle(CoreEvent::DialogResolved(
+            contract::DialogResult::ConfirmAnswered(false),
+        ));
+    }
+    // Quick Sort asks nothing, so there it's what's checked in the archive, or nothing.
+    assert!(core.checked_files().is_empty());
     core.handle(CoreEvent::MenuAction(Action::DeselectAll));
     assert_eq!(says(&core), four, "only the page's check is gone");
     core.handle(CoreEvent::MenuAction(Action::DeselectAll));
@@ -691,6 +697,140 @@ fn closing_a_folder_never_selects_it() {
                 [root.join("trip/sub")],
                 "open: {open}"
             );
+        }
+    }
+}
+
+/// R8. The Trash refuses a file, somebody says Cancel to the question, and tries again. It's about the same file every time (Fabio, 2026-12-31).
+#[test]
+fn a_refused_file_stays_the_one_its_about() {
+    for from_list in [true, false] {
+        let (_dir, root) = tree(&["trip/a.jpg", "trip/b-stuck.jpg", "trip/c.jpg", "trip/d.jpg"]);
+        let mut core = viewing(&root, "trip", 1);
+        core.native_toast = true;
+        core.browse_focus(at(&core, "b-stuck.jpg", 0));
+        core.browse_take_keys(from_list);
+        let before = on_disk(&root);
+        for attempt in 0..3 {
+            core.effects.clear();
+            core.handle(CoreEvent::MenuAction(Action::Delete));
+            let asked = asks(&mut core);
+            let what = format!("from the list: {from_list}, attempt {attempt}");
+            assert_eq!(asked.as_deref(), Some("b-stuck.jpg"), "{what}");
+            core.dialog_open = false;
+            core.handle(CoreEvent::DialogResolved(
+                contract::DialogResult::ConfirmAnswered(false),
+            ));
+            for _ in 0..40 {
+                core.now += std::time::Duration::from_millis(50);
+                core.tick();
+            }
+            settle(&mut core);
+            assert_eq!(
+                core.browse_picked(),
+                [root.join("trip/b-stuck.jpg")],
+                "{what}"
+            );
+            assert_eq!(core.playlist.current(), Some(1), "{what}");
+            assert_eq!(on_disk(&root), before, "{what}");
+        }
+    }
+}
+
+/// R8. Whoever has gone on to another photo before the Trash refuses isn't taken back.
+#[test]
+fn a_refusal_takes_nobody_back() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b-stuck.jpg", "trip/c.jpg", "trip/d.jpg"]);
+    let mut core = viewing(&root, "trip", 1);
+    core.browse_focus(at(&core, "b-stuck.jpg", 0));
+    core.browse_take_keys(true);
+    core.handle(CoreEvent::MenuAction(Action::Delete));
+    core.browse_take_keys(false);
+    core.handle(CoreEvent::MenuAction(Action::Next));
+    let on_screen = |core: &AppCore| {
+        let path = core.playlist.current().and_then(|i| core.source.path(i));
+        path.map(|p| crate::engine::file_name_of(&p.to_string_lossy()))
+    };
+    let there = on_screen(&core);
+    assert_eq!(there.as_deref(), Some("d.jpg"));
+    assert_eq!(asks(&mut core).as_deref(), Some("b-stuck.jpg"));
+    assert_eq!(on_screen(&core), there);
+}
+
+/// R10. A file that somebody has locked in Finder. Nothing changes it, and the message says why. There's no question, as the system deletes such a one for nobody.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_locked_file_says_so() {
+    let lock = |path: &Path, on: bool| {
+        let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        let flags = if on { libc::UF_IMMUTABLE } else { 0 };
+        // SAFETY: the path ends in a zero, and it's a file of this test.
+        assert_eq!(unsafe { libc::chflags(name.as_ptr(), flags as _) }, 0);
+    };
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "trip/c.jpg"]);
+    let locked = root.join("trip/b.jpg");
+    lock(&locked, true);
+    let before = on_disk(&root);
+    for from_list in [true, false] {
+        let mut core = viewing(&root, "trip", 1);
+        core.native_toast = true;
+        core.browse_focus(at(&core, "b.jpg", 0));
+        core.browse_take_keys(from_list);
+        core.handle(CoreEvent::MenuAction(Action::Delete));
+        let asked = asks(&mut core);
+        let why = "A file that's locked in Finder can't be changed.";
+        assert_eq!(asked, None, "from the list: {from_list}");
+        assert!(said(&core).ends_with(why), "{}", said(&core));
+        assert_eq!(core.browse_picked(), std::slice::from_ref(&locked));
+        assert_eq!(core.playlist.current(), Some(1));
+        core.browse_rename(at(&core, "b.jpg", 0), "new.jpg")
+            .unwrap();
+        done(&mut core);
+        assert!(said(&core).ends_with(why), "{}", said(&core));
+        assert_eq!(on_disk(&root), before);
+    }
+    lock(&locked, false);
+}
+
+/// R10. The pages of a PDF or the photos in an archive have no name to change and no way to the Trash, so with one of them blue the menu offers neither, and a key says so.
+#[test]
+fn what_isnt_a_file_isnt_offered_as_one() {
+    let (_dir, _root, mut core) = shelf(0);
+    let zip = std::sync::Arc::new(FakeArchive {
+        names: vec!["p1.jpg".into(), "p2.jpg".into(), "p3.jpg".into()],
+        container: PathBuf::from("x.zip"),
+    });
+    core.rebuild_playlist(zip, PathBuf::from("x.zip"), None, false, 0);
+    shown(&mut core);
+    core.show_browse(true);
+    settle(&mut core);
+    core.browse_take_keys(true);
+    for rows in [1, 2] {
+        core.browse_focus(at(&core, "p1.jpg", 0));
+        if rows == 2 {
+            core.browse_pick(at(&core, "p2.jpg", 0), Pick::Toggle);
+        }
+        assert_eq!(core.browse_view().selected, rows);
+        let all = core.file_commands();
+        for command in [&all.rename, &all.advanced_rename, &all.trash] {
+            assert!(!command.enabled, "{rows}: {}", command.title);
+        }
+        assert!(all.check.enabled, "it can be checked");
+        for (action, says) in [
+            (Action::Delete, "Only files can be moved or deleted"),
+            (
+                Action::Rename,
+                if rows == 1 {
+                    "Only files and folders can be renamed"
+                } else {
+                    "Nothing here can be renamed"
+                },
+            ),
+        ] {
+            core.toast_native = None;
+            core.handle(CoreEvent::MenuAction(action));
+            assert_eq!((asks(&mut core), offered(&mut core)), (None, vec![]));
+            assert_eq!(said(&core), says, "{rows}");
         }
     }
 }
