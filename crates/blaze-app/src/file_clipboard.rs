@@ -74,13 +74,6 @@ pub use crate::browse_native::drop::Asking as Later;
 #[cfg(not(windows))]
 #[derive(Default, Debug)]
 pub struct Later {}
-#[cfg(not(windows))]
-impl Later {
-    pub fn is_empty(&self) -> bool {
-        true
-    }
-}
-
 /// The files on the clipboard, a folder ending in a separator, whether they're to be moved, and whether they're what
 /// Blaze put there itself (nobody has written to the clipboard since). And what's still being asked of a plain list.
 /// `None`: no files.
