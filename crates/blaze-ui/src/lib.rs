@@ -998,16 +998,21 @@ fn goes_by_key(ctx: &egui::Context) -> bool {
 /// looked wrong until a field stood next to a combo (the Quick Sort slot rows) and the pair
 /// were visibly misaligned. Deriving it keeps them equal if the body size ever changes.
 pub fn text_field<'t>(ui: &egui::Ui, text: &'t mut String, hint: &str) -> egui::TextEdit<'t> {
+    egui::TextEdit::singleline(text)
+        .margin(field_margin(ui))
+        .hint_text(hint.to_owned())
+}
+
+/// The margin that makes a field with one line exactly [`CONTROL_H`] tall, for one that isn't made by [`text_field`].
+pub fn field_margin(ui: &egui::Ui) -> Margin {
     let row = ui.text_style_height(&TextStyle::Body);
     let pad = ((CONTROL_H - row) * 0.5).max(0.0);
-    egui::TextEdit::singleline(text)
-        .margin(Margin {
-            left: FIELD_MARGIN.left,
-            right: FIELD_MARGIN.right,
-            top: pad,
-            bottom: pad,
-        })
-        .hint_text(hint.to_owned())
+    Margin {
+        left: FIELD_MARGIN.left,
+        right: FIELD_MARGIN.right,
+        top: pad,
+        bottom: pad,
+    }
 }
 
 /// Compact percentage slider for a playback overlay. Keep the hit target

@@ -1371,14 +1371,18 @@ fn pattern_text(
     signs: impl Fn(&str) -> Signs + 'static,
 ) -> egui::text_edit::TextEditOutput {
     let mut layouter = signs_layouter(p, signs);
-    let edit = match lines {
-        1 => egui::TextEdit::singleline(text),
-        n => egui::TextEdit::multiline(text).desired_rows(n),
+    // One line is as tall as Add Field beside it, and as Find (JD, 2026-12-31).
+    let (edit, margin) = match lines {
+        1 => (egui::TextEdit::singleline(text), blaze_ui::field_margin(ui)),
+        n => (
+            egui::TextEdit::multiline(text).desired_rows(n),
+            egui::Margin::symmetric(8.0, 7.0),
+        ),
     };
     let out = edit
         .id(egui::Id::new(id))
         .desired_width(width)
-        .margin(egui::Margin::symmetric(8.0, 7.0))
+        .margin(margin)
         .layouter(&mut layouter)
         .show(ui);
     // A line break becomes a space, as everywhere in a name.
@@ -1730,6 +1734,35 @@ fn row_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Find, Replace with and Add Field are in one line and equally tall. JD saw that Replace with was taller (2026-12-31).
+    #[test]
+    fn the_fields_are_as_tall_as_the_button_beside_them() {
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        blaze_ui::apply_style(&ctx, true);
+        let p = Palette::new(true);
+        let tall = std::cell::Cell::new([0.0; 3]);
+        for _ in 0..2 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (mut find, mut with) = (String::from("IMG"), String::from("Trip $1"));
+                    // A field's own response leaves its margin out.
+                    let find = ui.scope(|ui| blaze_ui::text_field(ui, &mut find, "").show(ui));
+                    let signs = |t: &str| rename_signs::with(t, None, 0);
+                    let with =
+                        ui.scope(|ui| pattern_text(ui, &p, &mut with, 200.0, 1, "with", signs));
+                    let button = ui.scope(|ui| blaze_ui::secondary_button(ui, "Add Field\u{2026}"));
+                    tall.set(
+                        [find.response, with.response, button.response].map(|r| r.rect.height()),
+                    );
+                });
+            });
+        }
+        // A line of text isn't a whole number of points tall. Four were missing.
+        let near = |h: f32| (h - CONTROL_H).abs() < 0.25;
+        assert!(tall.get().into_iter().all(near), "{:?}", tall.get());
+    }
 
     /// A name is cut where what Find found begins and ends; a ( ) lies over all that was found, and a cut that isn't
     /// between two letters (in "é") or lies past the end is left out.
