@@ -982,6 +982,11 @@ impl DialogWindow {
         // .ico so the small size is its purpose-rendered bitmap, not a crude downscale.
         #[cfg(windows)]
         crate::apply_native_window_icon(&window);
+        // Settings opens the system's choice of a folder.
+        #[cfg(windows)]
+        if let Some(hwnd) = crate::hwnd_of(&window) {
+            crate::system_dialog::watch(hwnd);
+        }
         let size = window.inner_size();
         // The dialog theme honors the Appearance preference (#46): System follows the
         // OS-resolved window theme (the pre-#46 behavior); Light/Dark pin it — and the

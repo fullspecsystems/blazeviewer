@@ -110,6 +110,8 @@ mod single_instance;
 #[cfg(windows)]
 mod speech;
 mod stall_watch;
+#[cfg(windows)]
+mod system_dialog;
 mod toolbar;
 #[cfg(windows)]
 mod toolbar_native;
@@ -6041,6 +6043,8 @@ impl ApplicationHandler for App {
                 darkmode::keep_menu_bar_line(hwnd);
                 // A slideshow waits while a menu of the window's is open (Rowan, #414).
                 menu_loop::watch(hwnd);
+                system_dialog::watch(hwnd);
+                system_dialog::viewer_is(hwnd);
             }
             // What the keyboard prints, for the shortcuts' names (task #353), before anything shows one.
             self.tell_keyboard();
@@ -6232,6 +6236,11 @@ impl ApplicationHandler for App {
             if is_focus_replay_press(*is_synthetic, *state) {
                 return;
             }
+        }
+        // Clicked or typed behind the Open dialog.
+        #[cfg(not(windows))]
+        if save_dialog::behind::is_from(&event) {
+            return;
         }
         // Events for our egui dialog window go to egui, not the photo viewer.
         if self.dialog.as_ref().map(|d| d.id()) == Some(id) {
@@ -7323,6 +7332,8 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(windows))]
+        save_dialog::behind::turn();
         // Stamp the injected clock once per tick (NS0 5.5): the core reads `self.core.now`
         // instead of calling `Instant::now()`, so all timing this tick is consistent.
         self.core.now = Instant::now();

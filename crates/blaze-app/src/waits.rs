@@ -20,18 +20,23 @@ pub struct Waits {
 
 impl Waits {
     pub fn new(viewer: &Window) -> Self {
-        OPEN.fetch_add(1, Ordering::AcqRel);
         #[cfg(windows)]
-        {
-            let viewer = crate::hwnd_of(viewer);
-            switch(viewer, false);
-            Self { viewer }
-        }
+        return Self::of(crate::hwnd_of(viewer).unwrap_or_default());
         #[cfg(not(windows))]
         {
+            OPEN.fetch_add(1, Ordering::AcqRel);
             let _ = viewer;
             Self {}
         }
+    }
+
+    /// The same for the window with this handle.
+    #[cfg(windows)]
+    pub fn of(viewer: isize) -> Self {
+        OPEN.fetch_add(1, Ordering::AcqRel);
+        let viewer = (viewer != 0).then_some(viewer);
+        switch(viewer, false);
+        Self { viewer }
     }
 }
 
