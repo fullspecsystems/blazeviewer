@@ -83,8 +83,6 @@ struct LeftPaneTabBar: View {
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(iconOnlyTabs ? label : "")
-        // The bar's help is about closing the panel, and a screen reader got that for the tabs as well (task #427).
-        .accessibilityHint("Show \(label)")
     }
 }
 
