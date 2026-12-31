@@ -333,16 +333,23 @@ impl Tree {
         let same_top = top
             .and_then(|top| nodes.iter().position(|n| same(n, &top)))
             .map(|i| items[i]);
-        if let (Some(item), false) = (same_top, moved) {
-            send(h, TVM_SELECTITEM, TVGN_FIRSTVISIBLE, item);
-        }
-        if let (Some(item), true) = (
-            viewing_row.or(here),
-            moved || same_top.is_none() || viewing_row.is_some(),
-        ) {
-            send(h, TVM_ENSUREVISIBLE, 0, item);
-        }
+        let place = || {
+            if let (Some(item), false) = (same_top, moved) {
+                send(h, TVM_SELECTITEM, TVGN_FIRSTVISIBLE, item);
+            }
+            if let (Some(item), true) = (
+                viewing_row.or(here),
+                moved || same_top.is_none() || viewing_row.is_some(),
+            ) {
+                send(h, TVM_ENSUREVISIBLE, 0, item);
+            }
+        };
+        place();
         send(h, WM_SETREDRAW, 1, 0);
+        // Once more, now that it draws again: with drawing off the control kept its scroll bar where it was, and drawing
+        // again it went back to the row as many rows down, so that folders deleted far above moved what's in sight
+        // (#397, Armin).
+        place();
         self.items = items;
         SHARED.with(|s| {
             let mut s = s.borrow_mut();

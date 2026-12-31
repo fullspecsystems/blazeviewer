@@ -2818,10 +2818,11 @@
         "id": 397,
         "title": "Browse on Windows: the sidebar moves when folders far above are deleted by another program",
         "description": "Found by Armin, 2026-12-30, in every build since 36c565e6 and probably before: when another program deletes folders above the rows in sight, the sidebar moves by that many rows. What's in sight should stay where it is, as the Mac's sidebar does (BrowseSideScroll.keepsInPlace).",
-        "status": "pending",
+        "status": "done",
         "priority": "low",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Done on ember/next, 2026-12-30. Cause: sync put the top row back (TVGN_FIRSTVISIBLE) while drawing was off, and turning drawing on again made the control go back to its old scroll position, as many rows down. The placement now runs again after WM_SETREDRAW. Checked on screen: 80 folders, the sidebar scrolled to f37, f00 to f09 deleted from outside: f37 stays at the top."
       },
       {
         "id": 398,
