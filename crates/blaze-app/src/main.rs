@@ -110,6 +110,8 @@ mod single_instance;
 #[cfg(windows)]
 mod speech;
 mod stall_watch;
+#[cfg(windows)]
+mod system_dialog;
 mod toolbar;
 #[cfg(windows)]
 mod toolbar_native;
@@ -6041,6 +6043,7 @@ impl ApplicationHandler for App {
                 darkmode::keep_menu_bar_line(hwnd);
                 // A slideshow waits while a menu of the window's is open (Rowan, #414).
                 menu_loop::watch(hwnd);
+                system_dialog::watch(hwnd);
             }
             // What the keyboard prints, for the shortcuts' names (task #353), before anything shows one.
             self.tell_keyboard();

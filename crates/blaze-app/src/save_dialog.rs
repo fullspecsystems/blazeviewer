@@ -147,7 +147,11 @@ fn native_open(start: &Path, extensions: Option<&[&str]>) -> Option<Vec<PathBuf>
             ) {
                 let _ = dialog.SetFolder(&item);
             }
-            let shown = dialog.Show(None);
+            let owner = crate::system_dialog::owner();
+            let shown = {
+                let _up = crate::system_dialog::up();
+                dialog.Show(owner)
+            };
             // Best effort on both accept and cancel. Windows 11 can return
             // E_FAIL even for a fresh client. Do not rely on this call to
             // suppress history or discard an otherwise valid selection.
@@ -247,7 +251,10 @@ pub fn save_export(
                 let _ = dialog.SetFolder(&folder);
             }
             let owner = owner.map(|h| HWND(h as *mut core::ffi::c_void));
-            dialog.Show(owner).ok()?; // Err = cancelled
+            {
+                let _up = crate::system_dialog::up();
+                dialog.Show(owner).ok()?; // Err = cancelled
+            }
             let item = dialog.GetResult().ok()?;
             let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
             let path = raw.to_string().ok();
