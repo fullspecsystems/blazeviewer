@@ -140,6 +140,7 @@ with any pre-release suffix carried only by the tag.
 - When you undo a Quick Sort, Blaze says so if a file that belongs with the photo, such as an .xmp, stayed there because it was changed since.
 - Moving photos with Quick Sort from a card that can only be read says that they were copied. Before, it said that they couldn't be moved, and trying again made second copies.
 - When you undo a delete and there's a new file with that name, Blaze says so, and you can undo again once that file is gone.
+- On the Mac, menu commands and their shortcuts wait while Blaze asks you something. While it asked whether to delete a photo for good, Command-Delete still moved photos to the Trash.
 - The card of an archive no longer dims for a moment after you resize the window.
 - When another program replaces the archive that's open in Blaze, a message says so. Open the archive again, or refresh Browse, to see what's in it now.
 - Save Rotation on a photo that's in the folder through a symbolic link rotates the photo itself. Before, the link was replaced with a rotated copy.
