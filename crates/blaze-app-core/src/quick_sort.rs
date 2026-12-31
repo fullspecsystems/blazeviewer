@@ -1065,8 +1065,30 @@ fn move_file_there(from: &Path, to: &Path) -> Result<(SortMode, Option<FileStamp
         to,
         crate::rename::rename_no_replace,
         copy_whole,
-        |a| std::fs::remove_file(a),
+        remove_even_read_only,
     )
+}
+
+/// Remove a file that has arrived elsewhere, or a copy that an Undo takes back, also when it's read-only, as Explorer does:
+/// Windows deletes no read-only file. The mark is put back if it still can't be removed.
+fn remove_even_read_only(path: &Path) -> std::io::Result<()> {
+    let refused = match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => e,
+        done => return done,
+    };
+    let about = std::fs::symlink_metadata(path)?;
+    if !about.is_file() || !about.permissions().readonly() {
+        return Err(refused);
+    }
+    let set = |read_only: bool| {
+        let mut rights = about.permissions();
+        rights.set_readonly(read_only);
+        std::fs::set_permissions(path, rights)
+    };
+    set(false)?;
+    std::fs::remove_file(path).inspect_err(|_| {
+        let _ = set(true);
+    })
 }
 
 /// What's at `to` after a file got that name, if it's that file. It keeps its number, but on a memory card in Windows, or on some shares, it may not. Then size and time
@@ -2018,7 +2040,7 @@ fn undo_copy(
             kept = true;
             continue;
         }
-        std::fs::remove_file(&copy.to).map_err(|e| UndoError::Failed(e.to_string()))?;
+        remove_even_read_only(&copy.to).map_err(|e| UndoError::Failed(e.to_string()))?;
     }
     if kept {
         return Err(UndoError::Changed);
@@ -3276,6 +3298,78 @@ mod tests {
             assert_eq!(result, Err(COPY_GONE.into()), "{what}");
             assert_eq!(std::fs::read_to_string(&src).unwrap(), "unique bytes");
         }
+    }
+
+    fn read_only(path: &Path, on: bool) {
+        let mut rights = std::fs::metadata(path).unwrap().permissions();
+        rights.set_readonly(on);
+        std::fs::set_permissions(path, rights).unwrap();
+    }
+
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A read-only photo moved to another drive arrives under one name, still read-only, and nothing is left beside it; the
+    /// way back is the same (Armin, 2026-12-31: `name.blaze-sort-….tmp` stayed for good, one file with two names).
+    #[test]
+    fn a_read_only_photo_moves_to_another_drive_and_back_under_one_name() {
+        let t = TempTree::new("read_only_move");
+        let src = t.write("src/a.jpg", "pixels");
+        let dst = t.path("out/a.jpg");
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        read_only(&src, true);
+        let crosses = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+        let moved = move_file_with(&src, &dst, crosses, copy_whole, remove_even_read_only);
+        assert!(moved.is_ok(), "{moved:?}");
+        assert!(!src.exists(), "the original went");
+        assert_eq!(
+            names_in(&t.path("out")),
+            ["a.jpg"],
+            "one name, nothing beside it"
+        );
+        assert!(
+            std::fs::metadata(&dst).unwrap().permissions().readonly(),
+            "still read-only"
+        );
+        let back = move_file_with(&dst, &src, crosses, copy_whole, remove_even_read_only);
+        assert!(back.is_ok(), "{back:?}");
+        assert_eq!(names_in(&t.path("out")), Vec::<String>::new());
+        assert_eq!(names_in(&t.path("src")), ["a.jpg"]);
+        assert!(
+            std::fs::metadata(&src).unwrap().permissions().readonly(),
+            "its mark came back with it"
+        );
+        read_only(&src, false);
+    }
+
+    /// Undo of a copy takes back its own read-only copy, after the same check of what it is, and leaves nothing behind.
+    #[test]
+    fn undo_takes_back_a_read_only_copy() {
+        let t = TempTree::new("read_only_copy");
+        let src = t.write("src/a.jpg", "pixels");
+        read_only(&src, true);
+        let out = t.path("out/a.jpg");
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        let before = FileStamp::of(&src);
+        let there = copy_whole(&src, &out).unwrap();
+        assert_eq!(
+            names_in(&t.path("out")),
+            ["a.jpg"],
+            "one name, nothing beside it"
+        );
+        assert!(std::fs::metadata(&out).unwrap().permissions().readonly());
+        let filed = SortedFile::new(&src, before, &out, there);
+        let result = undo_copy(&[filed], |_| Err(NotTrashed::NoBin("no bin".into())));
+        assert_eq!(result, Ok(()));
+        assert_eq!(names_in(&t.path("out")), Vec::<String>::new());
+        assert!(src.exists() && std::fs::metadata(&src).unwrap().permissions().readonly());
+        read_only(&src, false);
     }
 
     #[test]

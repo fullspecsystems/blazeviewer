@@ -419,8 +419,21 @@ pub fn commit_file(
     committed
 }
 
-/// Commit without ever replacing an existing file: a hard link (atomic), else a
-/// `create_new` placeholder we rename over (filesystems without links).
+/// Commit without ever replacing an existing file.
+///
+/// Windows renames without replacing, so the file never has two names. With a hard link and then the temporary name taken
+/// away, a read-only file kept both, as Windows deletes no read-only file: `name.blaze-sort-….tmp` stayed beside the photo
+/// for good (Armin, 2026-12-31).
+#[cfg(windows)]
+pub(crate) fn commit_no_clobber(temp: &Path, dest: &Path) -> Result<(), WriteError> {
+    crate::rename::rename_no_replace(temp, dest).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => WriteError::Collision,
+        _ => WriteError::Io(e),
+    })
+}
+
+/// Elsewhere a hard link (atomic), else a `create_new` placeholder we rename over (filesystems without links).
+#[cfg(not(windows))]
 pub(crate) fn commit_no_clobber(temp: &Path, dest: &Path) -> Result<(), WriteError> {
     match std::fs::hard_link(temp, dest) {
         Ok(()) => {
