@@ -15,6 +15,7 @@ Earlier plans and test reports use the original crate names. See the [internal r
 |-----|------------|
 | [Before 1.0](./pre-1.0-review.md) | Five reviews of whole-tree browsing, private search, shared code, text viewing and measured performance. |
 | [View, Browse and Inspect](./viewer-workflows.md) | What people need beside the media, the first Mac layout trial and three experiments to run next. |
+| [Which files will this command affect?](./interaction-model-plan.md) | #414 for 0.12. Current, Selected and Checked, focus and command rules, implementation order and cross-platform tests. |
 | [Browse: a file browser beside the viewer](./browse-plan.md) | For 0.12.0. The groundwork in the shared core is built, no interface yet. What the owner decided, and what's open for the conversation about the interface. |
 | [Several tools, one viewing session](./panel-architecture-plan.md) | Proposed 0.12.0 inspector work, performance gates and the route to movable tabs (#351, #352). |
 | [`architecture.md`](./architecture.md) | The system: threads, pipeline, caches, the keypress→photon path. |
