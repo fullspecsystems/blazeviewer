@@ -216,11 +216,18 @@ fn field(
             actions.push(PanelAction::TranscriptSearch(String::new()));
         }
     }
-    // Given back to it while the app says it has the keys, but not in the frame the keys left it: Tab or a screen reader
-    // moved on, and took it back at once, so nobody could leave the field (Armin). The shell hears below that it went.
-    if search.focused && !r.has_focus() && !r.lost_focus() {
+    // Given the keys while the app says it has them, unless it had them and they went elsewhere: Tab, or a screen reader
+    // that put them on a line, which egui does after the field is drawn, so that its lost_focus() never comes. It took
+    // them back at once, and nobody could leave the field (Armin). The shell hears below that they went.
+    let had_id = egui::Id::new("blaze_transcript_search_had");
+    let had = ui.data(|d| d.get_temp::<bool>(had_id)).unwrap_or(false);
+    let left = search.focused && !r.has_focus() && (had || r.lost_focus());
+    if search.focused && !r.has_focus() && !left {
         r.request_focus();
     }
+    // Asked before: inside data_mut egui's context is locked, and has_focus() locks it again (it hung every test).
+    let has = r.has_focus();
+    ui.data_mut(|d| d.insert_temp(had_id, has));
     // The keys went back to the app (Esc, a click on the picture): no caret left behind. A click that just
     // gave it the focus is told to the shell below.
     if !search.focused && r.has_focus() && !r.gained_focus() {
@@ -232,7 +239,7 @@ fn field(
     if r.gained_focus() && !search.focused {
         actions.push(PanelAction::TranscriptSearchFocus(true));
     }
-    if r.lost_focus() && search.focused {
+    if left {
         actions.push(PanelAction::TranscriptSearchFocus(false));
     }
     if !text.is_empty() {
@@ -952,6 +959,77 @@ mod tests {
             ctx.memory(|m| m.focused()),
             Some(field),
             "and the keys stayed gone"
+        );
+    }
+
+    /// A screen reader that puts the keys on a line, from the field: the field lets them go and the app hears it, as egui
+    /// moves them only when it reaches the line, after the field (Armin: they were back in the field 0.7 s later).
+    #[test]
+    fn a_screen_reader_moves_the_keys_from_the_field_to_a_line() {
+        let mut view = view(true);
+        view.search.focused = true;
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        ctx.enable_accesskit();
+        let p = Palette::new(true);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 500.0));
+        let field = egui::Id::new("blaze_transcript_search");
+        let mut line = None;
+        let mut told = false;
+        for frame in 0..6 {
+            let events = match (frame, line) {
+                (3, Some(target)) => vec![egui::Event::AccessKitActionRequest(
+                    egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::Focus,
+                        target,
+                        data: None,
+                    },
+                )],
+                _ => Vec::new(),
+            };
+            let mut actions = Vec::new();
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::none())
+                        .show(ctx, |ui| body(ui, &p, &view, 360.0, 500.0, &mut actions));
+                },
+            );
+            if let Some(update) = out.platform_output.accesskit_update {
+                line = line.or_else(|| {
+                    update
+                        .nodes
+                        .iter()
+                        .find(|(_, n)| n.description() == Some("0:00, now"))
+                        .map(|(id, _)| *id)
+                });
+            }
+            if frame == 2 {
+                assert_eq!(
+                    ctx.memory(|m| m.focused()),
+                    Some(field),
+                    "the field has the keys"
+                );
+            }
+            if actions
+                .iter()
+                .any(|a| matches!(a, PanelAction::TranscriptSearchFocus(false)))
+            {
+                told = true;
+                view.search.focused = false;
+            }
+        }
+        assert!(line.is_some());
+        assert!(told, "the app heard that the field let go");
+        assert_ne!(
+            ctx.memory(|m| m.focused()),
+            Some(field),
+            "and the keys stayed on the line"
         );
     }
 
