@@ -43,3 +43,6 @@ archive that's open, in memory, instead of from the disk.
 - **31 December · Rowan.** Plan written.
 - **31 December · Rowan.** Step 1 is built: `packed_folder.rs` (`Packed::list`, `View`), and the weaving of open folders in `browse_folder.rs`. Nothing uses it yet. A property test found that a name such as
   `a/./b.jpg` makes a folder that's in itself. Such parts of a name are left out now (`packed_folder::parts`). To check in step 2: whether the older tree of an archive in the sidebar can go round the same way.
+- **31 December · Rowan.** Steps 2 to 4 are built, and most of 5. The place is `Place::Packed`, a kind of its own, and not `Place::Folder` as the plan said: some thirty places took that for a folder on a disk.
+  A row's folder says whether it's on a disk (`Folder::on_disk`, `Folder::at`), so a command can't get a made-up path by mistake. `browse_packed_tests.rs` tries every file command. Seen on Linux with a real ZIP.
+  Open: a look at the Mac and at Windows' own list, the number of items at a folder nobody has opened yet, and taking files out (#249).
