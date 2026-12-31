@@ -359,6 +359,7 @@ struct RenameList: View {
                 .width(min: 90, ideal: 110)
         }
         .tableStyle(.inset(alternatesRowBackgrounds: false))
+        .accessibilityLabel("Names")
         .contextMenu(forSelectionType: Int.self) { rows in
             if !rows.isEmpty {
                 Button("Copy") { rename.copy(rows, onlyNew: false) }
@@ -412,6 +413,8 @@ struct RenameNewName: View {
         .help(folders + head + number + tail)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(folders + head + number + tail)
+        // It's a text: without this a screen reader got something of an unknown kind that said the name (task #427).
+        .accessibilityAddTraits(.isStaticText)
     }
 }
 

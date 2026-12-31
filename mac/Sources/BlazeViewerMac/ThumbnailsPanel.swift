@@ -83,6 +83,8 @@ struct LeftPaneTabBar: View {
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(iconOnlyTabs ? label : "")
+        // The bar's help is about closing the panel, and a screen reader got that for the tabs as well (task #427).
+        .accessibilityHint("Show \(label)")
     }
 }
 
@@ -348,6 +350,13 @@ struct ThumbCell: View {
         )
         .contentShape(Rectangle())
         .onTapGesture { model.thumbClick(index) }
+        // For a screen reader the picture and its name are one button that shows the photo, as a click does. They were an image without a name and
+        // a text beside it, and nothing to press (task #427). The check stays a button of its own, beside it.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.said(model.thumbName(index), inViewer: isCurrent))
+        .accessibilityValue(isSelected ? "Checked" : "")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.thumbClick(index) }
         .overlay(alignment: .topTrailing) {
             // Inside the picture's corner, and smaller in a narrow panel.
             SelectButton(
@@ -357,6 +366,9 @@ struct ThumbCell: View {
         .onHover { hovered = $0 }
         .help(model.thumbName(index))
     }
+
+    /// What a screen reader says for it, in the words of Browse's rows and tiles.
+    static func said(_ name: String, inViewer: Bool) -> String { inViewer ? "\(name), in the viewer" : name }
 
     /// A name can lose its middle. A date in a narrow panel loses its time.
     @ViewBuilder
