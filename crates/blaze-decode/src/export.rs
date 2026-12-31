@@ -97,6 +97,7 @@ pub fn display_from_export_image(img: &blaze_encode::ExportImage) -> DecodedImag
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     }
 }
 

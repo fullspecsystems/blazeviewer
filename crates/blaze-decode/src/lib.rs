@@ -557,6 +557,8 @@ pub struct DecodedImage {
     /// A song without a cover (task #179). There's no picture then, only a clear pixel, and the
     /// shell draws this instead.
     pub song: Option<std::sync::Arc<SongCard>>,
+    /// It's from a song's karaoke graphics (task #418), and moves with the music. It gets the whole window, as a film does.
+    pub karaoke: bool,
 }
 
 impl DecodedImage {
@@ -753,6 +755,7 @@ impl ImageDecoder for SolidColorDecoder {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         })
     }
 

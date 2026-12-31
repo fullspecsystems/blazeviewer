@@ -126,6 +126,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         });
         core.presented_epoch = Some(core.epoch);
         core.keep_place(0, PLACE);

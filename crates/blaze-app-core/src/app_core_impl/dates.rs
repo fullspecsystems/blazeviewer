@@ -610,6 +610,7 @@ mod tests {
             recovered: None,
             taken,
             song: None,
+            karaoke: false,
         };
         let dates = [
             None,

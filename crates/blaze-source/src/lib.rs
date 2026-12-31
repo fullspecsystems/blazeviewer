@@ -314,6 +314,13 @@ pub trait ItemSource: Send + Sync {
             "this source has no siblings",
         ))
     }
+
+    /// The first `first` bytes of a sibling, or all of a shorter one. Where a source can't stop halfway it reads up to `most` for that.
+    fn sibling_start(&self, i: usize, name: &str, first: usize, most: u64) -> io::Result<Vec<u8>> {
+        let mut bytes = self.sibling_bytes(i, name, most)?;
+        bytes.truncate(first);
+        Ok(bytes)
+    }
 }
 
 /// A plain filesystem listing — today's behavior behind the seam. Holds the
@@ -331,6 +338,18 @@ pub struct FsSource {
 }
 
 impl FsSource {
+    /// The rule for every read beside an item: a bare name, in its folder.
+    fn sibling_path(&self, i: usize, name: &str) -> io::Result<PathBuf> {
+        let dir = self.beside(i).ok_or_else(out_of_range)?;
+        if Path::new(name).components().count() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a sidecar name must be a bare file name",
+            ));
+        }
+        Ok(dir.join(name))
+    }
+
     /// Wrap an already-scanned, already-ordered list of image paths.
     pub fn new(paths: Vec<PathBuf>) -> Self {
         Self::with_feature(paths, None)
@@ -516,17 +535,18 @@ impl ItemSource for FsSource {
     /// The name is rejected unless it is a bare file name: a caller-supplied
     /// `../../etc/passwd` must not be readable through a sidecar lookup, however it got
     /// here.
+    fn sibling_start(&self, i: usize, name: &str, first: usize, _: u64) -> io::Result<Vec<u8>> {
+        use io::Read;
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(self.sibling_path(i, name)?)?;
+        file.take(first as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
     fn sibling_bytes(&self, i: usize, name: &str, most: u64) -> io::Result<Vec<u8>> {
         use io::Read;
-        let dir = self.beside(i).ok_or_else(out_of_range)?;
-        if Path::new(name).components().count() != 1 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "a sidecar name must be a bare file name",
-            ));
-        }
         let mut bytes = Vec::new();
-        let file = std::fs::File::open(dir.join(name))?;
+        let file = std::fs::File::open(self.sibling_path(i, name)?)?;
         file.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > most {
             return Err(sidecar_too_large());
@@ -1588,6 +1608,11 @@ impl ItemSource for ScopedSource {
     fn sibling_bytes(&self, i: usize, name: &str, most: u64) -> io::Result<Vec<u8>> {
         let &j = self.index.get(i).ok_or_else(out_of_range)?;
         self.inner.sibling_bytes(j, name, most)
+    }
+
+    fn sibling_start(&self, i: usize, name: &str, first: usize, most: u64) -> io::Result<Vec<u8>> {
+        let &j = self.index.get(i).ok_or_else(out_of_range)?;
+        self.inner.sibling_start(j, name, first, most)
     }
 }
 

@@ -145,6 +145,7 @@ pub(crate) fn finalize_oriented(
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     })
 }
 
@@ -214,6 +215,7 @@ pub(crate) fn pack_hdr_scrgb(
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     })
 }
 

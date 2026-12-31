@@ -55,6 +55,7 @@ mod folders;
 mod frame_capture;
 mod image_text;
 mod item_kind;
+mod karaoke;
 mod library_change;
 mod library_describe;
 mod library_fetch;
@@ -2326,6 +2327,7 @@ impl AppCore {
         let words_wake = self.tick_song_words();
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
+        let karaoke_wake = self.tick_karaoke(now);
         let still_there_wake = self.tick_still_there(now);
         // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
         let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
@@ -2333,6 +2335,7 @@ impl AppCore {
         let wake = [
             model_list_wake,
             art_wake,
+            karaoke_wake,
             parked_wake,
             transcription_wake,
             transcript_wake,
@@ -3327,6 +3330,7 @@ impl AppCore {
                                 taken: None,
                                 facts: None,
                                 song: None,
+                                karaoke: false,
                             }
                         });
                         match tile {
@@ -6087,6 +6091,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         };
         // Fill a regenerable cache past the high-water mark, and a user-edit map alongside it.
         for i in 0..6000 {
@@ -6177,6 +6182,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         };
         core.meta_cache.insert(0, preview.clone());
         core.current = Some(preview);
@@ -6266,6 +6272,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         });
         core.displayed_item = Some(0);
         core.dispatch_action(Action::Info); // line on
@@ -7026,6 +7033,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         });
         core.invalidate_geometry();
         assert_eq!(
@@ -7083,6 +7091,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         }
     }
 
@@ -7416,6 +7425,7 @@ mod tests {
                 taken: None,
                 facts: None,
                 song: None,
+                karaoke: false,
             }
         };
         let mut p0 = poster_payload(0, (800, 450));
@@ -9513,6 +9523,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         };
         core.pending_uploads.push(
             Outcome::synthetic(
@@ -9578,6 +9589,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -9914,6 +9926,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -9991,6 +10004,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -10044,6 +10058,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,

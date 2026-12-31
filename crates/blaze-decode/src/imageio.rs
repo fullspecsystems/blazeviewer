@@ -319,6 +319,7 @@ pub unsafe fn picture_from_cgimage(
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     })
 }
 

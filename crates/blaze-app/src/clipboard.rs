@@ -283,6 +283,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         }
     }
 

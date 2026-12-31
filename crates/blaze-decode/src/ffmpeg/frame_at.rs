@@ -167,6 +167,7 @@ fn frame_at_inner(
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     })
 }
 

@@ -472,6 +472,7 @@ fn assemble_poster(
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     })
 }
 

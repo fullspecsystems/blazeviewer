@@ -515,6 +515,7 @@ pub fn rgba8_image(
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     }
 }
 

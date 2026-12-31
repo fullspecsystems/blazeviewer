@@ -238,6 +238,7 @@ impl AppCore {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         }))
     }
 
@@ -297,6 +298,7 @@ mod readout_tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         });
         assert_eq!(
             c.info_line_content().unwrap(),

@@ -100,7 +100,7 @@ fn its_read_from_a_folder_and_from_an_archive() {
     ];
     let source = FsSource::new(names.iter().map(|n| at(n)).collect());
     let there: Vec<bool> = (0..names.len())
-        .map(|i| read(&source, i).is_some())
+        .map(|i| read(SongFile::new(&source, i), None).is_some())
         .collect();
     assert_eq!(there, [true, true, false, false, false, false]);
 }
@@ -142,7 +142,7 @@ fn real_songs() {
     let mut sheet = Vec::new();
     for i in 0..songs.len() {
         let t = std::time::Instant::now();
-        let Some(song) = read(&source, i) else {
+        let Some(song) = read(SongFile::new(&source, i), None) else {
             continue;
         };
         reading.push(t.elapsed().as_secs_f64() * 1000.0);

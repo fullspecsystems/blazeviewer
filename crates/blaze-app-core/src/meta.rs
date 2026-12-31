@@ -42,6 +42,8 @@ pub struct PhotoMeta {
     pub taken: Option<i64>,
     /// What to show for a song without a cover.
     pub song: Option<std::sync::Arc<blaze_decode::SongCard>>,
+    /// [`blaze_decode::DecodedImage::karaoke`].
+    pub karaoke: bool,
 }
 
 pub(crate) fn model_number(value: f64) -> String {

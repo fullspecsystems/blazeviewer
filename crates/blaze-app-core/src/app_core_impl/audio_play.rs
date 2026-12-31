@@ -47,6 +47,10 @@ pub struct ActiveAudio {
     pub(super) holds_waveform: bool,
     /// What a tracker module's channels play (task #294).
     pub(super) notes: crate::module_notes::Notes,
+    /// What a karaoke song shows (task #418).
+    pub(super) karaoke: crate::karaoke::Karaoke,
+    /// When the picture below it was put up, as that covers it.
+    pub(super) karaoke_over: Option<Instant>,
     /// What the player said last, for what moves with the music.
     heard: Option<Heard>,
     /// Whether it was said that it ended early.
@@ -164,6 +168,9 @@ impl AppCore {
     /// `P` or Space on an audio item: play or pause it, replay it after its end, retry it after a
     /// failure, or start it.
     pub(crate) fn audio_play_pause(&mut self, item: usize) {
+        if self.is_karaoke(item) {
+            self.arm_video_line_flash(); // its controls don't stay, as they'd cover the words
+        }
         let Some(now) = self.audio_now() else {
             return self.start_audio(item);
         };
@@ -280,7 +287,8 @@ impl AppCore {
         let speed = chosen.map_or(1.0, |_| self.speeds.song);
         // Read again, a module's notes would be gone for a moment.
         let here = self.audio_play.as_mut().filter(|a| a.item == item);
-        let notes = here.map(|a| std::mem::take(&mut a.notes));
+        let read = here.map(|a| (std::mem::take(&mut a.notes), std::mem::take(&mut a.karaoke)));
+        let (notes, karaoke) = read.unzip();
         self.stop_playback();
         self.speeds.song = speed;
         let on_disk = self.source.path(item).is_some();
@@ -305,6 +313,8 @@ impl AppCore {
             knob: None,
             holds_waveform: false,
             notes: notes.unwrap_or_else(|| self.open_module_notes(item)),
+            karaoke: karaoke.unwrap_or_else(|| self.open_karaoke(item)),
+            karaoke_over: None,
             heard: None,
             told_early: false,
             rests: false,
@@ -334,6 +344,8 @@ impl AppCore {
             knob: None,
             holds_waveform: false,
             notes: self.open_module_notes(item),
+            karaoke: self.open_karaoke(item),
+            karaoke_over: None,
             heard: None,
             told_early: false,
             rests: false,
@@ -809,6 +821,7 @@ pub(super) mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         }
     }
 
@@ -1334,6 +1347,7 @@ pub(super) mod tests {
         };
         core.current = Some(crate::meta::PhotoMeta {
             song: Some(card.into()),
+            karaoke: false,
             ..meta()
         });
         core.ensure_text_scan();

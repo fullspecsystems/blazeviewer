@@ -548,6 +548,7 @@ pub fn meta_for(
         recovered: img.recovered.clone(),
         taken: img.taken,
         song: img.song.clone(),
+        karaoke: img.karaoke,
     }
 }
 
@@ -1315,6 +1316,7 @@ pub(crate) fn flat_placeholder(codec: &'static str) -> DecodedImage {
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     }
 }
 
@@ -1503,6 +1505,7 @@ pub(crate) fn clear_pixel(codec: &'static str) -> DecodedImage {
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     }
 }
 

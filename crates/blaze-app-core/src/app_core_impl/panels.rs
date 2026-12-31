@@ -796,9 +796,12 @@ impl AppCore {
 
     /// A song's controls don't come and go like a film's, since they cover no picture (the owner, task
     /// #179). They're there once it has been played. A film's stay while it's only shown where it was
-    /// left. `Tab` hides them, and nothing else does.
+    /// left. `Tab` hides them, and nothing else does. Karaoke does have a picture, with the words where the controls are, so there it's as with a film.
     pub fn bar_stays(&self) -> bool {
-        self.audio_bar().is_some() || self.parked_film_is_up()
+        let karaoke = self.displayed_item.is_some_and(|i| self.is_karaoke(i));
+        let parked = self.audio_here().is_some_and(|a| a.parked);
+        let song = self.audio_bar().is_some() && (!karaoke || parked);
+        song || self.parked_film_is_up()
     }
 
     /// The info readout's main text (native shell) — `rel · W×H[· Live]`, codec split out so the
@@ -1093,6 +1096,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         });
         core.info_line = true;
 
@@ -1160,6 +1164,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         });
         assert_eq!(core.recovered_notice(), "");
 
@@ -1176,6 +1181,7 @@ mod tests {
             recovered: Some("Extra bytes between headers".to_string()),
             taken: None,
             song: None,
+            karaoke: false,
         });
         assert_eq!(core.recovered_notice(), "Extra bytes between headers");
 
@@ -1202,6 +1208,7 @@ mod tests {
             recovered: Some("Extra bytes between headers".to_string()),
             taken: None,
             song: None,
+            karaoke: false,
         });
 
         // A recovered file gets a "Recovered" row naming the reason, right in Details.
@@ -1244,6 +1251,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         });
         core.info_line = true;
         assert!(core.info_line_visible());
@@ -1587,6 +1595,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         };
         let parts = core.info_line_parts(&door);
         assert!(parts.contains(&"271 MB".to_string()), "{parts:?}");
@@ -1607,6 +1616,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         };
         let parts = core.info_line_parts(&photo);
         assert!(parts.contains(&"4032×3024".to_string()), "{parts:?}");

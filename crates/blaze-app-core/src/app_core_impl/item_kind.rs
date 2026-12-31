@@ -362,6 +362,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -431,6 +432,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,

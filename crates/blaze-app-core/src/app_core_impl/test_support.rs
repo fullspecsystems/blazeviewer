@@ -83,6 +83,7 @@ pub(super) fn rgba_full(w: u32, h: u32, orig_w: u32, orig_h: u32) -> blaze_decod
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     }
 }
 
@@ -198,6 +199,7 @@ pub(super) fn poster_payload(item: usize, fitted: (u32, u32)) -> blaze_decode::P
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     };
     blaze_decode::PosterSelection {
         choice: blaze_decode::PosterChoice {

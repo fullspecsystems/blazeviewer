@@ -613,6 +613,7 @@ mod tests {
                 recovered: None,
                 taken: None,
                 song: None,
+                karaoke: false,
             },
         );
     }

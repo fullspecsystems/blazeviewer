@@ -402,6 +402,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         };
         let mut core = compare_core(3);
         core.meta_cache.insert(0, meta(100, 80));
@@ -447,6 +448,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         };
         let mut core = compare_core(3);
         core.meta_cache.insert(0, meta(100, 80));

@@ -974,6 +974,7 @@ mod tests {
             recovered: None,
             taken: None,
             song: None,
+            karaoke: false,
         });
         core.target_item = Some(0);
         core.mark_resolved(0);

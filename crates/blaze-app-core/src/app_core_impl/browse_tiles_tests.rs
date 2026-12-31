@@ -83,6 +83,7 @@ pub(in crate::app_core_impl) fn picture(width: u32, height: u32) -> blaze_decode
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     }
 }
 

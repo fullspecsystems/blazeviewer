@@ -275,6 +275,7 @@ fn cut_selection(
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         })
     };
     let thumb_img = Some(cut(&img, thumb_fit)?);
@@ -441,6 +442,7 @@ pub fn decode_video_poster_replay(
                 taken: None,
                 facts: None,
                 song: None,
+                karaoke: false,
             };
             let choice = crate::PosterChoice {
                 origin_hns,
@@ -1280,6 +1282,7 @@ unsafe fn poster_inner(
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         },
         choice,
     ))

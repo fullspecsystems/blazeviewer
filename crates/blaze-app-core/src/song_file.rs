@@ -71,6 +71,12 @@ impl<'a> SongFile<'a> {
         self.source.sibling_bytes(self.item, name, most).ok()
     }
 
+    /// The first part of one. `most`: how much may be read where a source can't stop halfway.
+    pub fn sibling_start(&self, name: &str, first: usize, most: u64) -> Option<Vec<u8>> {
+        let start = self.source.sibling_start(self.item, name, first, most);
+        start.ok()
+    }
+
     pub fn is_module(&self) -> bool {
         matches!(
             crate::video::item_kind(self.source, self.item),

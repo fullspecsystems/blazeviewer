@@ -36,6 +36,9 @@ pub fn of_file(
     fit: Option<FitBox>,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
+    if let Some(image) = crate::karaoke::still(song, codec, false) {
+        return Ok(image);
+    }
     // A file that can't be opened has a name all the same. Playing it says what's wrong.
     let Ok(mut file) = song.open(Budget::COVER_AND_TAGS, Some(cancel)) else {
         let image = card(stem(song.name()), fit);
@@ -75,6 +78,9 @@ fn for_window(
     cancel: &AtomicBool,
     facts: bool,
 ) -> Result<DecodedImage, DecodeError> {
+    if let Some(image) = crate::karaoke::still(song, codec, true) {
+        return Ok(image);
+    }
     let (mut tags, mut size, mut unread) = (Tags::default(), 0, true);
     if let Ok(mut file) = song.open(Budget::COVER_AND_TAGS, Some(cancel)) {
         (size, unread) = (file.len(), false);
@@ -104,6 +110,7 @@ fn for_window(
     };
     Ok(DecodedImage {
         song: Some(song.into()),
+        karaoke: false,
         ..crate::engine::clear_pixel(codec)
     })
 }
@@ -233,6 +240,7 @@ pub fn card(title: &str, fit: Option<FitBox>) -> DecodedImage {
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     }
 }
 

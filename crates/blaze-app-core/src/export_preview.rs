@@ -951,6 +951,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         };
         let red = [255u8, 0, 0, 255];
         let blue = [0u8, 0, 255, 255];

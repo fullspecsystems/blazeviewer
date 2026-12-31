@@ -145,6 +145,7 @@ impl AppCore {
                         taken: None,
                         facts: None,
                         song: None,
+                        karaoke: false,
                     };
                     let rep_kind = self.display_kind();
                     self.pending_uploads
@@ -556,6 +557,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         };
         core.thumbs_capture(Outcome::synthetic(
             2,
@@ -599,6 +601,7 @@ mod tests {
             taken: None,
             facts: None,
             song: None,
+            karaoke: false,
         }
     }
 

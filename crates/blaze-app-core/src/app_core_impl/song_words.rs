@@ -65,7 +65,7 @@ impl AppCore {
     /// only a few times a second.
     pub(super) fn tick_song_words(&mut self) -> Option<Instant> {
         let item = self.displayed_item.filter(|&i| self.item_is_audio(i))?;
-        let room = Some(self.song_room());
+        let room = self.room_for(item);
         if self.view.room != room {
             self.view.room = room;
             self.push_view();

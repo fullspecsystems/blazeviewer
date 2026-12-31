@@ -101,7 +101,8 @@ impl AppCore {
 
     /// Where the waveform goes, when there is one.
     pub fn waveform_frame(&self) -> Option<WaveformFrame> {
-        if self.settings.sound_picture == SoundPicture::None {
+        let karaoke = self.displayed_item.is_some_and(|i| self.is_karaoke(i));
+        if self.settings.sound_picture == SoundPicture::None || karaoke {
             return None;
         }
         self.waveform
@@ -226,7 +227,7 @@ impl AppCore {
     /// Another choice of what's drawn for a song's sound: the cover on screen moves at once.
     pub(super) fn sound_picture_changed(&mut self) {
         if self.displayed_item.is_some_and(|i| self.item_is_audio(i)) {
-            self.view.room = Some(self.song_room());
+            self.view.room = self.displayed_item.and_then(|i| self.room_for(i));
             self.push_view();
         }
     }

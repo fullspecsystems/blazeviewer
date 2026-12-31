@@ -37,8 +37,16 @@ it, the cover is the karaoke picture, and while the song plays it moves with the
 - *First picture:* the fullest one before most of it is wiped for the words, within the first minute. The crate will have it, and a slower repair for worse damage, to be swapped in while
   the song plays. Until then `d5c4599` stays pinned.
 
-For JD, with pictures: whether the bar with the controls behaves as for a film, whether a song from a ZIP with only that song in it begins by itself, and whether Delete takes both files,
-as it does with a Live Photo.
+**Decided by JD on 31 December:**
+- *A ZIP with a karaoke song in it is a song.* In its folder it's treated like an MP3, as working KJs keep them that way and nearly all karaoke software plays them so. Blaze reads the
+  table of contents for that. The card of any other archive lists what's inside, from the same look (#419).
+- *Delete takes both files,* as with a Live Photo. Deleting only a `.cdg` leaves the song.
+- *The demo song "Copilot"* may be used for tests. It's JD's own.
+
+**The rule for a karaoke ZIP (Rach's and mine):** what a Mac leaves behind doesn't count (`__MACOSX/`, names beginning with `._`). Exactly one `.cdg` and one song are a pair, whatever
+they're called. Two or more pairs are an ordinary archive, in which each pair goes by its name. One `.cdg` with several songs goes by the name, or it's no karaoke.
+
+**The controls** come and go as for a film: they'd cover the words.
 
 ## Order
 

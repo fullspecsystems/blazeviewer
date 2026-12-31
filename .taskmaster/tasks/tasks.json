@@ -3074,7 +3074,7 @@
       {
         "id": 418,
         "title": "Karaoke with graphics: play CD+G files with their audio",
-        "description": "JD, 2026-12-31, for 0.12: a .cdg with its audio beside it, in any format though mostly MP3, and the same pair inside an archive, mostly ZIP. Read and repaired by JD's own crate blaze-cdg, together with Rach. Plan: .taskmaster/docs/cdg-plan.md",
+        "description": "JD, 2026-12-31, for 0.12: a .cdg with its audio beside it, in any format though mostly MP3, and the same pair inside an archive, mostly ZIP. Read and repaired by JD's own crate blaze-cdg, together with Rach. Plan: .taskmaster/docs/cdg-plan.md JD, 2026-12-31: a ZIP with a karaoke song in it is treated like an MP3 in its folder, as all karaoke software does. Song and .cdg are a pair for Delete, but deleting only the .cdg leaves the song. JD's demo song \"Copilot\" (JD's own words, made with a paid Udio plan) may be used for tests.",
         "status": "in-progress",
         "priority": "high",
         "dependencies": [],
@@ -3098,6 +3098,12 @@
             "status": "pending"
           },
           {
+            "id": 6,
+            "title": "A ZIP with one song is a song",
+            "description": "In its folder: its title card, P plays it, the next one follows, Play Folder goes on. Only the ZIP's table of contents is read to find out.",
+            "status": "pending"
+          },
+          {
             "id": 4,
             "title": "Mac, Windows and Linux, file types, guides",
             "description": "",
@@ -3110,6 +3116,15 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 419,
+        "title": "The card of an archive lists what's inside",
+        "description": "JD, 2026-12-31: when it can, for instance not when the names are encrypted. Perhaps only the top level, nested folders if that's easy. From the table of contents alone, on a worker, never unpacking anything. It shares that look with karaoke ZIPs (#418). A mock-up first, as it's new on screen. Solid 7z and RAR have a table of contents as well, a .tar.gz has none and keeps the plain card.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

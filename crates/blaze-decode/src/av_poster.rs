@@ -145,6 +145,7 @@ pub fn decode_video_poster(
         taken: None,
         facts: None,
         song: None,
+        karaoke: false,
     })
 }
 
