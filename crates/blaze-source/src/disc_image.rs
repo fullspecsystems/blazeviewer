@@ -280,8 +280,9 @@ fn files_of<R: Read + Seek>(
     image: &mut Image<R>,
     listing: Listing,
     progress: Option<&OpenProgress>,
-) -> Result<Vec<DiscFile>, OpenError> {
+) -> Result<(Vec<DiscFile>, bool), OpenError> {
     let mut files: Vec<DiscFile> = Vec::new();
+    let mut cut_off = false;
     let mut folders = vec![(listing.root, String::new(), 0)];
     let mut seen = HashSet::from([listing.root.at]);
     let mut read = 0;
@@ -297,6 +298,7 @@ fn files_of<R: Read + Seek>(
         }
         // A folder that can't be read takes nothing away from the others.
         let Ok(bytes) = image.take(folder.at, folder.len) else {
+            cut_off = true;
             continue;
         };
         // The parts of a file that goes on in the next record.
@@ -372,8 +374,12 @@ fn files_of<R: Read + Seek>(
                 p.at.checked_add(p.len)
                     .is_some_and(|e| e <= image.data_len())
             };
+            if !sane_name(&name) {
+                continue;
+            }
             // Not all of it was copied, or never was in there.
-            if !sane_name(&name) || !parts.iter().all(there) {
+            if !parts.iter().all(there) {
+                cut_off = true;
                 continue;
             }
             if files.len() >= MAX_FILES {
@@ -384,24 +390,39 @@ fn files_of<R: Read + Seek>(
         }
     }
     files.sort_by(|a, b| crate::order::entry_cmp(&a.name, &b.name));
-    Ok(files)
+    Ok((files, cut_off))
+}
+
+/// What's in an image.
+struct Found {
+    files: Vec<DiscFile>,
+    udf: bool,
+    /// Some of what's listed lies behind the end of the image, such as after a copy that was broken off.
+    cut_off: bool,
 }
 
 /// All the files in an image, with the names that say most.
-fn list<R: Read + Seek>(
-    file: R,
-    progress: Option<&OpenProgress>,
-) -> Result<(Vec<DiscFile>, bool), OpenError> {
+fn list<R: Read + Seek>(file: R, progress: Option<&OpenProgress>) -> Result<Found, OpenError> {
     let nothing = || OpenError::Corrupt("there's no disc with files in it".into());
     let mut image = Image::new(file)?.ok_or_else(nothing)?;
     let disc = Disc::read(&mut image)?;
+    let udf = disc.udf;
+    let mut cut_off = false;
     for listing in [disc.joliet, disc.basic].into_iter().flatten() {
-        let files = files_of(&mut image, listing, progress)?;
+        let (files, some_cut_off) = files_of(&mut image, listing, progress)?;
+        cut_off |= some_cut_off;
         if !files.is_empty() {
-            return Ok((files, disc.udf));
+            return Ok(Found {
+                files,
+                udf,
+                cut_off: some_cut_off,
+            });
         }
     }
-    if disc.udf {
+    if cut_off {
+        return Err(only_the_beginning());
+    }
+    if udf {
         return Err(only_udf());
     }
     // A Mac's own discs have none of this. Their file system is named 1,024 bytes in, or there's a list of partitions.
@@ -412,7 +433,11 @@ fn list<R: Read + Seek>(
         ));
     }
     match disc.basic.or(disc.joliet) {
-        Some(_) => Ok((Vec::new(), false)),
+        Some(_) => Ok(Found {
+            files: Vec::new(),
+            udf,
+            cut_off,
+        }),
         None => Err(nothing()),
     }
 }
@@ -422,8 +447,12 @@ pub(crate) fn listed<R: Read + Seek>(
     file: R,
     progress: Option<&OpenProgress>,
 ) -> Result<Vec<(String, u64)>, OpenError> {
-    let (files, _) = list(file, progress)?;
-    Ok(files.into_iter().map(|f| (f.name, f.size)).collect())
+    let found = list(file, progress)?;
+    Ok(found.files.into_iter().map(|f| (f.name, f.size)).collect())
+}
+
+fn only_the_beginning() -> OpenError {
+    OpenError::Corrupt("its files lie behind its end".into())
 }
 
 fn only_udf() -> OpenError {
@@ -456,10 +485,18 @@ impl DiscImage {
         progress: Option<&OpenProgress>,
     ) -> Result<Self, OpenError> {
         let path = path.into();
-        let (files, udf) = list(io::BufReader::new(File::open(&path)?), progress)?;
+        let Found {
+            files,
+            udf,
+            cut_off,
+        } = list(io::BufReader::new(File::open(&path)?), progress)?;
         let shows =
             |f: &DiscFile| f.size <= MAX_ENTRY_BYTES && archive_item(&f.name, &is_supported);
         let items: Vec<usize> = (0..files.len()).filter(|&i| shows(&files[i])).collect();
+        // A small text at the beginning of a disc is often still there when the photos aren't.
+        if items.is_empty() && cut_off {
+            return Err(only_the_beginning());
+        }
         // Many DVDs have a note for old computers in one format, and everything else in the other.
         if items.is_empty() && udf {
             return Err(only_udf());

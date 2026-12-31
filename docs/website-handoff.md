@@ -21,7 +21,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - **Folders inside archives:** Browse shows an open archive like a folder. No file commands in there. A compressed tar shows only what Blaze can open.
 - **Disc images:** .iso, and .bin with a disc's raw sectors. Long names (Joliet, Rock Ridge) are used. UDF-only and Mac (HFS) images say that they can't be opened. Music tracks
   on a disc image don't play yet.
-- **The archive card** lists what's at the top of an archive, folders first, and grays out what Blaze can't show. Encrypted names are said to be so. TAR.GZ and its relatives keep the plain card.
+- **The archive card** lists what's at the top of an archive, folders first, and grays out what Blaze can't show. Encrypted names are said to be so. One that can't be read says that it may be damaged or still being copied. There's no Open button when Blaze can show nothing in it. **In Browse, one click shows the card,** and Return, P or a double-click opens the archive. TAR.GZ and its relatives keep the plain card.
 - **Guides affected:** audio, archives, supported formats. **Pictures:** every picture with the card of an archive. JD's own song "Copilot" (graphics in the public blaze-cdg repo) may be used for a karaoke picture.
 - **Checks still owed:** by ear on a real computer, and a real old disc image.
 
@@ -145,7 +145,7 @@ Folder, Undo, deleting or moving files.
   (Option-Command-V moves on the Mac, which has no Cut for files, like Finder; Windows and Linux have Cut), Command-Delete or Delete. With more than one, deleting asks first. Undo brings all of it back, step by step.
   Nothing is replaced or merged: a file whose name is taken becomes `Canoe-1.jpg`, a folder `Trip 2`.
 - **On the Mac,** the icon in the title bar can be dragged onto a folder in Browse.
-- **Limits to mention:** archives open in the viewer and not in the list. What other programs change shows up when you come back to Blaze. No Redo yet.
+- **Limits to mention:** what other programs change shows up when you come back to Blaze. No Redo yet.
 - **Privacy:** which folder Browse was in is not remembered. Your pins, the sidebar, the layout, its sizes and columns, and the order are.
 - **Pictures:** on the Mac with macOS 27 in both themes, and on Windows (`PB_SHOT_BROWSE=1` draws the welcome screen with Browse). Made-up files only.
 

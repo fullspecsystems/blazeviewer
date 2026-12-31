@@ -152,7 +152,7 @@ fn raw(disc: &[u8], mode: u8, size: usize) -> Vec<u8> {
 }
 
 fn names(disc: &[u8]) -> Vec<String> {
-    let (files, _) = list(io::Cursor::new(disc), None).unwrap();
+    let files = list(io::Cursor::new(disc), None).unwrap().files;
     files.into_iter().map(|f| f.name).collect()
 }
 
@@ -285,6 +285,28 @@ fn a_disc_that_lies_does_no_harm() {
     }
 }
 
+/// A copy that was broken off has the names and not the files. It said "no viewable files", as if there had never been any (Armin, 2026-12-31).
+#[test]
+fn half_a_disc_is_damaged_and_not_empty() {
+    let photo = vec![7; 3 * 2048];
+    let disc = Made::new(&[("Read me.txt", b"x"), ("a.jpg", &photo), ("z.jpg", &photo)]);
+    let good = disc.build();
+    assert_eq!(open(&good).1.unwrap().len(), 2);
+    // The last photo is missing. The other one is shown.
+    let one = open(&good[..good.len() - 2 * 2048]).1.unwrap();
+    assert_eq!(one.len(), 1);
+    // Both are.
+    let none = open(&good[..good.len() - 5 * 2048]).1;
+    assert!(
+        matches!(none, Err(OpenError::Corrupt(_))),
+        "{:?}",
+        none.err()
+    );
+    // One that never had any is still that.
+    let text = Made::new(&[("Read me.txt", b"x")]).build();
+    assert_eq!(open(&text).1.unwrap().len(), 0);
+}
+
 /// Discs with a few bytes changed anywhere, and always the same ones. None of them may do more than fail.
 #[test]
 fn damaged_discs_only_fail() {
@@ -311,7 +333,7 @@ fn damaged_discs_only_fail() {
                 let within = if turn % 3 == 0 { 2048 } else { 300 };
                 bad[sector * 2048 + random(within)] = random(256) as u8;
             }
-            if let Ok((files, _)) = list(io::Cursor::new(&bad), None) {
+            if let Ok(Found { files, .. }) = list(io::Cursor::new(&bad), None) {
                 let inside = |p: &Part| p.at + p.len <= bad.len() as u64;
                 assert!(files.iter().all(|f| f.parts.iter().all(inside)));
             }
