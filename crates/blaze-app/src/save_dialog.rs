@@ -204,7 +204,7 @@ fn native_open(start: &Path, extensions: Option<&[&str]>) -> Option<Vec<PathBuf>
             }
             let owner = crate::system_dialog::owner();
             let shown = {
-                let _up = crate::system_dialog::up();
+                let _up = crate::system_dialog::up(owner);
                 dialog.Show(owner)
             };
             // Best effort on both accept and cancel. Windows 11 can return
@@ -307,7 +307,7 @@ pub fn save_export(
             }
             let owner = owner.map(|h| HWND(h as *mut core::ffi::c_void));
             {
-                let _up = crate::system_dialog::up();
+                let _up = crate::system_dialog::up(owner);
                 dialog.Show(owner).ok()?; // Err = cancelled
             }
             let item = dialog.GetResult().ok()?;

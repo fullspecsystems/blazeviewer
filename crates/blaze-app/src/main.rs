@@ -6044,6 +6044,7 @@ impl ApplicationHandler for App {
                 // A slideshow waits while a menu of the window's is open (Rowan, #414).
                 menu_loop::watch(hwnd);
                 system_dialog::watch(hwnd);
+                system_dialog::viewer_is(hwnd);
             }
             // What the keyboard prints, for the shortcuts' names (task #353), before anything shows one.
             self.tell_keyboard();

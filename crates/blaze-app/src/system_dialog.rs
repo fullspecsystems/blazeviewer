@@ -6,7 +6,7 @@
 
 #![cfg(windows)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_INTERNALPAINT};
@@ -17,17 +17,29 @@ use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_PAINT};
 static UP: AtomicUsize = AtomicUsize::new(0);
 /// The windows that wanted to be drawn meanwhile.
 static OWED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+/// The viewer's window.
+static VIEWER: AtomicIsize = AtomicIsize::new(0);
 
-/// As long as this is there, a dialog of the system's is up.
-pub struct Up(());
+/// As long as this is there, a dialog of the system's is up. The viewer waits as behind a question: the dialog switches its owner off, and for one that Settings opens that's
+/// Settings, so the toolbar's Trash button still took the photo afterwards (Armin). It's on again before the dialog's owner has the keyboard back, as `Waits` goes by a count.
+pub struct Up(Option<crate::waits::Waits>);
 
-pub fn up() -> Up {
+/// `owner`: the window the dialog belongs to, which it switches off by itself.
+pub fn up(owner: Option<HWND>) -> Up {
     UP.fetch_add(1, Ordering::AcqRel);
-    Up(())
+    let viewer = VIEWER.load(Ordering::Acquire);
+    let another = viewer != 0 && owner.is_none_or(|o| o.0 as isize != viewer);
+    Up(another.then(|| crate::waits::Waits::of(viewer)))
+}
+
+/// Which window is the viewer's.
+pub fn viewer_is(window: isize) {
+    VIEWER.store(window, Ordering::Release);
 }
 
 impl Drop for Up {
     fn drop(&mut self) {
+        self.0 = None;
         if UP.fetch_sub(1, Ordering::AcqRel) > 1 {
             return;
         }
@@ -142,17 +154,19 @@ mod tests {
             )
             .unwrap();
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            // Nothing of it is seen out there, so nobody asks it to draw. This does.
+            let _ = RedrawWindow(Some(h), None, None, RDW_INTERNALPAINT);
             assert_eq!(turns(500), 500, "it runs in circles by itself");
             watch(h.0 as isize);
             {
-                let _up = up();
+                let _up = up(None);
                 let _ = InvalidateRect(Some(h), None, true);
                 assert!(turns(500) < 50, "and not with a dialog up");
                 assert!(
                     !GetUpdateRect(h, None, false).as_bool(),
                     "it counts as drawn"
                 );
-                let _another = up();
+                let _another = up(Some(h));
             }
             let before = ASKED.load(Ordering::Relaxed);
             turns(5);
