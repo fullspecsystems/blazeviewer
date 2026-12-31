@@ -235,7 +235,8 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 - **2026-12-30 · Rowan · #411, a file that Blaze can't show, opened in another app.** The owner: ask first, for privacy, and be careful with scripts. `elsewhere.rs` has the words and
   what's never started, by the ending (also none at all). The host only says which program its system would use for that ending, and whether its system knows better
   (`Elsewhere.swift`: uniform types, and programs that run what they get). Whatever the answer, a file that could start something isn't opened: Show in Finder instead. The
-  program that was named is the one that gets it. **Owed:** the dialog on Windows and Linux (Ember), until then they say "Blaze can't show" as before.
+  program that was named is the one that gets it. Windows: `open_with.rs` (Ember) keeps the program's class from when it was asked and opens the file through that.
+  Linux names no program, since asking `xdg-mime` would start a helper.
 - **2026-12-30 · Rowan and Ember · #391 and #403, a drive that stops answering.** The window's thread asks no drive anything: `asks_no_drive.rs` reads the source and fails for a
   new place that does. `scripts/silent-server.sh` freezes a file server in a container and then does 135 things a person can do. The longest tick was 0.2 ms, and the only
   commands that wait are Open File and Open Folder, one second at most. On Windows `PB_STALL_DIAG=1` writes down where the window stood still.
