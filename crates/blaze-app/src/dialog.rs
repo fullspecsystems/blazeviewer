@@ -969,7 +969,7 @@ impl DialogWindow {
         dlg.window.set_visible(true);
         // Grab keyboard focus so Esc / Enter act on the dialog (not the viewer, which
         // would otherwise treat Esc as quit).
-        dlg.window.focus_window();
+        crate::foreground::bring_forward(&dlg.window, false);
         dlg.window.request_redraw();
         Some(dlg)
     }
@@ -1188,7 +1188,7 @@ impl DialogWindow {
     }
 
     pub fn focus(&self) {
-        self.window.focus_window();
+        crate::foreground::bring_forward(&self.window, false);
     }
 
     /// Show the Quick Sort tab (Configure Slots…), whichever tab was showing.

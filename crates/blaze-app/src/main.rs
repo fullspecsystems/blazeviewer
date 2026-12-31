@@ -74,6 +74,7 @@ mod display_awake;
 mod egui_overlay;
 mod egui_shot;
 mod file_clipboard;
+mod foreground;
 mod hud_gallery;
 #[cfg(windows)]
 mod keyboard_layout;
@@ -6376,7 +6377,7 @@ impl ApplicationHandler for App {
                 // (owner-reported; the macOS shell needs its own AppKit activate —
                 // focus is per-shell, only the core is shared).
                 if let Some(w) = self.window.as_ref() {
-                    w.focus_window();
+                    foreground::bring_forward(w, true);
                 }
                 self.core.effects.push(contract::CoreEffect::RequestRender);
             }
@@ -7157,7 +7158,7 @@ impl ApplicationHandler for App {
                 self.core.stay_open();
                 if let Some(w) = self.window.as_ref() {
                     w.set_minimized(false);
-                    w.focus_window();
+                    foreground::bring_forward(w, true);
                 }
             }
             if !forwarded.paths.is_empty() {
