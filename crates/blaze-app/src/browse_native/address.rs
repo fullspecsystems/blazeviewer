@@ -120,8 +120,8 @@ fn blend(a: u32, b: u32, t: f64) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// Explorer's small folder icon, from the shell's own list: nothing is asked of a drive for it.
-unsafe fn draw_folder(hdc: HDC, r: RECT) {
+/// Explorer's small folder icon, from the shell's own list: nothing is asked of a drive for it. As high as the capitals of `line`, whose words are beside it in `r`.
+unsafe fn draw_folder(hdc: HDC, r: RECT, line: super::beside::Line) {
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
     use windows::Win32::UI::Shell::{
         SHGetFileInfoW, SHFILEINFOW, SHGFI_SMALLICON, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
@@ -140,6 +140,7 @@ unsafe fn draw_folder(hdc: HDC, r: RECT) {
     let list = windows::Win32::UI::Controls::HIMAGELIST(list as isize);
     let (mut w, mut h) = (16, 16);
     let _ = windows::Win32::UI::Controls::ImageList_GetIconSize(list, Some(&mut w), Some(&mut h));
+    let r = line.beside(r, h);
     let x = r.left + ((r.right - r.left) - w) / 2;
     let y = r.top + ((r.bottom - r.top) - h) / 2;
     let _ = windows::Win32::UI::Controls::ImageList_Draw(
@@ -186,7 +187,7 @@ pub(super) unsafe fn paint(hdc: HDC, bar: RECT) {
         right: bar.left + px(EDGE + ICON),
         ..bar
     };
-    draw_folder(hdc, icon);
+    draw_folder(hdc, icon, super::beside::Line::of(hdc, font));
     let mut hits = Vec::new();
     if open {
         SHARED.with(|s| s.borrow_mut().crumb_hits = hits);
