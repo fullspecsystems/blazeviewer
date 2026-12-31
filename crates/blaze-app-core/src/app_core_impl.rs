@@ -52,6 +52,7 @@ mod ends;
 mod export;
 mod export_panel;
 mod export_preview;
+mod file_news;
 mod folders;
 mod frame_capture;
 mod image_text;
@@ -2332,6 +2333,7 @@ impl AppCore {
         let archive_wake = self.tick_archive_look(now);
         let karaoke_wake = self.tick_karaoke(now);
         let still_there_wake = self.tick_still_there(now);
+        let file_news_wake = self.tick_file_news(now);
         // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
         let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
         let browse_wake = self.tick_browse(now);
@@ -2339,6 +2341,7 @@ impl AppCore {
             model_list_wake,
             art_wake,
             archive_wake,
+            file_news_wake,
             karaoke_wake,
             parked_wake,
             transcription_wake,
@@ -5038,6 +5041,7 @@ impl AppCore {
                     self.meta_cache.remove(&item);
                 }
                 self.take_facts(item, facts);
+                self.still_there.news.came(item, self.content_gen);
             }
             // The representation this decode belongs to (#106.7): its own Fit/Original slot.
             // A parked Original lands here while the display rep is Fit — it reserves its own

@@ -70,6 +70,11 @@ impl FileStamp {
         self.folder == now.folder && self.len == now.len && time
     }
 
+    /// When it was last changed, as its drive says.
+    pub fn modified(self) -> SystemTime {
+        self.modified
+    }
+
     pub fn number(self) -> Option<u64> {
         self.which.map(|w| w.number)
     }

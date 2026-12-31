@@ -36,7 +36,9 @@ impl AppCore {
             return Vec::new();
         }
         let open = self.browse.open.iter();
-        let read = |f: &&PathBuf| self.browse.parts.contains_key(*f);
+        // Never one in an archive: the system would open the archive to watch a folder in it.
+        let on_disk = |l: &crate::browse_folder::Listing| l.packed.is_none();
+        let read = |f: &&PathBuf| self.browse.parts.get(*f).is_some_and(on_disk);
         let first = match self.browse.is_nested() {
             true => crate::browse_folder::around(&self.browse.together),
             false => [folder].into(),

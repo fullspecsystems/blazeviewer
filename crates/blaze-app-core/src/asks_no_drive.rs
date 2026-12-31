@@ -42,6 +42,7 @@ const MAY: &[(&str, &str, &str)] = &[
     ("batch.rs", "batch_ended", "within ask_within"),
     ("export.rs", "export_cmd_with", "on a thread of its own"),
     ("export.rs", "save_panel_resolved", "within ask_within"),
+    ("file_news.rs", "stamp_of", "on the tree's readers"),
     ("frame_capture.rs", "start_copy", "on a thread of its own"),
     ("open.rs", "is_there", "within ask_within"),
     ("still_there.rs", "missing", "on the tree's readers"),
