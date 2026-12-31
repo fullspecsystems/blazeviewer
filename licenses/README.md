@@ -32,6 +32,8 @@ is linked, and why that linkage complies). It points here; this is the legal tex
 | `libheif-COPYING.txt` | libheif 1.23.7 | LGPL-3.0-or-later (+ GPL-3.0, + MIT for samples) |
 | `libde265-COPYING.txt` | libde265 1.1.3 | LGPL-3.0-or-later (+ GPL-3.0, + MIT for samples) |
 | `ffmpeg-COPYING.LGPLv2.1.txt` | FFmpeg 8.1.3 (Windows + macOS) | LGPL-2.1-or-later |
+| `rawloader-LICENSE.txt` | rawloader 0.37.1 (RAW photos) | LGPL-2.1 |
+| `imagepipe-LICENSE.txt`, `multicache-LICENSE.txt` | imagepipe 0.5.0 and multicache 0.6.1 (RAW photos); the GPL-3.0 they build on is in `libheif-COPYING.txt` | LGPL-3.0 |
 | `dav1d-COPYING.txt` | dav1d 1.5.5 | BSD-2-Clause |
 | `libwebp-COPYING.txt`, `libwebp-PATENTS.txt` | libwebp 1.6.0 (WebP export) | BSD-3-Clause + Google's patent grant |
 | `libjxl-LICENSE.txt`, `libjxl-PATENTS.txt` | libjxl 0.12.0 (JPEG XL export) and jpegli (libjxl v0.10.2's JPEG encoder; the same texts) | BSD-3-Clause + Google's patent grant |
@@ -72,7 +74,7 @@ vendored in the crates `Cargo.lock` pins: `libwebp-sys` 0.14.4, `jxl-sys` 0.1.12
 `rav1e`, `ravif`, `avif-serialize`, `kamadak-exif` 0.6.1, `mutate_once` 0.1.2; monstertruck's
 from its repository at the 0.4.3 release (its crates don't package one) and `step-p21` 0.1.1's
 from the crate; acadrust 0.6.9's `LICENSE` and `THIRD_PARTY_NOTICES.md`, and lopdf 0.48.0's `LICENSE`, from the
-crates; pdftext 0.3.0's `LICENSE-MIT` and `LICENSE-APACHE`, and the terms and notices its data
+crates; rawloader 0.37.1's, imagepipe 0.5.0's and multicache 0.6.1's `LICENSE` from the crates; pdftext 0.3.0's `LICENSE-MIT` and `LICENSE-APACHE`, and the terms and notices its data
 files carry (`crates/blaze-decode/vendor/pdftext/data`), from the crate; and jpegli's
 in `crates/blaze-jpegli/vendor`, from libjxl tag v0.10.2 and libjpeg-turbo `8ecba36`; and libopenmpt's, miniz's and minimp3's from
 `crates/blaze-modules/vendor`, with stb_vorbis's cut from the end of its source). Not fetched

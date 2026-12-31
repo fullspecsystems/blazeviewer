@@ -2826,6 +2826,8 @@ final class CoreModel {
                 string: """
                     \n\nFFmpeg \u{a9} the FFmpeg developers
                     (GNU LGPL v2.1)
+                    rawloader, imagepipe, multicache \u{a9} Pedro C\u{f4}rte-Real
+                    (GNU LGPL v2.1 and v3)
                     Full license texts are inside the app bundle, in \
                     Contents/Resources/licenses.
                     """,

@@ -1,7 +1,8 @@
 # Third-party notices
 
-Blaze Viewer bundles the third-party components below — the LGPL ones **dynamically linked**,
-the permissive export encoders statically. This file is the human-readable summary: what is
+Blaze Viewer bundles the third-party components below. The LGPL ones written in C and C++ are **dynamically
+linked**, the three LGPL ones for RAW photos are Rust crates and compiled in, and so are the permissive export
+encoders. This file is the human-readable summary: what is
 used, how it is linked, and why that linkage complies. The verbatim upstream license texts live
 in `licenses/` beside it — that is the legal text; this is the map.
 
@@ -30,6 +31,7 @@ missing rather than shipping a binary without them:
 | kamadak-exif / mutate_once (EXIF read + export metadata) | 0.6.1 / 0.1.2 | `Cargo.lock` |
 | acadrust (DWG reading) | 0.6.9 | exact pin (`=0.6.9`) in `crates/blaze-decode/Cargo.toml` |
 | PDFium (Linux AppImage) | Chromium 8206, without V8 | SHA-256 pins for x86_64 and ARM64 in `scripts/setup-pdfium.sh` |
+| rawloader / imagepipe / multicache (RAW photos) | 0.37.1 / 0.5.0 / 0.6.1 | `Cargo.lock` |
 | lopdf (PDF details on Windows and Linux, decryption on Windows) | 0.48.0 | exact pin (`=0.48.0`) in `crates/blaze-decode/Cargo.toml` |
 | libopenmpt (tracker modules) | 0.8.11 | vendored in `crates/blaze-modules/vendor` with miniz, minimp3 and stb_vorbis, SHA-256 of the release in its `refresh.sh` |
 | pdftext (PDF text selection, Windows and Linux) | 0.3.0, modified | `crates/blaze-decode/vendor/pdftext` |
@@ -39,7 +41,8 @@ The Linux AppImage bundles libheif, libde265, dav1d and FFmpeg as shared objects
 
 ## How the LGPL obligations are met
 
-Three of these libraries are LGPL (libheif + libde265 under LGPL-3.0, FFmpeg under LGPL-2.1).
+Six of these libraries are LGPL: libheif, libde265 (LGPL-3.0) and FFmpeg (LGPL-2.1), which points 1 to 4 are
+about, and the three crates that develop RAW photos, which are in point 5.
 The Windows build uses FFmpeg for container reading, film audio, subtitles and DVD video.
 
 **1. Relink — LGPL-3.0 §4(d)(1) / LGPL-2.1 §6(b).** Every LGPL library is linked **dynamically
@@ -102,6 +105,14 @@ releases pinned in `scripts/decode-libs-windows.psd1`, whose patches apply uncha
 > distributed with it (libheif, libde265, FFmpeg), for no more than our cost of physically
 > performing the distribution. Contact **jd@jdlien.com**. The same source is available directly
 > from each project's upstream at the pinned versions listed above.
+
+**5. The crates for RAW photos.** rawloader (LGPL-2.1), imagepipe and multicache (LGPL-3.0), © Pedro Côrte-Real,
+are Rust crates and compiled into Blaze, so there's no file of theirs to replace. Whoever wants to use a changed
+version builds Blaze with it: the whole source of Blaze and its build scripts are public at
+https://github.com/fullspecsystems/blazeviewer, `Cargo.lock` names the exact versions, and a `[patch.crates-io]`
+entry in `Cargo.toml` takes a changed one (LGPL-2.1 §6(a), LGPL-3.0 §4(d)(0)). They're unmodified, their source is
+at https://github.com/pedrocr and https://crates.io, and their license texts are in `licenses/`. (Missing here
+until 0.12; found in our own review of December 2026.)
 
 ## dav1d (AV1 decoder) — BSD-2-Clause
 

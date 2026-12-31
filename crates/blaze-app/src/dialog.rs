@@ -1891,6 +1891,11 @@ fn bundled_libraries() -> Vec<(&'static str, &'static str)> {
         // Live Photo also links FFmpeg on its own.
         #[cfg(any(feature = "ffprobe", feature = "ffvideo", feature = "livephoto"))]
         ("FFmpeg", "\u{a9} the FFmpeg developers (GNU LGPL v2.1)"),
+        // In every build, as it's what develops RAW photos.
+        (
+            "rawloader, imagepipe, multicache",
+            "\u{a9} Pedro C\u{f4}rte-Real (GNU LGPL v2.1 and v3)",
+        ),
     ]
 }
 
