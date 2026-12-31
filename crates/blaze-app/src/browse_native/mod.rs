@@ -440,6 +440,9 @@ struct Geometry {
 /// What the window procedures read and write, on the app's one thread.
 #[derive(Default)]
 struct Shared {
+    /// A heading was clicked to sort: the rows in their new order start at the top, or at the selected row (Armin: the
+    /// row that had been on top kept its place, and the list was left in its middle).
+    sorted_by_click: bool,
     /// The text colour of a high-contrast theme while one is on: the tree's rows are drawn in it, none dimmed.
     contrast_text: Option<u32>,
     version: u64,
@@ -2422,6 +2425,17 @@ impl NativePane {
             if let Some(top) = view.top {
                 self.scroll_to_top(top);
                 self.top_in_rows(view.rows);
+            } else if !view.pending
+                && SHARED.with(|s| std::mem::take(&mut s.borrow_mut().sorted_by_click))
+            {
+                // Sorted by a click on a heading: the selected row in sight, or the top. Rows that only move later, as
+                // folders' sizes come in, keep their place.
+                match view.focus.filter(|_| view.selected > 0) {
+                    Some(row) => {
+                        send(self.list, LVM_ENSUREVISIBLE, row, 0);
+                    }
+                    None => self.scroll_to_top(0),
+                }
             }
         }
         self.grid_columns(core, grid);
@@ -3505,6 +3519,10 @@ impl NativePane {
             return;
         }
         let grid = self.grid == Some(true);
+        // Folders are added up by themselves only where somebody sees their size: the Size column has room, and it's not
+        // the grid (task #365). Sorting by size adds them up anyway.
+        let sizes = !grid && SHARED.with(|s| s.borrow().columns.contains(&Column::Size));
+        core.browse_sizes_in_sight(sizes);
         let (first, last) = if grid {
             let mut origin = POINT::default();
             send(self.list, LVM_GETORIGIN, 0, &mut origin as *mut _ as isize);
@@ -4730,6 +4748,7 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
                 n => SHARED.with(|s| s.borrow().columns.get(n as usize - 1).map(|c| c.sort())),
             };
             if let Some(by) = by {
+                SHARED.with(|s| s.borrow_mut().sorted_by_click = true);
                 push(Event::Sort(by));
             }
             push(Event::TakeKeys(true));
