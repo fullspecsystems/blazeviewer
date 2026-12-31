@@ -176,8 +176,12 @@ pub fn look_into_bin(path: &Path) {
 
 /// Whether a file with this name may be a karaoke song in a ZIP of its own. Comics are ZIPs as well (`.cbz`), but not of songs.
 pub fn may_be_packed(name: &str) -> bool {
+    crate::audio::enabled() && is_zip(name)
+}
+
+pub(crate) fn is_zip(name: &str) -> bool {
     let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
-    crate::audio::enabled() && ending.eq_ignore_ascii_case("zip")
+    ending.eq_ignore_ascii_case("zip")
 }
 
 /// Which of the files in a ZIP is the song, if the ZIP is one karaoke song and nothing else that plays: one file with graphics and its song, whatever else is in there.

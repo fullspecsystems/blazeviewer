@@ -154,7 +154,9 @@ impl AppCore {
                 .unwrap_or_else(|| self.source.name(item).to_string()),
             format: kind.title(),
             shortcut: self.shortcut_for(Action::PlayPause),
-            size: (self.source.size_hint(item)).map_or(String::new(), crate::words::size),
+            size: (self.still_there.news.size_of(item, self.content_gen))
+                .or_else(|| self.source.size_hint(item))
+                .map_or(String::new(), crate::words::size),
             contents: self.archive_contents(),
         })
     }

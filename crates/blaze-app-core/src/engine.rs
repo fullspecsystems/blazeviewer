@@ -990,7 +990,9 @@ pub(crate) fn is_packed_song(source: &dyn ItemSource, item: usize) -> bool {
     }
     let archive = crate::video::item_kind(source, item);
     let archive = matches!(archive, crate::video::LibraryItemKind::Archive(_));
-    if !(archive || was_a_song) || !crate::karaoke::may_be_packed(source.name(item)) {
+    let name = source.name(item);
+    let may_be = archive && crate::karaoke::may_be_packed(name);
+    if !(may_be || was_a_song && crate::karaoke::is_zip(name)) {
         return false;
     }
     let look = |path| blaze_source::PackedSong::look(path, crate::karaoke::packed);

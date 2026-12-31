@@ -153,3 +153,56 @@ fn what_isnt_looked_at() {
     core.toggle_play_pause();
     assert_eq!(core.shown_file(), None);
 }
+
+/// A karaoke song in a ZIP, on screen and not playing, and another program puts an ordinary ZIP in its place. A song on screen is parked at its beginning, and that counted as playing, so
+/// nobody ever looked (Armin, 2026-12-31).
+#[test]
+fn a_song_that_only_waits_is_looked_at() {
+    use crate::app_core_impl::karaoke::tests::zip;
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Song.zip");
+    let graphics = crate::karaoke::tests::made_up(60, 120);
+    let song: [(&str, &[u8]); 2] = [("Song.cdg", &graphics), ("Song.flac", b"fLaC")];
+    let ordinary: [(&str, &[u8]); 2] = [("a.jpg", b"a"), ("b.jpg", b"b")];
+    zip(&path, &song);
+    let source = FsSource::new(vec![path.clone()]);
+    assert!(crate::engine::is_packed_song(&source, 0));
+    let mut core = test_core();
+    core.source = Arc::new(source);
+    core.playlist = Playlist::new(1, 0);
+    core.displayed_item = Some(0);
+    let mut rig = Rig {
+        core,
+        files: vec![path.clone()],
+        _dir: dir,
+    };
+    rig.core.park_audio(0, Duration::ZERO);
+    assert_eq!(rig.looks(), 0, "nothing has changed");
+    // While it plays, it goes on with what it has.
+    zip(&path, &ordinary);
+    rig.core.audio_play.as_mut().unwrap().parked = false;
+    rig.core.still_there.news.look_again();
+    assert_eq!((rig.looks(), rig.core.item_is_audio(0)), (0, true));
+    // Come back to it, and it's parked, and looked at.
+    rig.core.audio_play.as_mut().unwrap().parked = true;
+    assert_eq!(rig.looks(), 1);
+    assert!(rig.core.audio_play.is_none() && !rig.core.item_is_audio(0));
+    assert!(rig.core.item_archive_kind(0).is_some());
+    let size = std::fs::metadata(&path).unwrap().len();
+    let gen = rig.core.content_gen;
+    assert_eq!(rig.core.still_there.news.size_of(0, gen), Some(size));
+    // A host that notices by itself, and the way back to a song.
+    zip(&path, &song);
+    rig.core.shown_file_changed(&path);
+    rig.core.still_there.news.look_again();
+    assert!(rig.looks() <= 1);
+    assert!(crate::engine::is_packed_song(rig.core.source.as_ref(), 0));
+    rig.core.park_audio(0, Duration::ZERO);
+    rig.core.still_there.news.look_again();
+    rig.looks();
+    zip(&path, &ordinary);
+    rig.core.shown_file_changed(&path);
+    assert_eq!(rig.looks(), 1);
+    assert!(!rig.core.item_is_audio(0));
+}
