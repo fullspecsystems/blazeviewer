@@ -3386,6 +3386,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 435,
+        "title": "Windows Browse: a column's line runs through \"This folder is empty\"",
+        "description": "Armin and Dowd, 2026-12-31: at the usual width the line between Name and Size is drawn through the centred words of an empty folder, plain in dark and faint in light. Leave the lines out where there are no rows, or centre the words in the first column. After 0.12.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
