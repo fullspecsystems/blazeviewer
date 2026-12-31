@@ -773,14 +773,6 @@ final class CoreModel {
 
     // MARK: - Events in
 
-    /// Return or Space that's still down from before, as from choosing the command in the menu bar. It never answers a question: three files went to the Trash before anybody
-    /// had read what was asked (Armin, 2026-12-31, on Windows). Only a press of its own does.
-    static func isHeldAnswer(_ event: NSEvent) -> Bool {
-        let (enter, numpadEnter, space): (UInt16, UInt16, UInt16) = (0x24, 0x4C, 0x31)
-        guard event.type == .keyDown, event.isARepeat else { return false }
-        return [enter, numpadEnter, space].contains(event.keyCode)
-    }
-
     /// A key press or its release, before anybody else gets it. `nil`: it's used up. A method of its own, so that tests can press keys: nothing could be
     /// typed into the new address field, and only somebody with a keyboard found out (Fabio, 2026-12-30).
     func forward(_ event: NSEvent) -> NSEvent? {
@@ -800,7 +792,7 @@ final class CoreModel {
         // a dialog sheet doesn't own the keyboard (don't swallow the password field's
         // typing!) …
         if panelOpen || alertUp || activeSheet != nil {
-            return alertUp && Self.isHeldAnswer(event) ? nil : event
+            return alertUp && AlertAnswers.isHeld(event) ? nil : event
         }
         // … and only when the event is aimed at the VIEWER window. Gate on the event's
         // target window, NOT on `isKeyWindow`: key-status restoration after a panel /
@@ -3102,19 +3094,21 @@ final class CoreModel {
 
     /// Run an alert as a window-attached sheet (app-modal fallback when no window yet),
     /// gating the key monitor while it's up so its Return/Esc aren't swallowed.
-    private func presentAlert(
+    func presentAlert(
         _ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void
     ) {
         alertUp = true
+        let answers = AlertAnswers(alert)
         if let window = hostWindow {
             alert.beginSheetModal(for: window) { [weak self] response in
                 MainActor.assumeIsolated {
+                    withExtendedLifetime(answers) {}
                     self?.alertUp = false
                     completion(response)
                 }
             }
         } else {
-            let response = alert.runModal()
+            let response = withExtendedLifetime(answers) { alert.runModal() }
             alertUp = false
             completion(response)
         }
