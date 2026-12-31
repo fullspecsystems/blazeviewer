@@ -3264,10 +3264,18 @@ mod tests {
     }
 
     /// Nothing goes along that has a row of its own in the list (the owner, 2026-12-31). So once Blaze can show one of these, it's a file like any other, and has to leave
-    /// these lists. A Live Photo's movie is the only one that the list leaves out by itself, beside its photo.
+    /// these lists. Two are left out of the list beside what they belong to: a Live Photo's movie, and a song's karaoke graphics.
     #[test]
     fn what_goes_along_has_no_row_of_its_own() {
+        let _on = crate::audio::force(true);
         for ending in SIDECAR_EXTS.iter().chain(SONG_EXTS) {
+            let of = |name: String| Path::new("/music").join(name);
+            if crate::karaoke::is_graphics(&format!("a.{ending}")) {
+                let both = vec![of("a.mp3".into()), of(format!("a.{ending}"))];
+                let listed = crate::scan::dedup_companions(both, None);
+                assert_eq!(listed, [of("a.mp3".into())], ".{ending}");
+                continue;
+            }
             let shown = crate::video::classify_library_file(Path::new(&format!("a.{ending}")));
             assert!(
                 shown.is_none(),

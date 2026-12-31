@@ -81,24 +81,27 @@ pub fn length(song: &Song) -> Duration {
     Duration::from_secs_f64(song.packets().len() as f64 / PACKETS_PER_SECOND as f64)
 }
 
-/// What Details say about a song's graphics: whether the disc they were read from was damaged, and what became of that.
+/// What Details say about a song's graphics: whether the disc they were read from was damaged, and what became of that. It counts packets, which are small pieces of the picture
+/// and no places on the disc: one scratch damages many (Rach, who wrote the reader). What takes longer to put right is counted as well, as that's what's on screen while it plays.
 pub fn details(song: &Song) -> Vec<DetailRow> {
-    let report = song.report();
-    let spots = |n: usize| match n {
-        1 => "1 damaged spot".to_string(),
-        n => format!("{} damaged spots", crate::words::number(n)),
-    };
-    let condition = match (report.repaired + report.restored, report.lost) {
-        _ if report.parity != blaze_cdg::Parity::Present => {
-            "Unknown, as the file has no error correction data".into()
-        }
-        (0, 0) => "No damage".into(),
-        (n, 0) => format!("{}, repaired", spots(n)),
-        (0, n) => format!("{}, can't be repaired", spots(n)),
-        (n, lost) => format!(
-            "{}, repaired except for {}",
-            spots(n + lost),
-            crate::words::number(lost)
+    /// The worst one there was took 2.6 s.
+    const LONGEST: Duration = Duration::from_secs(5);
+    let began = std::time::Instant::now();
+    let better = song.restored(|| began.elapsed() > LONGEST);
+    let report = better.as_ref().unwrap_or(song).report();
+    let repaired = report.repaired + report.restored;
+    let damaged = repaired + report.lost;
+    let number = crate::words::number;
+    let condition = match (damaged, report.lost) {
+        _ if report.parity != blaze_cdg::Parity::Present => "Can't be checked for damage".into(),
+        (0, _) => "No damage found".into(),
+        (1, 0) => "1 damaged piece, repaired".into(),
+        (n, 0) => format!("{} damaged pieces, all repaired", number(n)),
+        (1, _) => "1 damaged piece, not repaired".into(),
+        (n, _) => format!(
+            "{} of {} damaged pieces repaired",
+            number(repaired),
+            number(n)
         ),
     };
     let pair = |label: &str, value: String| DetailRow::Pair {

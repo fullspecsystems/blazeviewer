@@ -401,22 +401,42 @@ fn details_tell_the_condition() {
         all.contains("CD+G karaoke graphics") && all.contains("1:00"),
         "{all}"
     );
-    assert!(all.ends_with("Condition: No damage"), "{all}");
+    assert!(all.ends_with("Condition: No damage found"), "{all}");
     assert!(!all.contains("PCM") && !all.contains("kHz"), "{all}");
     let packet = |n: usize| (2 * 300 + n) * 24;
     let mut bad = good.clone();
     bad[packet(3) + 9] ^= 0x11;
     let all = says("bad.cdg", &bad);
     assert!(
-        all.ends_with("Condition: 1 damaged spot, repaired"),
+        all.ends_with("Condition: 1 damaged piece, repaired"),
         "{all}"
     );
-    for i in 8..13 {
-        bad[packet(40) + i] ^= 0x15;
-    }
-    let all = says("worse.cdg", &bad);
+    bad[packet(9) + 9] ^= 0x11;
+    let all = says("two.cdg", &bad);
     assert!(
-        all.ends_with("Condition: 2 damaged spots, repaired except for 1"),
+        all.ends_with("Condition: 2 damaged pieces, all repaired"),
+        "{all}"
+    );
+    // Two whole packets that nothing can be known about.
+    for i in 0..48 {
+        bad[packet(40) + i] = (i * 37 + 11) as u8 & 0x3F;
+    }
+    (bad[packet(40)], bad[packet(41)]) = (9, 9);
+    let all = says("worse.cdg", &bad);
+    let (_, condition) = all.rsplit_once("Condition: ").unwrap();
+    assert!(
+        condition.contains(" of ") && condition.ends_with("damaged pieces repaired"),
+        "{all}"
+    );
+    // Somebody took the parity away, so nobody can tell.
+    let mut without = good.clone();
+    for packet in without.chunks_exact_mut(24) {
+        (packet[2], packet[3]) = (0, 0);
+        packet[20..].fill(0);
+    }
+    let all = says("without.cdg", &without);
+    assert!(
+        all.ends_with("Condition: Can't be checked for damage"),
         "{all}"
     );
 }
