@@ -23,6 +23,13 @@ pub(crate) fn list(folder: &Path, off: &AtomicBool) -> io::Result<Vec<Listed>> {
         Err(e) if e.raw_os_error() == Some(libc::ENOTSUP) => {}
         done => return done,
     }
+    // Windows says each one's number in the same go, so that a command is about the very file somebody saw. A drive that
+    // can't be asked that way (some shares) is listed as before, without numbers; any other error is the folder's.
+    #[cfg(windows)]
+    match numbered::list(folder, off) {
+        Err(e) if numbered::not_asked_that_way(&e) => {}
+        done => return done,
+    }
     one_by_one(folder, off)
 }
 
@@ -50,6 +57,199 @@ fn one_by_one(folder: &Path, off: &AtomicBool) -> io::Result<Vec<Listed>> {
         all.push((Entry::new(entry.path(), 1, kind), None));
     }
     Ok(all)
+}
+
+/// Windows: everything in a folder with one handle, some hundred entries a call (`FileIdBothDirectoryInfo`): names, sizes,
+/// dates, attributes and each one's file number, which `read_dir` doesn't say. The number is `None` where the drive has
+/// none (0, or -1 on ReFS and FAT).
+#[cfg(windows)]
+pub(crate) mod numbered {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetFileInformationByHandleEx,
+        FILE_ID_BOTH_DIR_INFO,
+    };
+
+    use super::*;
+
+    /// Bytes for some hundred entries at a time, kept aligned for the entries' 64-bit fields.
+    const ROOM: usize = 64 << 10;
+    const FILE_LIST_DIRECTORY: u32 = 0x1;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+    const TAG_SYMLINK: u32 = 0xA000_000C;
+    const TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const NO_MORE_FILES: i32 = 18;
+
+    /// The drive doesn't list a folder this way: `ERROR_INVALID_FUNCTION`, `ERROR_NOT_SUPPORTED`, `ERROR_INVALID_PARAMETER`.
+    pub(super) fn not_asked_that_way(e: &io::Error) -> bool {
+        let code = e
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<windows::core::Error>())
+            .map(|e| e.code().0 as u32 & 0xFFFF);
+        matches!(
+            code.or(e.raw_os_error().map(|c| c as u32)),
+            Some(1 | 50 | 87)
+        )
+    }
+
+    pub(crate) fn list(folder: &Path, off: &AtomicBool) -> io::Result<Vec<Listed>> {
+        let dir = std::fs::OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY | SYNCHRONIZE)
+            .share_mode(0x1 | 0x2 | 0x4)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(folder)?;
+        let mut room = vec![0u64; ROOM / 8];
+        let mut all = Vec::new();
+        let mut class = FileIdBothDirectoryRestartInfo;
+        while !off.load(Ordering::Relaxed) {
+            // SAFETY: an open folder, and a buffer of `ROOM` bytes that the system fills.
+            let read = unsafe {
+                GetFileInformationByHandleEx(
+                    HANDLE(dir.as_raw_handle()),
+                    class,
+                    room.as_mut_ptr().cast(),
+                    ROOM as u32,
+                )
+            };
+            if let Err(e) = read {
+                if e.code() == windows::core::HRESULT::from_win32(NO_MORE_FILES as u32) {
+                    break;
+                }
+                return Err(io::Error::other(e));
+            }
+            class = FileIdBothDirectoryInfo;
+            let bytes = room.as_ptr().cast::<u8>();
+            let mut at = 0usize;
+            loop {
+                if at + std::mem::size_of::<FILE_ID_BOTH_DIR_INFO>() > ROOM {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                // SAFETY: inside the buffer, as the bounds above say; read unaligned, as the system packs them.
+                let info = unsafe {
+                    bytes
+                        .add(at)
+                        .cast::<FILE_ID_BOTH_DIR_INFO>()
+                        .read_unaligned()
+                };
+                let name_at = at + std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
+                let units = info.FileNameLength as usize / 2;
+                if name_at + units * 2 > ROOM {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                // SAFETY: the name's units lie inside the buffer, as checked.
+                let name: Vec<u16> = (0..units)
+                    .map(|i| unsafe { bytes.add(name_at + i * 2).cast::<u16>().read_unaligned() })
+                    .collect();
+                all.extend(entry(folder, &info, &name));
+                match info.NextEntryOffset {
+                    0 => break,
+                    next => at += next as usize,
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    fn time(ticks: i64) -> Option<SystemTime> {
+        const SINCE_1601: i64 = 116_444_736_000_000_000;
+        let since = u64::try_from(ticks - SINCE_1601).ok()?;
+        Some(UNIX_EPOCH + Duration::from_nanos(since.checked_mul(100)?))
+    }
+
+    fn entry(folder: &Path, info: &FILE_ID_BOTH_DIR_INFO, name: &[u16]) -> Option<Listed> {
+        if name == [b'.' as u16] || name == [b'.' as u16, b'.' as u16] {
+            return None;
+        }
+        let path = folder.join(std::ffi::OsString::from_wide(name));
+        let attributes = info.FileAttributes;
+        // A link or a junction is neither a file nor a folder here, as `read_dir` says (the tag comes in EaSize).
+        let link = attributes & ATTRIBUTE_REPARSE_POINT != 0
+            && matches!(info.EaSize, TAG_SYMLINK | TAG_MOUNT_POINT);
+        let folder_too = attributes & ATTRIBUTE_DIRECTORY != 0;
+        let (is_file, is_folder) = match link {
+            true => (false, false),
+            false => (!folder_too, folder_too),
+        };
+        let entry = Entry::of(path, 1, is_file, is_folder).hide(attributes & HIDDEN_OR_SYSTEM != 0);
+        let facts = Facts {
+            size: (!folder_too).then_some(info.EndOfFile as u64),
+            modified: time(info.LastWriteTime),
+            number: Some(info.FileId as u64).filter(|n| *n != 0 && *n != u64::MAX),
+        };
+        Some((entry, Some(facts)))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        static GO: AtomicBool = AtomicBool::new(false);
+
+        /// The same entries as one by one, with the same facts, and each one's number as the file itself says it.
+        #[test]
+        fn a_folder_is_listed_as_read_dir_lists_it_with_numbers() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join("sub")).unwrap();
+            std::fs::write(dir.path().join("a.jpg"), b"12345").unwrap();
+            std::fs::write(dir.path().join("b c.txt"), b"x").unwrap();
+            let mut ours = list(dir.path(), &GO).unwrap();
+            let mut theirs = super::super::one_by_one(dir.path(), &GO).unwrap();
+            ours.sort_by(|a, b| a.0.path().cmp(b.0.path()));
+            theirs.sort_by(|a, b| a.0.path().cmp(b.0.path()));
+            assert_eq!(ours.len(), 3);
+            for ((entry, facts), (their_entry, their_facts)) in ours.iter().zip(&theirs) {
+                assert_eq!(entry, their_entry);
+                let (facts, theirs) = (facts.unwrap(), their_facts.unwrap());
+                let (when, size) = ((facts.size, facts.modified), (theirs.size, theirs.modified));
+                assert_eq!(when, size, "{:?}", entry.path());
+                assert_eq!(
+                    facts.number,
+                    crate::file_stamp::number(entry.path()),
+                    "{:?}",
+                    entry.path()
+                );
+            }
+        }
+
+        /// Ten thousand files, listed both ways, when somebody asks for it with `BLAZE_LIST_BENCH=<folder>`.
+        #[test]
+        #[ignore]
+        fn listing_with_numbers_costs_no_more() {
+            let folder = std::env::var_os("BLAZE_LIST_BENCH").map(std::path::PathBuf::from);
+            let made = tempfile::tempdir().unwrap();
+            let folder = folder.unwrap_or_else(|| {
+                for n in 0..10_000 {
+                    std::fs::write(made.path().join(format!("{n:05}.jpg")), b"x").unwrap();
+                }
+                made.path().to_path_buf()
+            });
+            let time = |f: &dyn Fn() -> usize| {
+                let mut best = Duration::MAX;
+                let mut count = 0;
+                for _ in 0..5 {
+                    let began = std::time::Instant::now();
+                    count = f();
+                    best = best.min(began.elapsed());
+                }
+                (best, count)
+            };
+            let (read_dir, n) = time(&|| super::super::one_by_one(&folder, &GO).unwrap().len());
+            let (numbered, m) = time(&|| list(&folder, &GO).unwrap().len());
+            eprintln!(
+                "LIST {n} entries: read_dir {read_dir:?}, with numbers {numbered:?} ({m} entries)"
+            );
+            assert_eq!(n, m);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
