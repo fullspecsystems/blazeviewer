@@ -41,6 +41,10 @@ pub enum DialogKind {
     /// What was thrown away in Blaze during this session, deleted for good (task #412): the first line of the text is the
     /// question. Cancel is the default, Return and Esc cancel, and only a click deletes.
     DeleteTrashed,
+    /// Whether a file Blaze can't show may open in its usual program (task #411). The text is the question, a newline, the
+    /// rest, and then the buttons, each after a unit separator (`\u{1f}`): its Open, if there is one, Show in File
+    /// Explorer, and Cancel. The first one goes with Return; the answer is its number ([`DialogWindow::take_choice`]).
+    OpenElsewhere,
     /// A one-button informational / error notice (e.g. an archive-open failure):
     /// a warning icon + the body text + a single OK button. The body is carried on
     /// the [`DialogWindow`]; OK / Esc close it (OK surfaces as
@@ -650,6 +654,7 @@ fn geometry(kind: DialogKind) -> (f64, f64, bool, String) {
             (450.0, 172.0, false, "Confirm Delete".to_string())
         }
         DialogKind::DeleteTrashed => (480.0, 215.0, false, "Confirm Delete".to_string()),
+        DialogKind::OpenElsewhere => (500.0, 200.0, false, blaze_app_core::APP_NAME.to_string()),
         DialogKind::Message => (470.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
         DialogKind::QuitPrompt => (450.0, 200.0, false, blaze_app_core::APP_NAME.to_string()),
         DialogKind::LoseSelection => (450.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
@@ -675,6 +680,7 @@ pub(crate) fn dialog_shot(tab: &str) -> Option<(f64, f64, DialogKind)> {
         "quit" => DialogKind::QuitPrompt,
         "confirm" => DialogKind::Confirm,
         "delete-trashed" => DialogKind::DeleteTrashed,
+        "open-elsewhere" => DialogKind::OpenElsewhere,
         "rename-question" => DialogKind::RenameQuestion,
         "rename-interrupted" => DialogKind::RenameInterrupted,
         _ => return None,
@@ -718,6 +724,12 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
                            this session. They total 123.4 GB. Other items in the Recycle Bin will be left alone. You \
                            can\u{2019}t undo this action.";
             delete_trashed_dialog(ctx, &sample(longest));
+        }
+        DialogKind::OpenElsewhere => {
+            let sample_words = "Open \u{201c}Quarterly figures (final, really final).xlsx\u{201d} in Microsoft Excel?\n\
+                                Blaze Viewer can\u{2019}t show this file.\u{1f}Open in Microsoft Excel\u{1f}Show in File \
+                                Explorer\u{1f}Cancel";
+            elsewhere_dialog(ctx, &sample(sample_words));
         }
         DialogKind::RenameInterrupted => {
             let (title, text) = blaze_app_core::rename_words::interrupted(4, 12);
@@ -1340,6 +1352,9 @@ impl DialogWindow {
             DialogKind::DeleteTrashed => {
                 confirm_click = delete_trashed_dialog(ctx, &msg);
             }
+            DialogKind::OpenElsewhere => {
+                choice = elsewhere_dialog(ctx, &msg);
+            }
             DialogKind::Message => {
                 confirm_click = message_dialog(ctx, &msg, archive_optout, store_url);
             }
@@ -1935,6 +1950,54 @@ fn delete_trashed_dialog(ctx: &egui::Context, message: &str) -> Option<bool> {
                     );
                 },
             );
+        });
+    result
+}
+
+/// Whether a file Blaze can't show opens in its usual program (task #411): `message` as [`DialogKind::OpenElsewhere`] says.
+/// The first button is the default one, at the right, and has the focus.
+fn elsewhere_dialog(ctx: &egui::Context, message: &str) -> Option<usize> {
+    let mut result = None;
+    let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
+    let mut parts = message.split('\u{1f}');
+    let words = parts.next().unwrap_or_default();
+    let buttons: Vec<&str> = parts.collect();
+    let (title, text) = words.split_once('\n').unwrap_or((words, ""));
+    // Without an Open button it's a program or a script, or there's nothing to open it with.
+    let opens = buttons.len() > 2;
+    button_bar(ctx, "elsewhere_bar", |ui| {
+        let Some((first, rest)) = buttons.split_first() else {
+            return;
+        };
+        let first = pbui::primary_button(ui, &p, first);
+        if first.clicked() {
+            result = Some(0);
+        }
+        for (n, label) in rest.iter().enumerate() {
+            if pbui::secondary_button(ui, label).clicked() {
+                result = Some(n + 1);
+            }
+        }
+        if ui.memory(|m| m.focused().is_none()) {
+            first.request_focus();
+        }
+    });
+    egui::CentralPanel::default()
+        .frame(dialog_frame(ctx))
+        .show(ctx, |ui| {
+            let (icon, tone) = match opens {
+                true => (pbui::icon::Icon::Help, pbui::icon::Tone::Accent),
+                false => (pbui::icon::Icon::Warning, pbui::icon::Tone::Warning),
+            };
+            pbui::icon::lead_row(ui, &p, icon, tone, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(title).size(16.0)).wrap());
+                if !text.is_empty() {
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).color(p.text_secondary)).wrap(),
+                    );
+                }
+            });
         });
     result
 }
