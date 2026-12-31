@@ -605,25 +605,40 @@ mod tests {
         );
     }
 
-    /// Undo right after Delete, while the photo is still on its way out of the deck.
+    /// Undo right after Delete, while the photo is still on its way out of the deck. (Elsewhere a test has no Trash that gives anything back.)
+    #[cfg(target_os = "macos")]
     #[test]
     fn undoing_at_once_puts_the_photo_back_once() {
         let mut deck = FolderDeck::new("at_once", &["a.jpg", "b.jpg", "c.jpg"]);
         let paths = deck.paths.clone();
         let core = &mut deck.core;
+        core.native_toast = true;
         for already_gone in [false, true] {
+            core.playlist.jump_to(1);
             core.mark_resolved(1);
-            core.pending_delete = Some((core.now, 1));
+            core.delete_photo(1, &paths[1], false, None);
+            core.undo();
+            let said = |core: &AppCore| core.toast_native.as_ref().map(|t| t.message.clone());
+            assert_eq!(
+                said(core).as_deref(),
+                Some("Still working on the last command"),
+                "never the command before this one"
+            );
+            finish(core);
+            assert!(core.pending_delete.is_some() && !paths[1].exists());
             if already_gone {
                 core.flush_pending_delete();
                 assert_eq!(core.source.len(), 2);
             }
-            core.photo_restored(1, &paths[1], "b.jpg");
+            core.undo();
+            finish(core);
             let listed: Vec<_> = (0..core.source.len())
                 .filter_map(|i| core.source.path(i).map(Path::to_path_buf))
                 .collect();
             assert_eq!(listed, paths, "{already_gone}");
-            assert_eq!(core.pending_delete, None);
+            assert!(core.pending_delete.is_none() && paths[1].is_file());
+            assert_eq!(core.playlist.current(), Some(1), "it's the one on screen");
+            assert_eq!(said(core).as_deref(), Some("Restored b.jpg"));
         }
     }
 

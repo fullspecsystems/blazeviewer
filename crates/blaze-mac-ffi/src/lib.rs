@@ -9386,7 +9386,7 @@ mod tests {
         );
 
         h.menu_action("save_rotation");
-        let _ = drain(&mut h);
+        until(&mut h, |_, _| std::fs::read(&file).unwrap() != before);
 
         let after = std::fs::read(&file).unwrap();
         assert_ne!(
@@ -9426,6 +9426,20 @@ mod tests {
         std::fs::remove_dir_all(file.parent().unwrap()).ok();
     }
 
+    /// Files are looked at and changed on a thread. As the app does, tick until it's there.
+    fn until(h: &mut AppCoreHandle, so: impl Fn(&AppCoreHandle, &[ffi::CoreEffectFfi]) -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let effects = drain(h);
+            if so(h, &effects) {
+                return;
+            }
+            assert!(std::time::Instant::now() < end, "it never came");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            h.tick();
+        }
+    }
+
     /// #131 A.3 — the confirm now renders from the core's `ShowDeleteConfirm { name }` effect
     /// (the macOS `ShellFlowAction(DeletePermanent)` lever + shell `confirm_delete_permanent`
     /// were removed): `delete_permanent` → core `request_delete_confirm` → `ShowDeleteConfirm`
@@ -9436,8 +9450,7 @@ mod tests {
         let (mut h, file) = handle_with_photo("delete");
 
         h.menu_action("delete_permanent");
-        let effects = drain(&mut h);
-        assert!(has_dialog(&effects, "confirm"), "confirm dialog opens");
+        until(&mut h, |_, effects| has_dialog(effects, "confirm"));
         assert!(
             h.dialog_message().contains("one.jpg"),
             "the question names the file: {:?}",
@@ -9455,10 +9468,9 @@ mod tests {
         assert!(file.exists(), "No leaves the file alone");
 
         h.menu_action("delete_permanent");
-        let _ = drain(&mut h);
+        until(&mut h, |_, effects| has_dialog(effects, "confirm"));
         h.dialog_confirm_answered(true);
-        let _ = drain(&mut h);
-        assert!(!file.exists(), "Yes permanently deletes the file");
+        until(&mut h, |_, _| !file.exists());
 
         std::fs::remove_dir_all(file.parent().unwrap()).ok();
     }

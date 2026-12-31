@@ -84,7 +84,9 @@ fn lines(text: &str) -> Vec<(String, String)> {
         }
         if test && !code.starts_with("#[") {
             // What's marked may take several lines until it begins, or have no braces at all.
-            if code.ends_with('{') {
+            if depth == 0 && code.contains("mod ") && code.ends_with('{') {
+                break; // a file ends with its tests, and a text in them can look like the end of anything
+            } else if code.ends_with('{') {
                 (test, skips_from) = (false, Some(depth));
             } else if code.ends_with(';') || code.ends_with(',') && depth > 0 {
                 test = false;
@@ -148,7 +150,7 @@ fn the_window_asks_no_drive() {
 
 #[test]
 fn it_sees_code_and_not_tests() {
-    let text = "fn a() {\n    // x.exists()\n    x.is_dir();\n}\n#[cfg(test)]\nmod tests {\n    fn b() {\n        y.exists();\n    }\n}\npub(super) fn c() {\n    z.exists();\n}\n";
+    let text = "fn a() {\n    // x.exists()\n    x.is_dir();\n}\n#[cfg(test)]\nfn b() {\n    y.exists();\n}\npub(super) fn c() {\n    z.exists();\n}\n#[cfg(test)]\nmod tests {\n    fn d() {\n        y.exists();\n    }\n}\n";
     let asks = lines(text)
         .into_iter()
         .filter(|l| ASKS.iter().any(|a| l.1.contains(a)));

@@ -58,8 +58,13 @@ impl AppCore {
             // Undo a delete: the file comes back from the Trash and into the deck at its old place, where it's shown. Its drive may be asleep or gone by now, so
             // that's done on the queue's thread, whichever folder is open.
             deleted @ UndoAction::Deletion { .. } => {
+                // Undone at once, the photo is still on its way out of the deck. It leaves first, or nobody would put it back.
+                self.flush_pending_delete();
                 let one = vec![deleted];
                 self.undo_batch(false, Default::default(), Default::default(), one, false);
+                if let Some(b) = self.selection.batches.last_mut() {
+                    b.one = true; // it's called by its name
+                }
             }
             // Undo a Quick Sort: return the file (and its sidecars) and put it back in the
             // deck — or, for a Copy, take back the copy we made. See `UndoAction::Sorted`.
@@ -139,21 +144,10 @@ impl AppCore {
         }
     }
 
-    /// A deleted photo is back on disk: put it back in the deck, at `index`.
     /// Finder has emptied the Trash for Blaze. Undo is about what was done before that and can still be undone.
     pub fn trash_was_emptied(&mut self) {
         self.undo_stack.trash_is_empty();
         self.show_toast_icon("Trash emptied", ToastIcon::Delete);
-    }
-
-    pub(super) fn photo_restored(&mut self, index: usize, path: &Path, name: &str) {
-        // Undone at once, the photo is still on its way out of the deck. Let it leave first, or
-        // it would be listed twice.
-        self.flush_pending_delete();
-        if self.index_of_path(path).is_none() {
-            self.reinsert_after_restore(index, path);
-        }
-        self.show_toast_icon(&format!("Restored {name}"), ToastIcon::Undo);
     }
 
     /// These files are in their folder again, or never left it, and the deck has been another one since. The viewer

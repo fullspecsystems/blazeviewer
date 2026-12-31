@@ -602,7 +602,7 @@ mod tests {
             core.flush_pending_delete();
             assert_eq!(core.source.len(), others);
             std::fs::rename(&there, &away).unwrap();
-            core.photo_restored(0, &paths[0], "film.mp4");
+            core.reinsert_after_restore(0, &paths[0]);
             assert_eq!(core.source.len(), others + 1);
             until(&mut core, "the card", &AppCore::failure_presented);
             let says = |core: &AppCore| {
