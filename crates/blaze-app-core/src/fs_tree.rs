@@ -450,11 +450,17 @@ impl FsTree {
             .map(|f| m.path(&f).unwrap_or(f))
             .collect();
         // Among the others it may belong to another place now.
-        let parent = m.to.parent().map(Path::to_path_buf);
-        let children = |p: &PathBuf| Some((p.clone(), self.nodes.get(p)?.children.clone()?));
-        if let Some((parent, children)) = parent.as_ref().and_then(children) {
-            self.set_children(&parent, children);
-        } else if at_all {
+        let parents = m.pairs().filter_map(|(_, to)| to.parent());
+        let parents: std::collections::BTreeSet<PathBuf> = parents.map(Path::to_path_buf).collect();
+        let mut sorted = false;
+        for parent in parents {
+            let children = self.nodes.get(&parent).and_then(|n| n.children.clone());
+            if let Some(children) = children {
+                self.set_children(&parent, children);
+                sorted = true;
+            }
+        }
+        if at_all && !sorted {
             self.changed();
         }
     }

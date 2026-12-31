@@ -740,7 +740,7 @@ impl AppCore {
         b.touched.extend(out.made.iter().cloned());
         b.folders = folders
             .into_iter()
-            .map(|(from, to)| Moved { from, to })
+            .map(|(from, to)| Moved::one(from, to))
             .collect();
         b.renamed = renamed;
         b.says = failed.clone().or_else(|| {

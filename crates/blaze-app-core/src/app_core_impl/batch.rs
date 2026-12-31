@@ -863,8 +863,9 @@ impl AppCore {
             undo.leave_deck();
         }
         // What was done before is about files that are somewhere else now. But not the undo of this very rename.
-        for moved in &b.folders {
-            self.undo_stack.iter_mut().for_each(|a| a.follow(moved));
+        let folders = crate::folder_work::Moved::together(&b.folders);
+        if let Some(all) = &folders {
+            self.undo_stack.iter_mut().for_each(|a| a.follow(all));
         }
         self.undo_stack.settle(b.undo_place, undo);
         if undoing {
@@ -885,9 +886,11 @@ impl AppCore {
         if came_back || b.what == What::Trash && trashed {
             self.trash_sounds(came_back);
         }
-        for moved in &b.folders {
-            self.folder_was_renamed(moved);
-            self.browse_hears_of(&[moved.from.clone(), moved.to.clone()]);
+        if let Some(all) = &folders {
+            self.folder_was_renamed(all);
+            let both = all.pairs().flat_map(|(from, to)| [from, to]);
+            let both: Vec<PathBuf> = both.map(Path::to_path_buf).collect();
+            self.browse_hears_of(&both);
         }
         for folder in &b.folders_gone {
             self.folder_is_gone(folder);

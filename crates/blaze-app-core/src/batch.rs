@@ -247,7 +247,7 @@ impl Batch {
                     true => format!("{now} is back where it was"),
                     false => format!("Renamed to {now}"),
                 };
-                self.folders.push(Moved { from, to });
+                self.folders.push(Moved::one(from, to));
                 (says, Some(back))
             }
             FolderWork::Move { from, .. } if done.stayed => {
@@ -258,10 +258,7 @@ impl Batch {
                 (says, Some(FolderWork::Trash { at }))
             }
             FolderWork::Move { from, .. } => {
-                self.folders.push(Moved {
-                    from: from.clone(),
-                    to: at.clone(),
-                });
+                self.folders.push(Moved::one(from.clone(), at.clone()));
                 let says = format!("{now} moved to {}", place(&at));
                 let back = match done.handle {
                     Some(handle) => FolderWork::TakeBack {
@@ -281,7 +278,7 @@ impl Batch {
                     self.folders_there.push(at);
                     (says + ", and the copy is still there", None)
                 } else {
-                    self.folders.push(Moved { from: copy, to: at });
+                    self.folders.push(Moved::one(copy, at));
                     (says, None)
                 }
             }

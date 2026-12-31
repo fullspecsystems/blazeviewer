@@ -852,3 +852,59 @@ fn a_folder_that_took_a_files_place_isnt_renamed() {
     assert!(a.join("other.txt").is_file(), "{:?}", trip.now());
     assert!(trip.0.join("new-b.jpg").is_file(), "{:?}", trip.now());
 }
+
+/// Two folders change places, as when a day and a month do. Everything that Blaze knows about them goes along: the keys of Quick Sort, what's checked, the deck, and what can be undone.
+#[test]
+fn folders_that_change_places_are_told_apart() {
+    let (trip, _) = Trip::new(&[
+        "03-04/x.jpg",
+        "04-03/x.jpg",
+        "03-04/y.jpg",
+        "04-03/y.jpg",
+        "keep/z.jpg",
+    ]);
+    let mut core = trip.core(&["03-04/x.jpg", "04-03/x.jpg"]);
+    let before = trip.now();
+    let [first, second] = ["03-04", "04-03"].map(|n| trip.0.join(n));
+    let settle = |core: &mut AppCore| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while core.batch_running() {
+            assert!(Instant::now() < end);
+            core.now = Instant::now();
+            core.poll_quick_sort();
+            core.poll_renaming();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    core.settings.quick_sort[0].folder = Some(first.clone());
+    core.settings.quick_sort[1].folder = Some(second.clone());
+    let went = vec![first.join("y.jpg")];
+    let mode = crate::quick_sort::SortMode::Move;
+    core.sort_files(went, trip.0.join("keep"), mode);
+    settle(&mut core);
+    core.check_file(&first.join("x.jpg"), true);
+    let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+    let checked = text(&first.join("x.jpg"));
+    rename(
+        &mut core,
+        vec![],
+        vec![first.clone(), second.clone()],
+        regex(r"(\d\d)-(\d\d)", "$2-$1"),
+    );
+    settle(&mut core);
+    let slots = [0, 1].map(|n| core.settings.quick_sort[n].folder.clone());
+    assert_eq!(slots, [Some(second.clone()), Some(first.clone())]);
+    let is_checked = [&first, &second].map(|f| core.is_checked(&f.join("x.jpg")));
+    assert_eq!(is_checked, [false, true]);
+    assert_eq!(text(&second.join("x.jpg")), checked, "it's the same photo");
+    let deck: HashSet<PathBuf> = (0..core.source.len())
+        .filter_map(|i| core.source.path(i).map(Path::to_path_buf))
+        .collect();
+    assert!(deck.contains(&first.join("x.jpg")) && deck.contains(&second.join("x.jpg")));
+    // And all the way back.
+    core.undo();
+    settle(&mut core);
+    core.undo();
+    settle(&mut core);
+    assert_eq!(trip.now(), before);
+}

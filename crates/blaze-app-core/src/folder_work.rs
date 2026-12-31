@@ -639,6 +639,15 @@ fn copy_into(
         let (one, copy) = (entry.path(), to.join(entry.file_name()));
         let within = within.join(entry.file_name());
         copied.add(&within, &entry);
+        // Nothing is in the copy that this hasn't put there. So if the name is taken, the drive takes two names for one, `IMG_1.JPG` and `IMG_1.jpg`: the second would replace the
+        // first without a word, and after a move the first would only be in the Trash. The second half of a file, `._a.jpg`, comes along with its first by itself on some drives.
+        let half = entry.file_name().as_encoded_bytes().starts_with(b"._");
+        if !half && std::fs::symlink_metadata(&copy).is_ok() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            return Err(format!(
+                "Two things in it would have the same name there: {name}"
+            ));
+        }
         if kind.is_dir() {
             std::fs::create_dir(&copy).map_err(|e| e.to_string())?;
             copy_into(&one, &copy, &within, copied, stop)?;
@@ -824,16 +833,51 @@ pub(crate) fn outermost(files: &mut Vec<PathBuf>, folders: &mut Vec<PathBuf>) {
 pub(crate) struct Moved {
     pub from: PathBuf,
     pub to: PathBuf,
+    /// Others that went in the same go. **They're followed together and never one after the other:** when two folders change names, the second step would take what's in the first one
+    /// back to where it was, and Blaze would have both for one.
+    also: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Moved {
+    pub fn one(from: PathBuf, to: PathBuf) -> Self {
+        let also = Vec::new();
+        Moved { from, to, also }
+    }
+
+    /// All of these as one.
+    pub fn together(all: &[Moved]) -> Option<Self> {
+        let mut pairs = all.iter().flat_map(Moved::pairs);
+        let own = |(from, to): (&Path, &Path)| (from.to_path_buf(), to.to_path_buf());
+        let (from, to) = pairs.next().map(own)?;
+        let also = pairs.map(own).collect();
+        Some(Moved { from, to, also })
+    }
+
+    pub fn pairs(&self) -> impl Iterator<Item = (&Path, &Path)> {
+        let also = self.also.iter().map(|(from, to)| (&**from, &**to));
+        std::iter::once((&*self.from, &*self.to)).chain(also)
+    }
+
     /// Where that path is now. `None`: it isn't the folder, nor anything in it.
     pub fn path(&self, path: &Path) -> Option<PathBuf> {
-        let rest = path.strip_prefix(&self.from).ok()?;
-        Some(match rest.as_os_str().is_empty() {
-            true => self.to.clone(),
-            false => self.to.join(rest),
-        })
+        let mut now: Option<PathBuf> = None;
+        let mut last: Option<&Path> = None;
+        // The folder that it's in, and then the one that this folder is in, if that has another name, too.
+        loop {
+            let at = now.as_deref().unwrap_or(path);
+            let above = |from: &Path| last.is_none_or(|l| l != from && l.starts_with(from));
+            let pairs = self.pairs().filter(|(from, _)| above(from));
+            let its = pairs.filter(|(from, _)| at.starts_with(from));
+            let Some((from, to)) = its.max_by_key(|(from, _)| from.as_os_str().len()) else {
+                return now;
+            };
+            let rest = at.strip_prefix(from).ok()?;
+            now = Some(match rest.as_os_str().is_empty() {
+                true => to.to_path_buf(),
+                false => to.join(rest),
+            });
+            last = Some(from);
+        }
     }
 
     pub fn follow(&self, path: &mut PathBuf) -> bool {
@@ -869,6 +913,72 @@ impl Moved {
 pub(crate) mod tests {
     use super::*;
 
+    /// 03-04 and 04-03 change places, as when a day and a month do. Followed one after the other, what was in the first one ended where it had begun.
+    #[test]
+    fn folders_that_change_places_are_followed_together() {
+        let moved = |all: &[(&str, &str)]| {
+            let all: Vec<Moved> = all
+                .iter()
+                .map(|(a, b)| Moved::one(a.into(), b.into()))
+                .collect();
+            Moved::together(&all).unwrap()
+        };
+        let is = |m: &Moved, path: &str| {
+            m.path(Path::new(path))
+                .map(|p| p.display().to_string().replace('\\', "/"))
+        };
+        let swap = moved(&[("/t/03-04", "/t/04-03"), ("/t/04-03", "/t/03-04")]);
+        assert_eq!(is(&swap, "/t/03-04/x.jpg").unwrap(), "/t/04-03/x.jpg");
+        assert_eq!(is(&swap, "/t/04-03/x.jpg").unwrap(), "/t/03-04/x.jpg");
+        assert_eq!(is(&swap, "/t/03-04").unwrap(), "/t/04-03");
+        assert_eq!(is(&swap, "/t/03-045/x.jpg"), None);
+        // Each goes to the next one's place.
+        let chain = moved(&[("/t/1", "/t/2"), ("/t/2", "/t/3"), ("/t/3", "/t/4")]);
+        for (from, to) in [
+            ("/t/1/a", "/t/2/a"),
+            ("/t/2/a", "/t/3/a"),
+            ("/t/3/a", "/t/4/a"),
+        ] {
+            assert_eq!(is(&chain, from).unwrap(), to);
+        }
+        // A folder in another one, and both have a new name.
+        for all in [
+            [("/t/a/x", "/t/a/y"), ("/t/a", "/t/b")],
+            [("/t/a", "/t/b"), ("/t/a/x", "/t/a/y")],
+        ] {
+            let both = moved(&all);
+            assert_eq!(is(&both, "/t/a/x/f.jpg").unwrap(), "/t/b/y/f.jpg");
+            assert_eq!(is(&both, "/t/a/z.jpg").unwrap(), "/t/b/z.jpg");
+        }
+        assert!(Moved::together(&[]).is_none());
+    }
+
+    /// `IMG_1.JPG` and `IMG_1.jpg` from a drive that tells them apart, on one that doesn't: the second replaced the first, and after a move the first was only in the Trash. No drive in a test
+    /// is like that, so the first one is there already.
+    #[test]
+    fn a_copy_never_replaces_its_own_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        std::fs::write(from.join("IMG_1.jpg"), "edited").unwrap();
+        std::fs::write(to.join("IMG_1.jpg"), "the camera's").unwrap();
+        let go = AtomicBool::new(false);
+        let copy = || copy_into(&from, &to, Path::new(""), &mut Contents::default(), &go);
+        let why = copy().unwrap_err();
+        assert!(
+            why.contains("same name") && why.contains("IMG_1.jpg"),
+            "{why}"
+        );
+        let there = std::fs::read_to_string(to.join("IMG_1.jpg")).unwrap();
+        assert_eq!(there, "the camera's");
+        // The half that a Mac writes beside a file on some drives comes twice, and that's fine.
+        std::fs::remove_file(to.join("IMG_1.jpg")).unwrap();
+        std::fs::write(from.join("._IMG_1.jpg"), "half").unwrap();
+        std::fs::write(to.join("._IMG_1.jpg"), "half").unwrap();
+        copy().unwrap();
+    }
+
     /// Move a folder, in the tests' own way with the Trash, and take it to the Trash again as an Undo of a copy does.
     #[cfg(target_os = "macos")]
     pub(crate) fn moves(from: &Path, to: &Path) -> Expects {
@@ -886,10 +996,7 @@ pub(crate) mod tests {
 
     #[test]
     fn only_what_is_in_the_folder_follows() {
-        let m = Moved {
-            from: "/trips/Rome".into(),
-            to: "/trips/Roma".into(),
-        };
+        let m = Moved::one("/trips/Rome".into(), "/trips/Roma".into());
         let to = |p: &str| m.path(Path::new(p));
         let inside = to("/trips/Rome/in/a.jpg").unwrap();
         assert_eq!(inside, Path::new("/trips/Roma/in/a.jpg"));
