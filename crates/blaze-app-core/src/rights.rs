@@ -290,6 +290,26 @@ pub(crate) mod tests {
         assert!(!readable(&mine), "and not after it went back");
     }
 
+    /// The answer for two folders is kept a while (Rowan: on a server each question is several round trips): a second
+    /// and a third photo between the same two folders get the new folder's rights as well, and one moved back the old.
+    #[test]
+    fn every_photo_between_the_same_two_folders_gets_the_new_rights() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shared, private) = two_folders(dir.path());
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            let mine = private.join(name);
+            std::fs::write(&mine, b"x").unwrap();
+            let there = shared.join(name);
+            crate::quick_sort::move_file(&mine, &there).unwrap();
+            assert!(readable(&there), "{name}");
+        }
+        for name in ["a.jpg", "b.jpg"] {
+            let back = private.join(name);
+            crate::quick_sort::move_file(&shared.join(name), &back).unwrap();
+            assert!(!readable(&back), "{name} back");
+        }
+    }
+
     /// Two folders that pass on the same: nothing to do. A file with a right of its own keeps it, as Explorer leaves it.
     #[test]
     fn what_the_folders_pass_on_is_compared() {

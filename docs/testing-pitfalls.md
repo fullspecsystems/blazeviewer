@@ -357,6 +357,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   before the fix. It has the same name and the same folder, and the copy that somebody had compared was the one on the host. Two people looked for a fault in the compiler and
   in AppKit for an hour. So read the build id **inside** the test machine right before each run (`PBBuildID` in the Info.plist, About on Windows), with a hash of the
   executable, and write both down with the result. (Hit 2026-12-31.)
+- **A crate passes `cargo clippy -p blaze-app -p blaze-app-core` and `cargo test --workspace`, but `cargo test -p blaze-app-core` alone doesn't
+  compile: "no `ILFree` in `Win32::UI::Shell`".** Cargo unifies a dependency's features across everything it builds at once, so the `windows`
+  crate came with the features `blaze-app` asks for, and the core used a function behind one it doesn't ask for itself (`Win32_UI_Shell_Common`).
+  Built on its own, or by another crate that leaves `blaze-app` out, it breaks. Check a change to one crate with `-p` for that crate alone, and
+  add the feature to its own `Cargo.toml` or declare the call by hand. The compiler names the gating feature (`the item is gated behind`).
+  (Hit 2026-12-31.)
 
 ## Comparing pictures with a reference
 
