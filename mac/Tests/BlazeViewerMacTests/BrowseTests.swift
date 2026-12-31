@@ -1699,6 +1699,14 @@ final class BrowseTests: XCTestCase {
         let picture = try picture(in: folder)
         XCTAssertTrue(picture.frame.insetBy(dx: -1, dy: -1).contains(number.frame), "on the icon: \(number.frame) in \(picture.frame)")
         XCTAssertNil(shown(BrowseCount.onIconID, in: file))
+        // For a screen reader a tile is one thing, which says its name, what's in it, that it's in the viewer and that it's checked. Its picture, its name
+        // below, the eye and the check don't say any of it again: there was an image without a name and the name a second time in every tile, and the eye
+        // was "show" (task #427).
+        for tile in [folder, file] {
+            let name = tile.accessibilityLabel() ?? ""
+            XCTAssertTrue(NSAccessibility.unignoredChildren(from: tile.accessibilityChildren() ?? []).isEmpty, name)
+            XCTAssertEqual(tile.subviews.compactMap { $0 as? NSControl }.filter(\.isSaid).count, 0, name)
+        }
     }
 
     /// A new folder, and another name for it and for a file. In a folder of the test's own.
