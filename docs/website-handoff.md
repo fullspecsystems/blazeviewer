@@ -80,7 +80,8 @@ Folder, Undo, deleting or moving files.
 - **The sidebar:** Favorites, Pinned, the drives, and a folder tree. View > Hide Sidebar. Pins are Blaze's own and are never written into Finder
   or Explorer. Favorites are read from the system. The drives are under "This PC" on Windows, "Locations" on the Mac and "Drives" on Linux. On Windows the headings fold (a click), and card
   readers without a card aren't shown.
-- **The list and the grid** (no grid on Linux): columns by right-clicking the headings, sizes with Command-Plus and Command-Minus or the slider.
+- **The list and the grid** (no grid on Linux): columns by right-clicking the headings, sizes with Command-Plus and Command-Minus or the slider. On the Mac, the switch between
+  the two is at the bottom left of the list, on the slider's line (since 2026-12-31, so pictures with it beside the filter are out of date). On Windows it's at the top.
   Right Arrow opens a folder in the list, Left Arrow closes it. A click shows a photo. Double-click or Return opens a folder.
 - **Filter:** Command-F or Ctrl+F by name, and a menu for the types of files. Esc clears it.
 - **Numbers at the folders:** as many as Browse would list in there, one level down. None for Desktop, Documents, Downloads, other drives, other

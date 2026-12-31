@@ -210,6 +210,12 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-31, the Mac's edge and the toolbar (Rowan; the owner took it after two trial pictures):** toolbar buttons keep their distance from the window's right edge, so
+  in windows of less than about 1,180 points the usual width (501) ended in the middle of the toolbar's arrows. As long as nobody has dragged the edge, Browse now ends in the
+  gap after its own button (`ToolbarController.gapAfterBrowse`, measured, `BrowsePane.widths(endsBy:)`), down to a list of 230 points. A drag catches in the gap within
+  8 points, and a dragged width stays (`BrowseListWidth`). For the room that needs, the grid/list switch went from the filter's line to the slider's. Its button never moves,
+  open or closed: the owner found that jarring. After 0.12, perhaps: buttons that give way to the edge, as with NSTrackingSeparatorToolbarItem. Windows keeps its switch at the top.
+
 - **2026-12-31 · Rowan · Checked is a pinned row (the owner).** Above the scrolling part of the sidebar, below Viewing, only while something is checked. Count and x are always visible, and
   the x asks nothing: it says what it did, and Undo brings the checks and the row back. While the checked files are listed and the last one goes, the list stays, empty, so that Undo brings
   them back in place. Built on the Mac (`BrowsePinnedRows`), which also moved out of `BrowseSideRow`. Ember built the same for Windows and Linux (`3fe62d47`), tried on both.
