@@ -1569,6 +1569,7 @@ impl SortWork {
                         files,
                         name: name.clone(),
                         mode,
+                        checked: false,
                     })
                 });
                 SortDone::Undone {
@@ -1606,6 +1607,7 @@ impl SortWork {
                         path: path.clone(),
                         handle,
                         movie: movie.clone(),
+                        checked: false,
                     })
                 });
                 let mut movie_stayed = false;

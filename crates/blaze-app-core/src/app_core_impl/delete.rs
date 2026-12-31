@@ -182,8 +182,10 @@ impl AppCore {
         let what = if permanent { What::Delete } else { What::Trash };
         let id = self.next_batch();
         self.open_batch(id, what, 1, is_picture(path));
+        let checked = self.is_checked(path).then(|| path.to_path_buf());
         if let Some(b) = self.selection.batches.last_mut() {
             b.photo = true;
+            b.checked = checked.into_iter().collect();
         }
         let job = TrashJob {
             index: Some(item),
@@ -225,8 +227,8 @@ impl AppCore {
         self.ours_went([&path]);
         let item = self.index_of_path(&path);
         let undo = undo.map(|mut undo| {
-            if let UndoAction::Deletion { index, .. } = &mut undo {
-                *index = item;
+            if let UndoAction::Deletion { index, checked, .. } = &mut undo {
+                (*index, *checked) = (item, b.checked.contains(&path));
             }
             undo
         });

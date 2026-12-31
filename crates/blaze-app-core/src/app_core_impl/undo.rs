@@ -58,10 +58,18 @@ impl AppCore {
             // Undo a delete: the file comes back from the Trash and into the deck at its old place, where it's shown. Its drive may be asleep or gone by now, so
             // that's done on the queue's thread, whichever folder is open.
             deleted @ UndoAction::Deletion { .. } => {
+                let checked = match &deleted {
+                    UndoAction::Deletion {
+                        path,
+                        checked: true,
+                        ..
+                    } => [path.clone()].into(),
+                    _ => Default::default(),
+                };
                 // Undone at once, the photo is still on its way out of the deck. It leaves first, or nobody would put it back.
                 self.flush_pending_delete();
                 let one = vec![deleted];
-                self.undo_batch(false, Default::default(), Default::default(), one, false);
+                self.undo_batch(false, checked, Default::default(), one, false);
                 if let Some(b) = self.selection.batches.last_mut() {
                     b.one = true; // it's called by its name
                 }
@@ -76,7 +84,11 @@ impl AppCore {
                 files,
                 name,
                 mode,
+                checked,
             } => {
+                if checked {
+                    self.selection.check_again.insert(from.clone());
+                }
                 let undo = SortWork::Undo {
                     index,
                     from,

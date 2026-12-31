@@ -201,7 +201,12 @@ Use distinct synthetic file identities and record the exact affected set, confir
        question. That's stricter than "the current viewing folder" while the list shows another one.
     4. *In an archive, a PDF or a library with something checked inside*, the menu's commands for checked files are about that and never about files on a disk. With nothing checked in
        there they're about the files on disk, as Shift-V is.
-  - **Still to do:** the winit host, then R6, R8 and R10 on real screens, and everything in the table below.
+  - **Found on the way, all fixed with a test:** a menu's Move Checked Files to “Best” went into the listed folder when "Best" disappeared while the menu was open. A slideshow went on
+    behind an open menu, so Move to Trash was about the next photo. Uncheck All didn't reach files on a disk with an archive open. One of several rows that a filter took away came back
+    selected alone. A checked photo that was deleted by the photo and brought back at once, with the list open, had lost its check (Armin's random test).
+  - **Privacy:** checks, targets and what Undo knows are in memory only. `checking_files_writes_nothing_to_disk` holds it: no file and no setting changes by checking, listing or asking.
+  - **31 December · Ember · the winit host is on it** (`e2512051`, merged as `111f8378`): native and egui menus from `file_commands()`, 9 of 9 cases with real key and menu events.
+  - **Still to do:** R6, R8 and R10 on real screens, Linux on a screen, and everything in the table below.
 
 | Host | Revision and fixture | R1–R10 results | Performance and privacy | Outstanding and owner |
 |---|---|---|---|---|

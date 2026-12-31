@@ -616,6 +616,56 @@ fn checked_files_are_there_with_an_archive_open_too() {
     assert_eq!(core.browse_checked().count, 4);
 }
 
+/// R9. A checked photo that's deleted or filed by the photo, and comes back with Undo, is still checked. Armin, 2026-12-31: it wasn't when Undo came at once, before the next
+/// photo was there, with the list open. Also when another folder is open by then. And one that wasn't checked isn't.
+#[test]
+fn undo_brings_a_single_photos_check_back() {
+    let ways = [
+        "at once",
+        "with the next photo there",
+        "with another folder open",
+    ];
+    for sort in [false, true] {
+        for (way, when) in ways.iter().enumerate() {
+            for checked in [true, false] {
+                let about = format!("sort {sort}, {when}, checked {checked}");
+                let (_dir, root, mut core) = shelf(2); // a1.jpg here, and one there
+                core.settings.quick_sort[0].folder = Some(root.join("third"));
+                if checked {
+                    core.handle(CoreEvent::MenuAction(Action::ToggleSelected));
+                }
+                let count = core.browse_checked().count;
+                assert_eq!(count, 2 + usize::from(checked), "{about}");
+                match sort {
+                    true => core.quick_sort_to_slot(0),
+                    false => core.handle(CoreEvent::MenuAction(Action::Delete)),
+                }
+                done(&mut core);
+                let gone = !root.join("trip/view.jpg").exists();
+                assert!(gone, "{about}: {}", said(&core));
+                if way > 0 {
+                    core.flush_pending_delete();
+                    let left = core.browse_checked().count;
+                    assert_eq!(left, 2, "{about}: gone with the photo");
+                }
+                if way == 2 {
+                    core.open_paths(vec![root.join("other")], None);
+                }
+                settle(&mut core);
+                core.undo();
+                done(&mut core);
+                settle(&mut core);
+                let back = root.join("trip/view.jpg").exists();
+                assert!(back, "{about}: {}", said(&core));
+                assert_eq!(core.browse_checked().count, count, "{about}");
+                core.handle(CoreEvent::MenuAction(Action::RenameChecked));
+                let names = offered(&mut core);
+                assert_eq!(names.contains(&"view.jpg".into()), checked, "{about}");
+            }
+        }
+    }
+}
+
 /// R6. The File menu says "Move 2 Checked Files to “best”", and while it's open that folder goes away. Then nothing is moved. It went into the listed folder.
 #[test]
 fn the_files_only_go_where_the_menu_said() {
@@ -649,6 +699,44 @@ fn the_files_only_go_where_the_menu_said() {
         "and they're still checked: {}",
         said(&core)
     );
+}
+
+/// Privacy: what somebody checks is in memory only, however they check it, and whatever they ask about it. No file changes, and nothing about it gets into the settings.
+/// Only a command that's confirmed changes files.
+#[test]
+fn checking_files_writes_nothing_to_disk() {
+    let everything = |root: &Path| -> Vec<_> {
+        let walk = crate::walk::Walk::new(root, true, Box::new(|a, b| a.path().cmp(b.path())));
+        let about = |p: PathBuf| {
+            let m = std::fs::metadata(&p).unwrap();
+            (p, m.len(), m.modified().unwrap())
+        };
+        walk.map(|e| about(e.into_path())).collect()
+    };
+    let (_dir, root, mut core) = shelf(0);
+    let settings = |core: &AppCore| toml::to_string(&core.settings).unwrap();
+    let before = (everything(&root), settings(&core));
+    core.handle(CoreEvent::MenuAction(Action::ToggleSelected));
+    core.handle(CoreEvent::MenuAction(Action::SelectAll));
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    core.browse_check_all(core.browse_view().version);
+    assert_eq!(core.browse_checked().count, 13);
+    core.show_checked();
+    settle(&mut core);
+    core.browse_take_keys(false);
+    for action in [Action::RenameChecked, Action::DeleteSelected] {
+        core.handle(CoreEvent::MenuAction(action));
+        offered(&mut core);
+        core.dialog_open = false;
+        core.answer_delete_confirm(false);
+    }
+    core.uncheck_all_files();
+    core.undo();
+    assert_eq!(core.browse_checked().count, 13);
+    core.tick();
+    assert!(everything(&root) == before.0, "a file has changed");
+    assert_eq!(settings(&core), before.1);
 }
 
 /// What the menus cost that ask with every frame, with 10,000 rows and as many checks. By hand: `cargo test --release … what_the_menus_cost -- --ignored --nocapture`.

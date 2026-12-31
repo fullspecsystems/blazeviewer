@@ -708,6 +708,7 @@ impl AppCore {
                     sidecars: outcome.sidecars,
                     files: outcome.files,
                     mode: outcome.mode,
+                    checked: false,
                 });
             }
             SortDone::Filed(job, Err(e)) => b.failed.push(((job.index, job.src), e)),
@@ -724,6 +725,7 @@ impl AppCore {
                         path: job.path,
                         handle,
                         movie: trashed.movie,
+                        checked: false,
                     });
                 }
             }
@@ -1079,6 +1081,7 @@ impl AppCore {
                 files,
                 name,
                 mode,
+                ..
             } => Some(SortWork::Undo {
                 index,
                 from,

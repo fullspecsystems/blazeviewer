@@ -95,6 +95,7 @@ impl Rig {
             path,
             handle,
             movie: None,
+            checked: false,
         });
         self.core.leave_deck(&HashSet::from([index]), Some(0));
         self.shown();

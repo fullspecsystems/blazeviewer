@@ -92,6 +92,11 @@ impl AppCore {
             asked: None,
         };
         let undo_place = job.undo_place;
+        // It loses its check on the way, and gets it back if it stays, or with Undo.
+        match slot.mode == SortMode::Move && self.is_checked(&job.src) {
+            true => _ = self.selection.check_again.insert(job.src.clone()),
+            false => _ = self.selection.check_again.remove(&job.src),
+        }
         if !self.quick_sort_queue().submit(SortWork::File(job)) {
             self.undo_stack.settle(undo_place, None);
             self.show_toast("Sort failed");
@@ -177,6 +182,7 @@ impl AppCore {
                     } else if let Some(index) = index.filter(|_| current) {
                         if mode == SortMode::Move {
                             self.restore_sorted_photo(index, &from);
+                            self.has_its_check_again(&from);
                         }
                         if result == Ok(mode) {
                             self.show_toast_icon(&format!("Returned {name}"), ToastIcon::Undo);
@@ -188,6 +194,7 @@ impl AppCore {
                     } else {
                         // Another folder is open, so it says where.
                         self.files_came_back(std::slice::from_ref(&from));
+                        self.has_its_check_again(&from);
                         let back = crate::undo::back_in(&from);
                         match result {
                             Ok(SortMode::Copy) if mode == SortMode::Move => {
@@ -259,6 +266,25 @@ impl AppCore {
             Some(index) => self.restore_sorted_photo(index, path),
             None => self.files_came_back(&[path.to_path_buf()]),
         }
+        self.has_its_check_again(path);
+    }
+
+    /// A file is where it was, and was checked there.
+    fn has_its_check_again(&mut self, path: &Path) {
+        if !self.selection.check_again.remove(path) {
+            return;
+        }
+        match self.index_of_path(path) {
+            Some(item) => {
+                let id = std::iter::once((item, super::compare::path_id(path)));
+                self.selection.set(id, true);
+            }
+            None => {
+                self.check_file(path, true);
+                self.selection_looks_again();
+            }
+        }
+        self.selection_changed();
     }
 
     fn finish_quick_sort(
@@ -296,10 +322,12 @@ impl AppCore {
                         job.slot_label
                     ));
                 }
+                let checked = !original_left && self.selection.check_again.remove(&job.src);
                 if original_left {
                     self.sorted_photo_stays(current, job.index, &job.src);
                 }
                 let undo = UndoAction::Sorted {
+                    checked,
                     index: job.index.filter(|_| current),
                     from: job.src,
                     to: outcome.dest,

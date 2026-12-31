@@ -124,6 +124,8 @@ pub struct Selection {
     /// The files come from another program, so it's about exactly those. Nothing else goes along that nobody has chosen there, such as a Live Photo's movie: that
     /// would be a surprise (the owner, 2026-12-30). `None`: it goes by what the list shows now.
     pub(crate) exact: Option<bool>,
+    /// Single files that a command or an Undo is about right now, and that were checked: they are again when they're where they were.
+    pub(crate) check_again: HashSet<std::path::PathBuf>,
     /// The checked files on disk, until a check changes.
     pub(crate) checked_on_disk:
         std::cell::RefCell<Option<crate::app_core_impl::command_target::CheckedOnDisk>>,

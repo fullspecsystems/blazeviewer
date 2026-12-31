@@ -143,6 +143,8 @@ pub enum UndoAction {
         handle: crate::delete::RestoreHandle,
         /// A Live Photo's movie, deleted with it.
         movie: Option<crate::delete::RestoreHandle>,
+        /// It was checked, and is again when it's back. For a command about one photo: among many, [`Batch`](Self::Batch) knows.
+        checked: bool,
     },
     /// Undo a Quick Sort (task #136): put the file back where it came from and re-insert it
     /// into the playlist at `index`.
@@ -169,6 +171,8 @@ pub enum UndoAction {
         files: Vec<crate::quick_sort::SortedFile>,
         name: String,
         mode: crate::quick_sort::SortMode,
+        /// As for [`Deletion`](Self::Deletion).
+        checked: bool,
     },
     /// Undo one command for many files ([`crate::batch`]): each entry is one of the above.
     Batch {
