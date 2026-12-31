@@ -703,7 +703,15 @@ impl DecodePool {
             {
                 return Err(DecodeError::NothingToShow("It's only in the cloud.".into()));
             }
+            // Where a film's preview is only a flat placeholder, Browse asks for its picture right away. The viewer gets that by its own way, which Browse
+            // has no part in, and films were black boxes in its grid (Armin, Windows, 2026-12-31).
+            let film = crate::browse_tiles::is_film(source, item);
+            let preview = preview && !(film && crate::engine::poster_select_supported());
             let img = decode(source, item, fit, preview, purpose, cancel)?;
+            // Without one, its icon says more than a black box.
+            if film && crate::engine::is_flat_placeholder(&img) {
+                return Err(DecodeError::NothingToShow("no picture in there".into()));
+            }
             let edge = fit.map_or(crate::thumbs::THUMB_EDGE, |f| f.max_width);
             let tile = blaze_decode::derive_thumbnail(img, edge);
             tile.ok_or_else(|| DecodeError::Corrupt("no tile for this kind of picture".into()))
