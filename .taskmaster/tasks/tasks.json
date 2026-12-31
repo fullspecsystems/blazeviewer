@@ -3112,8 +3112,8 @@
           {
             "id": 5,
             "title": "Try it with real files",
-            "description": "Read only, with Rach's hard cases. No names or pictures of songs in the repo.",
-            "status": "pending"
+            "description": "Read only, with Rach's hard cases. No names or pictures of songs in the repo. JD plays their own collection with it since 2026-12-31, and Rach has read 1,209 songs of it.",
+            "status": "done"
           }
         ]
       },
@@ -3130,7 +3130,7 @@
         "id": 420,
         "title": "Raw CD+G rips: a .bin with music and graphics",
         "description": "JD, 2026-12-31, for 0.12.0. One file per song, uncompressed: sectors of 2,448 bytes, 75 a second. The first 2,352 are 16-bit little-endian stereo at 44.1 kHz, the last 96 are four .cdg packets. So one file gives the sound and the graphics, and Song::from_bytes takes the joined 96-byte pieces. A .bin can be anything: it's one of these when its size divides by 2,448 and the pieces give a song with parity present and graphics. Whole files have 30 to 50 MB, and the title needs only the first minute. The .cue beside them lists one file per track with old Windows paths, and can wait. Some .bin files are really plain .cdg files. Without parity only the sound plays. Format notes by Rach, who has checked three real ones. Built 2026-12-31 (RawBin, RawSong in blaze-source): three real rips are recognized in 0.1 to 0.3 s over the network and show their title. Still to do: compare the words with real sound, as nobody has measured whether a drive adds a lag. Then the guides.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           418
@@ -3160,8 +3160,8 @@
           {
             "id": 3,
             "title": "Music tracks by the .cue",
-            "description": "",
-            "status": "pending"
+            "description": " After 0.12, as images with music tracks are rare.",
+            "status": "deferred"
           }
         ]
       },
@@ -3169,7 +3169,7 @@
         "id": 422,
         "title": "Archives in the browser: folders to open, and the files Blaze can't show",
         "description": "An open archive is one flat list today: every file that Blaze can show, with its folder beside the name. JD, 2026-12-31: \"can we still peruse the contents in the browser? Presumably the answer is yes, which makes this a pretty useful application for exploring archives.\" So: its folders as rows, open them with the triangle or by going in, the address bar and Up inside, and with All Files on everything else as well. Together with #249 (extract) and #419 (the card). For ZIP, tar, RAR and disc images the listing is there. 7z has names for all files, but only keeps those it can show. JD's go for 0.12: 2026-12-31, \"Yes, blaze viewer is quickly becoming the application of choice for reading old hard drives\".",
-        "status": "in-progress",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           419

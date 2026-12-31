@@ -12,7 +12,8 @@ impl AppCore {
     pub fn browse_count(&self, row: usize) -> Option<usize> {
         let rows = self.browse_rows()?;
         let (listing, entry) = (rows.listing()?, *rows.entries.get(row)?);
-        self.browse.counts.of(listing.folder(entry)?.at())
+        let folder = listing.folder(entry)?;
+        folder.count.or_else(|| self.browse.counts.of(folder.at()))
     }
 
     /// Take in the numbers there are, and look into the folders in view that have none. Whether there's a new one.
@@ -68,7 +69,7 @@ impl AppCore {
         }
         let end = rows.entries.len().min(view.last.saturating_add(1));
         let in_view = rows.entries.get(view.first..end).unwrap_or_default();
-        // For one in an archive nobody asks a drive. Its number comes from the names, once somebody has been in it.
+        // For one in an archive nobody asks a drive. Its number comes with it.
         let folders = in_view.iter().filter_map(|&e| listing.folder(e)?.on_disk());
         let old = folders.filter(|f| b.counts.is_old(f, now));
         let above = |path: &Path| path.parent().map(Drive::to_list);

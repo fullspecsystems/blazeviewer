@@ -290,7 +290,8 @@ impl Packed {
     /// What's directly in `folder`, folders first and by name, as in a folder on a disk. `others`: with the files that Blaze can't show. `None` when the archive has no such folder.
     pub fn list(&self, folder: &Path, others: bool) -> Option<Listing> {
         let inside = self.inside(folder)?;
-        let mut folders: BTreeMap<&str, ()> = BTreeMap::new();
+        // Each with how many files are right in it, and which folders.
+        let mut folders: BTreeMap<&str, (usize, HashSet<&str>)> = BTreeMap::new();
         let mut files: Vec<(&str, File)> = Vec::new();
         let mut left_out = 0;
         let mut there = inside.is_empty();
@@ -311,7 +312,13 @@ impl Packed {
             let hidden = !others && matches!(file, File::Other(_));
             match parts.next() {
                 // A folder with nothing to show in it is there all the same, as on a disk.
-                Some(_) => _ = folders.insert(name, ()),
+                Some(second) => {
+                    let (files, inside) = folders.entry(name).or_default();
+                    match parts.next() {
+                        Some(_) => _ = inside.insert(second),
+                        None => *files += usize::from(!hidden),
+                    }
+                }
                 None if hidden => left_out += 1,
                 None => files.push((name, file)),
             }
@@ -319,12 +326,14 @@ impl Packed {
         if !there {
             return None;
         }
-        let mut folders: Vec<&str> = folders.into_keys().collect();
-        folders.sort_by(|a, b| blaze_source::order::name_cmp(a, b));
+        let mut folders: Vec<(&str, usize)> = (folders.into_iter())
+            .map(|(name, (files, inside))| (name, files + inside.len()))
+            .collect();
+        folders.sort_by(|a, b| blaze_source::order::name_cmp(a.0, b.0));
         files.sort_by(|a, b| blaze_source::order::name_cmp(a.0, b.0));
         let folders: Vec<Folder> = folders
             .into_iter()
-            .map(|name| Folder::in_an_archive(folder.join(as_part(name)), name.into()))
+            .map(|(name, n)| Folder::in_an_archive(folder.join(as_part(name)), name.into(), n))
             .collect();
         let view = View::new(self.clone(), files.into_iter().map(|f| f.1).collect());
         let sizes = (0..view.len()).map(|i| Facts {

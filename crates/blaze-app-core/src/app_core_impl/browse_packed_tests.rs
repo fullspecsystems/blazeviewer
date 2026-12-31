@@ -91,6 +91,12 @@ fn an_archive_has_folders() {
     assert_eq!(rows(&o.core), ["Fonts", "Trip", "Zoo", "cover.jpg"]);
     let view = o.core.browse_view();
     assert_eq!((view.title.as_str(), view.folder), ("trip.zip", None));
+    // The gray numbers are there at once, as nobody has to look into anything.
+    let count = |name: &str| o.core.browse_count(o.row(name).row);
+    assert_eq!(
+        [count("Fonts"), count("Trip"), count("Zoo")],
+        [Some(0), Some(2), Some(1)]
+    );
     // In with a double-click, up again, and the row is the one somebody comes from.
     let trip = o.row("Trip");
     assert!(o.core.browse_open(trip));

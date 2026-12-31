@@ -66,7 +66,16 @@ fn a_folder_in_an_archive_looks_like_one_on_a_disk() {
     assert_eq!(rows(&top), ["Fonts/", "Trip 2/", "Trip 10/", "b.jpg"]);
     assert_eq!(top.left_out, 1);
     assert_eq!(top.folders[1].at(), p.path_of("Trip 2"));
+    // How much somebody would see in each: "Trip 2" has a photo, a folder and a text.
+    let counts = |l: &Listing| {
+        l.folders
+            .iter()
+            .map(|f| f.count.unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(counts(&top), [0, 2, 1]);
     let all = list("/x/a.zip", true).unwrap();
+    assert_eq!(counts(&all), [1, 3, 1]);
     assert_eq!(
         rows(&all),
         ["Fonts/", "Trip 2/", "Trip 10/", "(a.txt)", "b.jpg"]
@@ -183,6 +192,10 @@ proptest::proptest! {
             for f in list.folders.iter() {
                 proptest::prop_assert_eq!(f.at().parent(), Some(&*folder), "it leads out of there");
                 left.push(f.at().to_path_buf());
+            }
+            for f in list.folders.iter() {
+                let inside = p.list(f.at(), true).unwrap();
+                proptest::prop_assert_eq!(f.count, Some(inside.len()), "{}", f.name);
             }
             for i in 0..list.files.len() {
                 let name = list.files.name(i).to_string();

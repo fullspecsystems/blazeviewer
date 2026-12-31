@@ -25,6 +25,8 @@ pub struct Folder {
     at: PathBuf,
     pub name: String,
     packed: bool,
+    /// How much is in there, for one in an archive: that's known with the names. On a disk somebody has to look ([`browse_counts`](crate::browse_counts)).
+    pub count: Option<usize>,
 }
 
 impl Folder {
@@ -33,14 +35,16 @@ impl Folder {
             at: path,
             name,
             packed: false,
+            count: None,
         }
     }
 
-    pub(crate) fn in_an_archive(made_up: PathBuf, name: String) -> Self {
+    pub(crate) fn in_an_archive(made_up: PathBuf, name: String, count: usize) -> Self {
         Folder {
             at: made_up,
             name,
             packed: true,
+            count: Some(count),
         }
     }
 
@@ -194,12 +198,16 @@ impl Listing {
     /// about the rest. Linux doesn't say it together with the names.
     pub fn is_like(&self, other: &Listing) -> Option<bool> {
         let names = || (0..self.len()).all(|e| self.path_of(e) == other.path_of(e));
+        fn counts(l: &Listing) -> impl Iterator<Item = Option<usize>> + '_ {
+            l.folders.iter().map(|f| f.count)
+        }
         let same = self.len() == other.len()
             && self.folders.len() == other.folders.len()
             && self.whole == other.whole
             && self.left_out == other.left_out
             && self.above == other.above
-            && names();
+            && names()
+            && counts(self).eq(counts(other));
         match (same, &self.facts, &other.facts) {
             (false, ..) => Some(false),
             (true, Some(a), Some(b)) => Some(a == b),
