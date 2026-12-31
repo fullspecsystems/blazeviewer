@@ -3184,6 +3184,14 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 424,
+        "title": "Windows: Blaze in a dark high-contrast theme, and Narrator after a toolbar toggle",
+        "description": "Armin, 2026-12-31, ARM64 VM, the native toolbar's branch (bcc5f59a), High Contrast #1, #2, Black and White switched with Blaze open. The toolbar itself takes the theme's colours (every point of its 14 buttons is one of them or a mix of two, icons 3 to 1 or more; the slideshow button's icon over the highlight is fixed in ca1e8009). The rest of Blaze doesn't follow a dark contrast theme: Browse, Settings and the area round the photo are white or light grey beside a dark toolbar and menu bar. In Browse with #1 the tree's arrows are pale on white and nearly gone, and \"Name\" in the list's heading is pale on light blue. In Settings with #1, Done is white on light blue. Not measured further. Not yet known whether 0.11.2 does the same: compare it in the same themes first; if 0.11.2 is right there, it's a regression to fix before 0.12. To do: Browse's native pane (its colours are its own, browse_native's Colors) and the egui panels and dialogs (blaze_ui's Palette) take the theme's system colours while SPI_GETHIGHCONTRAST is on, as toolbar_native's look() does; WM_SETTINGCHANGE / WM_SYSCOLORCHANGE redraws them. Also: Narrator doesn't say a toolbar toggle's new state after its press (it reads it when it comes back to the button); the focus goes back to the photo at once, which stays. A UiaRaiseNotificationEvent from the stand-in with \"Slideshow on\" and the like is the way tried first.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": []
       }
     ],
     "metadata": {
