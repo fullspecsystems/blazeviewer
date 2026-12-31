@@ -483,6 +483,8 @@ pub struct DialogWindow {
     egui_ctx: egui::Context,
     shaped: crate::shaped_text::ShapedText,
     egui_state: egui_winit::State,
+    /// What Narrator, NVDA and Orca read of it (task #416).
+    access: crate::access::Access,
     egui_renderer: egui_wgpu::Renderer,
     /// Whether this dialog renders in dark mode (resolved once from the OS theme at
     /// open). Reapplied to the design-system style every frame via `pbui::apply_style`.
@@ -948,6 +950,8 @@ impl DialogWindow {
             attrs = attrs.with_owner_window(owner);
         }
         let window = Arc::new(event_loop.create_window(attrs).ok()?);
+        // For screen readers (task #416), before the window is first shown, as AccessKit wants.
+        let access = crate::access::Access::new(&window);
         // Match the viewer: point the title-bar / taskbar icon at the exe's multi-size
         // .ico so the small size is its purpose-rendered bitmap, not a crude downscale.
         #[cfg(windows)]
@@ -1056,6 +1060,7 @@ impl DialogWindow {
             egui_ctx,
             shaped: Default::default(),
             egui_state,
+            access,
             egui_renderer,
             dark_ui,
             about_logo: None,
@@ -1363,6 +1368,7 @@ impl DialogWindow {
 
     /// Feed a winit event to egui; returns whether egui wants a repaint.
     pub fn on_event(&mut self, event: &WindowEvent) -> bool {
+        self.access.on_event(&self.window, event);
         if held_answer(event, typing(self.egui_state.egui_ctx())) {
             return false;
         }
@@ -1410,7 +1416,8 @@ impl DialogWindow {
         // Reassert the design-system style each frame (cheap; off the photo hot path)
         // so it survives egui's own theme bookkeeping.
         pbui::apply_style(&self.egui_ctx, self.dark_ui);
-        let raw_input = self.egui_state.take_egui_input(&self.window);
+        let mut raw_input = self.egui_state.take_egui_input(&self.window);
+        self.access.before_frame(&self.egui_ctx, &mut raw_input);
         let ctx = self.egui_ctx.clone();
         let kind = self.kind;
         let dark_ui = self.dark_ui;
@@ -1621,6 +1628,7 @@ impl DialogWindow {
         }
 
         self.shaped.apply(&self.egui_ctx, &mut full_output);
+        self.access.after_frame(&mut full_output.platform_output);
         self.egui_state
             .handle_platform_output(&self.window, full_output.platform_output);
         let paint_jobs = self
@@ -5649,6 +5657,70 @@ mod when_tests {
             "{earlier} / {older}"
         );
         assert_ne!(earlier.split(", ").next(), older.split(", ").next());
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::confirm_dialog;
+    use egui::accesskit::Role;
+
+    /// What Narrator, NVDA and Orca find in the question before something is deleted for good (task #416): its two buttons,
+    /// the question and what follows it, and the focus on the default button. Nothing at all was there before.
+    #[test]
+    fn a_screen_reader_finds_the_delete_questions_buttons_and_words() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut update = None;
+        for _ in 0..3 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 220.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(raw, |ctx| {
+                let _ = confirm_dialog(ctx, "Delete 3 files permanently?", false);
+            });
+            update = out.platform_output.accesskit_update.or(update);
+        }
+        let update = update.expect("a tree while a screen reader is there");
+        let said = |n: &egui::accesskit::Node| {
+            [n.name(), n.value()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let button = |name: &str| {
+            update
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Button && said(n) == name)
+                .map(|(id, _)| *id)
+        };
+        let cancel = button("Cancel").expect("Cancel is a button");
+        let delete = button("Delete").expect("Delete is a button");
+        assert_ne!(cancel, delete);
+        let words: Vec<String> = update.nodes.iter().map(|(_, n)| said(n)).collect();
+        for want in [
+            "Delete 3 files permanently?",
+            "This operation cannot be undone.",
+        ] {
+            assert!(words.iter().any(|w| w == want), "{want:?} in {words:?}");
+        }
+        assert_eq!(update.focus, delete, "the default button has the focus");
+    }
+
+    /// Without a screen reader, egui builds no tree: it costs nothing.
+    #[test]
+    fn without_a_screen_reader_nothing_is_built() {
+        let ctx = egui::Context::default();
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            let _ = confirm_dialog(ctx, "Delete 3 files permanently?", false);
+        });
+        assert!(out.platform_output.accesskit_update.is_none());
     }
 }
 

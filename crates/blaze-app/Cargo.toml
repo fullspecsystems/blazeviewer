@@ -80,7 +80,9 @@ egui = "0.29"
 egui-wgpu = "0.29"
 # Default features give clipboard + `links` (so the About hyperlink opens a browser);
 # the Linux wayland/x11 backends are cfg-gated out on Windows.
-egui-winit = "0.29"
+# AccessKit: what egui draws, for Narrator, NVDA and Orca (task #416, src/access.rs). It builds nothing until a screen
+# reader asks.
+egui-winit = { version = "0.29", features = ["accesskit"] }
 # Use the same browser launcher as egui-winit for the native Help menu.
 webbrowser = "1"
 # Block on wgpu adapter/device init for the dialog window's own GPU surface.
