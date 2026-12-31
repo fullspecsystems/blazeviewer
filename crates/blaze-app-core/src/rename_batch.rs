@@ -113,6 +113,7 @@ const STILL_THERE: &str = "Another file still has that name.";
 /// As when a drive is pulled out. Then it's the same with all the others.
 const FOLDER_GONE: &str = "Its folder isn't there anymore.";
 const ANOTHER: &str = "Something else has its old name now.";
+const LOCKED: &str = "It's locked in Finder.";
 
 /// Why something couldn't be done, in words for the person.
 fn words(e: &io::Error) -> String {
@@ -274,7 +275,12 @@ pub(crate) fn run_on(
                 (talk.progress)(done);
                 break None;
             };
-            let why = words(&e);
+            let mut why = words(&e);
+            // The system says no more than that somebody mayn't, and everywhere else Blaze knows better (Fabio, 2026-12-31).
+            let mut from = units[who].files.iter().map(|m| m.from.as_path());
+            if e.kind() == io::ErrorKind::PermissionDenied && from.any(crate::delete::is_locked) {
+                why = LOCKED.into();
+            }
             if !stuck.is_empty() {
                 // It couldn't even be put back, as when a drive is pulled out. Undo knows where these are.
                 let odd = Unit {

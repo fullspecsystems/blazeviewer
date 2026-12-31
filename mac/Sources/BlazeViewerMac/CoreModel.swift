@@ -666,7 +666,9 @@ final class CoreModel {
     /// live slider drag updates the tree / inspector / scan pill / toast immediately.
     private(set) var panelOpacity: Double = 0.92
     /// An NSAlert sheet (confirm/message) is up — gates the key monitor like `panelOpen`.
-    @ObservationIgnored private var alertUp = false
+    @ObservationIgnored var alertUp = false
+    /// Blaze waits for an answer: a question, a sheet or an Open panel is up. The photo behind it can't be seen to by keys, and by menu commands neither.
+    var isAsking: Bool { panelOpen || alertUp || activeSheet != nil }
     /// Opens the SwiftUI Settings scene — injected by the root view (`openSettings` is an
     /// Environment action only a view can reach).
     @ObservationIgnored var openSettingsAction: (() -> Void)?
@@ -801,7 +803,7 @@ final class CoreModel {
         // Keys drive the viewer only while a native panel (NSOpenPanel), an alert, or
         // a dialog sheet doesn't own the keyboard (don't swallow the password field's
         // typing!) …
-        if panelOpen || alertUp || activeSheet != nil {
+        if isAsking {
             return alertUp && Self.isHeldAnswer(event) ? nil : event
         }
         // … and only when the event is aimed at the VIEWER window. Gate on the event's
@@ -1065,6 +1067,7 @@ final class CoreModel {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.menuTrackingDepth += 1
+                    if self.menuTrackingDepth == 1, self.isAsking { self.menuBar?.holdBack() }
                     self.core.menu_is_open(true)
                     self.restoreIdleCursor()
                     let title = (note.object as? NSMenu)?.title ?? "?"
@@ -1085,6 +1088,7 @@ final class CoreModel {
                     // Apply any chrome / main-menu clobber that arrived while the
                     // menu was open.
                     if self.menuTrackingDepth == 0 {
+                        self.menuBar?.letGo()
                         self.core.menu_is_open(false)
                         self.restartCursorTimer()
                         self.assertWindowChrome()

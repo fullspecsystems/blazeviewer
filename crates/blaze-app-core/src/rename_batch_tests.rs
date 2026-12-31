@@ -213,6 +213,28 @@ fn a_file_that_cant_be_renamed_is_asked_about_once() {
     );
 }
 
+/// The system only says that somebody mayn't, and they have locked it themselves (Fabio, 2026-12-31).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_locked_file_is_called_locked() {
+    let f = Folder::new();
+    let units = f.units(&[(s("a"), s("b"), ONE), (s("x"), s("y"), ONE)]);
+    f.make(&units);
+    let name = std::ffi::CString::new(f.1.join("a.jpg").to_str().unwrap()).unwrap();
+    // SAFETY: the path ends in a zero, and it's a file of this test.
+    let lock = |flags| unsafe { libc::chflags(name.as_ptr(), flags) };
+    assert_eq!(lock(libc::UF_IMMUTABLE as _), 0);
+    let mut asked = Vec::new();
+    let out = go(&mut Real, &units, |q| {
+        asked.push(q.why);
+        Answer::Skip
+    });
+    lock(0);
+    assert_eq!(asked, [s("It's locked in Finder.")]);
+    assert_eq!(out.skipped, [(s("a.jpg"), s("It's locked in Finder."))]);
+    assert_eq!(names(&f), "a.jpg=a.jpg y.jpg=x.jpg");
+}
+
 #[test]
 fn every_answer_does_what_it_says() {
     let all = |answer: Answer, fails: Vec<usize>| {

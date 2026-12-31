@@ -244,17 +244,18 @@ impl Counts {
         }
     }
 
-    /// "9 files get new names, in 3 new folders. 2 stay as they are."
-    pub fn summary(&self) -> String {
+    /// "9 files get new names, in 3 new folders. 2 stay as they are." Or items, if there are folders among them.
+    pub fn summary(&self, items: bool) -> String {
+        let what = if items { "item" } else { "file" };
         let folders = match self.new_folders {
             0 => String::new(),
             1 => ", in 1 new folder".into(),
             n => format!(", in {} new folders", number(n)),
         };
         let get = match self.renamed {
-            0 => return "No file gets a new name.".into(),
-            1 => format!("1 file gets a new name{folders}."),
-            n => format!("{} files get new names{folders}.", number(n)),
+            0 => return format!("No {what} gets a new name."),
+            1 => format!("1 {what} gets a new name{folders}."),
+            n => format!("{} {what}s get new names{folders}.", number(n)),
         };
         match self.all - self.renamed {
             0 => get,
@@ -292,13 +293,14 @@ pub fn working(done: usize, all: usize, undoes: bool) -> String {
     }
 }
 
-/// What came of it, for the message afterwards.
-pub fn finished(renamed: usize, all: usize, skipped: usize) -> String {
+/// What came of it, for the message afterwards. `items`: there are folders among them.
+pub fn finished(renamed: usize, all: usize, skipped: usize, items: bool) -> String {
+    let what = if items { "item" } else { "file" };
     let files = |n: usize| {
         if n == 1 {
-            "1 file".to_string()
+            format!("1 {what}")
         } else {
-            format!("{} files", number(n))
+            format!("{} {what}s", number(n))
         }
     };
     match (renamed, skipped) {
@@ -488,7 +490,7 @@ mod tests {
                 marked: 0,
                 new_folders,
             }
-            .summary()
+            .summary(false)
         };
         assert_eq!(
             counts(11, 9, 3),
@@ -500,6 +502,14 @@ mod tests {
         );
         assert_eq!(counts(1, 1, 1), "1 file gets a new name, in 1 new folder.");
         assert_eq!(counts(3, 0, 0), "No file gets a new name.");
+        let two = Counts {
+            all: 2,
+            renamed: 2,
+            ..Default::default()
+        };
+        assert_eq!(two.summary(true), "2 items get new names.");
+        assert_eq!(finished(2, 2, 0, true), "Renamed 2 items");
+        assert_eq!(finished(1, 1, 0, true), "Renamed 1 item");
         assert_eq!(
             (rename(1200, false), rename(1, true), rename(0, false)),
             (
@@ -508,13 +518,13 @@ mod tests {
                 "Rename".into()
             )
         );
-        assert_eq!(finished(1200, 1200, 0), "Renamed 1,200 files");
+        assert_eq!(finished(1200, 1200, 0, false), "Renamed 1,200 files");
         assert_eq!(
-            finished(7, 12, 2),
+            finished(7, 12, 2, false),
             "Renamed 7 of 12 files. 2 were skipped and have their old names."
         );
         assert_eq!(
-            finished(2, 3, 1),
+            finished(2, 3, 1, false),
             "Renamed 2 of 3 files. One was skipped and has its old name."
         );
         assert_eq!(number(1_234_567), "1,234,567");

@@ -400,8 +400,9 @@ impl UndoAction {
                 action => action.menu_label(),
             },
             UndoAction::Folder(back) => back.work.undo_label(),
-            UndoAction::Renames { all, .. } => {
-                format!("Undo {}", crate::rename_words::rename(*all, false))
+            UndoAction::Renames { all, units, .. } => {
+                let folders = units.iter().any(|u| u.is_folder());
+                format!("Undo {}", crate::rename_words::rename(*all, folders))
             }
             UndoAction::Deselected { .. } => "Undo Uncheck All".into(),
             UndoAction::LibraryDelete(_) => "Undo Delete…".into(),

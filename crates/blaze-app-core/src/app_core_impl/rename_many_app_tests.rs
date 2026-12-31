@@ -250,6 +250,10 @@ fn folders_get_new_names_with_what_is_in_them() {
         paths,
         trip.at(&["x Day 1/a.jpg", "x Day 2/b.jpg", "x c.jpg"])
     );
+    // They were called files, although two of them are folders (Fabio, 2026-12-31).
+    let undo = core.undo_stack.last().unwrap().menu_label();
+    assert_eq!(undo, "Undo Rename 3 Items");
+    assert_eq!(toast(&core), "Renamed 3 items");
     core.undo();
     finish(&mut core);
     assert_eq!(trip.now(), before);

@@ -145,12 +145,50 @@ final class MenuBar: NSObject {
             if TextFocus.take(id, event: key, in: text) { return }
         }
         if let panel = NSApp.keyWindow as? RenamePanel, panel.takes(id, byKey: NSApp.currentEvent?.type == .keyDown) { return }
+        if isHeldBack(id) { return }
         model?.menuAction(id)
+    }
+
+    /// While a question is up, the commands are about something behind it that nobody can get at. Command-Delete deleted the next photo, and the question went on asking about
+    /// the one before (Fabio, 2026-12-31): a menu's own shortcuts don't come through `CoreModel.forward`, which holds back all other keys. The Mac beeps at a command that
+    /// can't be had, and so does this, but not at each repeat of a held key.
+    private func isHeldBack(_ id: String? = nil) -> Bool {
+        guard let model, !Self.mayAct(id, asking: model.isAsking) else { return false }
+        let event = NSApp.currentEvent
+        if event?.type != .keyDown || event?.isARepeat == false { beep() }
+        return true
+    }
+    /// For tests, which make no sound.
+    var beep: () -> Void = { NSSound.beep() }
+
+    /// Those that are about Blaze and not about what's on screen. Quitting is always possible.
+    private static let always: Set<String> = ["quit", "about", "settings"]
+    static func mayAct(_ id: String?, asking: Bool) -> Bool { !asking || id.map(always.contains) == true }
+
+    /// Gray while the menu is open and a question is up.
+    private var heldBack: [NSMenuItem] = []
+
+    func holdBack() {
+        func gray(_ menu: NSMenu) {
+            for item in menu.items {
+                if let sub = item.submenu { gray(sub) }
+                guard item.isEnabled, item.target === self, item.action != nil, !Self.mayAct(item.representedObject as? String, asking: true) else { continue }
+                item.isEnabled = false
+                heldBack.append(item)
+            }
+        }
+        if let menu { gray(menu) }
+    }
+
+    func letGo() {
+        for item in heldBack { item.isEnabled = true }
+        heldBack = []
     }
 
     /// The Mac's own full screen, from the menu or its shortcut. The viewer's goes through the model, which knows
     /// about Blaze's F mode (#342). Another window's stays its own affair.
     @objc func toggleFullScreen(_ sender: Any?) {
+        if isHeldBack() { return }
         if let key = NSApp.keyWindow, let model, key !== model.hostWindow {
             key.toggleFullScreen(sender)
             return
@@ -177,7 +215,7 @@ final class MenuBar: NSObject {
         guard let model else { return }
         switch Self.pasteGoes(typing: TextFocus.view?.isEditable == true, browse: model.browse.state) {
         case .text: NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: sender)
-        case .files: model.browse.pasteByKey()
+        case .files: if !isHeldBack() { model.browse.pasteByKey() }
         }
     }
 
@@ -461,7 +499,7 @@ final class MenuBar: NSObject {
     }
 
     private var pickChecked: NSMenuItem?
-    @objc private func pickCheckedFiles() { model?.browse.pickChecked() }
+    @objc private func pickCheckedFiles() { if !isHeldBack() { model?.browse.pickChecked() } }
 
     /// View > Hide Sidebar with Finder's key: Browse's column with Favorites, pins, drives and folders goes, and the list
     /// gets its room (the owner, 2026-12-29). The model keeps the title, and whether there's a Browse to have a sidebar.
@@ -475,7 +513,7 @@ final class MenuBar: NSObject {
         return item
     }
 
-    @objc private func toggleSidebar() { model?.browse.toggleSidebar() }
+    @objc private func toggleSidebar() { if !isHeldBack() { model?.browse.toggleSidebar() } }
 
     /// A folder in the one Browse lists, with the field for its name open on it (task #360). Finder's key for it (the
     /// owner, 2026-12-29). While Browse has the keys the core does it by itself; this is for when the photo has them.
@@ -514,10 +552,11 @@ final class MenuBar: NSObject {
     }
 
     @objc private func putChecked(_ sender: NSMenuItem) {
+        if isHeldBack() { return }
         guard let to = sender.representedObject as? String, !to.isEmpty else { return }
         model?.browse.putChecked(into: to, moving: sender.tag == 1)
     }
-    @objc private func makeNewFolder() { model?.browse.makeFolder() }
+    @objc private func makeNewFolder() { if !isHeldBack() { model?.browse.makeFolder() } }
 
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {
         let menu = NSMenu(title: title)
@@ -594,6 +633,7 @@ final class MenuBar: NSObject {
     }
 
     @objc private func sortSelected(_ sender: NSMenuItem) {
+        if isHeldBack() { return }
         model?.sortSelected(sender.tag)
     }
 
@@ -637,6 +677,7 @@ final class MenuBar: NSObject {
     /// An audio row was chosen. Carries the row index, like the subtitle rows — the core
     /// turns it into whichever locator this file's backend speaks.
     @objc private func pickAudioTrack(_ sender: NSMenuItem) {
+        if isHeldBack() { return }
         guard let row = sender.representedObject as? Int else { return }
         model?.selectAudioTrack(row)
     }
@@ -653,6 +694,7 @@ final class MenuBar: NSObject {
     /// string-encoding a track id into the `fire(_:)` Action-id path, which that path has
     /// no way to express.
     @objc private func pickSubtitleTrack(_ sender: NSMenuItem) {
+        if isHeldBack() { return }
         guard let row = sender.representedObject as? Int else { return }
         model?.selectSubtitleTrack(row)
     }
@@ -1167,16 +1209,19 @@ extension MenuBar: NSMenuDelegate {
     }
 
     @objc private func pickTitle(_ sender: NSMenuItem) {
+        if isHeldBack() { return }
         guard let deck = sender.representedObject as? UInt64 else { return }
         model?.playDiscTitle(deck: deck, row: sender.tag)
     }
 
     @objc private func pickChapter(_ sender: NSMenuItem) {
+        if isHeldBack() { return }
         guard let session = sender.representedObject as? UInt64 else { return }
         model?.selectChapter(session: session, row: sender.tag)
     }
 
     @objc private func pickSpeed(_ sender: NSMenuItem) {
+        if isHeldBack() { return }
         guard let speed = sender.representedObject as? Float else { return }
         model?.setPlaybackSpeed(speed)
     }

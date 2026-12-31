@@ -104,7 +104,7 @@ fn what_belongs_to_a_file_goes_along() {
     let plan = settled(&desk);
     assert_eq!(names(&plan), ["New/Iceland 1.HEIC", "New/Iceland 2.jpg"]);
     assert_eq!(
-        plan.counts.summary(),
+        plan.counts.summary(false),
         "2 files get new names, in 1 new folder."
     );
     let mut moves = moves(&folder, &plan);

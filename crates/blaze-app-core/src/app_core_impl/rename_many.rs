@@ -335,7 +335,7 @@ impl AppCore {
             // The rows are still those from before the mistake, so nothing is promised about them.
             status: match plan.reading {
                 _ if plan.trouble.is_some() => String::new(),
-                0 => plan.counts.summary(),
+                0 => plan.counts.summary(plan.folders),
                 n => words::reading(n),
             },
             button: words::rename(goes, plan.folders),
@@ -700,6 +700,7 @@ impl AppCore {
             );
         }
         let all: usize = units.iter().map(|u| u.counts).sum();
+        let some_folders = units.iter().any(|u| u.is_folder());
         let done = out.count();
         let (folders, files): (Vec<&Unit>, Vec<&Unit>) =
             out.renamed.iter().partition(|u| u.is_folder());
@@ -758,7 +759,7 @@ impl AppCore {
         b.says = failed.clone().or_else(|| {
             Some(match undoes {
                 true => words::put_back(done, all),
-                false => words::finished(done, all, out.skipped.len()),
+                false => words::finished(done, all, out.skipped.len(), some_folders),
             })
         });
         b.trouble = failed.is_some() || done == 0;
