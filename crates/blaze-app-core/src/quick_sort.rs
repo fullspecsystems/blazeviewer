@@ -654,7 +654,9 @@ impl WentAlong {
 /// Whether a file can go along with a photo: those come after the photos when they're filed, and before them on the way to the Trash.
 pub(crate) fn may_go_along(path: &Path) -> bool {
     let ending = path.extension().and_then(|e| e.to_str());
-    ending.is_some_and(|e| MOTION_EXTS.iter().any(|m| e.eq_ignore_ascii_case(m)))
+    // A song's karaoke graphics as well.
+    let all = || MOTION_EXTS.iter().chain(&["cdg", "mcg"]);
+    ending.is_some_and(|e| all().any(|m| e.eq_ignore_ascii_case(m)))
 }
 
 /// The same where all files are listed and somebody has chosen the companions themselves.
@@ -1285,6 +1287,12 @@ impl PurgeJob {
         }
         for part in &self.what.parts {
             if let Err(stays) = crate::delete::delete_from_trash(part, stop) {
+                // A photo without its movie: "Nothing was deleted" would be wrong.
+                let stays = if gone.is_empty() {
+                    stays
+                } else {
+                    Stays::Partly
+                };
                 return (Err(stays), gone);
             }
             gone.push(part.handle.key());
@@ -1647,7 +1655,14 @@ impl SortWork {
             } => {
                 let result = crate::delete::restore(handle.clone());
                 let mut out: Vec<Key> = result.iter().map(|()| handle.key()).collect();
-                let again = (result.is_err() && !folder_is_there(&path)).then(|| {
+                let away = !folder_is_there(&path);
+                // Somebody has made a new one of that name. It can go, and then Undo works.
+                let taken = result.is_err() && !away && path.symlink_metadata().is_ok();
+                let result = result.map_err(|e| match taken {
+                    true => format!("{TAKEN} {e}"),
+                    false => e,
+                });
+                let again = (result.is_err() && (away || taken)).then(|| {
                     Box::new(UndoAction::Deletion {
                         index,
                         name: crate::engine::file_name_of(&path.to_string_lossy()),
@@ -1690,6 +1705,13 @@ pub(crate) const NO_TRASH: &str = if cfg!(target_os = "windows") {
     "This drive has no Trash."
 };
 
+/// The Trash is there, or nobody knows. Another program may have the file open. **That's never a reason to offer to delete it for good.**
+pub(crate) const NOT_BINNED: &str = if cfg!(target_os = "windows") {
+    "This couldn't be moved to the Recycle Bin."
+} else {
+    "This couldn't be moved to the Trash."
+};
+
 /// Trash the photo of `job`, or delete it for good, with its Live Photo's movie. Only while it's still
 /// the file that was selected.
 fn trash_photo(
@@ -1717,11 +1739,14 @@ fn trash_photo(
         });
     }
     let remove = |path: &Path| match job.permanent {
-        true => crate::delete::delete_permanently(path).map(|()| Binned::ForGood),
-        false => trash(path).map_err(NotTrashed::why),
+        true => crate::delete::delete_permanently(path)
+            .map(|()| Binned::ForGood)
+            .map_err(NotTrashed::Failed),
+        false => trash(path),
     };
     let another = |path: &Path, seen| match job.permanent {
-        true => path.exists() && !FileStamp::is_surely(path, seen),
+        // A drive that can't say whether it's there can't say either that it's the same.
+        true => !matches!(path.try_exists(), Ok(false)) && !FileStamp::is_surely(path, seen),
         false => FileStamp::changed(path, seen),
     };
     let mut tries = if job.held { 8 } else { 0 };
@@ -1741,11 +1766,16 @@ fn trash_photo(
                 // With its folder away as well it's the drive, and that says nothing about the file.
                 let folder = job.path.parent().is_some_and(Path::is_dir);
                 let what = if folder { GONE } else { SOURCE_GONE };
-                return Err(format!("{what} {e}"));
+                return Err(format!("{what} {}", e.why()));
             }
-            Err(e) if crate::delete::is_locked(&job.path) => return Err(format!("{LOCKED} {e}")),
-            Err(e) if job.permanent => return Err(e),
-            Err(e) => return Err(format!("{NO_TRASH} {e}")),
+            Err(e) if crate::delete::is_locked(&job.path) => {
+                return Err(format!("{LOCKED} {}", e.why()))
+            }
+            Err(e) if job.permanent => return Err(e.why()),
+            Err(NotTrashed::NoBin(e) | NotTrashed::Stopped(e)) => {
+                return Err(format!("{NO_TRASH} {e}"))
+            }
+            Err(NotTrashed::Failed(e)) => return Err(format!("{NOT_BINNED} {e}")),
         }
     };
     // Which one it is there: the very one that was here a moment ago.
@@ -3808,5 +3838,33 @@ mod tests {
         crate::copying::like_the_folder(&from, &to);
         assert_eq!(run("xattr", &["-p", "com.example.tag"], &to), "red");
         assert_eq!(run("stat", &["-f", "%Sf"], &to), "hidden");
+    }
+
+    /// Another program has the file open. Blaze said that the drive has no Trash, and offered to delete it for good.
+    #[test]
+    fn a_file_in_use_is_never_offered_for_good() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jpg");
+        std::fs::write(&path, "x").unwrap();
+        let why = |how: NotTrashed| {
+            let mut job = TrashJob {
+                index: None,
+                seen: FileStamp::of(&path),
+                path: path.clone(),
+                permanent: false,
+                held: false,
+                movie: None,
+                alone: false,
+                asked: None,
+                batch: 1,
+            };
+            trash_photo(&mut job, |_| Err(how.clone())).err().unwrap()
+        };
+        let failed = why(NotTrashed::Failed("another program has it open".into()));
+        assert!(failed.starts_with(NOT_BINNED), "{failed}");
+        assert_eq!(reason(&failed), None);
+        for none in [NotTrashed::NoBin, NotTrashed::Stopped] {
+            assert_eq!(reason(&why(none("no".into()))), Some(NO_TRASH));
+        }
     }
 }

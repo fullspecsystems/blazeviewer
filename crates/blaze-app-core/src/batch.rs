@@ -169,6 +169,12 @@ pub(crate) const COPY_KEPT: &str = "It or its original has changed since.";
 
 const NOT_THERE: &str = "The folder isn't there right now, so Undo will try once more";
 
+/// Undo of a delete, and there's a new file of that name. Nothing is replaced.
+fn taken_meanwhile() -> String {
+    let more = "and Undo will try once more";
+    format!("There's another one of that name. It's still in the {TRASH}, {more}")
+}
+
 /// A file or folder that stayed where it was because somebody has stopped the command.
 pub(crate) fn is_stop(why: &str) -> bool {
     why.starts_with(crate::copying::STOPPED)
@@ -503,9 +509,11 @@ impl Batch {
         }
         let one = self.later.first().filter(|_| self.total == 1);
         let one = one.map(|_| crate::engine::file_name_of(&self.failed[0].0 .1.to_string_lossy()));
+        let taken = self.taken();
         let first = one
             .map(|name| match self.copies_stay() {
                 true => couldnt_take_back(&name),
+                false if taken => format!("Couldn't bring back {name}. {}", taken_meanwhile()),
                 false => couldnt_bring_back(&name),
             })
             .or_else(|| self.failures());
@@ -546,6 +554,12 @@ impl Batch {
             parts.insert(0, self.finished());
         }
         Some(parts.join(". "))
+    }
+
+    /// Everything that didn't come back has a new one in its place.
+    fn taken(&self) -> bool {
+        let taken = |why: &str| why.starts_with(crate::quick_sort::TAKEN);
+        !self.failed.is_empty() && self.failed.iter().all(|(_, why)| taken(why))
     }
 
     /// An undo couldn't remove copies, and every one of them is still there with its folder.
@@ -622,7 +636,7 @@ impl Batch {
             };
             return Some(format!("{n} {copies} couldn't be removed{more}"));
         }
-        if !self.later.is_empty() {
+        if !self.later.is_empty() && !self.taken() {
             return Some(format!("{n} couldn't be {what}. {NOT_THERE}"));
         }
         // One reason for all of them is worth saying. When a drive goes, the first file may fail before its folder is known to be gone.

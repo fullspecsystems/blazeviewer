@@ -44,6 +44,17 @@ fn which(entry: &DirEntry, about: &std::fs::Metadata) -> u64 {
     both.finish()
 }
 
+/// The drive that a folder is on. Windows has a mounted one behind a junction, and nobody goes through those.
+fn drive(about: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    return std::os::unix::fs::MetadataExt::dev(about);
+    #[cfg(not(unix))]
+    {
+        let _ = about;
+        0
+    }
+}
+
 const SECOND: i64 = 10_000_000;
 
 /// Whether that's the time it had. Some shares and memory cards keep whole seconds, or every other one, and say it more exactly for a moment. Then it's another one
@@ -114,13 +125,17 @@ pub(crate) fn same_bytes(from: &Path, copy: &Path, stop: &AtomicBool) -> bool {
 
 impl Contents {
     /// Look at all of it, on a worker.
+    ///
+    /// Another drive that's mounted somewhere in there isn't the folder's, and nobody has thrown it away. Then it isn't known what's in the folder, so Blaze doesn't delete it for good:
+    /// that would empty the other drive (a review, 2026-12-31).
     pub fn of(folder: &Path, stop: &AtomicBool) -> Self {
         let mut all = Self::default();
-        all.look_into(folder, Path::new(""), stop);
+        let drive = std::fs::metadata(folder).ok().map(|about| drive(&about));
+        all.look_into(folder, Path::new(""), drive, stop);
         all.sorted()
     }
 
-    fn look_into(&mut self, folder: &Path, within: &Path, stop: &AtomicBool) {
+    fn look_into(&mut self, folder: &Path, within: &Path, of: Option<u64>, stop: &AtomicBool) {
         let Ok(entries) = std::fs::read_dir(folder) else {
             self.unknown = true;
             return;
@@ -133,7 +148,11 @@ impl Contents {
             let within = within.join(entry.file_name());
             self.add(&within, &entry);
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                self.look_into(&entry.path(), &within, stop);
+                if entry.metadata().ok().map(|about| drive(&about)) != of {
+                    self.unknown = true;
+                    return;
+                }
+                self.look_into(&entry.path(), &within, of, stop);
             }
         }
     }

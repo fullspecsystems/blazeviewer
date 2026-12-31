@@ -478,3 +478,157 @@ fn a_drive_that_doesnt_tell_files_apart_is_named() {
     r.core.trashed.forget(&key("a").unwrap()); // undone
     assert!(!ask(&mut r).unwrap().1.contains("One more"));
 }
+
+fn questions(core: &AppCore) -> Vec<String> {
+    let all = core.effects.iter().filter_map(|e| match e {
+        contract::CoreEffect::ShowDeleteConfirm { name, .. } => Some(name.clone()),
+        contract::CoreEffect::ShowDeleteTrashed { .. } => Some("trashed".to_string()),
+        _ => None,
+    });
+    all.collect()
+}
+
+/// Answer, a few ticks after the workers have had time.
+fn ticks(core: &mut AppCore) {
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(10));
+        core.handle(contract::CoreEvent::Tick(std::time::Instant::now()));
+    }
+}
+
+/// Delete on the photo, and then on a row of the list, on a share without a Trash that answers to both at once. Two questions came up, and the Yes to the first one on screen deleted the
+/// second one's file for good (a review, 2026-12-31).
+#[test]
+fn two_refusals_ask_one_question() {
+    let mut r = rig("two_refusals", &["stuck a.jpg", "stuck b.jpg", "c.jpg"]);
+    let photos = r.dir.0.join("photos");
+    r.core.effects.clear();
+    r.core.dispatch_action(Action::Delete);
+    r.core.trash_files(vec![photos.join("stuck b.jpg")]);
+    ticks(&mut r.core);
+    let asked = questions(&r.core);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(r.core.dialog_open);
+    // It names the one that goes.
+    r.core.dialog_open = false;
+    answer(&mut r, true);
+    let left = r.files("photos");
+    assert!(
+        !left.contains(&asked[0]) && left.len() == 2,
+        "{asked:?} {left:?}"
+    );
+}
+
+/// The same with "Permanently Delete Trashed Items" and "Delete Immediately".
+#[test]
+fn the_photo_and_the_trashed_ones_arent_asked_about_at_once() {
+    let mut r = rig("photo_and_trashed", &ABCDE);
+    throw_away(&mut r, "a.jpg");
+    r.core.effects.clear();
+    crate::file_stamp::late::hold();
+    r.core.dispatch_action(Action::DeleteTrashed);
+    r.core.dispatch_action(Action::DeletePermanent);
+    crate::file_stamp::late::let_go();
+    ticks(&mut r.core);
+    let asked = questions(&r.core);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let (photos, trashed) = (r.files("photos").len(), bin(&r).len());
+    r.core.dialog_open = false;
+    answer(&mut r, true);
+    let (photo, item) = (photos - r.files("photos").len(), trashed - bin(&r).len());
+    let is = if asked[0] == "trashed" {
+        (0, 1)
+    } else {
+        (1, 0)
+    };
+    assert_eq!((photo, item), is, "{asked:?}");
+}
+
+/// A photo is refused while another question is up. It stays, and that's said.
+#[test]
+fn a_refusal_behind_a_question_is_said() {
+    let mut r = rig("behind", &["stuck a.jpg", "b.jpg"]);
+    r.core.toast_native = None;
+    r.core.dispatch_action(Action::Delete);
+    r.core.dialog_open = true;
+    ticks(&mut r.core);
+    assert!(r.said().contains("Nothing was deleted"), "{}", r.said());
+    // And the menu's command doesn't take that question's place.
+    r.core.effects.clear();
+    r.core.dispatch_action(Action::DeletePermanent);
+    ticks(&mut r.core);
+    assert!(questions(&r.core).is_empty());
+}
+
+/// Undo, and somebody has made a new file of that name. It says why, and works once that one is gone.
+#[test]
+fn undo_waits_for_the_name() {
+    let mut r = rig("undo_taken", &["a.jpg", "b.jpg"]);
+    let at = r.dir.0.join("photos/a.jpg");
+    let was = std::fs::read(&at).unwrap();
+    throw_away(&mut r, "a.jpg");
+    std::fs::write(&at, "somebody's new one").unwrap();
+    r.core.undo();
+    r.settle();
+    assert_eq!(std::fs::read_to_string(&at).unwrap(), "somebody's new one");
+    let said = r.said().to_string();
+    assert!(
+        said.contains("another one of that name") && said.contains("still in the"),
+        "{said}"
+    );
+    std::fs::remove_file(&at).unwrap();
+    r.core.undo();
+    r.settle();
+    assert_eq!(std::fs::read(&at).unwrap(), was);
+}
+
+/// The movie of a Live Photo couldn't go, and the photo had gone already.
+#[test]
+fn half_isnt_nothing() {
+    let said = crate::trashed::done(0, &[Stays::Partly]);
+    assert_eq!(said, "1 couldn’t be deleted completely");
+    let said = crate::trashed::done(0, &[Stays::Locked]);
+    assert!(
+        said.starts_with("Nothing was deleted. 1 is locked"),
+        "{said}"
+    );
+    let said = crate::trashed::done(2, &[Stays::Partly]);
+    assert!(
+        said.starts_with("2 items permanently deleted. 1 couldn’t"),
+        "{said}"
+    );
+}
+
+/// A drive that's mounted in a folder isn't the folder's, and nobody has thrown it away.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_folder_with_another_drive_in_it_isnt_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let (trip, image) = (dir.path().join("trip"), dir.path().join("card.dmg"));
+    std::fs::create_dir_all(trip.join("card")).unwrap();
+    std::fs::write(trip.join("a.jpg"), "a").unwrap();
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let known = || crate::folder_contents::Contents::of(&trip, &never).is_known();
+    assert!(known());
+    let run = |args: &[&str]| {
+        let done = std::process::Command::new("hdiutil")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    };
+    let (image, at) = (image.to_str().unwrap(), trip.join("card"));
+    let at = at.to_str().unwrap();
+    run(&[
+        "create", "-quiet", "-size", "16m", "-fs", "HFS+", "-volname", "CARD", image,
+    ]);
+    run(&["attach", "-quiet", "-nobrowse", "-mountpoint", at, image]);
+    let mounted = known();
+    run(&["detach", "-quiet", "-force", at]);
+    assert!(!mounted);
+    assert!(known());
+}

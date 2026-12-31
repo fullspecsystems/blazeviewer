@@ -15,7 +15,7 @@ use super::*;
 use crate::batch::{is_picture, Batch, What};
 use crate::file_stamp::{Asked, FileStamp, Was};
 use crate::quick_sort::{
-    SortWork, TrashJob, CHANGED, DRIVE_GONE, GONE as NOT_THERE, NO_TRASH, SOURCE_GONE,
+    SortWork, TrashJob, CHANGED, DRIVE_GONE, GONE as NOT_THERE, NOT_BINNED, NO_TRASH, SOURCE_GONE,
 };
 use crate::selection::Then;
 use std::collections::HashSet;
@@ -70,6 +70,10 @@ impl AppCore {
     /// what has none on disk. The question comes up as soon as somebody has looked which file that is, and whether it has a Live Photo's movie, which is done on a
     /// thread. Yes comes back through `ConfirmAnswered(true)`.
     pub fn request_delete_confirm(&mut self) {
+        // A Yes to what's asked already mustn't be for this one.
+        if self.dialog_open || self.quitting() {
+            return;
+        }
         let Some(item) = self.displayed_item_for_file_action() else {
             return;
         };
@@ -119,6 +123,9 @@ impl AppCore {
         self.stand_still();
         self.back_to(&path);
         self.pending_confirm_delete = Some(crate::app_core::PendingDelete { stamp, path, movie });
+        // At once, and not only when the host shows it: another one in the same tick would take this one's place, and the Yes to the first would delete the second's files (a review,
+        // 2026-12-31).
+        self.dialog_open = true;
         self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
             name,
             many: false,
@@ -291,9 +298,12 @@ impl AppCore {
         // A drive without a Trash, as most shares have none on a Mac. Offer the only thing that's left, but never on top of something else.
         if let Some(it) = refused.filter(|_| why.starts_with(NO_TRASH)) {
             if !self.dialog_open && !self.quitting() {
-                self.ask_about_photo(it.path, it.seen, it.movie, true);
+                return self.ask_about_photo(it.path, it.seen, it.movie, true);
             }
-            return;
+            return self.show_toast(&format!("{NO_TRASH} Nothing was deleted."));
+        }
+        if why.starts_with(NOT_BINNED) {
+            return self.show_toast(&format!("{NOT_BINNED} Nothing was deleted."));
         }
         use crate::quick_sort::{LOCKED, READ_ONLY};
         let away = [SOURCE_GONE, DRIVE_GONE, LOCKED, READ_ONLY];
@@ -387,6 +397,7 @@ mod tests {
         }
 
         fn answer_yes(&mut self) {
+            self.core.dialog_open = false; // the host closes it
             self.core.handle(contract::CoreEvent::DialogResolved(
                 contract::DialogResult::ConfirmAnswered(true),
             ));

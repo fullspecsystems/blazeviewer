@@ -311,6 +311,8 @@ pub(crate) fn done(gone: usize, stay: &[Stays]) -> String {
         n => format!("{} items", number(n)),
     };
     let mut all = match gone {
+        // Some of it is gone.
+        0 if stay.contains(&Stays::Partly) => String::new(),
         0 => "Nothing was deleted".to_string(),
         n => format!("{} permanently deleted", items(n)),
     };
@@ -354,6 +356,7 @@ pub(crate) fn done(gone: usize, stay: &[Stays]) -> String {
             n => all += &format!(". {} {many}", number(n)),
         }
     }
+    let all = all.trim_start_matches(". ");
     all.replace("the Trash", &format!("the {TRASH}"))
 }
 

@@ -737,7 +737,11 @@ impl AppCore {
             SortDone::Folder(job, Ok(done)) => b.folder_done(job.work, done),
             SortDone::Folder(job, Err(e)) => b.folder_failed(job, e),
             SortDone::Trashed(job, Ok(trashed)) => {
-                b.movies_left += usize::from(trashed.movie_stayed);
+                let song = job.path.to_str().is_some_and(crate::karaoke::is_song);
+                match trashed.movie_stayed {
+                    true if song => b.companions_left += 1, // its karaoke graphics
+                    stayed => b.movies_left += usize::from(stayed),
+                }
                 b.for_good += usize::from(trashed.for_good);
                 b.gone.push(job.path.clone());
                 if let Some(handle) = trashed.handle {
@@ -1070,7 +1074,11 @@ impl AppCore {
             return false;
         }
         if !confirmed {
-            return true; // they're in the deck, and still selected
+            // They're in the deck, and still selected. A No to these is a No to the whole command, and whoever has said Yes to a question before this one hears that.
+            if !recycle.is_empty() {
+                self.show_toast("Nothing was deleted");
+            }
+            return true;
         }
         if !recycle.is_empty() {
             // Asked before anything left: the others go to the Trash now, with the question's.

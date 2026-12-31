@@ -74,6 +74,21 @@ pub fn delete_permanently(path: &Path) -> Result<(), String> {
     std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
+/// The system doesn't permit it, although this person may take files out of the folder. Then it's the Trash that can't be made or written there, as on some shares, and that's the same as none.
+/// Nobody knows for sure, so it's a reason to ask, and not more.
+#[cfg(unix)]
+fn not_permitted(path: &Path, why: String) -> NotTrashed {
+    use std::os::unix::ffi::OsStrExt;
+    let folder = path.parent().map(|f| f.as_os_str().as_bytes());
+    let folder = folder.and_then(|f| std::ffi::CString::new(f).ok());
+    // SAFETY: a path that ends with a nul.
+    let may = folder.is_some_and(|f| unsafe { libc::access(f.as_ptr(), libc::W_OK) == 0 });
+    match may {
+        true => NotTrashed::Stopped(why),
+        false => NotTrashed::Failed(why),
+    }
+}
+
 /// Whether sending `path` to the Recycle Bin will actually *recycle* it (recoverable) rather
 /// than silently permanently delete it. `false` only when we can positively determine the
 /// path's volume bypasses the bin; **any uncertainty returns `true`** (the caller then does the
@@ -208,7 +223,16 @@ pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
         // Before the delete: a link may not resolve once the file is gone.
         let places = recorded_places(path);
         let is = crate::file_stamp::FileStamp::of(path);
-        trash::delete(path).map_err(|e| NotTrashed::Failed(e.to_string()))?;
+        trash::delete(path).map_err(|e| {
+            use std::io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem, Unsupported};
+            let no = [PermissionDenied, ReadOnlyFilesystem, Unsupported];
+            match &e {
+                trash::Error::FileSystem { source, .. } if no.contains(&source.kind()) => {
+                    not_permitted(path, e.to_string())
+                }
+                _ => NotTrashed::Failed(e.to_string()),
+            }
+        })?;
         // Confirm the file actually reached a restorable bin: a bypass-the-bin volume that slipped
         // past `will_recycle` will have permanently deleted it, and there's nothing to restore.
         Ok(match find_trashed(&places, is) {
@@ -1143,6 +1167,8 @@ mod macos {
 
     /// Cocoa's `NSFeatureUnsupportedError`: the volume has no Trash, as many shares.
     const UNSUPPORTED: isize = 3328;
+    /// `NSFileWriteNoPermissionError` and `NSFileWriteVolumeReadOnlyError`.
+    const NOT_PERMITTED: [isize; 2] = [513, 642];
 
     /// Move `path` to the Trash, returning its resulting location inside the Trash.
     pub fn trash_item(path: &Path) -> Result<PathBuf, NotTrashed> {
@@ -1155,6 +1181,9 @@ mod macos {
             fm.trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting))
                 .map_err(|e| match e.code() {
                     UNSUPPORTED => NotTrashed::NoBin(e.localizedDescription().to_string()),
+                    no if NOT_PERMITTED.contains(&no) => {
+                        super::not_permitted(path, e.localizedDescription().to_string())
+                    }
                     _ => NotTrashed::Failed(e.localizedDescription().to_string()),
                 })?;
             let resulting = resulting.ok_or_else(|| failed("Trash returned no resulting URL"))?;
