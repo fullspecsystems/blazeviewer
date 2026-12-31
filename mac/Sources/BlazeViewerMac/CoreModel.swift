@@ -1499,7 +1499,16 @@ final class CoreModel {
             tc.install(on: window)
             self.toolbarInstalled = true
             self.syncToolbar()
+            // Before the window is drawn, so that Browse has its width from the beginning.
+            window.layoutIfNeeded()
+            self.findToolbarGap()
         }
+    }
+
+    /// Where Browse ends if nobody has dragged its edge. While the toolbar isn't there, as in full screen, it stays as it was.
+    func findToolbarGap() {
+        guard toolbarInstalled, let gap = toolbarController?.gapAfterBrowse() else { return }
+        if abs(gap - (browse.toolbarGap ?? 0)) > 0.5 { browse.toolbarGap = gap }
     }
 
     /// Push the live `MenuState` (+ the folder-tree visibility, which lives outside it) to the

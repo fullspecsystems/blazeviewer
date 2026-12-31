@@ -196,7 +196,16 @@ final class BrowseModel {
     /// How wide the sidebar and the list are. They're how somebody has set the pane up, so they're kept for the next
     /// start, as the columns are (`kept`). Where Browse was isn't.
     var treeWidth: CGFloat = 160 { didSet { keep(treeWidth, Self.treeKey, was: oldValue) } }
-    var listWidth: CGFloat = 340 { didSet { keep(listWidth, Self.listKey, was: oldValue) } }
+    var listWidth: CGFloat = 340 {
+        didSet {
+            listIsChosen = true
+            keep(listWidth, Self.listKey, was: oldValue)
+        }
+    }
+    /// Somebody has dragged the edge, now or some other day. Until then the list may be narrower than usual (`BrowsePane.widths`).
+    private(set) var listIsChosen = false
+    /// How far from the window's right edge the gap after Browse's button in the toolbar is, once the toolbar has been laid out.
+    var toolbarGap: CGFloat?
     static let (treeKey, listKey) = ("BrowseSidebarWidth", "BrowseListWidth")
     /// Where they're kept. `nil` in a test, which writes nothing anywhere unless it's about this.
     @ObservationIgnored private let kept: UserDefaults?
@@ -249,7 +258,7 @@ final class BrowseModel {
         self.kept = kept
         self.pump = pump
         if let width = Self.width(Self.treeKey, in: kept) { treeWidth = width }
-        if let width = Self.width(Self.listKey, in: kept) { listWidth = width }
+        if let width = Self.width(Self.listKey, in: kept) { (listWidth, listIsChosen) = (width, true) }
     }
 
     /// Something about a panel has changed.

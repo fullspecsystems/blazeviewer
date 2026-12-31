@@ -34,6 +34,27 @@ final class ToolbarTests: XCTestCase {
         return (controller, try XCTUnwrap(window.toolbar))
     }
 
+    /// Browse ends in the gap after its button, so the toolbar has to say where that is: as far from the right edge in every window that has room for all buttons.
+    func testTheToolbarKnowsTheGapAfterBrowse() throws {
+        var gaps: [CGFloat] = []
+        for width in [1100, 1400] as [CGFloat] {
+            let controller = ToolbarController(model: nil)
+            controller.toolbar.autosavesConfiguration = false
+            XCTAssertNil(controller.gapAfterBrowse(), "on no window yet")
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: width, height: 450), styleMask: [.titled, .resizable],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            controller.install(on: window)
+            window.layoutIfNeeded()
+            let gap = try XCTUnwrap(controller.gapAfterBrowse(), "\(width)")
+            XCTAssertGreaterThan(gap, 300)
+            XCTAssertLessThan(gap, width)
+            gaps.append(gap)
+        }
+        XCTAssertEqual(gaps[0], gaps[1], accuracy: 1, "\(gaps)")
+    }
+
     /// In a narrow window, items move into the toolbar's » menu. Previous and Next, and the two Random buttons, are
     /// views that take the mouse themselves, and a view can't go into a menu: they were there under their names,
     /// "Navigate" and "Random", and choosing them did nothing. Now each opens its two commands, named as in the Go menu.

@@ -9,31 +9,46 @@ struct BrowsePane: View {
     let browse: BrowseModel
     /// All the room it may take, with some left for the photo.
     let room: CGFloat
+    /// Where the gap after Browse's button in the toolbar is. The edge looks best there: anywhere to the right of it, it runs through a button.
+    let gap: CGFloat?
 
     /// How high the buttons of the bar are.
     static let bar: CGFloat = 28
     /// Under this the tree would leave no list.
     static let leastList: CGFloat = 190
     private static let leastTree: CGFloat = 140
+    /// The narrowest a list gets by itself, without anybody dragging: names and sizes still fit.
+    private static let leastUsual: CGFloat = 230
 
     /// How wide the sidebar and the list are. `tree` nil: no sidebar, because there's nothing for it or no room, or
     /// because somebody has hidden it (View > Hide Sidebar). Hidden, it leaves its room to the list, as in Finder: the
     /// pane stays as wide as it was. `extra` is that room, which isn't the list's own width.
-    static func widths(room: CGFloat, treeWidth: CGFloat, listWidth: CGFloat, something: Bool, sidebar: Bool)
-        -> (tree: CGFloat?, list: CGFloat, extra: CGFloat)
-    {
+    ///
+    /// `endsBy`: the pane ends there at the latest, as nobody has chosen a width yet. In a window of less than about 1,180 points the usual width would end in
+    /// the middle of the toolbar's arrows (the owner, 2026-12-31).
+    static func widths(
+        room: CGFloat, treeWidth: CGFloat, listWidth: CGFloat, something: Bool, sidebar: Bool, endsBy: CGFloat? = nil
+    ) -> (tree: CGFloat?, list: CGFloat, extra: CGFloat) {
         let fits = something && room >= leastTree + leastList
         let tree = min(max(treeWidth, leastTree), room - leastList)
         let shown = fits && sidebar
         let extra = fits && !sidebar ? tree + 1 : 0
-        let list = min(max(listWidth + extra, leastList), room - (shown ? tree : 0))
+        let own = endsBy.map { min(listWidth, max($0 - (fits ? tree + 1 : 0), leastUsual)) } ?? listWidth
+        let list = min(max(own + extra, leastList), room - (shown ? tree : 0))
         return (shown ? tree : nil, list, extra)
     }
 
     private var widths: (tree: CGFloat?, list: CGFloat, extra: CGFloat) {
         Self.widths(
             room: room, treeWidth: browse.treeWidth, listWidth: browse.listWidth,
-            something: browse.state.tree != 0 || browse.places != nil, sidebar: browse.sidebar)
+            something: browse.state.tree != 0 || browse.places != nil, sidebar: browse.sidebar,
+            endsBy: browse.listIsChosen ? nil : gap)
+    }
+
+    /// How wide the list gets when its edge is dragged. In the toolbar's gap it catches.
+    static func dragged(_ list: CGFloat, tree: CGFloat, gap: CGFloat?) -> CGFloat {
+        guard let gap, abs(tree + list - gap) <= 8, gap - tree >= leastList else { return list }
+        return gap - tree
     }
     private var hasTree: Bool { widths.tree != nil }
     private var tree: CGFloat { widths.tree ?? 0 }
@@ -91,7 +106,9 @@ struct BrowsePane: View {
             ResizeHandle(
                 model: model,
                 // What's dragged is the list with the hidden sidebar's room in it. The list's own width is what's kept.
-                width: Binding(get: { list }, set: { browse.listWidth = $0 - widths.extra }),
+                width: Binding(
+                    get: { list },
+                    set: { browse.listWidth = Self.dragged($0, tree: hasTree ? tree + 1 : 0, gap: gap) - widths.extra }),
                 minWidth: Self.leastList, maxWidth: max(Self.leastList, room - (hasTree ? tree : 0)), sign: 1)
         }
         .arrowCursorOnHover()
@@ -144,6 +161,11 @@ struct BrowsePane: View {
 
     private func foot(_ state: BrowseState) -> some View {
         HStack(spacing: 8) {
+            // Beside the slider, as both are about how the list looks. In the line of the filter there was no room for it (the owner, 2026-12-31).
+            HStack(spacing: 0) {
+                look("square.grid.2x2", "Grid", "As pictures (⌘1)", state.grid) { browse.setGrid(true) }
+                look("list.bullet", "List", "As a list (⌘2)", !state.grid) { browse.setGrid(false) }
+            }
             Text(state.typed.isEmpty ? Self.count(state, browse.viewing, listsChecked: browse.checkedFiles.here) : state.typed)
                 .monospacedDigit()
                 .foregroundStyle(state.typed.isEmpty ? .secondary : .primary)
@@ -161,8 +183,25 @@ struct BrowsePane: View {
             }
         }
         .font(.caption)
-        .padding(.horizontal, 10)
-        .frame(height: 24)
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+    }
+
+    /// As Finder marks its views: grey behind the one it is, not blue.
+    private func look(
+        _ icon: String, _ name: String, _ help: String, _ on: Bool, _ action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 12))
+                .frame(width: 26, height: 20)
+                .background { if on { RoundedRectangle(cornerRadius: 5).fill(.quaternary) } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// Among the files that are viewed together the core has the words: "6 files from 2 folders".
@@ -181,7 +220,7 @@ struct BrowsePane: View {
 }
 
 /// Browse's bar. Its first line leads somewhere: Back and Forward, Up, and the address (task #380). The second one is about what's listed: the filter, the
-/// types, two buttons with words, the one that leads to where the viewer is and the one that loads into it, and the list or the grid.
+/// types, and two buttons with words, the one that leads to where the viewer is and the one that loads into it.
 ///
 /// Those two have their words wherever they fit (the owner, 2026-12-29, who took a reticle without words for the button that resets the zoom): beside the filter,
 /// or in a line of their own when there's no room for that. Only where the two can't stand side by side is Go to Viewed the eye alone. It's the eye that marks
@@ -204,8 +243,8 @@ struct BrowseBar: View {
     /// What each has around its words: its edges and its picture.
     static let edge: CGFloat = 10
     static let around: CGFloat = edge + 20 + 5 + edge
-    /// From this width on the two are in the line of the filter, which keeps enough room for a word. Beside it are the types and the two looks.
-    static let inLine: CGFloat = 16 + 80 + 8 + 40 + 8 + around + toViewed + 6 + around + usualWords + 8 + 64
+    /// From this width on the two are in the line of the filter, which keeps enough room for a word. Beside it are the types.
+    static let inLine: CGFloat = 16 + 80 + 8 + 40 + 8 + around + toViewed + 6 + around + usualWords
     /// From this one on they're at least side by side.
     static let sideBySide: CGFloat = 16 + around + toViewed + 6 + around + usualWords
 
@@ -240,32 +279,10 @@ struct BrowseBar: View {
                         if views { loads(tight: false) }
                     }
                 }
-                HStack(spacing: 0) {
-                    look("square.grid.2x2", "Grid", "As pictures (⌘1)", state.grid) { browse.setGrid(true) }
-                    look("list.bullet", "List", "As a list (⌘2)", !state.grid) { browse.setGrid(false) }
-                }
-                .padding(2)
-                .browseGlass(Capsule())
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
-    }
-
-    /// As Finder marks its views: grey behind the one it is, not blue.
-    private func look(
-        _ icon: String, _ name: String, _ help: String, _ on: Bool, _ action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .frame(width: 30, height: BrowsePane.bar - 4)
-                .background { if on { Capsule().fill(.quaternary) } }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     @ViewBuilder private var steps: some View {

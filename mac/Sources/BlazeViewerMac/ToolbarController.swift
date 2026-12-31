@@ -60,6 +60,19 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         window.toolbarStyle = .unified
     }
 
+    /// How far from the window's right edge the middle between Browse's button and the next one is. That's the same for every width of the window, as the title
+    /// takes the room that's left. `nil`: they aren't beside each other, or not there.
+    func gapAfterBrowse() -> CGFloat? {
+        guard toolbar.isVisible, let shown = toolbar.visibleItems,
+            let at = shown.firstIndex(where: { $0.itemIdentifier == .browse }), let button = shown[at].view,
+            let next = shown[(at + 1)...].first(where: { ![NSToolbarItem.Identifier.space, .flexibleSpace].contains($0.itemIdentifier) })?.view,
+            let window = button.window, next.window === window
+        else { return nil }
+        let (ends, begins) = (button.convert(button.bounds, to: nil).maxX, next.convert(next.bounds, to: nil).minX)
+        guard ends > 0, begins >= ends, begins - ends < 60 else { return nil }
+        return window.frame.width - (ends + begins) / 2
+    }
+
     /// Items that are finished before the toolbar goes on the window.
     private var ready: [NSToolbarItem.Identifier: NSToolbarItem] = [:]
     /// How many had to be made while it did.

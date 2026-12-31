@@ -761,7 +761,7 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(names().filter { ["Iceland", "Rome", "Fountain.jpg", "Geyser.jpg"].contains($0) }, ["Iceland", "Geyser.jpg", "Rome", "Fountain.jpg"])
         XCTAssertEqual((0..<browse.state.rows).map { browse.row($0).depth }.max(), 1)
         // A pane that has just been opened, as with a drop on Blaze.
-        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 700).frame(height: 300))
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 700, gap: nil).frame(height: 300))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -846,7 +846,7 @@ final class BrowseTests: XCTestCase {
         browse.listWidth = 400
         browse.treeWidth = 200
         open("Iceland")
-        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 900).frame(height: 700))
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 900, gap: nil).frame(height: 700))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -888,7 +888,7 @@ final class BrowseTests: XCTestCase {
         let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
         browse.listWidth = 400
         browse.treeWidth = 200
-        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 900).frame(height: 420).frame(width: 1000, alignment: .leading))
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 900, gap: nil).frame(height: 420).frame(width: 1000, alignment: .leading))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -949,7 +949,7 @@ final class BrowseTests: XCTestCase {
         open("Iceland")
         wait("the tree") { browse.treeCount > 2 }
         let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
-        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 760).frame(height: 230))
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 760, gap: nil).frame(height: 230))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 230), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -1188,7 +1188,7 @@ final class BrowseTests: XCTestCase {
         let words = { (text: String) in (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width }
         XCTAssertLessThanOrEqual(words(browse.goToViewed), BrowseBar.toViewed)
         XCTAssertLessThanOrEqual(words("View 12 Folders"), BrowseBar.usualWords)
-        XCTAssertLessThanOrEqual(BrowseBar.inLine, 501, "the usual width has them beside the filter")
+        XCTAssertLessThanOrEqual(BrowseBar.inLine, 465, "the usual width has them beside the filter, in a small window as well")
         // However little room there is, neither gets narrower than its words: at the usual width one was drawn over the other.
         func least(_ view: some View) -> CGFloat { NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1, height: BrowsePane.bar)).width }
         let usual = bar(tip, "View 12 Folders")(501)
@@ -3642,6 +3642,41 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(widths(450, true, false).list, 450)
     }
 
+    /// In a small window the usual width would end in the middle of the toolbar's arrows. Until somebody drags the edge, it ends in the gap before them.
+    func testTheEdgeStaysClearOfTheToolbarsButtons() {
+        let pane = { (window: CGFloat, sidebar: Bool) -> CGFloat in
+            let w = BrowsePane.widths(
+                room: window - 360, treeWidth: 160, listWidth: 340, something: true, sidebar: sidebar, endsBy: window - 632)
+            return w.list + (w.tree.map { $0 + 1 } ?? 0)
+        }
+        XCTAssertEqual(pane(1097, true), 465)
+        XCTAssertEqual(pane(1097, false), 465, "the same without the sidebar")
+        XCTAssertEqual(pane(1133, true), 501)
+        XCTAssertEqual(pane(1600, true), 501, "not wider than usual")
+        XCTAssertEqual(pane(980, true), 160 + 1 + 230, "names and sizes still fit")
+        // It never jumps while the window gets smaller.
+        for window in stride(from: CGFloat(1400), to: 900, by: -1) {
+            XCTAssertLessThanOrEqual(abs(pane(window, true) - pane(window - 1, true)), 1, "\(window)")
+        }
+        // Dragged, it catches in the gap, and nowhere else.
+        XCTAssertEqual(BrowsePane.dragged(310, tree: 161, gap: 465), 304)
+        XCTAssertEqual(BrowsePane.dragged(298, tree: 161, gap: 465), 304)
+        XCTAssertEqual(BrowsePane.dragged(320, tree: 161, gap: 465), 320)
+        XCTAssertEqual(BrowsePane.dragged(310, tree: 161, gap: nil), 310)
+    }
+
+    /// Dragged once, a width stays what it is, also the next time.
+    func testAChosenWidthIsKept() throws {
+        let suite = "BrowseWidth-\(UUID().uuidString)"
+        let kept = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { kept.removePersistentDomain(forName: suite) }
+        let first = BrowseModel(core: core, on: true, kept: kept) {}
+        XCTAssertFalse(first.listIsChosen)
+        first.listWidth = 340.5
+        XCTAssertTrue(first.listIsChosen)
+        XCTAssertTrue(BrowseModel(core: core, on: true, kept: kept) {}.listIsChosen)
+    }
+
     // MARK: The eye for the photo in the viewer (a try, 2026-12-29)
 
     /// The eye of a row or a tile, if it shows one.
@@ -4265,7 +4300,7 @@ final class BrowseTests: XCTestCase {
         let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
         func pane(_ room: CGFloat, _ list: CGFloat, _ look: NSAppearance.Name) -> NSHostingView<AnyView> {
             browse.listWidth = list
-            let view = NSHostingView(rootView: AnyView(BrowsePane(model: model, browse: browse, room: room).frame(height: 300)))
+            let view = NSHostingView(rootView: AnyView(BrowsePane(model: model, browse: browse, room: room, gap: nil).frame(height: 300)))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: room, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: look)
@@ -4580,7 +4615,7 @@ final class BrowseTests: XCTestCase {
             for (name, room, prepare) in views {
                 prepare()
                 wait(name) { true }
-                let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: room).frame(height: 420))
+                let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: room, gap: nil).frame(height: 420))
                 let window = NSWindow(
                     contentRect: NSRect(x: 0, y: 0, width: room, height: 420), styleMask: [.borderless], backing: .buffered,
                     defer: false)

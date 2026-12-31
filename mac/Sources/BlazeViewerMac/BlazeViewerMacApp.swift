@@ -363,13 +363,18 @@ struct ContentView: View {
                 if model.browse.isShown {
                     BrowsePane(
                         model: model, browse: model.browse,
-                        room: max(BrowsePane.leastList, windowWidth - Self.leastPhoto)
+                        room: max(BrowsePane.leastList, windowWidth - Self.leastPhoto),
+                        gap: model.browse.toolbarGap.map { (windowWidth - $0).rounded() }
                     )
                     .layoutPriority(1)
                 }
                 photo(leastWidth: model.browse.isShown ? Self.leastPhoto : 520)
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                windowWidth = $0
+                // Once the toolbar has been laid out for it, too.
+                DispatchQueue.main.async { model.findToolbarGap() }
+            }
         } else {
             photo(leastWidth: 520)
         }
