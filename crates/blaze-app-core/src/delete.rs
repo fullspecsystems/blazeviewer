@@ -577,7 +577,9 @@ mod windows_bin {
         const DACL_SECURITY_INFORMATION: u32 = 0x4;
         const UNPROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x2000_0000;
         const SE_DACL_PROTECTED: u16 = 0x1000;
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // As the rename before it: a photo deep in folders, past 260 letters, gets its rights back too (Rowan).
+        let path = crate::rename::long(path).map_err(|_| u32::MAX - 1)?;
+        let wide: Vec<u16> = path.encode_wide().chain(Some(0)).collect();
         let (mut dacl, mut descriptor) = (null_mut(), null_mut());
         // SAFETY: a path that ends in a nul; what Windows hands back is freed below, once.
         unsafe {
@@ -1783,6 +1785,109 @@ mod undo_tests {
             .filter(|l| !l.is_empty())
             .map(String::from)
             .collect()
+    }
+
+    /// An item's access list as SDDL, read with the same long form the repair uses.
+    fn sddl(path: &std::path::Path) -> String {
+        use std::ffi::c_void;
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "advapi32")]
+        extern "system" {
+            fn GetNamedSecurityInfoW(
+                name: *const u16,
+                kind: i32,
+                info: u32,
+                owner: *mut *mut c_void,
+                group: *mut *mut c_void,
+                dacl: *mut *mut c_void,
+                sacl: *mut *mut c_void,
+                descriptor: *mut *mut c_void,
+            ) -> u32;
+            fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor: *mut c_void,
+                revision: u32,
+                info: u32,
+                text: *mut *mut u16,
+                length: *mut u32,
+            ) -> i32;
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LocalFree(memory: *mut c_void) -> *mut c_void;
+        }
+        let wide: Vec<u16> = crate::rename::long(path)
+            .unwrap()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let (mut dacl, mut descriptor, mut text, mut n) = (
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0u32,
+        );
+        // SAFETY: a path that ends in a nul; what Windows hands back is freed once.
+        unsafe {
+            let got = GetNamedSecurityInfoW(
+                wide.as_ptr(),
+                1,
+                4,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut descriptor,
+            );
+            assert_eq!(got, 0);
+            assert!(
+                ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                    descriptor, 1, 4, &mut text, &mut n
+                ) != 0
+            );
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(text, n as usize));
+            LocalFree(text.cast());
+            LocalFree(descriptor);
+            s.trim_end_matches('\0').to_string()
+        }
+    }
+
+    /// Past 260 letters: brought back with its rights, as the rename before it is (Rowan).
+    #[test]
+    fn undo_gives_back_the_rights_of_a_deep_photo() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        let deep = shared
+            .join("d".repeat(100))
+            .join("e".repeat(100))
+            .join("f".repeat(60));
+        std::fs::create_dir_all(&deep).unwrap();
+        let photo = deep.join("photo.jpg");
+        std::fs::write(&photo, b"x").unwrap();
+        assert!(photo.as_os_str().len() > 260);
+        icacls(&shared, &["/grant", "*S-1-1-0:(OI)(CI)(RX)"]);
+        let me = std::env::var("USERNAME").unwrap();
+        let bin = deep.join(".test-trash");
+        std::fs::create_dir(&bin).unwrap();
+        let long_bin = std::path::PathBuf::from(crate::rename::long(&bin).unwrap());
+        icacls(
+            &long_bin,
+            &[
+                "/inheritance:r",
+                "/grant",
+                &format!("{me}:(OI)(CI)F"),
+                "/grant",
+                "*S-1-5-18:(OI)(CI)F",
+            ],
+        );
+        let before = sddl(&photo);
+        assert!(before.contains("WD"), "Everyone may read it: {before}");
+        let handle = test_trash(&photo).unwrap().unwrap();
+        assert!(
+            !sddl(&bin.join("photo.jpg")).contains("WD"),
+            "the bin's rights"
+        );
+        restore(handle).unwrap();
+        assert_eq!(sddl(&photo), before);
     }
 
     fn icacls(path: &std::path::Path, args: &[&str]) {
