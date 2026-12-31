@@ -215,6 +215,10 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
   gap after its own button (`ToolbarController.gapAfterBrowse`, measured, `BrowsePane.widths(endsBy:)`), down to a list of 230 points. A drag catches in the gap within
   8 points, and a dragged width stays (`BrowseListWidth`). For the room that needs, the grid/list switch went from the filter's line to the slider's. Its button never moves,
   open or closed: the owner found that jarring. After 0.12, perhaps: buttons that give way to the edge, as with NSTrackingSeparatorToolbarItem. Windows keeps its switch at the top.
+  **Measured by Fabio** (0ea49956, macOS 15, where the gap is 659.5 points from the right edge and not 632 as on macOS 27): the edge is under the pointer at every step of a drag,
+  except for the catch (8 points in, still for 17, 8 out), and nothing jumps in windows from 1,400 to 900 points. **Known and left:** in a band of 50 points of window width
+  (1,163 to 1,212 there) the edge crosses Browse's own button, as the button has to pass it somewhere, and under 1,050 the list keeps 230 points and the edge is among the
+  arrows again. A drag that begins in the gap doesn't catch, and a toolbar without Browse's button, or with it at the end, has no gap.
 
 - **2026-12-31 · Rowan · Checked is a pinned row (the owner).** Above the scrolling part of the sidebar, below Viewing, only while something is checked. Count and x are always visible, and
   the x asks nothing: it says what it did, and Undo brings the checks and the row back. While the checked files are listed and the last one goes, the list stays, empty, so that Undo brings
