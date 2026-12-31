@@ -1916,7 +1916,10 @@ fn put_items(
     ui.separator();
     for (title, moving) in titles.into_iter().zip([true, false]) {
         if ui.button(title).clicked() {
-            let into = into.map(std::path::Path::to_path_buf);
+            // The folder these words name, in this same frame (Rowan).
+            let into = into
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| core.browse_put_checked_to());
             events.push(Event::PutChecked { into, moving });
             ui.close_menu();
         }

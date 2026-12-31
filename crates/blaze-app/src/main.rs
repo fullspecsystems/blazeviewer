@@ -81,6 +81,7 @@ mod keyboard_layout;
 mod live_audio;
 mod md;
 mod menu;
+mod menu_loop;
 mod open_with;
 mod panels_ui;
 mod passing;
@@ -622,10 +623,16 @@ struct App {
         std::cell::RefCell<Option<std::sync::Arc<blaze_app_core::command_target::FileCommands>>>,
     /// What File ▸ Move and Copy Checked Files say now (`Some(None)`: grey).
     put_menu_shown: std::cell::RefCell<Option<Option<[String; 2]>>>,
+    /// The folder that File ▸ Move and Copy Checked Files name: a click goes there, even if it has gone meanwhile, and
+    /// never elsewhere (Rowan).
+    put_menu_to: std::cell::RefCell<Option<PathBuf>>,
     /// Whether Edit ▸ Select All says so now, or Check All.
     all_label_shown: Option<bool>,
     /// Whether the core knows the fixed drives yet, for the address bar's offers.
     told_own_drives: Option<u64>,
+    /// How many menus had opened when the core was last told, and whether it was told one is open (`menu_loop`).
+    menus_seen: u64,
+    menu_told_open: bool,
     /// A file Blaze can't show, while somebody is asked whether it opens elsewhere (task #411), with what Windows said
     /// about its ending then; and after an Open, the program's class, until the core says to open it.
     elsewhere_asked: Option<ElsewhereAsked>,
@@ -1505,8 +1512,11 @@ impl App {
             drops_arrive: true,
             rename_menu_shown: std::cell::RefCell::new(None),
             put_menu_shown: std::cell::RefCell::new(None),
+            put_menu_to: std::cell::RefCell::new(None),
             all_label_shown: None,
             told_own_drives: None,
+            menus_seen: 0,
+            menu_told_open: false,
             elsewhere_asked: None,
             browse_watch: None,
             browse_menu_shown: None,
@@ -2055,6 +2065,23 @@ impl App {
             .then(|| self.core.browse_sidebar())
     }
 
+    /// Whether a menu is open, for the slideshow (Rowan, #414): one that opened and closed again since the last turn counts
+    /// too, so that the photo then has its whole time again. On Linux, the egui menu bar's dropdowns as well.
+    fn tell_menus(&mut self) {
+        let (opened, open) = menu_loop::state();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let open = open || self.menu_nav.open.is_some();
+        let fresh = std::mem::replace(&mut self.menus_seen, opened) != opened;
+        if (fresh || open) && !self.menu_told_open {
+            self.core.menu_is_open(true);
+            self.menu_told_open = true;
+        }
+        if !open && self.menu_told_open {
+            self.core.menu_is_open(false);
+            self.menu_told_open = false;
+        }
+    }
+
     /// The File menu's commands that change files, as the core says them now (task #414). Cached in the core.
     fn file_commands(&self) -> std::sync::Arc<blaze_app_core::command_target::FileCommands> {
         self.core.file_commands()
@@ -2064,6 +2091,7 @@ impl App {
     /// Linux: there it does nothing).
     fn refresh_rename_menu(&self) {
         let put = self.core.browse_put_checked_titles(None);
+        *self.put_menu_to.borrow_mut() = self.core.browse_put_checked_to();
         if self.put_menu_shown.borrow().as_ref() != Some(&put) {
             if let Some(items) = &self.selection_items {
                 items.set_put(&put);
@@ -2148,11 +2176,17 @@ impl App {
                 #[cfg(windows)]
                 browse_pane::Event::Menu(ask) => {
                     let put = self.core.browse_put_checked_titles(ask.folder());
+                    // The folder those words name, for a menu of the list's empty part: a click goes there (Rowan).
+                    let to = ask
+                        .folder()
+                        .is_none()
+                        .then(|| self.core.browse_put_checked_to())
+                        .flatten();
                     // New folder only where a folder is listed: not among folders viewed together.
                     let listed = self.core.browse_view().folder.is_some();
                     // What a row's Delete is about, from now on, whatever is listed or selected when it's chosen.
                     let trash = ask.row().and_then(|at| self.core.browse_to_trash(at));
-                    browse_native::show_menu(&ask, put, listed, trash);
+                    browse_native::show_menu(&ask, (put, to), listed, trash);
                 }
                 #[cfg(windows)]
                 browse_pane::Event::NameTreeFolder(path) => {
@@ -4405,7 +4439,8 @@ impl App {
             }
             // Into the selected folder, or else the one listed (task #396).
             MenuAction::PutChecked(moving) => {
-                _ = self.core.browse_put_checked(None, moving);
+                let to = self.put_menu_to.borrow().clone();
+                _ = self.core.browse_put_checked(to.as_deref(), moving);
                 self.sync_browse();
             }
             MenuAction::Browse => {
@@ -5867,6 +5902,8 @@ impl ApplicationHandler for App {
             if let Some(hwnd) = hwnd_of(&window) {
                 darkmode::allow_for_window(hwnd);
                 darkmode::keep_menu_bar_line(hwnd);
+                // A slideshow waits while a menu of the window's is open (Rowan, #414).
+                menu_loop::watch(hwnd);
             }
             // What the keyboard prints, for the shortcuts' names (task #353), before anything shows one.
             self.tell_keyboard();
@@ -7137,6 +7174,7 @@ impl ApplicationHandler for App {
         // instead of calling `Instant::now()`, so all timing this tick is consistent.
         self.core.now = Instant::now();
         let now = self.core.now;
+        self.tell_menus();
         // Something changed in a folder Browse watches (task #362): the core gathers it and reads the folder.
         if let Some(watch) = self.browse_watch.as_ref() {
             for folder in watch.take() {
