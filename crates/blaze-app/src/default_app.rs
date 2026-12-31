@@ -170,10 +170,26 @@ mod win {
     /// (#102) is **deliberately absent** — plan rev2 §8: no new OS association
     /// surface for tar/gz suffixes in v1 (a bare `.gz` isn't even necessarily an
     /// archive we open); those files open via the picker, drag-drop, and the CLI.
-    /// A disc image (`.iso`, task #421) is offered here too, and never more: a double-click on
-    /// one goes on mounting it in Explorer. A `.bin` isn't registered at all: it can be anything,
-    /// and Blaze finds out by looking inside, so it opens through the picker and drag-drop.
-    const ARCHIVE_EXTS: &[&str] = &[".zip", ".7z", ".iso"];
+    /// `.7z` and disc images (`.iso`, task #421) are [`SUPPORTED_ONLY_EXTS`] instead. `.bin`
+    /// isn't registered at all: it can be anything, and Blaze finds out by looking inside, so it
+    /// opens through the Open dialog and by dropping it on Blaze.
+    const ARCHIVE_EXTS: &[&str] = &[".zip"];
+    /// Types Blaze is offered for under Open with only by the program's own list of what it
+    /// opens (`Applications\<exe>\SupportedTypes`), not as one of the type's programs
+    /// (`OpenWithProgids`) or on the Default apps page. As one of its programs, a double-click on
+    /// a .7z or an .iso asked "Select an app to open this file" instead of opening or mounting it,
+    /// 3 of 3, on 0.11.2 as well (Armin, 2026-12-31, task #426): Windows gives every account a
+    /// default for .zip, but for these two Explorer is only the fallback.
+    const SUPPORTED_ONLY_EXTS: &[&str] = &[".7z", ".iso"];
+
+    /// The program's own key under `Applications`, by the name of its exe.
+    fn application_key() -> String {
+        let exe = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "blazeviewer.exe".to_string());
+        format!("Software\\Classes\\Applications\\{exe}")
+    }
     /// Video containers the library lists (task #79) → the `BlazeViewer.Video` ProgId.
     /// Open-With candidacy only, never the default (ADR-018) — Blaze Viewer must not
     /// steal video files from the user's actual video player. Mirrors the one
@@ -362,6 +378,20 @@ mod win {
             }
         }
 
+        // ── Offered under Open with by the program's own list only (task #426).
+        let app = application_key();
+        let k = create_key_str(HKEY_CURRENT_USER, &app)?;
+        set_string(k.0, w!("FriendlyAppName"), APP_NAME)?;
+        set_default(
+            create_key_str(HKEY_CURRENT_USER, &format!("{app}\\shell\\open\\command"))?.0,
+            &open_cmd,
+        )?;
+        let types = create_key_str(HKEY_CURRENT_USER, &format!("{app}\\SupportedTypes"))?;
+        for ext in SUPPORTED_ONLY_EXTS {
+            let name = wide(ext);
+            set_string(types.0, PCWSTR(name.as_ptr()), "")?;
+        }
+
         // ── Folder right-click verb ("Open with <app>" → browse recursively). %V is
         // the folder path; also on the folder background (right-click empty space).
         let verb_label = format!("Open with {APP_NAME}");
@@ -455,6 +485,8 @@ mod win {
         for base in folder_verb_keys() {
             delete_tree(HKEY_CURRENT_USER, &base);
         }
+        // The program's own key: once it's gone, nothing it says can be opened.
+        delete_tree(HKEY_CURRENT_USER, &application_key());
         delete_tree(HKEY_CURRENT_USER, &format!("Software\\{APP_IDENT}"));
         delete_value(
             HKEY_CURRENT_USER,
@@ -499,10 +531,11 @@ mod win {
                     && progid == &format!("{APP_IDENT}.PDF")));
         }
 
-        /// Rowan, 2026-12-31: karaoke graphics with the audio, a disc image with the archives
-        /// (Open With only, as every type here), and `.bin` nowhere, as it can be anything.
+        /// Rowan, 2026-12-31: karaoke graphics with the audio. A .7z and a disc image only by
+        /// the program's own list, as Windows asks instead of opening one on a double-click when
+        /// Blaze is one of its programs (task #426), and `.bin` nowhere, as it can be anything.
         #[test]
-        fn karaoke_and_disc_images_are_offered_and_bin_is_not() {
+        fn karaoke_is_offered_and_7z_and_disc_images_only_by_the_programs_list() {
             let of = |ext: &str| {
                 progids()
                     .into_iter()
@@ -511,7 +544,10 @@ mod win {
             };
             assert_eq!(of(".cdg"), Some(format!("{APP_IDENT}.Audio")));
             assert_eq!(of(".mcg"), Some(format!("{APP_IDENT}.Audio")));
-            assert_eq!(of(".iso"), Some(format!("{APP_IDENT}.Archive")));
+            assert_eq!(of(".iso"), None);
+            assert_eq!(of(".7z"), None);
+            assert_eq!(SUPPORTED_ONLY_EXTS, [".7z", ".iso"]);
+            assert!(SUPPORTED_ONLY_EXTS.iter().all(|e| of(e).is_none()));
             assert_eq!(of(".bin"), None);
             // Every audio type the core knows by its name is offered (the tracker modules are
             // the usual ones only, task #294).

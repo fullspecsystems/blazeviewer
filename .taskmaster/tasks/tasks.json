@@ -3216,6 +3216,14 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 426,
+        "title": "Windows: registering Blaze makes a double-click on a .7z ask which program, instead of opening it",
+        "description": "Armin, 2026-12-31, ARM64 VM, Windows 11 build 26300, real Explorer and mouse, an account that never chose a program for these types. After Blaze registers (the installer's hook), a double-click on a .7z shows \"Select an app to open this .7z file\" with Blaze first and marked New, and nothing opens, 3 of 3, on the released 0.11.2 as on next. Before registering, Explorer opens it. .zip goes on opening in Explorer (3 of 3), as Windows gives every new account a default for .zip (OEMDefaultAssociations.xml), but not for .7z or .iso, where Explorer is only the fallback in HKLM, so a newly registered program makes Windows ask. .iso showed the same and was taken out of the registration before 0.12 (Rowan's rule: a double-click must go on doing what it did). Not tried: whether the question stops after a choice, a freshly made account, and other types we register that another program handles without a chosen default (.dxf, .step beside a CAD program, video and audio types beside a player). To decide: take .7z out of OpenWithProgids and keep it only in Capabilities (the Default apps page), or another way of being listed under Open with that doesn't count as a new handler (for example Applications\\blazeviewer.exe\\SupportedTypes), checked in the VM with the same before-and-after double-clicks for every type we register.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": []
       }
     ],
     "metadata": {

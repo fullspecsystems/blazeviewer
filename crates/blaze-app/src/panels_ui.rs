@@ -3203,14 +3203,15 @@ fn sdf_window(
             // — the folder tree while a scan streams rows in — `response.rect` lags behind and a
             // background sized to it ends above the last rows (they bleed past the panel). The
             // live content rect doesn't lag, so we union the two below.
-            (shadow, bg, ui.min_rect())
+            (shadow, bg, ui.min_rect(), ui.clip_rect())
         });
     let Some(shown) = shown else {
         return;
     };
-    let Some((shadow_idx, bg_idx, content_rect)) = shown.inner else {
+    let Some((shadow_idx, bg_idx, content_rect, clip)) = shown.inner else {
         return;
     };
+    settle(ctx, id, content_rect, clip);
     // Enclose whichever is larger: the window's (possibly stale) frame or the real content.
     let rect = shown.response.rect.union(content_rect);
     let painter = ctx.layer_painter(shown.response.layer_id);
@@ -3239,6 +3240,27 @@ fn sdf_window(
             separator(p).gamma_multiply(fade),
         ),
     );
+}
+
+/// How many frames in a row a panel may ask for another one while its window and its contents disagree on its size.
+const SETTLE_FRAMES: u8 = 3;
+
+/// One more frame while a panel's contents were cut off by its window. egui's auto-sized window takes its size a frame
+/// late and clips the contents to the size it had, and the overlay draws only when asked, so after the window was made
+/// smaller and then larger, the next archive card lacked its last rows and its Open button until the mouse moved (Armin,
+/// 3 of 3 with a resize, 0 of 181 without). A panel whose size never settles stops asking after [`SETTLE_FRAMES`].
+fn settle(ctx: &egui::Context, id: &str, content: egui::Rect, clip: egui::Rect) {
+    let cut = (content.max - clip.max).max(clip.min - content.min);
+    let key = egui::Id::new(("blaze_settle", id));
+    let asked = ctx.data(|d| d.get_temp::<u8>(key)).unwrap_or(0);
+    if cut.x > 1.0 || cut.y > 1.0 {
+        if asked < SETTLE_FRAMES {
+            ctx.data_mut(|d| d.insert_temp(key, asked + 1));
+            ctx.request_repaint();
+        }
+    } else if asked != 0 {
+        ctx.data_mut(|d| d.insert_temp(key, 0u8));
+    }
 }
 
 /// The opaque stand-in for `.secondary` used on icons / labels / ✕ so they stay legible
@@ -7445,5 +7467,92 @@ mod access_tests {
         );
         let (_, tab) = find(Role::Tab, "Details").expect("a tab named Details");
         assert_eq!(tab.is_selected(), Some(true));
+    }
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use super::sdf_panel;
+    use egui::{Align2, Margin};
+
+    /// A frame of a panel with `content_h` of contents, in a window `screen` large, as the overlay draws one: whether egui
+    /// asked for another frame at once.
+    fn frame(ctx: &egui::Context, screen: egui::Vec2, content_h: f32) -> bool {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            let p = super::panel_palette(true);
+            sdf_panel(
+                ctx,
+                &p,
+                255,
+                "settle_card",
+                Align2::LEFT_TOP,
+                egui::vec2(10.0, 10.0),
+                (screen.y - 20.0).max(40.0),
+                12.0,
+                Margin::same(8.0),
+                1.0,
+                |ui| {
+                    ui.allocate_exact_size(egui::vec2(200.0, content_h), egui::Sense::hover());
+                },
+            );
+        });
+        out.viewport_output
+            .values()
+            .any(|v| v.repaint_delay.is_zero())
+    }
+
+    /// Armin's card: a short one, then a tall one in the next frame. The first frame of the tall one still has the short
+    /// one's size and is cut off, so another frame is asked for; once the window has taken its size, none is.
+    #[test]
+    fn a_panel_asks_for_one_more_frame_after_it_grows_and_then_stops() {
+        let ctx = egui::Context::default();
+        // Long enough for egui's own first frames, and for its window to take the short card's size.
+        for _ in 0..10 {
+            frame(&ctx, egui::vec2(800.0, 800.0), 150.0);
+        }
+        assert!(!frame(&ctx, egui::vec2(800.0, 800.0), 150.0), "settled");
+        assert!(
+            frame(&ctx, egui::vec2(800.0, 800.0), 700.0),
+            "the window still had the short card's size: one more frame"
+        );
+        let more: Vec<bool> = (0..6)
+            .map(|_| frame(&ctx, egui::vec2(800.0, 800.0), 700.0))
+            .collect();
+        assert!(
+            !more[2..].iter().any(|&a| a),
+            "it settled, and stopped asking: {more:?}"
+        );
+    }
+
+    /// A panel whose contents change size every frame never settles: it asks a few times and then stops, so the app
+    /// doesn't draw for ever (Rowan).
+    #[test]
+    fn a_panel_that_never_settles_stops_asking() {
+        let ctx = egui::Context::default();
+        let asked: Vec<bool> = (0..30)
+            .map(|i| frame(&ctx, egui::vec2(800.0, 800.0), 100.0 + 20.0 * i as f32))
+            .collect();
+        assert!(
+            asked[15..].iter().any(|&a| a),
+            "it asked once it was cut off: {asked:?}"
+        );
+        assert!(!asked[24..].iter().any(|&a| a), "and stopped: {asked:?}");
+    }
+
+    /// A panel taller than its room stays cut off: it asks a few times and then no more.
+    #[test]
+    fn a_panel_taller_than_its_room_stops_asking() {
+        let ctx = egui::Context::default();
+        for _ in 0..10 {
+            frame(&ctx, egui::vec2(800.0, 300.0), 900.0);
+        }
+        let later: Vec<bool> = (0..5)
+            .map(|_| frame(&ctx, egui::vec2(800.0, 300.0), 900.0))
+            .collect();
+        assert!(!later.iter().any(|&a| a), "{later:?}");
     }
 }
