@@ -318,13 +318,13 @@ mod tests {
         assert_eq!(allowed("C:sunset", true), "C-sunset");
         assert_eq!(allowed("a\\b|c?", true), "a-b-c-");
         assert_eq!(allowed("Zoé 12:30", false), "Zoé 12:30");
-        let name = suggested_name("Trip/C:sunset.png", "jpg", |_| false);
-        let expected = if cfg!(windows) {
-            "C-sunset.jpg"
-        } else {
-            "C:sunset.jpg"
+        // Windows drops a drive's letter by itself, and what looks like a hidden part of a file gets a dash.
+        let name = |of: &str| suggested_name(of, "jpg", |_| false);
+        let expected = match cfg!(windows) {
+            true => ["sunset.jpg", "Zoo 12-30.jpg"],
+            false => ["C:sunset.jpg", "Zoo 12:30.jpg"],
         };
-        assert_eq!(name, expected);
+        assert_eq!([name("Trip/C:sunset.png"), name("Zoo 12:30.png")], expected);
     }
 
     const FALLBACK: &str = "/home/u/Pictures";
