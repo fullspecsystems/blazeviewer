@@ -3218,6 +3218,19 @@ mod tests {
         }
     }
 
+    /// Nothing goes along that has a row of its own in the list (the owner, 2026-12-31). So once Blaze can show one of these, it's a file like any other, and has to leave
+    /// these lists. A Live Photo's movie is the only one that the list leaves out by itself, beside its photo.
+    #[test]
+    fn what_goes_along_has_no_row_of_its_own() {
+        for ending in SIDECAR_EXTS.iter().chain(SONG_EXTS) {
+            let shown = crate::video::classify_library_file(Path::new(&format!("a.{ending}")));
+            assert!(
+                shown.is_none(),
+                ".{ending} is shown, so nothing may take it along"
+            );
+        }
+    }
+
     #[test]
     fn bytes_are_compared_to_the_last_one() {
         let t = TempTree::new("bytes");
