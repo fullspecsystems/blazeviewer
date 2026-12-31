@@ -439,7 +439,9 @@ impl Foot {
 
     /// How much of the panel it takes.
     pub(super) fn height(self, core: &AppCore) -> f32 {
-        if core.selection.is_empty() {
+        // All checked files, also when every one is in another folder: then it says "In other folders", and its commands
+        // are about them (Rowan, #414).
+        if core.checked_count() == 0 {
             return 0.0;
         }
         let buttons = match self {

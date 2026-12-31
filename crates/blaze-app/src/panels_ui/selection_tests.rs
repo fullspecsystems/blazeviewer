@@ -420,3 +420,49 @@ fn the_x_is_on_the_left() {
     });
     assert_eq!(asked.collect::<Vec<_>>(), [Action::DeselectAll]);
 }
+
+/// Every checked file is in another folder (Rowan, #414): the foot stays, says so, and its commands are about them.
+#[test]
+fn the_foot_stays_when_all_checked_files_are_in_another_folder() {
+    // Checks go along from folder to folder for files on a disk, which have whole paths. Nothing is read.
+    let root = std::env::temp_dir().join("blaze-foot-elsewhere");
+    let deck = |folder: &str, name: &str, n: usize| {
+        let names = (1..=n).map(|i| root.join(folder).join(format!("{name} {i}.jpg")));
+        std::sync::Arc::new(blaze_source::FsSource::new(names.collect()))
+    };
+    let mut core = AppCore::headless(blaze_app_core::Viewport {
+        width: 1100,
+        height: 900,
+        scale_factor: 1.0,
+    });
+    core.rebuild_playlist(deck("Summer", "Puffin", 8), "Summer".into(), None, false, 1);
+    for item in [1, 2, 5] {
+        core.click_selected(item, false);
+    }
+    assert_eq!(core.checked_count(), 3);
+    core.rebuild_playlist(deck("Winter", "Hare", 4), "Winter".into(), None, false, 1);
+    core.playlist.jump_to(0);
+    core.displayed_item = Some(0);
+    assert!(
+        core.selection.is_empty(),
+        "nothing of this folder is checked"
+    );
+    assert_eq!(core.checked_count(), 3);
+    assert_eq!(core.checked_elsewhere_words(), "In other folders");
+    let mut w = Window::new(core, TALL, TREE_WIDTH);
+    assert!(
+        Foot::Wide.height(&w.core) > HEAD_H,
+        "the foot has its commands"
+    );
+    let bottom = w.size.y - EDGE;
+    let right = EDGE + w.width - PAD;
+    let done = w.click(right - 30.0, bottom - PAD - 15.0);
+    assert!(
+        matches!(
+            &done[..],
+            [PanelAction::DispatchAction(Action::DeleteSelected)]
+        ),
+        "{} actions",
+        done.len()
+    );
+}
