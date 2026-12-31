@@ -104,6 +104,17 @@ pub enum DialogKind {
     NameFile,
 }
 
+impl DialogKind {
+    /// Whether the viewer waits for an answer. Settings change what's seen behind them, renaming many files has a window of its own beside the viewer, and while something is
+    /// opened or read, somebody may go on looking.
+    pub fn asks(self) -> bool {
+        !matches!(
+            self,
+            Self::About | Self::Settings | Self::Loading | Self::RenameMany
+        )
+    }
+}
+
 /// Which section of the Settings dialog is showing. Edits auto-save live across every
 /// tab (the bottom bar is just **Done**); tabs only switch what's visible.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -471,6 +482,9 @@ fn is_modifier_key(code: KeyCode) -> bool {
 
 /// A second OS window rendering an egui dialog (its own wgpu device/surface).
 pub struct DialogWindow {
+    /// The viewer waits while this asks something. First here, because the fields go in this order, and it has to go before the window.
+    waits: Option<crate::waits::Waits>,
+    space: Space,
     window: Arc<Window>,
     kind: DialogKind,
     // wgpu (kept alive together; `_instance` must outlive the surface).
@@ -1062,6 +1076,8 @@ impl DialogWindow {
         let settings_base = draft.to_settings(settings);
 
         let mut dlg = DialogWindow {
+            waits: None,
+            space: Space::default(),
             window,
             kind,
             _instance: instance,
@@ -1364,6 +1380,11 @@ impl DialogWindow {
         self.request_redraw();
     }
 
+    /// The viewer waits for the answer, if this is a question.
+    pub fn hold(&mut self, viewer: &Window) {
+        self.waits = (self.kind.asks()).then(|| crate::waits::Waits::new(viewer));
+    }
+
     pub fn focus(&self) {
         crate::foreground::bring_forward(&self.window, false);
     }
@@ -1383,6 +1404,20 @@ impl DialogWindow {
         self.access.on_event(&self.window, event);
         if held_answer(event, typing(self.egui_state.egui_ctx())) {
             return false;
+        }
+        if let WindowEvent::KeyboardInput {
+            event:
+                KeyEvent {
+                    physical_key: PhysicalKey::Code(code),
+                    state: ElementState::Pressed,
+                    ..
+                },
+            ..
+        } = event
+        {
+            if self.space.waits(self.kind, *code) {
+                return false;
+            }
         }
         self.egui_state.on_window_event(&self.window, event).repaint
     }
@@ -2052,6 +2087,29 @@ pub(crate) fn held_answer(event: &WindowEvent, typing: bool) -> bool {
 pub(crate) fn typing(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused())
         .is_some_and(|id| egui::text_edit::TextEditState::load(ctx, id).is_some())
+}
+
+/// Space is the key for the next photo. Somebody who has pressed Shift+Delete without noticing goes on with it, and the question had said yes before they saw it (Armin,
+/// 2026-12-31). So before a delete it answers only for those who go through the buttons by key. Return is the default button's, as everywhere.
+#[derive(Default)]
+struct Space {
+    through_the_buttons: bool,
+}
+
+impl Space {
+    fn waits(&mut self, kind: DialogKind, code: KeyCode) -> bool {
+        use KeyCode as K;
+        let goes = [
+            K::Tab,
+            K::ArrowLeft,
+            K::ArrowRight,
+            K::ArrowUp,
+            K::ArrowDown,
+        ];
+        self.through_the_buttons |= goes.contains(&code);
+        let deletes = matches!(kind, DialogKind::Confirm | DialogKind::ConfirmTrash);
+        deletes && code == K::Space && !self.through_the_buttons
+    }
 }
 
 /// Return presses the focused or default button, Space a focused one, and a letter or a digit may answer too. Space,
@@ -5863,8 +5921,33 @@ mod access_tests {
 
 #[cfg(test)]
 mod held_key_tests {
-    use super::held_key;
+    use super::{held_key, DialogKind, Space};
     use winit::keyboard::KeyCode as K;
+
+    #[test]
+    fn space_deletes_nothing_before_somebody_goes_through_the_buttons() {
+        for kind in [DialogKind::Confirm, DialogKind::ConfirmTrash] {
+            let mut space = Space::default();
+            assert!(space.waits(kind, K::Space) && space.waits(kind, K::Space));
+            assert!(!space.waits(kind, K::Enter) && !space.waits(kind, K::Escape));
+            assert!(!space.waits(kind, K::Tab));
+            assert!(!space.waits(kind, K::Space), "now it's the button's");
+        }
+        assert!(!Space::default().waits(DialogKind::Message, K::Space));
+        assert!(!Space::default().waits(DialogKind::NameFile, K::Space));
+    }
+
+    /// Those that show something, or are about more than the photo on screen, leave the viewer alone.
+    #[test]
+    fn questions_ask_and_settings_dont() {
+        use DialogKind::*;
+        for kind in [Confirm, ConfirmTrash, DeleteTrashed, Message, QuitPrompt] {
+            assert!(kind.asks());
+        }
+        for kind in [About, Settings, Loading, RenameMany] {
+            assert!(!kind.asks());
+        }
+    }
 
     /// A question's first Return can come as a repeat, the key having gone down elsewhere and being held: it doesn't
     /// answer. Nor does a repeat after a fresh press somewhere else. A fresh press does.

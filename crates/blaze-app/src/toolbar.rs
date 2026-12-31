@@ -215,11 +215,40 @@ fn nav_btn(
     action: Action,
     mirror: bool,
     tip: &str,
-    pressed: &mut Option<Action>,
+    pressed: &mut Pressed,
 ) {
     let r = icon_button(ui, p, icon, false, true, mirror, None, tip);
     if r.is_pointer_button_down_on() {
-        *pressed = Some(action);
+        pressed.held = Some(action);
+    } else if r.clicked() {
+        pressed.let_go = Some(action);
+    }
+}
+
+/// Which of the press-and-hold buttons the pointer is on.
+#[derive(Default)]
+struct Pressed {
+    held: Option<Action>,
+    /// In this frame. If it wasn't held in the one before, it went down in this one, too: a tap on a touchpad can be that short, and did nothing.
+    let_go: Option<Action>,
+}
+
+impl Pressed {
+    /// What that means after `before`, the button that was held in the last frame.
+    fn since(&self, before: Option<Action>) -> Vec<PanelAction> {
+        let mut all = Vec::new();
+        let tap = self.let_go.filter(|_| self.let_go != before);
+        if before.is_some() && self.held != before {
+            all.push(PanelAction::ToolbarNavRelease);
+        }
+        if let Some(tap) = tap {
+            all.push(PanelAction::ToolbarNavPress(tap));
+            all.push(PanelAction::ToolbarNavRelease);
+        }
+        if let Some(now) = self.held.filter(|_| self.held != before) {
+            all.push(PanelAction::ToolbarNavPress(now));
+        }
+        all
     }
 }
 
@@ -363,7 +392,7 @@ pub fn toolbar(
         )
         .show(ctx, |ui| {
             blaze_ui::apply_to_ui(ui, st.dark);
-            let mut pressed: Option<Action> = None;
+            let mut pressed = Pressed::default();
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(ITEM_GAP, 0.0);
 
@@ -636,21 +665,20 @@ pub fn toolbar(
         .inner;
 
     // Reconcile the single held-nav slot: a change means release the old and/or press the new.
-    if pressed_now != *nav_held {
-        if nav_held.is_some() {
-            actions.push(PanelAction::ToolbarNavRelease);
-        }
-        if let Some(a) = pressed_now {
-            actions.push(PanelAction::ToolbarNavPress(a));
-        }
-        *nav_held = pressed_now;
-    }
+    actions.extend(pressed_now.since(*nav_held));
+    *nav_held = pressed_now.held;
 }
 
 /// The strip as it looks with a slideshow at its start, halfway and paused near its end, for a picture.
 pub fn toolbar_shot(ctx: &egui::Context, dark: bool, part: f32) {
+    let keymap = Keymap::defaults();
+    let st = sample(dark, part);
+    toolbar(ctx, &st, &keymap, &mut None, &mut Vec::new());
+}
+
+fn sample(dark: bool, part: f32) -> ToolbarState {
     let slide = blaze_app_core::slide_motion::Progress { part, left: None };
-    let st = ToolbarState {
+    ToolbarState {
         dark,
         alpha: 255,
         counter: Some((12, 340)),
@@ -664,14 +692,66 @@ pub fn toolbar_shot(ctx: &egui::Context, dark: bool, part: f32) {
         tree_visible: false,
         browse: None,
         can_delete: true,
-    };
-    let keymap = Keymap::defaults();
-    toolbar(ctx, &st, &keymap, &mut None, &mut Vec::new());
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tap on a touchpad can go down and up within one frame. Next and Previous did nothing then, and the other buttons did (Rowan, 2026-12-31, on Linux).
+    #[test]
+    fn the_shortest_tap_goes_to_the_next_photo() {
+        /// What comes of these clicks, in one frame or with the button held over some.
+        fn does(x: f32, frames: &[&[bool]]) -> String {
+            let ctx = egui::Context::default();
+            blaze_ui::install_fonts(&ctx);
+            let (keymap, st) = (Keymap::defaults(), sample(true, -1.0));
+            let (mut held, mut actions) = (None, Vec::new());
+            let at = egui::pos2(x, TOOLBAR_H / 2.0);
+            let still: &[bool] = &[];
+            for presses in [still, still].iter().chain(frames).chain([&still]) {
+                let mut events = vec![egui::Event::PointerMoved(at)];
+                events.extend(presses.iter().map(|down| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: *down,
+                    modifiers: Default::default(),
+                }));
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1400.0, 860.0),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw, |ctx| {
+                    toolbar(ctx, &st, &keymap, &mut held, &mut actions)
+                });
+            }
+            let said = |a: &PanelAction| match a {
+                PanelAction::ToolbarNavPress(a) => format!("{a:?} "),
+                PanelAction::ToolbarNavRelease => "up ".into(),
+                _ => "other ".into(),
+            };
+            actions.iter().map(said).collect()
+        }
+        let find = |what: &str| {
+            let mut all = (0..60).map(|n| 4.0 + 6.0 * n as f32);
+            all.find(|x| does(*x, &[&[true], &[], &[false]]) == format!("{what} up "))
+        };
+        for what in ["Prev", "Next", "Random"] {
+            let x = find(what).expect(what);
+            let once = format!("{what} up ");
+            assert_eq!(does(x, &[&[true, false]]), once, "down and up in one frame");
+            assert_eq!(does(x, &[&[true], &[false]]), once);
+            assert_eq!(
+                does(x, &[&[true, false], &[], &[true, false]]),
+                once.repeat(2)
+            );
+        }
+    }
 
     #[test]
     fn the_slideshow_button_fills_in_steps_that_can_be_seen() {

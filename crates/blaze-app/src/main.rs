@@ -127,6 +127,7 @@ mod video_audio;
 // Reader → PCM → WASAPI); the video_audio.rs Windows imp is a thin front over it.
 #[cfg(windows)]
 mod stream_resample;
+mod waits;
 #[cfg(windows)]
 mod wasapi_audio;
 // Velopack per-user installer lifecycle hooks + background auto-update (Windows ship path).
@@ -5844,6 +5845,9 @@ impl App {
                 if kind == dialog::DialogKind::RenameMany {
                     self.rename_window = dlg;
                 } else {
+                    if let (Some(d), Some(viewer)) = (dlg.as_mut(), self.window.as_ref()) {
+                        d.hold(viewer);
+                    }
                     self.dialog = dlg;
                 }
             }
@@ -6257,6 +6261,17 @@ impl ApplicationHandler for App {
         // viewport: the ~10x, aspect-distorted toolbar.
         if let Some(main) = self.window.as_ref() {
             if main.id() != id {
+                self.drain_effects(event_loop);
+                return;
+            }
+        }
+        // Behind a question nothing happens to the photos. On Windows no click comes here then.
+        if let Some(asking) = self.dialog.as_ref().filter(|d| d.kind().asks()) {
+            let then = waits::waits_for(&event);
+            if then == waits::Then::ShowQuestion {
+                asking.focus();
+            }
+            if then != waits::Then::AsEver {
                 self.drain_effects(event_loop);
                 return;
             }
@@ -7385,6 +7400,11 @@ impl ApplicationHandler for App {
             self.show_folder_menu(folder);
         }
         while let Ok(ev) = muda::MenuEvent::receiver().try_recv() {
+            // One that was chosen while the question came up.
+            if self.dialog.as_ref().is_some_and(|d| d.kind().asks()) {
+                self.menu_state = None;
+                continue;
+            }
             // A Playback ▸ Subtitle Track row (task #99) — the one menu id that isn't a
             // constant, because the rows are per-file. It carries a picker row rather than a
             // verb, so it can't go through `dispatch_menu`: `Action` is the *keyboard's*
