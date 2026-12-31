@@ -87,12 +87,15 @@ impl AppCore {
             question,
             looked: 0,
             since: self.now,
+            told: self.now,
         });
         self.tick_delete_question();
     }
 
     pub(super) fn tick_delete_question(&mut self) {
         const TOO_LONG: Duration = Duration::from_secs(10);
+        /// After that somebody wonders whether their key did anything.
+        const A_WHILE: Duration = Duration::from_secs(1);
         let Some(q) = &mut self.selection.question else {
             return;
         };
@@ -103,6 +106,12 @@ impl AppCore {
             (q.looked, q.since) = (looked, self.now);
         }
         if !known && self.now.saturating_duration_since(q.since) < TOO_LONG {
+            if self.now.saturating_duration_since(q.told) >= A_WHILE {
+                q.told = self.now;
+                let (looked, of) = (looked, q.asked.how_many());
+                let number = crate::words::number;
+                self.show_toast(&format!("Checking {} of {}…", number(looked), number(of)));
+            }
             return;
         }
         let q = self.selection.question.take();

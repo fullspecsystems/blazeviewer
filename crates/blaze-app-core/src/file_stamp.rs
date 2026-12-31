@@ -171,7 +171,13 @@ pub(crate) struct Was {
 /// What files and folders were when somebody was asked about them, or began to type a name for them.
 /// Their drive may be slow, so a thread of its own looks, and whoever does the work waits for it.
 #[derive(Clone, Debug, Default)]
-pub struct Asked(Arc<OnceLock<HashMap<PathBuf, Was>>>, Arc<AtomicUsize>);
+pub struct Asked(
+    Arc<OnceLock<HashMap<PathBuf, Was>>>,
+    /// How many of them somebody has looked at so far.
+    Arc<AtomicUsize>,
+    /// And how many there are to look at.
+    usize,
+);
 
 /// Two outcomes or plans that are the same otherwise are the same, whenever somebody has looked at their files.
 impl PartialEq for Asked {
@@ -194,7 +200,7 @@ impl Asked {
     }
 
     fn look(paths: Vec<PathBuf>, movies: bool, first: Option<Asked>) -> Self {
-        let asked = Self::default();
+        let asked = Self(Default::default(), Default::default(), paths.len());
         let (cell, looked) = (asked.0.clone(), asked.1.clone());
         let look = move || {
             let was = |path: &PathBuf| Was {
@@ -241,12 +247,21 @@ impl Asked {
     /// These are known already.
     pub(crate) fn known(all: impl IntoIterator<Item = (PathBuf, Was)>) -> Self {
         let all = all.into_iter().collect::<HashMap<_, _>>();
-        Self(Arc::new(OnceLock::from(all)), Default::default())
+        let count = all.len();
+        Self(
+            Arc::new(OnceLock::from(all)),
+            Arc::new(AtomicUsize::new(count)),
+            count,
+        )
     }
 
     /// Whether somebody has looked. No question comes up before that: a Yes to it would be about whatever is there by then.
     pub(crate) fn is_known(&self) -> bool {
         self.0.get().is_some()
+    }
+
+    pub(crate) fn how_many(&self) -> usize {
+        self.2
     }
 
     /// How many of them somebody has looked at so far.

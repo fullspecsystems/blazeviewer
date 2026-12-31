@@ -47,6 +47,8 @@ pub(crate) struct Question {
     /// How many files somebody has looked at, and since when it's that many.
     pub looked: usize,
     pub since: std::time::Instant,
+    /// When somebody was last told how far that is.
+    pub told: std::time::Instant,
 }
 
 #[derive(Default)]

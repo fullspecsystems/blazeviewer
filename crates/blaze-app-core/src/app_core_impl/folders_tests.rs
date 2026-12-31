@@ -626,6 +626,13 @@ fn a_drive_that_doesnt_answer_gets_no_question() {
     core.browse_pick(at(&core, "b.jpg", 0), crate::browse_picks::Pick::Toggle);
     late::hold();
     core.browse_trash_picked();
+    let question = core.selection.question.as_ref().unwrap();
+    question.asked.one_more();
+    core.tick();
+    assert_eq!(said(&core), "", "for a moment there's nothing to say");
+    core.now += Duration::from_secs(1);
+    core.tick();
+    assert_eq!(said(&core), "Checking 1 of 2…");
     // It's slow, and it does answer: that's not too long, however long it takes.
     for _ in 0..5 {
         core.now += Duration::from_secs(9);
