@@ -1271,7 +1271,8 @@ mod tests {
             let later = date + std::time::Duration::from_secs(1);
             file.set_modified(later).unwrap();
         }
-        let changes: [(&str, bool, fn(&Path, &Path)); 4] = [
+        type Change = (&'static str, bool, fn(&Path, &Path));
+        let changes: [Change; 4] = [
             ("nothing", false, |_, _| {}),
             ("an edit in the first one", true, edited),
             ("the copy isn't there any more", true, |_, to| {

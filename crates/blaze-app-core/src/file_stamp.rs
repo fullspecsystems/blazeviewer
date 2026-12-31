@@ -215,12 +215,10 @@ impl Asked {
         };
         // A test changes files right after the question, or before anybody has looked.
         #[cfg(test)]
-        {
-            late::look(Box::new(look));
-            return asked;
-        }
+        late::look(Box::new(look));
         #[cfg(not(test))]
-        Self::on_a_thread(asked, look)
+        let asked = Self::on_a_thread(asked, look);
+        asked
     }
 
     #[cfg(not(test))]

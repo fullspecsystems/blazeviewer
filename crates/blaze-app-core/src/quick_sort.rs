@@ -2861,7 +2861,8 @@ mod tests {
     /// Between two drives. A program that keeps folders alike takes the copy away, or puts something else there, before the original goes.
     #[test]
     fn the_original_stays_when_its_copy_doesnt() {
-        let done_to_it: [(&str, fn(&Path)); 2] = [
+        type Change = (&'static str, fn(&Path));
+        let done_to_it: [Change; 2] = [
             ("gone", |to| std::fs::remove_file(to).unwrap()),
             ("cut short", |to| std::fs::write(to, "uni").unwrap()),
         ];

@@ -113,6 +113,9 @@ with any pre-release suffix carried only by the tag.
   where they are, and half a file left on the drive goes with the next copy.
 - A large video sent to another drive with a Quick Sort key says how far it is, and Esc stops it. Before, Esc quit Blaze or did nothing.
 - Quitting a second time while a large file is copied no longer leaves half of the file behind.
+- A file moved to another drive with a Quick Sort key leaves its old place only while its copy is still there. Before, the only copy could be lost if
+  another program, such as one that syncs folders, took it away at that moment.
+- Undo of a Quick Sort copy on a drive without a Trash or Recycle Bin only deletes the very file that Blaze made.
 - The Details panel shows the year of WMA, WavPack, Monkey's Audio and TTA files that were made with FFmpeg.
 - On Windows, Blaze no longer opens as a white window when it was last closed on a monitor plugged into the computer's
   built-in graphics while it draws on a graphics card. Before, the picture and toolbar didn't appear there until the window
