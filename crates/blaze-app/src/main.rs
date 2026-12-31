@@ -57,6 +57,7 @@ use blaze_render::{Renderer, ViewTransform, WgpuRenderer};
 use blaze_source::ItemSource;
 
 mod accent;
+mod access;
 mod blaze_key_winit;
 mod browse_egui;
 #[cfg(windows)]
