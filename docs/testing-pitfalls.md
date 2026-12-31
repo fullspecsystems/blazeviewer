@@ -128,6 +128,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   every part of the window. (Hit 2026-12-31.)
 - **Words typed into the rename window arrive with letters missing, or its tabs ignore a click:** posted ones only. With `SendInput` every letter
   arrived, also with 5 ms between them. (Hit 2026-12-31.)
+- **Blaze ends at once with exit code 0, and no window comes:** another Blaze is open, perhaps the owner's. A second start hands its files to that
+  one and ends, also with a profile of its own, so the test may also have changed what the open one shows. Start the tested build with
+  `--new-window`, unless the hand-over itself is being tested. (Hit 2026-12-31.)
 
 ## Updates (Velopack)
 
