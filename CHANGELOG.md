@@ -27,6 +27,8 @@ with any pre-release suffix carried only by the tag.
   photos, videos, music and other types.
 - The browser lists what Blaze can show, or all files if you choose All Files in the menu of file types. The others have their usual icons and can be
   copied, moved, renamed and deleted. The viewer leaves them out. A folder without anything to show says how many other files are in it.
+- On the Mac, opening one of those other files asks first whether another app may have it, and names the app. Blaze never starts programs or
+  scripts.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud
   folders that aren't downloaded, the number appears once you've opened them.
 - Select several files or folders in Browse to view just those together. A row called Viewing then stays in sight above the sidebar. Click it to list

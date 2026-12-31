@@ -5674,6 +5674,8 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
         // Reveal in Finder (File ▸ Show in Finder / the context menu) — NSWorkspace.
         C::ShowInPhotos(photo) => E::ShowInPhotos(photo),
         C::RevealPath(path) => E::RevealPath(path.to_string_lossy().into_owned()),
+        C::AskOpenElsewhere(path) => E::AskOpenElsewhere(path.to_string_lossy().into_owned()),
+        C::OpenElsewhere(path) => E::OpenElsewhere(path.to_string_lossy().into_owned()),
         // The Live Photo's audio track (its companion .mov) — the host owns AVAudioPlayer.
         C::StartLiveAudio { path, at_secs } => {
             E::StartLiveAudio(path.to_string_lossy().into_owned(), at_secs)
@@ -6827,6 +6829,10 @@ mod ffi {
         // Reveal this path in Finder (select it in a new window).
         ShowInPhotos(String),
         RevealPath(String),
+        // Somebody has opened a file in Browse that Blaze can't show: ask them with elsewhere_question.
+        AskOpenElsewhere(String),
+        // They've said yes: open it with the program that was named.
+        OpenElsewhere(String),
         // Live Photo audio (path to the companion .mov, start offset in seconds).
         StartLiveAudio(String, f64),
         StopLiveAudio,
@@ -7027,6 +7033,15 @@ mod ffi {
     struct BrowseAtFfi {
         version: u64,
         row: i64,
+    }
+
+    // Whether another program may open a file. title "": nothing's being asked any more. open "": it isn't opened from here.
+    #[swift_bridge(swift_repr = "struct")]
+    struct ElsewhereFfi {
+        title: String,
+        text: String,
+        open: String,
+        show: String,
     }
 
     // The files that are viewed together. name "": there are none.
@@ -7971,6 +7986,10 @@ mod ffi {
         fn rename_answer(&mut self, answer: u8);
         // 0 put the old names back, 1 finish, 2 leave it as it is.
         fn rename_after_crash(&mut self, choice: u8);
+        // program "": none is set. starts: the system knows that opening it starts something.
+        fn elsewhere_question(&self, program: &str, starts: bool) -> ElsewhereFfi;
+        // 0 open it, 1 show it in Finder, 2 neither.
+        fn elsewhere_answer(&mut self, answer: u8, starts: bool);
         // The button beside View Folder that leads to the viewer's place, with the eye and this name ("": they're together), and the folder in
         // the tree that has the eye ("": none).
         fn browse_viewed_tip(&self) -> String;

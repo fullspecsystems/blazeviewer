@@ -219,9 +219,18 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
   - **Between looking and deleting:** the entry first gets a name that nobody else knows, is looked at again under that name, and then goes, or gets its old name back.
   - **Not on the list:** what Undo of a copy tidies up, the first one of a folder that went to another drive, links, drives without file numbers, Photos library changes.
   - Undo loses only the entries that are gone. A command for many says how many are left.
-  - Tests with a pretend Trash: `trashed_tests.rs`. **Owed:** the real Trash on a test Mac with made-up files (whether macOS lets Blaze rename and delete there without asking, and
-    whether `ctime` stays as noted); Windows by handle on NTFS and ReFS (Ember), then in the test account of the VM (Armin). **Linux has no such command:** the entry is found
+  - **The real Trash, tried on the test Mac (macOS 27.3, 407962dc):** macOS moves an entry's `ctime` within seconds, so going by that left nearly everything alone. It goes by
+    the time it came into the folder now (`ATTR_CMN_ADDEDTIME`): attributes and a new name in place don't touch that, and taking it out does. Blaze may rename and delete there
+    without any permission. Three went, and a file from another program and two from an earlier start stayed. A drive that keeps no such time never gets on the list.
+  - Undo on the Mac checks the number, too, and doesn't bring back a stranger of the same name (Fabio's find).
+  - Tests with a pretend Trash: `trashed_tests.rs`. **Owed:** Fabio's round on the test Mac (folders, Live Photos, twins, exFAT and Mac OS Extended images); Windows by handle
+    on NTFS and ReFS (Ember), then in the test account of the VM (Armin); a real memory card (around January 3).
+    **Linux has no such command:** the entry is found
     there by path and time, which isn't enough.
+- **2026-12-30 · Rowan · #411, a file that Blaze can't show, opened in another app.** The owner: ask first, for privacy, and be careful with scripts. `elsewhere.rs` has the words and
+  what's never started, by the ending (also none at all). The host only says which program its system would use for that ending, and whether its system knows better
+  (`Elsewhere.swift`: uniform types, and programs that run what they get). Whatever the answer, a file that could start something isn't opened: Show in Finder instead. The
+  program that was named is the one that gets it. **Owed:** the dialog on Windows and Linux (Ember), until then they say "Blaze can't show" as before.
 - **2026-12-30 · Rowan and Ember · #391 and #403, a drive that stops answering.** The window's thread asks no drive anything: `asks_no_drive.rs` reads the source and fails for a
   new place that does. `scripts/silent-server.sh` freezes a file server in a container and then does 135 things a person can do. The longest tick was 0.2 ms, and the only
   commands that wait are Open File and Open Folder, one second at most. On Windows `PB_STALL_DIAG=1` writes down where the window stood still.

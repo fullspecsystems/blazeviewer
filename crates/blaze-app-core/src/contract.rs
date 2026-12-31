@@ -623,6 +623,12 @@ pub enum CoreEffect {
         /// Only to the Trash, from where Undo brings them back. Otherwise it's for good.
         to_trash: bool,
     },
+    /// Somebody has opened a file in Browse that Blaze can't show (task #411). Ask the system which program opens a name with this ending, **without touching
+    /// the file**, then [`AppCore::elsewhere_question`](crate::AppCore::elsewhere_question) for the words, and show it with its buttons. The answer goes to
+    /// [`AppCore::elsewhere_answer`](crate::AppCore::elsewhere_answer).
+    AskOpenElsewhere(PathBuf),
+    /// Open it with the program that was named in that question, and with no other.
+    OpenElsewhere(PathBuf),
     /// What was thrown away in this session is to go for good (task #412). `title` is the question, and `text` goes below it. Buttons: Cancel, the default, and Delete
     /// Permanently. The answer comes back as for [`ShowDeleteConfirm`](Self::ShowDeleteConfirm).
     ShowDeleteTrashed { title: String, text: String },

@@ -410,6 +410,31 @@ impl AppCoreHandle {
         self.core.browse_refresh();
     }
 
+    /// Whether another program may open a file that Blaze can't show (task #411).
+    pub(crate) fn elsewhere_question(&self, program: &str, starts: bool) -> ffi::ElsewhereFfi {
+        let program = (!program.is_empty()).then_some(program);
+        let usual = blaze_app_core::elsewhere::Usual { program, starts };
+        let asks = self.core.elsewhere_question(usual);
+        let (title, text, open) = asks.map_or_else(Default::default, |q| (q.title, q.text, q.open));
+        ffi::ElsewhereFfi {
+            title,
+            text,
+            open: open.unwrap_or_default(),
+            show: blaze_app_core::elsewhere::SHOW.into(),
+        }
+    }
+
+    pub(crate) fn elsewhere_answer(&mut self, answer: u8, starts: bool) {
+        use blaze_app_core::elsewhere::Answer;
+        self.core.now = Instant::now();
+        let answer = match answer {
+            0 => Answer::Open,
+            1 => Answer::Show,
+            _ => Answer::Cancel,
+        };
+        self.core.elsewhere_answer(answer, starts);
+    }
+
     pub(crate) fn browse_open(&mut self, version: u64, row: usize) -> bool {
         self.core.now = Instant::now();
         self.core.browse_open(At { version, row })

@@ -2864,6 +2864,36 @@ final class CoreModel {
         return alert
     }
 
+    // Opening a file from Browse in another program (task #411, `Elsewhere.swift`).
+
+    /// The program that the question names.
+    private var elsewhereApp: URL?
+
+    private func askToOpenElsewhere(_ path: String) {
+        let usual = Elsewhere.usual(for: (path as NSString).lastPathComponent)
+        let ask = core.elsewhere_question(usual.name, usual.starts)
+        guard !ask.title.toString().isEmpty else { return }
+        let opens = !ask.open.toString().isEmpty
+        elsewhereApp = usual.app
+        presentAlert(Elsewhere.alert(ask)) { [weak self] response in
+            guard let self else { return }
+            core.elsewhere_answer(Elsewhere.answer(response, opens: opens), usual.starts)
+            kick()
+            drainEffects()
+        }
+    }
+
+    /// With the very program that was named in the question.
+    private func openElsewhere(_ path: String) {
+        guard let app = elsewhereApp else { return }
+        elsewhereApp = nil
+        let file = URL(fileURLWithPath: path, isDirectory: false)
+        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init()) { [weak self] _, error in
+            guard error != nil else { return }
+            Task { @MainActor in self?.toast("Couldn’t open “\(file.lastPathComponent)”") }
+        }
+    }
+
     /// Esc in full screen (task #244). Return quits. Esc closes the question, so pressing it
     /// twice never quits.
     private func presentQuitPrompt(_ message: String) {
@@ -4382,9 +4412,12 @@ final class CoreModel {
             }
         case .RevealPath(let path):
             NSWorkspace.shared.activateFileViewerSelecting([
-                URL(fileURLWithPath: path.toString())
+                // Said to be no folder, or this would ask its drive.
+                URL(fileURLWithPath: path.toString(), isDirectory: false)
             ])
             log("RevealPath")
+        case .AskOpenElsewhere(let path): askToOpenElsewhere(path.toString())
+        case .OpenElsewhere(let path): openElsewhere(path.toString())
         case .StartLiveAudio(let path, let atSecs):
             startLiveAudio(path: path.toString(), atSecs: atSecs)
         case .StopLiveAudio:

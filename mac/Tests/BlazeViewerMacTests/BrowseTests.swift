@@ -230,6 +230,33 @@ final class BrowseTests: XCTestCase {
         wait("as before") { names() == ["Papers", "Fountain.jpg"] }
     }
 
+    /// Which program would get a file, and what's never started (task #411). By the ending alone.
+    func testWhatOpensAFileElsewhere() {
+        let edit = URL(fileURLWithPath: "/Applications/TextEdit.app"), terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        let usual = { (name: String, app: URL?) in Elsewhere.usual(for: name, opener: { _ in app }) }
+        XCTAssertEqual(usual("notes.txt", edit), .init(app: edit, starts: false))
+        XCTAssertEqual(usual("notes.txt", edit).name, "TextEdit")
+        XCTAssertEqual(usual("odd.txt", terminal).starts, true, "whoever gets it runs it")
+        XCTAssertEqual(usual("notes.txt", Bundle.main.bundleURL).app, nil, "not Blaze itself")
+        for name in ["go.command", "a.sh", "Some.app", "a.webloc", "a.pkg", "a.scpt", "a.py"] {
+            XCTAssertTrue(usual(name, edit).starts, name)
+        }
+        for name in ["a.docx", "a.txt", "a.csv", "a.html"] { XCTAssertFalse(usual(name, edit).starts, name) }
+        XCTAssertEqual(usual("tool", edit), .init())
+        let asks = [
+            ElsewhereFfi(title: "Open “plan.docx” in Pages?".intoRustString(), text: "Blaze Viewer can’t show this file. Pages may remember that you opened it.".intoRustString(), open: "Open in Pages".intoRustString(), show: "Show in Finder".intoRustString()),
+            ElsewhereFfi(title: "Blaze Viewer doesn’t open programs or scripts".intoRustString(), text: "“setup.command” could start something on this computer. If you trust it, open it from Finder.".intoRustString(), open: "".intoRustString(), show: "Show in Finder".intoRustString()),
+        ]
+        for (n, ask) in asks.enumerated() {
+            let alert = Elsewhere.alert(ask)
+            alert.layout()
+            XCTAssertEqual(alert.buttons.map(\.title), n == 0 ? ["Open in Pages", "Show in Finder", "Cancel"] : ["Show in Finder", "Cancel"])
+            XCTAssertEqual(alert.buttons.last?.keyEquivalent, "\u{1b}")
+        }
+        XCTAssertEqual([.alertFirstButtonReturn, .alertSecondButtonReturn, .alertThirdButtonReturn, .cancel].map { Elsewhere.answer($0, opens: true) }, [0, 1, 2, 2])
+        XCTAssertEqual([.alertFirstButtonReturn, .alertSecondButtonReturn, .cancel].map { Elsewhere.answer($0, opens: false) }, [1, 2, 2])
+    }
+
     /// What was thrown away in this session goes for good only on a click (task #412).
     func testTheQuestionAboutTrashedItems() {
         let alert = CoreModel.trashedAlert("Permanently delete 37 items?\nThey total 4.2 GB. You can’t undo this action.")

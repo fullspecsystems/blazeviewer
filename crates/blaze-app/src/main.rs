@@ -1303,6 +1303,7 @@ impl App {
             pdf_text: Default::default(),
             pending_delete: None,
             trashed: Default::default(),
+            elsewhere: None,
             pending_confirm_delete: None,
             info_line: false,
             info_line_shown: false,
@@ -5248,6 +5249,15 @@ impl App {
                     } => {
                         self.open_confirm_delete(&name, many, to_trash);
                     }
+                    // Whether another program may open a file (task #411). There's no dialog for it here yet, so nobody's asked and nothing's opened.
+                    contract::CoreEffect::AskOpenElsewhere(path) => {
+                        let no = blaze_app_core::elsewhere::Answer::Cancel;
+                        self.core.elsewhere_answer(no, false);
+                        let name = path.file_name().unwrap_or_default().to_string_lossy();
+                        self.core
+                            .show_toast(&format!("Blaze can't show “{name}”"));
+                    }
+                    contract::CoreEffect::OpenElsewhere(_) => {}
                     // What was thrown away in this session goes for good (task #412). Only asked where `delete::DELETES_FROM_TRASH` is true, which isn't so here yet.
                     contract::CoreEffect::ShowDeleteTrashed { .. } => {
                         self.core.dialog_open = false;

@@ -1432,8 +1432,15 @@ impl AppCore {
         let row = self.browse_row(at.row).filter(|_| id.is_some());
         if let Some(row) = row.as_ref().filter(|r| r.is_other) {
             let name = crate::browse_picks::short(&row.name);
+            let path = self.browse_spot(at).and_then(|spot| {
+                let path = self.browse_rows()?.listing()?.path(spot.entry)?;
+                Some(path.to_path_buf())
+            });
             self.browse_focus(at);
-            self.show_toast(&format!("Blaze can't show “{name}”"));
+            match path {
+                Some(path) => self.open_elsewhere(path),
+                None => self.show_toast(&format!("Blaze can't show “{name}”")),
+            }
             return true;
         }
         let here = row.is_some_and(|r| r.here);

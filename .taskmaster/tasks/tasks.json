@@ -2975,7 +2975,8 @@
         "status": "in-progress",
         "priority": "high",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " 2026-12-30: a double-click on a file that Blaze can't show asks before another app gets it, with the app's name; programs and scripts are never started (the owner's decision). Built in the core and on the Mac. Owed: the dialog on Windows and Linux (Ember)."
       },
       {
         "id": 412,
@@ -2984,7 +2985,7 @@
         "status": "in-progress",
         "priority": "high",
         "dependencies": [],
-        "details": "Rowan to coordinate. See the #412 handoff in .taskmaster/docs/browse-plan.md. File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace on Mac). Show the count, total size when known, scope and loss of Undo. Cancel by default. Track successful explicit trash operations in RAM only. Freeze the confirmed set, verify each exact Trash entry again on a worker and skip anything uncertain. Exclude internal moves, copy cleanup, other apps, previous sessions and restored items. Report partial results and prune Undo per item. No deletion on quit. Prove each platform separately. 2026-12-30: the shared part and the Mac are built, with tests on a pretend Trash. Owed: the real Trash on the test Mac, Windows (Ember, by handle on NTFS and ReFS), then Armin in the VM's test account. Not on Linux.",
+        "details": "Rowan to coordinate. See the #412 handoff in .taskmaster/docs/browse-plan.md. File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace on Mac). Show the count, total size when known, scope and loss of Undo. Cancel by default. Track successful explicit trash operations in RAM only. Freeze the confirmed set, verify each exact Trash entry again on a worker and skip anything uncertain. Exclude internal moves, copy cleanup, other apps, previous sessions and restored items. Report partial results and prune Undo per item. No deletion on quit. Prove each platform separately. 2026-12-30: the shared part and the Mac are built, with tests on a pretend Trash. Owed: the real Trash on the test Mac, Windows (Ember, by handle on NTFS and ReFS), then Armin in the VM's test account. Not on Linux. Tried with the real Trash of the test Mac: works, without any permission.",
         "testStrategy": "Start with failing tests using a fake Trash. Mix other apps’ items with discards from several folders, a Live Photo pair, Undo, a cross-drive move, a same-name replacement with identical size and date, a late delete after confirmation and an unavailable drive. Check cancellation, partial success, remaining Undo, an empty set after relaunch and no new history writes. Use disposable accounts or VMs with synthetic files for real OS checks. Never empty a real user's Trash.",
         "subtasks": []
       }

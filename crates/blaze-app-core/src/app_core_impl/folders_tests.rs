@@ -966,8 +966,11 @@ fn the_viewer_leaves_other_files_out() {
     assert_eq!(view.focus, Some(notes.row));
     let txt = |i| core.source.name(i).ends_with(".txt");
     assert!(!(0..core.source.len()).any(txt));
+    core.effects.clear();
     core.browse_open(notes);
-    assert_eq!(said(&core), "Blaze can't show “notes.txt”");
+    assert_eq!(elsewhere(&mut core), ["ask notes.txt"]);
+    core.elsewhere_answer(crate::elsewhere::Answer::Cancel, false);
+    assert!(elsewhere(&mut core).is_empty() && !core.dialog_open);
     // Several of them, and one that can be shown.
     core.browse_pick(at(&core, "plan.docx", 0), crate::browse_picks::Pick::Toggle);
     assert!(!core.browse_view().can_view, "{}", core.browse_view().opens);
@@ -1104,5 +1107,62 @@ fn back_leads_back_from_everywhere() {
                 core.tick();
             }
         }
+    }
+}
+
+/// What the host is told about a file that another program would open.
+fn elsewhere(core: &mut AppCore) -> Vec<String> {
+    let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
+    let told = |e| match e {
+        contract::CoreEffect::AskOpenElsewhere(p) => Some(format!("ask {}", name(&p))),
+        contract::CoreEffect::OpenElsewhere(p) => Some(format!("open {}", name(&p))),
+        contract::CoreEffect::RevealPath(p) => Some(format!("show {}", name(&p))),
+        _ => None,
+    };
+    core.effects.drain(..).filter_map(told).collect()
+}
+
+/// Another program gets a file only after somebody has said yes to that very question, and never one that could start something, whatever the answer is.
+#[test]
+fn another_program_gets_a_file_only_after_a_yes() {
+    use crate::elsewhere::{Answer, Usual};
+    let (_dir, root, mut core) = with_others("trip");
+    std::fs::write(root.join("trip/setup.command"), "echo").unwrap();
+    core.browse_set_all_files(true);
+    core.browse_refresh();
+    settle(&mut core);
+    let word = Usual {
+        program: Some("Word"),
+        starts: false,
+    };
+    core.effects.clear();
+    let row = at(&core, "plan.docx", 0);
+    core.browse_open(row);
+    assert!(core.dialog_open);
+    assert_eq!(
+        core.elsewhere_question(word).unwrap().title,
+        "Open “plan.docx” in Word?"
+    );
+    core.browse_open(row); // Return is held down
+    core.elsewhere_answer(Answer::Open, false);
+    assert_eq!(elsewhere(&mut core), ["ask plan.docx", "open plan.docx"]);
+    core.elsewhere_answer(Answer::Open, false);
+    assert!(elsewhere(&mut core).is_empty(), "one yes is for one file");
+    assert_eq!(core.elsewhere_question(word), None);
+    for (name, starts) in [("setup.command", false), ("plan.docx", true)] {
+        let row = at(&core, name, 0);
+        core.browse_open(row);
+        core.elsewhere_answer(Answer::Open, starts);
+        assert_eq!(
+            elsewhere(&mut core),
+            [format!("ask {name}")],
+            "it isn't started"
+        );
+        core.browse_open(row);
+        core.elsewhere_answer(Answer::Show, starts);
+        assert_eq!(
+            elsewhere(&mut core),
+            [format!("ask {name}"), format!("show {name}")]
+        );
     }
 }

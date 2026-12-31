@@ -868,6 +868,8 @@ pub struct AppCore {
     pub pending_delete: Option<(Instant, usize)>,
     /// What somebody has thrown away since Blaze was started (task #412). In memory only.
     pub trashed: crate::trashed::Trashed,
+    /// The file that somebody is being asked about, whether another program may open it (task #411).
+    pub elsewhere: Option<PathBuf>,
     /// The file awaiting a permanent-delete confirmation: set when the (themed egui) confirm
     /// dialog opens, consumed when it answers Yes. The dialog itself stays shell-owned.
     /// A path, never an index: the deck can change while the question is on screen, and the

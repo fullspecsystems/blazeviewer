@@ -45,6 +45,7 @@ mod delete;
 mod describe;
 mod dir_scan;
 mod disc_titles;
+mod elsewhere;
 mod ends;
 mod export;
 mod export_panel;
@@ -411,6 +412,7 @@ impl AppCore {
             pdf_text: Default::default(),
             pending_delete: None,
             trashed: Default::default(),
+            elsewhere: None,
             pending_confirm_delete: None,
             info_line: false,
             info_line_shown: false,

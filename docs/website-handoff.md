@@ -120,6 +120,13 @@ Folder, Undo, deleting or moving files.
 - **Rename, one file:** the small dialog has the name selected and not its ending. Without an ending the file keeps its old one; typing another one that Blaze knows
   changes it (`.jpeg` to `.jpg`).
 
+**Unreleased · Rowan · Opening other files from the browser (Mac so far, task #411)**
+
+- With All Files on, a double-click or Return on a file that Blaze can't show asks first: "Open “plan.docx” in Pages?", with Open in Pages, Show in Finder and Cancel. It asks because
+  the other app may remember what it opened, which Blaze never does.
+- Programs, scripts and links are never opened from Blaze. For those there's only Show in Finder.
+- Windows and Linux: the dialog is being built.
+
 **Unreleased · Rowan · Permanently delete what was trashed in this session (Mac so far, task #412)**
 
 - **File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace).** Deletes for good what somebody has moved to the Trash in Blaze since it was started. Everything
