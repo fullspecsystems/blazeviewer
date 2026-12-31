@@ -140,7 +140,6 @@ pub const TVS_TRACKSELECT: u32 = 0x0200;
 pub const TVS_FULLROWSELECT: u32 = 0x1000;
 pub const TVS_NOHSCROLL: u32 = 0x8000;
 pub const TVS_EX_DOUBLEBUFFER: usize = 0x0004;
-pub const TVS_EX_FADEINOUTEXPANDOS: usize = 0x0040;
 pub const TVM_DELETEITEM: u32 = 0x1101;
 pub const TVM_EXPAND: u32 = 0x1102;
 pub const TVM_SETIMAGELIST: u32 = 0x1109;
