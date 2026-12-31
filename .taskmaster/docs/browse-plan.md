@@ -210,6 +210,28 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-30 · Rafael to Rowan · #412 replaces #379.** The owner wants to keep Undo while culling, then permanently delete only the items
+  they explicitly moved to the Trash in Blaze during this run. Rowan owns implementation. Reviewed `next` at `0a8b3c69` on the Mac, source only.
+  - **Remove the global command first, before 0.12.** Retire `FinderTrash.swift`, the Finder script, its menu and alert, the whole-bin
+    `trash_was_emptied` bridge and its blanket Undo cleanup. Keep Apple Events for Show in Apple Photos in `Info-swift-host.plist`.
+    Preserve Move to Trash, Delete Immediately, Undo and their shortcuts. Update Unreleased and the website handoff when changing behaviour.
+    Where selective deletion is unproven, leave the new command unavailable. Never ask for Full Disk Access or automate Finder for this.
+  - **File > Permanently Delete 37 Trashed Items…** Use ⇧⌘⌫ on Mac, respect text focus and disable at zero. Freeze the eligible set before
+    asking. “Permanently delete 37 items?” / “You moved these items to the Trash in Blaze Viewer during this session. They total 4.2 GB.
+    Other items in the Trash will be left alone. You can’t undo this action.” Use real counts, singular forms and known sizes only.
+    Offer Cancel by default and Delete Permanently. A list for review is optional. Make skipped items clear. Avoid claims of secure erasure.
+  - **Only deliberate discards.** Use successful Trash results across the viewer, Checked and Browse. Keep references in RAM across folders.
+    Forget them on restore or exit. Never delete on quit. Exclude Photos library changes, cleanup after Undo Copy and originals retained for
+    cross-drive moves (`FolderWork::TakeBack`). Account for both parts of a Live Photo. Skip a folder if its contents cannot be verified.
+  - **Prove identity before deletion.** Use the actual returned Trash entry and strong identity at trash time. Revalidate on a worker immediately
+    before removal. Check `delete.rs`, `file_stamp.rs` and `undo.rs`. A path or size/date match alone is insufficient. Guard against replacement,
+    link substitution and a restore racing the operation. On Mac verify access to the returned URL without extra permissions. On Windows test the
+    shell item from `PostDeleteItem`. On Linux `find_trashed` guesses by path and time. Require a stronger association before enabling deletion.
+  - **Tests owed on each host.** Use a fake bin first, then disposable profiles with synthetic items. Include an unrelated item in every case.
+    Exercise Cancel, restart, a late Trash completion, external restore and re-trash, same-name replacement, changed folder contents, partial pairs
+    and disconnects. Report outcomes per item. Retain Undo for surviving items in mixed batches and unrelated edits. Check no new history writes,
+    no UI-thread drive access and no route to empty the whole bin. No app changes or live Trash tests in this handoff.
+
 - **2026-12-30, evening · Rowan · All Files (#411), and what's on `next` but not on main.** `main` is 5b7782e9 (all three systems green). `next` is 570fca90:
   Mac (14,260 Rust tests, 41 Swift suites) and Linux green on this code, the full Windows run still to come.
   - **All Files:** `Shown::others` makes `browse_folder::read` list every file that isn't hidden. `Listing::is_other` goes by the name (`classify_library_file`), as
