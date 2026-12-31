@@ -40,14 +40,13 @@ final class ToolbarTests: XCTestCase {
         for width in [1100, 1400] as [CGFloat] {
             let controller = ToolbarController(model: nil)
             controller.toolbar.autosavesConfiguration = false
-            XCTAssertNil(controller.gapAfterBrowse(), "on no window yet")
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: width, height: 450), styleMask: [.titled, .resizable],
                 backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             controller.install(on: window)
             window.layoutIfNeeded()
-            let gap = try XCTUnwrap(controller.gapAfterBrowse(), "\(width)")
+            guard case .at(let gap) = controller.gapAfterBrowse() else { return XCTFail("\(width): \(controller.gapAfterBrowse())") }
             XCTAssertGreaterThan(gap, 300)
             XCTAssertLessThan(gap, width)
             gaps.append(gap)
@@ -57,21 +56,40 @@ final class ToolbarTests: XCTestCase {
 
     /// Somebody takes Browse's button out of the toolbar, or puts it at the end: there's no gap to go by any more, and Browse hears of it.
     func testACustomizedToolbarMayHaveNoGap() throws {
-        let (controller, toolbar) = try installed()
-        XCTAssertTrue(controller.browseHasNeighbor)
+        let controller = ToolbarController(model: nil)
+        controller.toolbar.autosavesConfiguration = false
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 450), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        controller.install(on: window)
+        let toolbar = try XCTUnwrap(window.toolbar)
+        func gap() -> ToolbarController.Gap {
+            window.layoutIfNeeded()
+            return controller.gapAfterBrowse()
+        }
+        func isThere() -> Bool { if case .at = gap() { true } else { false } }
+        XCTAssertTrue(isThere())
         var heard = 0
         controller.itemsChanged = { heard += 1 }
         toolbar.removeItem(at: try XCTUnwrap(toolbar.items.firstIndex { $0.itemIdentifier == .browse }))
-        XCTAssertFalse(controller.browseHasNeighbor)
+        XCTAssertEqual(gap(), .none)
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(heard, 1, "also when one goes")
         toolbar.insertItem(withItemIdentifier: .browse, at: toolbar.items.count)
-        XCTAssertFalse(controller.browseHasNeighbor, "nothing comes after it")
+        XCTAssertEqual(gap(), .none, "nothing comes after it")
         toolbar.insertItem(withItemIdentifier: .flexibleSpace, at: toolbar.items.count)
-        XCTAssertFalse(controller.browseHasNeighbor, "a space is no button")
+        XCTAssertEqual(gap(), .none, "a space is no button")
         toolbar.removeItem(at: try XCTUnwrap(toolbar.items.firstIndex { $0.itemIdentifier == .browse }))
+        // Between other buttons there's a gap too, or it's known that there's none to go by: never the old one (Fabio, 2026-12-31).
+        for before in [NSToolbarItem.Identifier.random, .folderNav, .slideshow] {
+            toolbar.insertItem(withItemIdentifier: .browse, at: try XCTUnwrap(toolbar.items.firstIndex { $0.itemIdentifier == before }))
+            XCTAssertNotEqual(gap(), .unknown, before.rawValue)
+            toolbar.removeItem(at: try XCTUnwrap(toolbar.items.firstIndex { $0.itemIdentifier == .browse }))
+        }
         toolbar.insertItem(withItemIdentifier: .browse, at: 0)
-        XCTAssertTrue(controller.browseHasNeighbor)
+        XCTAssertTrue(isThere())
+        toolbar.isVisible = false
+        XCTAssertEqual(gap(), .unknown, "hidden, it stays as it was")
     }
 
     /// In a narrow window, items move into the toolbar's » menu. Previous and Next, and the two Random buttons, are

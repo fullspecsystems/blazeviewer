@@ -61,20 +61,27 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     }
 
     /// How far from the window's right edge the middle between Browse's button and the next one is. That's the same for every width of the window, as the title
-    /// takes the room that's left. `nil`: it can't be measured now, as in full screen, or with the button behind the » of a very small window.
-    func gapAfterBrowse() -> CGFloat? {
+    /// takes the room that's left.
+    func gapAfterBrowse() -> Gap {
+        guard browseHasNeighbor else { return .none }
         guard toolbar.isVisible, let shown = toolbar.visibleItems,
-            let at = shown.firstIndex(where: { $0.itemIdentifier == .browse }), let button = shown[at].view,
-            let next = shown[(at + 1)...].first(where: { ![NSToolbarItem.Identifier.space, .flexibleSpace].contains($0.itemIdentifier) })?.view,
-            let window = button.window, next.window === window
-        else { return nil }
-        let (ends, begins) = (button.convert(button.bounds, to: nil).maxX, next.convert(next.bounds, to: nil).minX)
-        guard ends > 0, begins >= ends, begins - ends < 60 else { return nil }
-        return window.frame.width - (ends + begins) / 2
+            let at = shown.firstIndex(where: { $0.itemIdentifier == .browse }), let button = shown[at].view, let window = button.window,
+            let next = shown[(at + 1)...].first(where: { ![NSToolbarItem.Identifier.space, .flexibleSpace].contains($0.itemIdentifier) })
+        else { return .unknown }
+        // The Folder buttons are a group that doesn't say where it is.
+        guard let view = next.view, view.window === window else { return .none }
+        let (ends, begins) = (button.convert(button.bounds, to: nil).maxX, view.convert(view.bounds, to: nil).minX)
+        // Some have a little room of their own around what's drawn, and two of those overlap.
+        guard ends > 0, begins - ends > -10, begins - ends < 60 else { return .none }
+        return .at(window.frame.width - (ends + begins) / 2)
     }
 
+    /// `none`: the buttons are arranged so that there isn't one to go by. `unknown`: it can't be measured now, as with a hidden toolbar, or with the button behind the »
+    /// of a very small window.
+    enum Gap: Equatable { case at(CGFloat), none, unknown }
+
     /// Whether there's such a gap at all, the way somebody has arranged the buttons (View > Customize Toolbar): Browse's is there, and another one comes after it.
-    var browseHasNeighbor: Bool {
+    private var browseHasNeighbor: Bool {
         let ids = toolbar.items.map(\.itemIdentifier).filter { ![.space, .flexibleSpace].contains($0) }
         return ids.firstIndex(of: .browse).map { $0 + 1 < ids.count } ?? false
     }

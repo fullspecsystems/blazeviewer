@@ -1513,13 +1513,15 @@ final class CoreModel {
     /// that somebody has arranged, Browse has its usual width.
     func findToolbarGap() {
         guard toolbarInstalled, let toolbar = toolbarController else { return }
-        guard toolbar.browseHasNeighbor else {
-            if browse.toolbarGap != nil { browse.toolbarGap = nil }
-            return
+        switch toolbar.gapAfterBrowse() {
+        case .unknown: break
+        case .none: if browse.toolbarGap != nil { browse.toolbarGap = nil }
+        case .at(let gap): if abs(gap - (browse.toolbarGap ?? 0)) > 0.5 { browse.toolbarGap = gap }
         }
-        guard let gap = toolbar.gapAfterBrowse() else { return }
-        if abs(gap - (browse.toolbarGap ?? 0)) > 0.5 { browse.toolbarGap = gap }
     }
+
+    /// Whether there's a gap to be seen. With the toolbar hidden, a dragged edge has nothing to catch at (Fabio, 2026-12-31).
+    var toolbarIsSeen: Bool { toolbarWindow?.toolbar?.isVisible ?? true }
 
     /// Push the live `MenuState` (+ the folder-tree visibility, which lives outside it) to the
     /// toolbar — the toolbar twin of `menuBar?.sync`. Called on `MenuStateChanged` and

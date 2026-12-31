@@ -109,7 +109,7 @@ struct BrowsePane: View {
                 // What's dragged is the list with the hidden sidebar's room in it. The list's own width is what's kept.
                 width: Binding(get: { list }, set: { browse.listWidth = $0 - widths.extra }),
                 minWidth: Self.leastList, maxWidth: max(Self.leastList, room - (hasTree ? tree : 0)), sign: 1,
-                catches: { Self.dragged($1, from: $0, tree: hasTree ? tree + 1 : 0, gap: gap) })
+                catches: { Self.dragged($1, from: $0, tree: hasTree ? tree + 1 : 0, gap: model.toolbarIsSeen ? gap : nil) })
         }
         .arrowCursorOnHover()
     }
