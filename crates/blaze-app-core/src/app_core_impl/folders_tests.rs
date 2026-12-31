@@ -864,6 +864,7 @@ fn with_others(folder: &str) -> (tempfile::TempDir, PathBuf, AppCore) {
         "none/.hidden",
     ]);
     let mut core = viewing(&root, "trip", 0);
+    core.native_toast = true;
     core.browse_to(root.join(folder));
     settle(&mut core);
     (dir, root, core)
@@ -1001,5 +1002,6 @@ fn other_files_can_be_checked_and_deleted() {
     done(&mut core);
     settle(&mut core);
     assert_eq!(names(&core), ["a.jpg", "notes.txt"], "{}", said(&core));
-    assert!(!said(&core).contains("ouldn"), "{}", said(&core));
+    let said = said(&core);
+    assert!(!said.is_empty() && !said.contains("ouldn"), "{said}");
 }
