@@ -294,6 +294,22 @@ impl Column {
     }
 }
 
+/// The columns that fit in `room`, each `need(column)` wide: in the order they were chosen, up to the first that doesn't
+/// fit, so that a wider list never loses one (as on the Mac, `BrowseTable.fit`). Shown in Explorer's order, whatever the
+/// order of choosing.
+fn fit(chosen: &[Column], mut room: i32, need: impl Fn(Column) -> i32) -> Vec<Column> {
+    let mut fits = Vec::new();
+    for &c in chosen {
+        if room < need(c) {
+            break;
+        }
+        room -= need(c);
+        fits.push(c);
+    }
+    fits.sort_by_key(|c| Column::ALL.iter().position(|a| a == c));
+    fits
+}
+
 /// How large a layout's pictures can be, in points, as the core has it: the grid from Explorer's Medium icons to its
 /// Extra large, the list from the system's small icons, which its details view has, to a small picture in each row.
 fn sizes(layout: Layout) -> (f32, f32) {
@@ -1458,7 +1474,8 @@ impl NativePane {
             ) as isize;
             send(list, LVM_SETIMAGELIST, LVSIL_SMALL, small_icons);
             send(tree, TVM_SETIMAGELIST, TVSIL_NORMAL, small_icons);
-            let chosen = vec![Column::Modified, Column::Size];
+            // Size first: as the list gets narrower, the date goes before the size does (Rowan, as on the Mac).
+            let chosen = vec![Column::Size, Column::Modified];
             SHARED.with(|s| {
                 let mut s = s.borrow_mut();
                 s.root = root;
@@ -1613,15 +1630,10 @@ impl NativePane {
         // The name keeps at least this much, more with larger pictures and the indent that goes by them, and the columns
         // chosen first stay longest.
         let pictures = SHARED.with(|s| s.borrow().list_points) - 16.0;
-        let mut room = width - self.px(170.0 + 3.0 * f64::from(pictures.max(0.0))) - self.px(20.0);
-        let mut fits = Vec::new();
-        for c in chosen {
-            let need = self.px(c.width());
-            if room >= need {
-                room -= need;
-                fits.push(c);
-            }
-        }
+        let room = width - self.px(170.0 + 3.0 * f64::from(pictures.max(0.0))) - self.px(20.0);
+        // Up to the first that doesn't fit: a narrower one after it took its place (Armin: Size without the date, at 439
+        // points, and the date without Size at 520).
+        let fits = fit(&chosen, room, |c| self.px(c.width()));
         if fits == now
             && !SHARED.with(|s| s.borrow().columns_changed)
             && send(self.header, 0x1200, 0, 0) > 0
@@ -7184,6 +7196,36 @@ unsafe fn paint_pane(h: HWND) {
 
 #[cfg(test)]
 mod tests {
+    /// Up to the first column that doesn't fit, so a wider list never loses one; Size chosen first stays longest; shown in
+    /// Explorer's order (Armin: Size alone at 439, the date alone at 520, both at 600).
+    #[test]
+    fn a_wider_list_never_loses_a_column() {
+        use super::{fit, Column};
+        let need = |c: Column| c.width() as i32;
+        let chosen = [Column::Size, Column::Modified];
+        let at = |room| fit(&chosen, room, need);
+        assert_eq!(at(60), vec![]);
+        assert_eq!(at(150), vec![Column::Size]);
+        assert_eq!(at(199), vec![Column::Size]);
+        assert_eq!(
+            at(200),
+            vec![Column::Modified, Column::Size],
+            "Explorer's order"
+        );
+        // Wider never loses one.
+        let mut had = 0;
+        for room in 0..400 {
+            let n = at(room).len();
+            assert!(n >= had, "{room}: {n} after {had}");
+            had = n;
+        }
+        // Saved in another order, that order decides which stay: the date first.
+        let old = fit(&[Column::Modified, Column::Size], 150, need);
+        assert_eq!(old, vec![Column::Modified]);
+        let three = fit(&[Column::Kind, Column::Size, Column::Modified], 170, need);
+        assert_eq!(three, vec![Column::Kind, Column::Size]);
+    }
+
     use super::*;
 
     /// Keys typed while a field waits to open again change its text as the field would: a letter replaces the selection,
