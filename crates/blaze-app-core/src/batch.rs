@@ -618,6 +618,10 @@ impl Batch {
         match &self.what {
             What::Trash | What::Delete => format!("Delete {n}"),
             What::File { mode, .. } => match mode {
+                // The first ones couldn't go away, as a folder on a share can't, so what there is to undo are copies (Armin, 2026-12-31: "Undo Move 0 Items").
+                SortMode::Move if self.done() == 0 && !self.undo.is_empty() => {
+                    format!("Copy {}", titled(self.undo.len(), self.photos))
+                }
                 SortMode::Move => format!("Move {n}"),
                 SortMode::Copy => format!("Copy {n}"),
             },
@@ -687,6 +691,30 @@ mod tests {
             said: None,
             stopping: false,
         }
+    }
+
+    /// A folder that was to be moved from a share, which has no Trash for the first one. Both are there now, and Undo takes the copy away.
+    #[test]
+    fn what_could_only_be_copied_is_undone_as_a_copy() {
+        let what = What::File {
+            to: "there".into(),
+            mode: SortMode::Move,
+            shown: true,
+        };
+        let mut b = batch(what, 1, &[]);
+        b.photos = false;
+        b.folder_done(
+            FolderWork::Move {
+                from: "/a/box".into(),
+                to: "/b/box".into(),
+            },
+            Done {
+                at: "/b/box".into(),
+                stayed: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(b.title(), "Copy 1 Item");
     }
 
     #[test]

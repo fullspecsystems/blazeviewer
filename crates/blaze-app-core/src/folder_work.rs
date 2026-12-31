@@ -56,6 +56,7 @@ pub enum FolderWork {
 }
 
 /// What came of it.
+#[derive(Default)]
 pub(crate) struct Done {
     /// Where the folder is now, or was.
     pub at: PathBuf,
