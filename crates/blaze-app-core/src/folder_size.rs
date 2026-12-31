@@ -8,7 +8,9 @@
 //! up after a while. What can't be added up completely has no size then, because a number that's too small is worse than none. **When somebody asks** ([`By::Somebody`]) all of that is
 //! theirs to decide, and what couldn't be read is said. RAM only.
 
-use crate::browse_counts::{in_the_cloud, is_a_library, mac_would_ask, may_look, stays_closed};
+use crate::browse_counts::{
+    home_that_asks, in_the_cloud, is_a_library, mac_would_ask, stays_closed,
+};
 use crate::readers::{Place, Readers};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -21,6 +23,16 @@ use std::time::{Duration, Instant};
 pub(crate) enum By {
     Itself,
     Somebody,
+}
+
+/// How it's done.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct How {
+    pub by: By,
+    /// So long it may work on one folder, without the rests.
+    pub limit: Option<Duration>,
+    /// The Mac would ask for permission before Blaze can look into a photo library and the like.
+    pub mac_asks: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -69,8 +81,8 @@ fn drive(_: &std::fs::Metadata) -> u64 {
     0
 }
 
-/// Everything in `folder`, on a worker. `limit`: how long it may work on it, without the rests.
-pub(crate) fn add_up(folder: &Path, by: By, limit: Option<Duration>, reins: &Reins) -> Added {
+/// Everything in `folder`, on a worker.
+pub(crate) fn add_up(folder: &Path, how: How, reins: &Reins) -> Added {
     let Ok(own) = std::fs::symlink_metadata(folder) else {
         return Added::Unknown;
     };
@@ -81,12 +93,12 @@ pub(crate) fn add_up(folder: &Path, by: By, limit: Option<Duration>, reins: &Rei
         if !reins.go_on() {
             return Added::CalledOff;
         }
-        if limit.is_some_and(|most| worked > most) {
+        if how.limit.is_some_and(|most| worked > most) {
             return Added::OutOfTime;
         }
         let began = Instant::now();
-        if !add_one(&at, drive(&own), by, reins, &mut sum, &mut left) {
-            match by {
+        if !add_one(&at, drive(&own), how, reins, &mut sum, &mut left) {
+            match how.by {
                 By::Itself => return Added::Unknown,
                 By::Somebody => sum.more = true,
             }
@@ -105,7 +117,7 @@ pub(crate) fn add_up(folder: &Path, by: By, limit: Option<Duration>, reins: &Rei
 fn add_one(
     at: &Path,
     own: u64,
-    by: By,
+    how: How,
     reins: &Reins,
     sum: &mut Sum,
     left: &mut Vec<PathBuf>,
@@ -134,8 +146,8 @@ fn add_one(
             }
             sum.files += 1;
         } else if entry.is_folder() || entry.is_item() {
-            // The Mac would ask whether Blaze may look into a photo library.
-            if by == By::Itself && is_a_library(&entry.file_name().to_string_lossy()) {
+            let asks = how.by == By::Itself && how.mac_asks;
+            if asks && is_a_library(&entry.file_name().to_string_lossy()) {
                 return false;
             }
             left.push(entry.into_path());
@@ -154,7 +166,7 @@ fn may_add_up(home: Option<&Path>, folder: &Path) -> bool {
     };
     let real = listed.join(name);
     let asks = |home: &Path| mac_would_ask(home, &listed, &real);
-    if home.is_some_and(asks) || !may_look(home, &listed, &real) || stays_closed(folder) {
+    if home.is_some_and(asks) || Place::of(&real) != Place::of(&listed) || stays_closed(folder) {
         return false;
     }
     let on = |path: &Path| std::fs::symlink_metadata(path).ok().map(|m| drive(&m));
@@ -213,13 +225,17 @@ pub(crate) fn work(
     limit: Option<Duration>,
     tell: impl Fn(Answer) -> bool,
 ) {
-    let home = std::env::var_os("HOME").filter(|_| cfg!(target_os = "macos"));
-    let home = home.and_then(|h| PathBuf::from(h).canonicalize().ok());
+    let home = home_that_asks().and_then(|h| h.canonicalize().ok());
+    let how = How {
+        by,
+        limit,
+        mac_asks: home.is_some(),
+    };
     for (at, reins) in folders {
         let began = Instant::now();
         let added = match by {
             By::Itself if !may_add_up(home.as_deref(), &at) => Added::Unknown,
-            By::Itself => add_up(&at, by, limit, &reins),
+            By::Itself => add_up(&at, how, &reins),
             // Somebody can also have chosen a file, or a link to a folder.
             By::Somebody => match std::fs::metadata(&at) {
                 Ok(about) if about.is_file() => Added::Up(Sum {
@@ -227,7 +243,7 @@ pub(crate) fn work(
                     files: 1,
                     more: false,
                 }),
-                Ok(_) => add_up(&at.canonicalize().unwrap_or(at.clone()), by, None, &reins),
+                Ok(_) => add_up(&at.canonicalize().unwrap_or(at.clone()), how, &reins),
                 Err(_) => Added::Unknown,
             },
         };

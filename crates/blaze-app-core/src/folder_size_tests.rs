@@ -12,8 +12,16 @@ fn made(files: &[(&str, usize)]) -> (tempfile::TempDir, PathBuf) {
     (dir, root)
 }
 
+fn how(by: By, limit: Option<Duration>) -> How {
+    How {
+        by,
+        limit,
+        mac_asks: true,
+    }
+}
+
 fn up(folder: &Path, by: By) -> Added {
-    add_up(folder, by, None, &Reins::default())
+    add_up(folder, how(by, None), &Reins::default())
 }
 
 fn sum(bytes: u64, files: u64, more: bool) -> Added {
@@ -88,6 +96,12 @@ fn a_library_is_left_alone_until_somebody_asks() {
     ]);
     assert_eq!(up(&root, By::Itself), Added::Unknown);
     assert_eq!(up(&root, By::Somebody), sum(517, 3, false));
+    // With Full Disk Access it doesn't ask, and neither do the other systems.
+    let free = How {
+        mac_asks: false,
+        ..how(By::Itself, None)
+    };
+    assert_eq!(add_up(&root, free, &Reins::default()), sum(517, 3, false));
 }
 
 #[test]
@@ -95,18 +109,22 @@ fn it_ends_when_told_and_after_a_while() {
     let (_dir, root) = made(&[("a/a.jpg", 1), ("b/b.jpg", 1), ("c/c.jpg", 1)]);
     let limit = Some(Duration::ZERO);
     assert_eq!(
-        add_up(&root, By::Itself, limit, &Reins::default()),
+        add_up(&root, how(By::Itself, limit), &Reins::default()),
         Added::OutOfTime
     );
     let reins = Reins::default();
     reins.off.store(true, Ordering::Relaxed);
-    assert_eq!(add_up(&root, By::Itself, None, &reins), Added::CalledOff);
+    assert_eq!(
+        add_up(&root, how(By::Itself, None), &reins),
+        Added::CalledOff
+    );
     // It waits while photos fly by, and that doesn't count as work.
     let reins = Reins::default();
     reins.rests.store(true, Ordering::Relaxed);
     let (theirs, at) = (reins.clone(), root.clone());
-    let works =
-        std::thread::spawn(move || add_up(&at, By::Itself, Some(Duration::from_secs(20)), &theirs));
+    let works = std::thread::spawn(move || {
+        add_up(&at, how(By::Itself, Some(Duration::from_secs(20))), &theirs)
+    });
     std::thread::sleep(Duration::from_millis(60));
     assert!(!works.is_finished());
     reins.rests.store(false, Ordering::Relaxed);
