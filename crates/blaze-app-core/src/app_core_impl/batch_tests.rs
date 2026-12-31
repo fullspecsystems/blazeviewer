@@ -957,6 +957,7 @@ fn what_took_a_files_place_stays() {
     let run = |permanent, seen: Option<Option<FileStamp>>| {
         let mut queue = crate::quick_sort::SortQueue::new();
         assert!(queue.submit(SortWork::Trash(TrashJob {
+            alone: false,
             index: Some(0),
             path: path.clone(),
             permanent,

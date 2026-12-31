@@ -157,9 +157,10 @@ impl AppCore {
         let of = (files.clone(), folders.clone());
         // In its window there may be other files, and now it's about these.
         let last = self.rename_many.desk.as_ref().map(|d| d.plan().0);
+        let alone = self.sees_all_files();
         let desk = match last {
-            Some(last) => Desk::again(files, folders, offset, last),
-            None => Desk::open(files, folders, offset, std::sync::Arc::new(|| {})),
+            Some(last) => Desk::again(files, folders, alone, offset, last),
+            None => Desk::open(files, folders, alone, offset, std::sync::Arc::new(|| {})),
         };
         match desk {
             Ok(desk) => {
@@ -252,7 +253,7 @@ impl AppCore {
         let Some((path, asked)) = self.rename_many.naming.clone() else {
             return Ok(());
         };
-        self.rename_the_file(&path, name, Some(asked))?;
+        self.rename_the_file(&path, name, Some(asked), false)?;
         self.rename_many.naming = None;
         self.close_rename_dialog();
         Ok(())
@@ -311,13 +312,14 @@ impl AppCore {
     /// Something was renamed, moved or deleted while the window is open. It begins again with what's left of its files, and with what somebody has
     /// typed. Nobody sees that, unless a row is another now.
     pub(super) fn rename_window_looks_again(&mut self) {
+        let alone = self.sees_all_files();
         let many = &mut self.rename_many;
         let Some(last) = many.desk.as_ref().map(|d| d.plan().0) else {
             return;
         };
         let offset = std::sync::Arc::new(crate::dates::local_offset);
         let (files, folders) = many.of.clone();
-        if let Ok(mut desk) = Desk::again(files, folders, offset, last) {
+        if let Ok(mut desk) = Desk::again(files, folders, alone, offset, last) {
             if let Some((way, extras)) = many.asked.clone() {
                 desk.ask(way, extras);
             }

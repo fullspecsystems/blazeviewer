@@ -323,7 +323,7 @@ impl AppCore {
         let refused: Vec<PathBuf> = nobin.into_iter().map(|(_, path)| path).collect();
         let (many, name) = match &refused[..] {
             [one] => {
-                let movie = asked.was(one).movie;
+                let movie = asked.was(one).movie.filter(|_| !self.sees_all_files());
                 (false, refused_name(one, movie.as_ref().map(|m| &*m.0)))
             }
             all => (true, count(all.len(), photos)),
@@ -436,6 +436,7 @@ impl AppCore {
         let checked = checked.filter(|p| self.is_checked(p)).cloned().collect();
         let on_screen = self.playlist.current().and_then(|i| self.source.path(i));
         let on_screen = on_screen.filter(|p| files.iter().any(|f| f.1 == *p));
+        let alone = self.selection.exact || self.sees_all_files();
         let show = match self.selection.for_rows {
             true => Show::OnScreen(on_screen.map(Path::to_path_buf)),
             false => Show::First,
@@ -453,7 +454,7 @@ impl AppCore {
             let (index, path) = (*index, path.clone());
             let work = match (&what, &folder) {
                 (What::File { to, mode, .. }, Some(folder)) => SortWork::File(SortJob {
-                    alone: self.selection.exact,
+                    alone,
                     index,
                     src: path,
                     dest_dir: folder.clone(),
@@ -472,6 +473,7 @@ impl AppCore {
                     held: held.is_some() && held == index,
                     seen: None,
                     movie: None,
+                    alone,
                     asked: asked.clone(),
                     path,
                     batch: id,

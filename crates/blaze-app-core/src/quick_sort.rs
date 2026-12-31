@@ -1197,6 +1197,8 @@ pub(crate) struct TrashJob {
     /// Its Live Photo's movie. For good, it's the one from when the question was asked. Otherwise
     /// it's found on the way.
     pub movie: Option<(PathBuf, Option<FileStamp>)>,
+    /// Its Live Photo's movie stays: somebody sees that one as well, and hasn't selected it.
+    pub alone: bool,
     /// What it was when somebody was asked about it.
     pub asked: Option<Asked>,
     pub batch: u64,
@@ -1623,7 +1625,10 @@ fn trash_photo(
     trash: impl Fn(&Path) -> Result<Binned, NotTrashed>,
 ) -> Result<Trashed, String> {
     not_in_a_photo_library(&job.path)?;
-    let movie = crate::live_pair::live_photo_movie(&job.path);
+    let movie = match job.alone {
+        true => None,
+        false => crate::live_pair::live_photo_movie(&job.path),
+    };
     if job.permanent {
         // Only the one that was there when the question was asked, while it still belongs to it.
         let now = movie.map(|(path, _)| path);

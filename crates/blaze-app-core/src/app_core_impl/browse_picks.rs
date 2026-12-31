@@ -452,7 +452,10 @@ impl AppCore {
         }
         match it.folder {
             true => self.rename_the_folder(&it.path, name, Some(it.asked.clone())),
-            false => self.rename_the_file(&it.path, name, Some(it.asked.clone())),
+            false => {
+                let alone = self.sees_all_files();
+                self.rename_the_file(&it.path, name, Some(it.asked.clone()), alone)
+            }
         }
     }
 

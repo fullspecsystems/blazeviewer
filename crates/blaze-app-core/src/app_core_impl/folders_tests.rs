@@ -1306,7 +1306,6 @@ fn flint3_all_files_document_move_undo_control() {
 }
 
 #[test]
-#[ignore = "whether All Files means exactly what is selected is the owner's to decide"]
 fn flint3_all_files_film_move_keeps_unselected_document() {
     let (_dir, root, mut core) = with_others("trip");
     let (still, movie) = crate::live_pair::tests::pair("01234567-89AB-CDEF-0123-456789ABCDEF");
@@ -1332,7 +1331,6 @@ fn flint3_all_files_film_move_keeps_unselected_document() {
 }
 
 #[test]
-#[ignore = "whether All Files means exactly what is selected is the owner's to decide"]
 fn flint3_all_files_film_rename_keeps_unselected_document() {
     let (_dir, root, mut core) = with_others("trip");
     let notes = root.join("trip/live.txt");
@@ -1474,5 +1472,45 @@ fn undoing_a_copy_that_was_edited_says_that_it_stays() {
         done(&mut core);
         assert!(names.iter().all(|n| out.join(n).is_file()));
         assert_eq!(said(&core), says);
+    }
+}
+
+/// Nothing goes along that has a row of its own (the owner, 2026-12-31): with All Files on that's everything, so a command takes what's selected. In the usual list a photo
+/// still takes along what somebody can't see there.
+#[test]
+fn what_somebody_sees_goes_only_when_its_selected() {
+    let (still, movie) = crate::live_pair::tests::pair("01234567-89AB-CDEF-0123-456789ABCDEF");
+    for all in [false, true] {
+        let (_dir, root, mut core) = with_others("trip");
+        let trip = root.join("trip");
+        for photo in ["live", "gone"] {
+            std::fs::write(trip.join(format!("{photo}.heic")), &still).unwrap();
+            std::fs::write(trip.join(format!("{photo}.mov")), &movie).unwrap();
+            std::fs::write(trip.join(format!("{photo}.xmp")), "edits").unwrap();
+        }
+        core.browse_set_all_files(all);
+        core.browse_refresh();
+        settle(&mut core);
+        core.browse_focus(at(&core, "live.heic", 0));
+        let picked = core.browse_picked();
+        assert!(core.browse_put(picked, &root.join("papers"), Put::Move));
+        done(&mut core);
+        let moved = |name: &str| root.join("papers").join(name).exists();
+        assert!(moved("live.heic"));
+        assert_eq!(
+            (moved("live.mov"), moved("live.xmp")),
+            (!all, !all),
+            "all files: {all}"
+        );
+        settle(&mut core);
+        core.browse_focus(at(&core, "gone.heic", 0));
+        core.browse_trash_picked();
+        done(&mut core);
+        let there = |name: &str| trip.join(name).exists();
+        assert_eq!(
+            (there("gone.heic"), there("gone.mov")),
+            (false, all),
+            "all files: {all}"
+        );
     }
 }
