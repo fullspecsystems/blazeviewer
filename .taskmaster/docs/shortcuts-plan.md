@@ -60,7 +60,7 @@ A bare letter or number never does anything to a file.
 - PageUp and PageDown for the pages while a PDF is open. PageUp leaves the document today. Everywhere else they stay with the folders: going from file to file has enough keys (the
   owner asked, 2026-12-30).
 - J, K and L for films and songs.
-- Whether Quick Sort from the list is wanted at all. Its commands say "The keys are in the file list" there today.
+- Whether Quick Sort from the list is wanted at all. Its commands say "This is for the photo on screen. Click the photo first." there today.
 - On a French PC keyboard, - is on the 6 key, and the number row goes by its place. So zooming out takes the number pad there, with Ctrl and without. The same was true before.
 
 Only by the photo, so a letter is enough: full screen (F, with F11, Globe-F and Control-Command-F beside it), Compare (Y), Random (X, Z), Slideshow (S, `[`, `]`), text in the

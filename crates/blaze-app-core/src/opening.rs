@@ -83,7 +83,18 @@ fn sort(looked: Vec<(bool, PathBuf)>) -> LaunchInput {
 /// What to open for these paths, which asks the disk. `folder_recursive` is the setting, and it's about folders: one
 /// file opens just its own folder (task #230). A `--recursive` or `--no-recursive` that was typed goes for both.
 pub fn plan(paths: Vec<PathBuf>, folder_recursive: bool, typed: Option<bool>) -> OpenPlan {
-    plan_for(classify(paths), folder_recursive, typed)
+    plan_for(classify(with_its_song(paths)), folder_recursive, typed)
+}
+
+/// Whoever opens a song's karaoke graphics wants the song. By themselves they're a file like any other.
+fn with_its_song(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    if let [one] = &mut paths[..] {
+        let graphics = one.to_str().is_some_and(crate::karaoke::is_graphics);
+        if let Some(song) = graphics.then(|| crate::karaoke::song_with(one)).flatten() {
+            *one = song;
+        }
+    }
+    paths
 }
 
 fn plan_for(input: LaunchInput, folder_recursive: bool, typed: Option<bool>) -> OpenPlan {
@@ -102,6 +113,7 @@ pub(crate) fn find(
     typed: Option<bool>,
     shown: Shown,
 ) -> Found {
+    let paths = with_its_song(paths);
     let of = paths.len();
     let look = |path: PathBuf| {
         let is_dir = path.metadata().ok()?.is_dir();

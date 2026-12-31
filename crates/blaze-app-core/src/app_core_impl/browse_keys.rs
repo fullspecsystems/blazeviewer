@@ -184,9 +184,7 @@ impl AppCore {
             }
             Meaning::Leave => self.browse_set_filter(""),
             Meaning::AboutThePhoto => {
-                self.show_toast(
-                    "The keys are in the file list. Click the photo to use this on it.",
-                );
+                self.show_toast("This is for the photo on screen. Click the photo first.");
             }
             Meaning::Nothing => {}
         }

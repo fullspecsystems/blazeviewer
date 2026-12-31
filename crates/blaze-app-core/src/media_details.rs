@@ -359,6 +359,38 @@ fn track(
     container: &str,
     generation: u64,
 ) -> crate::track_details::Track {
+    let graphics = crate::karaoke::read(song, None);
+    let mut track = match (&graphics, song.is_graphics()) {
+        // There's no sound in it that anything could be said about.
+        (Some(g), true) => {
+            let facts = blaze_decode::audio_input::AudioFacts {
+                format: "CD+G karaoke graphics".into(),
+                duration: Some(crate::karaoke::length(g)),
+                ..Default::default()
+            };
+            let tags = blaze_tags::Tags::default();
+            let nothing = Vec::new;
+            crate::track_details::Track::new(
+                &tags,
+                &facts,
+                Some(facts.clone()),
+                nothing,
+                generation,
+            )
+        }
+        _ => sound(song, container, generation),
+    };
+    if let Some(graphics) = graphics {
+        track.rows.extend(crate::karaoke::details(&graphics));
+    }
+    track
+}
+
+fn sound(
+    song: crate::song_file::SongFile<'_>,
+    container: &str,
+    generation: u64,
+) -> crate::track_details::Track {
     let file = song.open(crate::metered::Budget::DETAILS, None);
     let tags = file.map(|mut f| blaze_tags::tags(f.as_mut()));
     // An entry of an archive has to be unpacked for this, which isn't worth it over a network.

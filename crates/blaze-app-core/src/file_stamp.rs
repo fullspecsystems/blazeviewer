@@ -316,7 +316,7 @@ impl Asked {
                 };
                 let no_bin = also == Also::Bins && no_bin(path);
                 let movies = no_bin || matches!(also, Also::Movies | Also::All);
-                let movie = movies.then(|| crate::live_pair::live_photo_movie(path));
+                let movie = movies.then(|| crate::live_pair::other_half(path));
                 Was {
                     seen,
                     movie: movie.flatten(),

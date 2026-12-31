@@ -28,9 +28,25 @@ impl<'a> SongFile<'a> {
         }
     }
 
-    /// `None` in an archive.
+    /// `None` in an archive, and for karaoke graphics, which aren't sound that somebody could open.
     pub fn path(&self) -> Option<&'a Path> {
-        self.source.path(self.item)
+        let path = self.source.path(self.item);
+        path.filter(|_| !self.is_graphics())
+    }
+
+    /// Whether it's only a song's karaoke graphics.
+    pub fn is_graphics(&self) -> bool {
+        crate::karaoke::is_graphics(self.name())
+    }
+
+    /// All of the file, or its beginning. Nothing with more than `most` bytes.
+    pub fn read(&self, first: Option<usize>, most: u64) -> Option<Vec<u8>> {
+        if let Some(first) = first {
+            return self.source.bytes_prefix(self.item, first).ok();
+        }
+        let room = usize::try_from(most).unwrap_or(usize::MAX);
+        let bytes = self.source.bytes_prefix(self.item, room.saturating_add(1));
+        bytes.ok().filter(|b| b.len() <= room)
     }
 
     /// The folder a cover may be taken from.
@@ -56,6 +72,14 @@ impl<'a> SongFile<'a> {
 
     /// For the decoder. This unpacks an entry, so only on a worker.
     pub fn input(&self) -> io::Result<AudioInput> {
+        if self.is_graphics() {
+            let song = crate::karaoke::read(*self, None);
+            let song = song.ok_or(io::ErrorKind::InvalidData)?;
+            return Ok(AudioInput::memory(
+                crate::karaoke::silence(&song).into(),
+                "silence.wav",
+            ));
+        }
         match self.path() {
             Some(path) => Ok(AudioInput::file(path)),
             None => Ok(AudioInput::memory(
@@ -90,7 +114,7 @@ impl<'a> SongFile<'a> {
 
     /// Whether it's on a disk of this computer. Asks the system, so only on a worker.
     pub fn is_local(&self) -> bool {
-        let file = self.path().or(self.source.container());
+        let file = self.source.path(self.item).or(self.source.container());
         file.is_some_and(crate::waveform::is_local)
     }
 }

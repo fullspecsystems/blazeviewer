@@ -98,6 +98,7 @@ fn build_folder(
 /// A [`Resolved`] for an archive `source`: the archive path is the display root, and entry names
 /// are already archive-relative (so the info panel uses them).
 pub fn archive_resolved(path: &Path, source: Arc<dyn ItemSource>) -> Resolved {
+    let source = without_songs_graphics(source);
     Resolved {
         root: path.to_path_buf(),
         source,
@@ -105,6 +106,24 @@ pub fn archive_resolved(path: &Path, source: Arc<dyn ItemSource>) -> Resolved {
         recursive: false,
         start: 0,
     }
+}
+
+/// In an archive as in a folder: karaoke graphics are listed only when there's no song that they belong to.
+fn without_songs_graphics(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
+    let names = || (0..source.len()).map(|i| source.name(i));
+    let stem = |n: &str| n.rsplit_once('.').map(|(s, _)| s.to_lowercase());
+    let is_graphics = crate::karaoke::is_graphics;
+    if !names().any(is_graphics) {
+        return source;
+    }
+    let song = |n: &&str| crate::audio::container_of(n).is_some() && !is_graphics(n);
+    let songs: std::collections::HashSet<_> = names().filter(song).filter_map(stem).collect();
+    let shown = |&i: &usize| {
+        let name = source.name(i);
+        !is_graphics(name) || stem(name).is_none_or(|s| !songs.contains(&s))
+    };
+    let shown: Vec<usize> = (0..source.len()).filter(shown).collect();
+    Arc::new(blaze_source::ScopedSource::of(source, shown))
 }
 
 /// A message from the streaming scan worker (`stream_scan`). The walk runs off the event loop and
@@ -261,8 +280,21 @@ pub fn dedup_companions(mut paths: Vec<PathBuf>, exempt: Option<&Path>) -> Vec<P
         })
         .filter_map(|p| companion_key(p))
         .collect();
+    // A song's karaoke graphics are its picture. Without a song they're listed.
+    let is_graphics = |p: &Path| p.to_str().is_some_and(crate::karaoke::is_graphics);
+    let mut song_keys: HashSet<(PathBuf, String)> = HashSet::new();
+    if paths.iter().any(|p| is_graphics(p)) {
+        let songs = paths.iter().filter(|p| is_audio(p) && !is_graphics(p));
+        song_keys.extend(songs.filter_map(|p| companion_key(p)));
+    }
     paths.retain(|p| {
-        if !is_companion_candidate(p) || exempt == Some(p.as_path()) {
+        if exempt == Some(p.as_path()) {
+            return true;
+        }
+        if is_graphics(p) {
+            return companion_key(p).is_none_or(|k| !song_keys.contains(&k));
+        }
+        if !is_companion_candidate(p) {
             return true;
         }
         companion_key(p).is_none_or(|k| !image_keys.contains(&k))

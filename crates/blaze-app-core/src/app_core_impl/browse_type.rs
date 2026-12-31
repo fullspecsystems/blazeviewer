@@ -84,8 +84,12 @@ impl AppCore {
         }
         self.type_a_letter(sign, goes_on);
         let first = self.browse.typing.text.chars().count() == 1;
-        if let Some(action) = action.filter(|_| first && !self.browse.typing.found) {
-            self.say_whose_key_it_is(sign, action);
+        // The line below the list says that nothing begins with it. Whoever wanted to check a file can do that right here, with another key.
+        let checks = action == Some(Action::ToggleSelected);
+        if first && checks && !self.browse.typing.found {
+            if let Some(key) = self.browse_check_key() {
+                self.show_toast(&format!("To check files here, press {key}"));
+            }
         }
         self.emit_panels_changed();
         true
@@ -143,22 +147,6 @@ impl AppCore {
             fold(file_name(listing.name(rows.entries[row])), &mut name);
             name.starts_with(&begins)
         })
-    }
-
-    /// Nothing begins with that letter, and beside the photo it's a shortcut. So perhaps that's what was meant.
-    fn say_whose_key_it_is(&mut self, sign: char, action: Action) {
-        let key = sign.to_uppercase();
-        let says = match action {
-            Action::ToggleSelected => match self.browse_check_key() {
-                Some(check) => format!("To check files here, press {check}"),
-                None => return,
-            },
-            _ => format!(
-                "The keys are in the file list. Click the photo to use {key} for “{}”.",
-                action.label()
-            ),
-        };
-        self.show_toast(&says);
     }
 
     /// The shortcut that checks files in the list, where a bare letter belongs to a name.

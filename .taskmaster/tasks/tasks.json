@@ -3095,7 +3095,7 @@
             "id": 3,
             "title": "Everything around it",
             "description": "Opening a .cdg, thumbnails, the list, Details, files that go along, Delete.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 6,
@@ -3120,8 +3120,8 @@
       {
         "id": 419,
         "title": "The card of an archive lists what's inside",
-        "description": "JD, 2026-12-31: when it can, for instance not when the names are encrypted. Perhaps only the top level, nested folders if that's easy. From the table of contents alone, on a worker, never unpacking anything. It shares that look with karaoke ZIPs (#418). A mock-up first, as it's new on screen. Solid 7z and RAR have a table of contents as well, a .tar.gz has none and keeps the plain card. The same for disc images (#421).",
-        "status": "pending",
+        "description": "JD, 2026-12-31: when it can, for instance not when the names are encrypted. Perhaps only the top level, nested folders if that's easy. From the table of contents alone, on a worker, never unpacking anything. It shares that look with karaoke ZIPs (#418). A mock-up first, as it's new on screen. Solid 7z and RAR have a table of contents as well, a .tar.gz has none and keeps the plain card. The same for disc images (#421). JD likes the mock-up (2026-12-31): small picture beside the name, what's inside and its size, the top level with folders and their number of items, what Blaze can't show in grey, Open below. When the names are encrypted it says so.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -3164,6 +3164,26 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 422,
+        "title": "Archives in the browser: folders to open, and the files Blaze can't show",
+        "description": "An open archive is one flat list today: every file that Blaze can show, with its folder beside the name. JD, 2026-12-31: \"can we still peruse the contents in the browser? Presumably the answer is yes, which makes this a pretty useful application for exploring archives.\" So: its folders as rows, open them with the triangle or by going in, the address bar and Up inside, and with All Files on everything else as well. Together with #249 (extract) and #419 (the card). For ZIP, tar, RAR and disc images the listing is there. 7z has names for all files, but only keeps those it can show.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          419
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 423,
+        "title": "StuffIt archives (.sit)",
+        "description": "JD asked on 2026-12-31 whether Blaze opens them. It doesn't. Two crates in Rust read the classic format: stuffit 0.4.2 (MIT or Apache-2.0) and sit-rs 0.3.0 (Apache-2.0). To check first: which compression methods they read, how they behave with damaged files, and their size. Files in there have a resource fork as well, many old names have no ending, and pictures of that time are often PICT, which Blaze can't show. .sitx is another, closed format.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

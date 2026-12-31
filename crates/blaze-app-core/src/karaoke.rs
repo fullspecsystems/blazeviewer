@@ -8,12 +8,14 @@ use blaze_cdg::{
 };
 use blaze_decode::{ColorTransform, DecodedImage, PixelFormat};
 use blaze_source::Listed;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::file_stamp::FileStamp;
+use crate::panels::DetailRow;
 use crate::song_file::SongFile;
 
 /// A CD holds 80 minutes, which is 35 MB of graphics. Anything bigger is something else and isn't read.
@@ -50,8 +52,108 @@ fn graphics_of<'a>(name: &str, beside: &'a [String]) -> Option<&'a str> {
     named.or_else(only).map(String::as_str)
 }
 
-fn is_song(name: &str) -> bool {
-    crate::audio::container_of(name).is_some()
+/// Whether a file with this name is a song, and not only its graphics.
+pub fn is_song(name: &str) -> bool {
+    crate::audio::container_of(name).is_some() && !is_graphics(name)
+}
+
+/// What plays with graphics that have no song: a WAV as long as they are, with nothing to hear. The player's clock moves them, as with any other.
+pub fn silence(song: &Song) -> Vec<u8> {
+    const A_SECOND: usize = 8000; // one byte each
+    let count = song.packets().len() * A_SECOND / PACKETS_PER_SECOND;
+    let mut wav = Vec::with_capacity(44 + count);
+    wav.extend(b"RIFF");
+    wav.extend((count as u32 + 36).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]); // plain samples, one channel
+    wav.extend((A_SECOND as u32).to_le_bytes());
+    wav.extend((A_SECOND as u32).to_le_bytes());
+    wav.extend([1, 0, 8, 0]);
+    wav.extend(b"data");
+    wav.extend((count as u32).to_le_bytes());
+    wav.resize(44 + count, 128); // the middle, for bytes
+    wav
+}
+
+/// How long the graphics are.
+pub fn length(song: &Song) -> Duration {
+    Duration::from_secs_f64(song.packets().len() as f64 / PACKETS_PER_SECOND as f64)
+}
+
+/// What Details say about a song's graphics: whether the disc they were read from was damaged, and what became of that.
+pub fn details(song: &Song) -> Vec<DetailRow> {
+    let report = song.report();
+    let spots = |n: usize| match n {
+        1 => "1 damaged spot".to_string(),
+        n => format!("{} damaged spots", crate::words::number(n)),
+    };
+    let condition = match (report.repaired + report.restored, report.lost) {
+        _ if report.parity != blaze_cdg::Parity::Present => {
+            "Unknown, as the file has no error correction data".into()
+        }
+        (0, 0) => "No damage".into(),
+        (n, 0) => format!("{}, repaired", spots(n)),
+        (0, n) => format!("{}, can't be repaired", spots(n)),
+        (n, lost) => format!(
+            "{}, repaired except for {}",
+            spots(n + lost),
+            crate::words::number(lost)
+        ),
+    };
+    let pair = |label: &str, value: String| DetailRow::Pair {
+        label: label.into(),
+        value,
+    };
+    vec![
+        DetailRow::Span {
+            text: "Karaoke".into(),
+            bold: true,
+        },
+        pair("Graphics", "CD+G".into()),
+        pair("Condition", condition),
+    ]
+}
+
+/// The song that these graphics on disk belong to: a file beside them with the same name. Asks the disk.
+pub fn song_with(graphics: &Path) -> Option<PathBuf> {
+    let ending = |e: &str| graphics.with_extension(e);
+    let all = crate::audio::extensions().filter(|e| !is_graphics(&format!(".{e}")));
+    all.flat_map(|e| [ending(e), ending(&e.to_uppercase())])
+        .find(|p| p.is_file())
+}
+
+/// The graphics on disk that only this song has. They go with it when it's deleted, as a Live Photo's movie does. Not when another song has the same name, as it needs them, too,
+/// and not a file that's only called like that. Reads the disk.
+pub fn graphics_with(song: &Path) -> Option<(PathBuf, Option<FileStamp>)> {
+    let name = song.file_name()?.to_str()?;
+    if !is_song(name) {
+        return None;
+    }
+    let endings = ENDINGS.iter();
+    let endings = endings.flat_map(|e| [e.to_string(), e.to_uppercase()]);
+    let mut there = endings
+        .map(|e| song.with_extension(e))
+        .filter(|p| p.is_file());
+    let graphics = there.next()?;
+    let stamp = FileStamp::of(&graphics);
+    let source = blaze_source::FsSource::new(vec![graphics.clone()]);
+    read(SongFile::new(&source, 0), Some(OPENING))?;
+    let key = crate::video::companion_key(song)?;
+    let mut beside = std::fs::read_dir(song.parent()?).ok()?;
+    let needed = beside.any(|other| {
+        let Ok(other) = other.map(|o| o.path()) else {
+            return true; // it can't be told
+        };
+        let is_one = other
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_song);
+        is_one
+            && other.file_name() != song.file_name()
+            && crate::video::companion_key(&other).as_ref() == Some(&key)
+    });
+    (!needed).then_some((graphics, stamp))
 }
 
 /// Looks into a `.bin` whether it's a raw karaoke song, or a disc with files. For whoever lists a folder, on a worker. Nothing is downloaded for it.
@@ -104,7 +206,12 @@ pub fn read(file: SongFile<'_>, seconds: Option<usize>) -> Option<Song> {
         None => file.sibling(name, LARGEST),
     };
     let name = file.name();
-    let bytes = if file.path().is_some() {
+    let bytes = if file.is_graphics() {
+        file.read(
+            seconds.map(|s| s * PACKETS_PER_SECOND * PACKET_LEN),
+            LARGEST,
+        )?
+    } else if file.path().is_some() {
         // In a folder the names are tried. Listing it for every song would cost far more, with ten thousand of them on a server.
         let stem = name.rsplit_once('.')?.0;
         let endings = ENDINGS.iter();
