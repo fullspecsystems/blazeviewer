@@ -55,6 +55,8 @@ use zip::ZipArchive;
 
 pub mod bluray;
 pub use blaze_dvd as dvd;
+mod disc_image;
+pub use disc_image::{is_raw_disc, DiscImage};
 mod kind;
 mod packed_song;
 pub use packed_song::{zip_list, Listed, PackedSong};
@@ -68,6 +70,8 @@ mod rar_crypt;
 mod shared;
 mod tar_source;
 
+#[cfg(feature = "fuzz-internals")]
+pub use disc_image::fuzz as disc_fuzz;
 pub use kind::{archive_kind, is_photo_library, photo_library_of, ArchiveKind};
 #[cfg(feature = "fuzz-internals")]
 pub use rar::fuzz as rar_fuzz;

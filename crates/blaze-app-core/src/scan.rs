@@ -1185,6 +1185,11 @@ fn load_archive_impl(
             let src = TarSource::open_tar(path, is_supported_archive_entry, Some(progress))?;
             nonempty_resolved(path, src)
         }
+        ArchiveKind::Disc => {
+            let known = is_supported_archive_entry;
+            let src = blaze_source::DiscImage::open(path, known, Some(progress))?;
+            nonempty_resolved(path, src)
+        }
         // Compressed tar: eager decode-to-RAM. No size table exists up front,
         // so the budget is enforced mid-stream by the source itself.
         ArchiveKind::TarGz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::TarXz => {

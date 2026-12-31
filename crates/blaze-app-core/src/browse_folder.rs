@@ -216,10 +216,8 @@ impl Listing {
 
     /// Whether one should be made. For a ZIP that nobody has looked into, making it is how it turns out to be a karaoke song (task #418). Any other keeps its icon.
     pub fn may_have_picture(&self, entry: usize) -> bool {
-        use crate::video::{item_kind, LibraryItemKind};
-        let kind = self.item(entry).map(|i| item_kind(self.files.as_ref(), i));
-        let zip = LibraryItemKind::Archive(blaze_source::ArchiveKind::Zip);
-        self.has_picture(entry) || kind == Some(zip) && crate::audio::enabled()
+        let name = self.item(entry).map_or("", |i| self.files.name(i));
+        self.has_picture(entry) || self.is_archive(entry) && crate::karaoke::may_be_packed(name)
     }
 
     /// The same for its small picture, which is kept from one listing to the next. What's in an archive is only called by

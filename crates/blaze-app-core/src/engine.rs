@@ -982,8 +982,9 @@ pub(crate) fn proven_audio(source: &dyn ItemSource, item: usize, cancel: &Atomic
 /// [`crate::video::item_kind`] calls it a song. That reads the ZIP's table of contents and nothing else, on a worker. One that's only in the cloud stays
 /// a door, as looking into it would download it.
 pub(crate) fn is_packed_song(source: &dyn ItemSource, item: usize) -> bool {
-    let zip = crate::video::LibraryItemKind::Archive(blaze_source::ArchiveKind::Zip);
-    if !crate::audio::enabled() || crate::video::item_kind(source, item) != zip {
+    let archive = crate::video::item_kind(source, item);
+    let archive = matches!(archive, crate::video::LibraryItemKind::Archive(_));
+    if !archive || !crate::karaoke::may_be_packed(source.name(item)) {
         return false;
     }
     let here = |p: &&Path| !crate::browse_counts::only_in_the_cloud(p);

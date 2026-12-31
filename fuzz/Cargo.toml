@@ -44,6 +44,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "disc_open"
+path = "fuzz_targets/disc_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rar_open"
 path = "fuzz_targets/rar_open.rs"
 test = false

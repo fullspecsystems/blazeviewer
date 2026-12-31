@@ -29,6 +29,8 @@ pub enum ArchiveKind {
     /// open ([`crate::RarSource`]). Solidness is a property of the archive,
     /// not the suffix, so the open handles both.
     Rar,
+    /// A disc image, `.iso` (task #421): lazy, as the files lie in it whole ([`crate::DiscImage`]).
+    Disc,
 }
 
 impl ArchiveKind {
@@ -38,7 +40,10 @@ impl ArchiveKind {
     pub fn eager(&self) -> bool {
         // Rar counts as eager: whether a given .rar is solid is only knowable
         // after the container scan, so budget/progress plumbing must be there.
-        !matches!(self, ArchiveKind::Zip | ArchiveKind::Tar)
+        !matches!(
+            self,
+            ArchiveKind::Zip | ArchiveKind::Tar | ArchiveKind::Disc
+        )
     }
 
     /// Whether the open must run off the event loop (the worker thread with the
@@ -64,6 +69,15 @@ impl ArchiveKind {
             ArchiveKind::TarZst => "TAR.ZST",
             ArchiveKind::TarXz => "TAR.XZ",
             ArchiveKind::Rar => "RAR",
+            ArchiveKind::Disc => "ISO",
+        }
+    }
+
+    /// What its card and Details call it.
+    pub fn title(self) -> String {
+        match self {
+            ArchiveKind::Disc => "Disc Image".into(),
+            kind => format!("{} Archive", kind.name()),
         }
     }
 }
@@ -84,6 +98,7 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
         "7z" => ArchiveKind::SevenZ,
         "rar" | "cbr" => ArchiveKind::Rar,
         "tar" => ArchiveKind::Tar,
+        "iso" => ArchiveKind::Disc,
         "tgz" => ArchiveKind::TarGz,
         "tbz2" | "tbz" => ArchiveKind::TarBz2,
         "tzst" => ArchiveKind::TarZst,

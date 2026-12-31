@@ -718,7 +718,11 @@ fn decompressor<R: Read + 'static>(
                 true,
             ))
         }
-        ArchiveKind::Zip | ArchiveKind::SevenZ | ArchiveKind::Tar | ArchiveKind::Rar => {
+        ArchiveKind::Zip
+        | ArchiveKind::SevenZ
+        | ArchiveKind::Tar
+        | ArchiveKind::Rar
+        | ArchiveKind::Disc => {
             return Err(OpenError::Corrupt(
                 "not a compressed tar (wrong dispatch)".into(),
             ))
