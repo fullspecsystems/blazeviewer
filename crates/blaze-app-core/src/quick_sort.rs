@@ -355,9 +355,9 @@ const SIDECAR_EXTS: &[&str] = &[
     "xmp", "txt", "json", "yaml", "yml", "aae", "thm", "pp3", "dop", "on1", "arp",
 ];
 
-/// What goes with a song: its lyrics, and the tracks of a CD that's one file. Not when another song
+/// What goes with a song: its lyrics, its karaoke graphics, and the tracks of a CD that's one file. Not when another song
 /// has the same name, since it's just as much that one's. An album's other files stay.
-const SONG_EXTS: &[&str] = &["lrc", "cue"];
+const SONG_EXTS: &[&str] = &["lrc", "cue", "cdg", "mcg"];
 
 /// Which prefix of the companion's name the image owns. Both conventions exist in the wild,
 /// and they must be *renamed differently* when the image collides in the destination — which
@@ -585,7 +585,8 @@ fn is_drawn_name(name: &str) -> bool {
 
 fn is_song_name(name: &str) -> bool {
     let (_, ext) = split_name(name);
-    crate::audio::AudioContainer::from_extension(ext.trim_start_matches('.')).is_some()
+    let known = crate::audio::AudioContainer::from_extension(ext.trim_start_matches('.'));
+    known.is_some() && !crate::karaoke::is_graphics(name)
 }
 
 // ── The I/O ───────────────────────────────────────────────────────────────────────────────
@@ -1670,7 +1671,7 @@ fn trash_photo(
     not_in_a_photo_library(&job.path)?;
     let movie = match job.alone {
         true => None,
-        false => crate::live_pair::live_photo_movie(&job.path),
+        false => crate::live_pair::other_half(&job.path),
     };
     if job.permanent {
         // Only the one that was there when the question was asked, while it still belongs to it.

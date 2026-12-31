@@ -321,6 +321,9 @@ impl AppCore {
             is_song: self.is_song(item),
             parked: false,
         });
+        if SongFile::new(self.source.as_ref(), item).is_graphics() {
+            self.show_toast("This file has no sound, only the karaoke graphics");
+        }
         self.anim_hint_shown_for = Some(item); // engaged: the play hint is done
         self.poster_probe = Some(item); // its chapters
         self.flush_audio();

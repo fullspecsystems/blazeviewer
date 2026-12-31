@@ -1571,6 +1571,11 @@ pub struct ScopedSource {
 }
 
 impl ScopedSource {
+    /// Only these items of `inner`, in this order.
+    pub fn of(inner: Arc<dyn ItemSource>, index: Vec<usize>) -> Self {
+        ScopedSource { inner, index }
+    }
+
     /// Scope `inner` to the entries under the forward-slashed folder `prefix`
     /// (`""` = everything). One pass over the in-RAM name list — no I/O.
     pub fn new(inner: Arc<dyn ItemSource>, prefix: &str) -> Self {

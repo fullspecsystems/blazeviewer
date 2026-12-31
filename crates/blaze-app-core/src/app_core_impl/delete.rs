@@ -267,6 +267,9 @@ impl AppCore {
             // Without a sign of the bin where it went for good after all.
             0 if binned => self.show_toast_icon("", ToastIcon::Recycle),
             0 => self.show_toast_icon("", ToastIcon::Delete),
+            _ if path.to_str().is_some_and(crate::karaoke::is_song) => {
+                self.show_toast("The song's karaoke graphics couldn't be deleted");
+            }
             _ => self.show_toast("The Live Photo's movie couldn't be deleted"),
         }
         self.rename_window_looks_again();

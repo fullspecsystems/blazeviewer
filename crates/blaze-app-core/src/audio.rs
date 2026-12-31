@@ -62,6 +62,8 @@ pub enum AudioContainer {
     Amr,
     /// .gsm
     Gsm,
+    /// .cdg .mcg (karaoke graphics, task #418). There's no sound in it. By itself it plays silently, and beside its song it isn't listed.
+    Cdg,
     /// .mod .xm .it .s3m and others: a tracker module (task #294)
     Module,
 }
@@ -117,6 +119,8 @@ const EXTENSIONS: &[(&str, AudioContainer)] = {
         ("amr", Amr),
         ("awb", Amr),
         ("gsm", Gsm),
+        ("cdg", Cdg),
+        ("mcg", Cdg),
     ]
 };
 
@@ -179,6 +183,7 @@ impl AudioContainer {
             TrueHd => "TrueHD",
             Amr => "AMR",
             Gsm => "GSM",
+            Cdg => "CD+G",
             Module => "Module",
         }
     }

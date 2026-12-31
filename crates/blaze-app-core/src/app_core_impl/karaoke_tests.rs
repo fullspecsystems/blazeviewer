@@ -243,3 +243,180 @@ fn a_folder_lists_the_bins_that_it_knows() {
     assert_eq!(known("song.bin"), Some(kinds[1].1));
     assert_eq!(known("firmware.bin"), None);
 }
+
+fn listed(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let all = crate::scan::Shown::ALL;
+    crate::scan::collect_images(folder, false, all, None, &mut found);
+    let found = crate::scan::dedup_companions(found, None);
+    let mut names: Vec<_> = found
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Graphics are their song's picture, so they aren't listed beside it. Without a song they're a file like any other (JD, 2026-12-31). The same in an archive, and whoever opens
+/// the graphics gets the song.
+#[test]
+fn graphics_are_listed_without_a_song() {
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let all = [
+        ("Pair.cdg", made_up(9, 9)),
+        ("Pair.FLAC", b"fLaC".to_vec()),
+        ("alone.CDG", made_up(9, 9)),
+        ("photo.jpg", b"photo".to_vec()),
+    ];
+    for (name, bytes) in &all {
+        std::fs::write(dir.path().join(name), bytes).unwrap();
+    }
+    let without = ["Pair.FLAC", "alone.CDG", "photo.jpg"];
+    assert_eq!(listed(dir.path()), without);
+    let files: Vec<_> = all.iter().map(|(n, b)| (*n, &b[..])).collect();
+    let packed = dir.path().join("all.zip");
+    zip(&packed, &files);
+    let inside = crate::scan::open_archive(&packed, None).unwrap().source;
+    let mut names: Vec<_> = (0..inside.len())
+        .map(|i| inside.name(i).to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, without);
+    let i = (0..inside.len()).find(|&i| inside.name(i) == "Pair.FLAC");
+    let song = SongFile::new(inside.as_ref(), i.unwrap());
+    assert!(
+        crate::karaoke::read(song, None).is_some(),
+        "and they're still beside it"
+    );
+
+    let opens = |name: &str| {
+        let plan = crate::opening::plan(vec![dir.path().join(name)], false, None);
+        match plan.cursor {
+            blaze_core::open::Cursor::At(at) => at.file_name().unwrap().to_owned(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(opens("Pair.cdg").eq_ignore_ascii_case("Pair.flac"));
+    assert_eq!(opens("alone.CDG"), "alone.CDG");
+}
+
+/// Without a song they play all the same, silently and as long as they are, and a message says why there's nothing to hear.
+#[test]
+fn graphics_play_by_themselves() {
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alone.cdg");
+    std::fs::write(&path, made_up(60, 120)).unwrap();
+    let source: Arc<dyn blaze_source::ItemSource> =
+        Arc::new(blaze_source::FsSource::new(vec![path.clone()]));
+    let file = SongFile::new(source.as_ref(), 0);
+    let title = crate::karaoke::still(file, "CD+G", true).unwrap();
+    assert!(title.karaoke);
+    let song = crate::karaoke::read(file, None).unwrap();
+    let wav = crate::karaoke::silence(&song);
+    assert_eq!(wav.len(), 44 + 60 * 8000);
+    assert!(wav[44..].iter().all(|&b| b == 128));
+
+    let mut core = super::super::test_support::test_core();
+    core.native_toast = true;
+    core.source = source.clone();
+    core.playlist = blaze_core::Playlist::new(1, 1);
+    (core.displayed_item, core.target_item) = (Some(0), Some(0));
+    let meta = crate::engine::meta_for(source.as_ref(), 0, dir.path(), &title);
+    core.meta_cache.insert(0, meta.clone());
+    core.current = Some(meta);
+    core.toggle_play_pause();
+    let says = core.toast_native.as_ref().unwrap().message.clone();
+    assert!(says.contains("no sound"), "{says}");
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let starts = |fx: Vec<contract::CoreEffect>| {
+        fx.iter()
+            .any(|e| matches!(e, contract::CoreEffect::StartAudio { .. }))
+    };
+    while !starts(effects(&mut core)) {
+        assert!(std::time::Instant::now() < end, "it never starts");
+        core.poll_audio();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Delete takes both files of a karaoke song, and one of the graphics leaves the song (JD, 2026-12-31). Graphics that another song needs stay, and so does a file that's only
+/// called like that.
+#[test]
+fn a_songs_graphics_go_with_it() {
+    use crate::live_pair::other_half;
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name);
+    let write = |name: &str, bytes: &[u8]| std::fs::write(at(name), bytes).unwrap();
+    let half = |name: &str| other_half(&at(name)).map(|(p, _)| p);
+    write("a.flac", b"fLaC");
+    assert_eq!(half("a.flac"), None);
+    write("a.cdg", b"notes about a CD, and no graphics");
+    assert_eq!(half("a.flac"), None, "it isn't what it's called");
+    write("a.cdg", &made_up(9, 9));
+    assert_eq!(half("a.flac"), Some(at("a.cdg")));
+    assert_eq!(half("a.cdg"), None);
+    write("a b.flac", b"fLaC");
+    assert_eq!(half("a.flac"), Some(at("a.cdg")), "that's another song");
+    write("a.mp3", b"the same song once more");
+    assert_eq!((half("a.flac"), half("a.mp3")), (None, None));
+
+    // Moving and renaming take them along, by the same rule as for lyrics.
+    let beside: Vec<String> = ["b.mp3", "b.cdg", "b.lrc", "c.cdg"]
+        .map(String::from)
+        .into();
+    let names = |of: &str| {
+        let all = crate::quick_sort::companions_in(of, &beside);
+        all.into_iter()
+            .map(|c| c.renamed_for("new.mp3"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("b.mp3"), ["new.cdg", "new.lrc"]);
+    assert!(names("b.cdg").is_empty(), "the graphics take nothing along");
+}
+
+/// Details say what the file is and whether it was damaged, and nothing about the silence that's played.
+#[test]
+fn details_tell_the_condition() {
+    let _on = crate::audio::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let says = |name: &str, graphics: &[u8]| {
+        std::fs::write(dir.path().join(name), graphics).unwrap();
+        let source = blaze_source::FsSource::new(vec![dir.path().join(name)]);
+        let rows = crate::media_details::probe_job(&source, 0, 1)
+            .track
+            .unwrap()
+            .rows;
+        let rows = rows.iter().filter_map(|r| match r {
+            crate::panels::DetailRow::Pair { label, value } => Some(format!("{label}: {value}")),
+            _ => None,
+        });
+        rows.collect::<Vec<_>>().join("; ")
+    };
+    let good = made_up(60, 120);
+    let all = says("good.cdg", &good);
+    assert!(
+        all.contains("CD+G karaoke graphics") && all.contains("1:00"),
+        "{all}"
+    );
+    assert!(all.ends_with("Condition: No damage"), "{all}");
+    assert!(!all.contains("PCM") && !all.contains("kHz"), "{all}");
+    let packet = |n: usize| (2 * 300 + n) * 24;
+    let mut bad = good.clone();
+    bad[packet(3) + 9] ^= 0x11;
+    let all = says("bad.cdg", &bad);
+    assert!(
+        all.ends_with("Condition: 1 damaged spot, repaired"),
+        "{all}"
+    );
+    for i in 8..13 {
+        bad[packet(40) + i] ^= 0x15;
+    }
+    let all = says("worse.cdg", &bad);
+    assert!(
+        all.ends_with("Condition: 2 damaged spots, repaired except for 1"),
+        "{all}"
+    );
+}

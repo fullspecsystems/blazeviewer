@@ -21,6 +21,11 @@ const STILL_HEAD: u64 = 512 << 10;
 /// More than a phone's photo. Reading a larger file takes too long while someone waits.
 const MAX_STILL_BYTES: u64 = 32 << 20;
 
+/// The file that's deleted together with this one: a Live Photo's movie, or a song's karaoke graphics (JD, 2026-12-31). Deleting that one by itself leaves this one.
+pub fn other_half(path: &Path) -> Option<(PathBuf, Option<FileStamp>)> {
+    live_photo_movie(path).or_else(|| crate::karaoke::graphics_with(path))
+}
+
 /// The movie that is part of the Live Photo `still`, if the two files say they belong together,
 /// stamped before it was read. This runs while the person waits, perhaps for a slow share, so it
 /// reads the parts that hold the identifier and rarely more.

@@ -70,3 +70,8 @@ they're called. Two or more pairs are an ordinary archive, in which each pair go
 - **31 December · Rowan.** Raw `.bin` rips play (#420), and `.iso` images and `.bin` with raw sectors open like archives (#421). Whoever lists a folder looks into a `.bin` once (`scan::lets_in`), and `RawBin::known`
   answers everybody else without a disk. A rip is served as a WAV and a `.cdg`, so nothing else had to learn about it. **Next:** a `.cdg` opened by itself, Delete for both files, the lists in the Open dialogs
   (`.iso`, `.bin`, `.cdg`), changelog and website, then the card with the contents (#419).
+- **31 December · Rowan.** A `.cdg` opens by itself and plays silently (`AudioContainer::Cdg`, `karaoke::silence`). Beside its song it isn't listed, in folders and archives, and whoever opens it gets the song.
+  Delete takes both (`live_pair::other_half`), moving and renaming take it along like lyrics. Details have a Karaoke section with the condition of the graphics.
+  **The words are in time:** picture and sound recorded together in the Linux container, with the sound of JD's karaoke video, whose pictures match the `.cdg` to 10 ms. Karaoke came 40 ms after the sound (90 ms in
+  another run), and the same video as an ordinary film 70 ms, so that's the container. A loud and clear check on a real computer by ear is still to be done.
+  **Left:** the Open dialogs' lists for `.iso` and `.bin`, `.cdg` as a file type on Mac and Windows, changelog, website.
