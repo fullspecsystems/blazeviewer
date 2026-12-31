@@ -773,7 +773,7 @@ final class NameField: NSTextField, NSTextFieldDelegate {
         (isBezeled, isBordered, drawsBackground, backgroundColor) = (false, false, true, .textBackgroundColor)
         cell?.isScrollable = true
         cell?.wraps = false
-        setAccessibilityLabel("Name of the speaker")
+        says("Name of the speaker")
     }
 
     required init?(coder: NSCoder) { nil }

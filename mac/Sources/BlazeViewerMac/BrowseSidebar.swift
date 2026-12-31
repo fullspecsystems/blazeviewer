@@ -99,7 +99,7 @@ private final class BrowseHeadCell: NSTableCellView {
         add.isEnabled = pin != nil
         let words = pin.map { "Pin “\($0.name)”" } ?? "This folder is pinned already"
         add.toolTip = words
-        add.setAccessibilityLabel(words)
+        add.says(words)
         pressed = pin?.how
     }
 
@@ -144,6 +144,8 @@ final class BrowseFolderCell: NSTableCellView {
         busy.style = .spinning
         busy.controlSize = .small
         busy.isDisplayedWhenStopped = false
+        // The name beside it says what it is: without this a screen reader hears the symbol's own name first ("Arrow Down Circle" for Downloads).
+        icon.saysNothing()
         for v in [arrow, busy, icon] { v.translatesAutoresizingMaskIntoConstraints = false }
         for v in [arrow, busy, icon, name] { addSubview(v) }
         textField = name
@@ -188,7 +190,7 @@ final class BrowseFolderCell: NSTableCellView {
         let opens = row.hasChildren && !row.loading
         arrow.isHidden = !opens
         arrow.image = browseSymbol(row.expanded ? "chevron.down" : "chevron.right", size: 9, .secondaryLabelColor)
-        arrow.setAccessibilityLabel(row.expanded ? "Collapse \(row.name)" : "Expand \(row.name)")
+        arrow.says(row.expanded ? "Collapse \(row.name)" : "Expand \(row.name)")
         if row.loading { busy.startAnimation(nil) } else { busy.stopAnimation(nil) }
     }
 

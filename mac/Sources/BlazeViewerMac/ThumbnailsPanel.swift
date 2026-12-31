@@ -81,6 +81,7 @@ struct LeftPaneTabBar: View {
         // Keep the name reachable when the word is gone: VoiceOver reads it, and
         // hovering the bare glyph shows it as a tooltip.
         .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .help(iconOnlyTabs ? label : "")
     }
 }

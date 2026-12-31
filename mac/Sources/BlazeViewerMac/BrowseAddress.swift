@@ -311,7 +311,7 @@ struct BrowseAddressField: NSViewRepresentable {
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 13)
         field.placeholderString = "Type or paste a path"
-        field.setAccessibilityLabel("Path")
+        field.says("Path")
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.cell?.wraps = false

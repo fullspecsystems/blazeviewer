@@ -277,7 +277,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             // pointer-nav hold-to-blaze); a quick click is a single advance.
             return holdNav(id, images: [symbol("chevron.left"), symbol("chevron.right")],
                            actionIds: ["prev", "next"], tips: ["Previous", "Next"],
-                           menu: ["Previous", "Next"], priority: .high, palette: "Navigate")
+                           menu: ["Previous", "Next"], says: ["Previous Photo", "Next Photo"],
+                           priority: .high, palette: "Navigate")
         case .random:
             // Hold-capable too (holding blazes through the random walk). No mirrored-shuffle
             // glyph exists in SF Symbols — flip `shuffle` horizontally for the "previous
@@ -288,7 +289,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             return holdNav(id, images: [shuffleImage(flipped: true), shuffleImage(flipped: false)],
                            actionIds: ["random_prev", "random"],
                            tips: ["Previous random", "Random"],
-                           menu: ["Previous Random", "Random"], palette: "Random")
+                           menu: ["Previous Random", "Random"], says: ["Previous Random", "Random"],
+                           palette: "Random")
         case .folderNav:
             // Previous / next FOLDER (the sibling-folder jump, `Alt+←`/`Alt+→`). Double
             // chevrons distinguish it from the single-chevron photo nav ("jump a whole group").
@@ -296,7 +298,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             // width tracks the label even in `.iconOnly`; the tooltips carry the direction.
             return group(id, images: [symbol("chevron.left.2"), symbol("chevron.right.2")],
                          labels: ["Folder", "Folder"],
-                         tips: ["Previous folder", "Next folder"],
+                         tips: ["Previous folder", "Next folder"], says: ["Previous Folder", "Next Folder"],
                          mode: .momentary, action: #selector(folderNavFired(_:)), palette: "Folder Navigation")
         case .rotate:
             return group(id, images: [symbol("rotate.left"), symbol("rotate.right")],
@@ -380,11 +382,15 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
 
     /// A native image group (one glass segmented capsule). `tips` set **per-segment** tooltips
     /// — a group-level `toolTip` would show for every segment, which reads wrong.
+    ///
+    /// `says`: what a screen reader calls each segment, where the labels don't say it ("Folder", "Folder"). A segment takes its name from its
+    /// image, and a symbol without one is called by its own name ("Forward" for a chevron) or nothing at all.
     private func group(
-        _ id: NSToolbarItem.Identifier, images: [NSImage], labels: [String], tips: [String],
+        _ id: NSToolbarItem.Identifier, images: [NSImage], labels: [String], tips: [String], says: [String]? = nil,
         mode: NSToolbarItemGroup.SelectionMode, action: Selector,
         priority: NSToolbarItem.VisibilityPriority = .standard, palette: String
     ) -> NSToolbarItemGroup {
+        for (image, name) in zip(images, says ?? labels) { image.accessibilityDescription = name }
         let g = NSToolbarItemGroup(itemIdentifier: id, images: images, selectionMode: mode,
                                    labels: labels, target: self, action: action)
         g.visibilityPriority = priority
@@ -410,15 +416,19 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     ///
     /// `menu` names the two commands as the Go menu does, for the toolbar's » menu. A view can't be shown there, and
     /// this one takes the mouse itself, so without that the item sat in the menu under its name and did nothing.
+    ///
+    /// `says` names the two segments for a screen reader, which otherwise hears the symbol's own name ("Back", "Forward", as Browse's two buttons
+    /// are called) or nothing for the drawn shuffle.
     private func holdNav(
         _ id: NSToolbarItem.Identifier, images: [NSImage], actionIds: [String], tips: [String],
-        menu: [String], priority: NSToolbarItem.VisibilityPriority = .standard, palette: String
+        menu: [String], says: [String], priority: NSToolbarItem.VisibilityPriority = .standard, palette: String
     ) -> NSToolbarItem {
         let seg = HoldSegmentedControl()
         seg.segmentCount = images.count
         seg.trackingMode = .momentary
         seg.focusRingType = .none
         for (i, img) in images.enumerated() {
+            img.accessibilityDescription = says[i]
             seg.setImage(img, forSegment: i)
         }
         seg.names = Array(zip(tips, actionIds)).map { (name: $0, id: $1) }

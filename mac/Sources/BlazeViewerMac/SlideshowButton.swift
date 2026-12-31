@@ -68,7 +68,7 @@ final class SlideshowButton: NSButton {
             copy.controlSize = size
             copy.state = .on
             copy.alphaValue = alpha
-            copy.setAccessibilityElement(false)
+            copy.saysNothing()
             copy.translatesAutoresizingMaskIntoConstraints = false
             addSubview(copy)
             NSLayoutConstraint.activate([

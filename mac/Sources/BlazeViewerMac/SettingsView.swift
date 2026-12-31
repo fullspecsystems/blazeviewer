@@ -480,6 +480,7 @@ struct SettingsView: View {
                     ComboBox(
                         text: $draft.describeModel,
                         placeholder: "(loaded model)",
+                        name: "Model",
                         options: [Self.comboClearRow] + describeModels.map(Self.comboRowLabel),
                         resolve: Self.resolveComboSelection
                     )
@@ -515,6 +516,7 @@ struct SettingsView: View {
                         .frame(minHeight: 84)
                         .font(.body)
                         .scrollContentBackground(.hidden)
+                        .accessibilityLabel("Prompt")
                     if draft.describePrompt.isEmpty {
                         Text(verbatim: describe_instruction(draft.describeMaxTokens).toString())
                             .foregroundStyle(.secondary)
@@ -664,13 +666,13 @@ struct SettingsView: View {
         // `LabeledContent` puts the label in the Form's label column and the slider in its
         // content column, so every slider gets the same width whatever its label's length
         // (as a bare HStack, a long label squeezed its own slider shorter).
+        // What's printed beside the slider is its value for a screen reader as well, which otherwise hears "120" for "display refresh".
+        let printed = format.contains("%") ? String(format: format, value.wrappedValue) : format
         return LabeledContent {
             HStack {
                 Slider(value: snapped, in: range)
-                Text(
-                    format.contains("%")
-                        ? String(format: format, value.wrappedValue) : format
-                )
+                    .accessibilityValue(printed)
+                Text(printed)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(width: 110, alignment: .trailing)
@@ -838,8 +840,8 @@ struct ShortcutsPane: View {
                                 }
                                 .controlSize(.small)
                             }
-                            slotView(cmd.id, 0)
-                            slotView(cmd.id, 1)
+                            slotView(cmd.id, 0, cmd.label)
+                            slotView(cmd.id, 1, cmd.label)
                         }
                     }
                 }
@@ -892,8 +894,10 @@ struct ShortcutsPane: View {
     /// when empty) — clicking arms capture. Armed: the "Press a key…" prompt in the
     /// slot's own position at the same fixed width (click = cancel); the row adds
     /// Clear in the gutter to the left of the slot columns.
+    ///
+    /// `command`: the row's name, for a screen reader. The button shows only its key, and there are over a hundred "Add" in the list.
     @ViewBuilder
-    private func slotView(_ id: String, _ slot: Int) -> some View {
+    private func slotView(_ id: String, _ slot: Int, _ command: String) -> some View {
         if armed == Armed(id: id, slot: slot) {
             Button {
                 disarm()
@@ -902,6 +906,7 @@ struct ShortcutsPane: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
+            .accessibilityLabel("Press a key for \(command)")
         } else {
             let display = displays[id]?[slot] ?? ""
             Button {
@@ -915,7 +920,13 @@ struct ShortcutsPane: View {
                     .frame(width: Self.slotWidth)
             }
             .controlSize(.small)
+            .accessibilityLabel(Self.slotName(command, display, first: slot == 0))
         }
+    }
+
+    /// What a screen reader calls one of a command's two shortcut buttons: the command first, then its key, or what the empty one is for.
+    static func slotName(_ command: String, _ key: String, first: Bool) -> String {
+        key.isEmpty ? "\(first ? "Set" : "Add") a shortcut for \(command)" : "\(command), \(key)"
     }
 
     static let macsKeyPrompt = "Shortcuts with the Globe key belong to macOS. Press another key. Esc cancels."
@@ -1320,6 +1331,8 @@ struct QuickSortPane: View {
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: .infinity)
+                // Sixteen fields and sixteen menus alike: a screen reader has to hear which slot each belongs to.
+                .accessibilityLabel("Slot \(s.index + 1) name")
                 .onChange(of: s.label) { _, _ in scheduleLabelPush(slot.wrappedValue) }
                 .onSubmit { push(slot.wrappedValue) }
                 // Move vs Copy. A Copy leaves the photo in the deck, so the viewer does not
@@ -1330,6 +1343,7 @@ struct QuickSortPane: View {
                 }
                 .labelsHidden()
                 .frame(width: 92)
+                .accessibilityLabel("Slot \(s.index + 1), move or copy")
                 .help(
                     "Move takes the file out of its folder and advances to the next photo. "
                         + "Copy leaves the original in place, so the photo stays on screen.")

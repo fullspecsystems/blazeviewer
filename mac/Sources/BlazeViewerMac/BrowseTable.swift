@@ -312,7 +312,7 @@ enum BrowseCount {
         shadow.shadowOffset = NSSize(width: 0, height: -0.5)
         text.shadow = shadow
         text.identifier = onIconID
-        text.setAccessibilityElement(false)
+        text.saysNothing()
         return text
     }
     /// The font for these digits on an icon this wide and high.
@@ -658,7 +658,7 @@ final class BrowseNameCell: NSTableCellView {
         // The name gives way, and the number stays whole.
         count.setContentCompressionResistancePriority(.required, for: .horizontal)
         count.identifier = BrowseCount.atEndID
-        count.setAccessibilityElement(false)
+        count.saysNothing()
         count.isHidden = true
         onIcon.translatesAutoresizingMaskIntoConstraints = false
         onIcon.isHidden = true
@@ -666,6 +666,9 @@ final class BrowseNameCell: NSTableCellView {
         image.wantsLayer = true
         image.layer?.cornerRadius = 3
         image.layer?.masksToBounds = true
+        // The row says its name, and "in the viewer" where the eye is: a screen reader needn't hear "document" and "show" beside that.
+        image.saysNothing()
+        eye.saysNothing()
         // A thin shadow, so that the check stands out on any picture.
         check.wantsLayer = true
         check.layer?.shadowOpacity = 0.4
@@ -749,7 +752,7 @@ final class BrowseNameCell: NSTableCellView {
         (room[0].constant, room[1].constant) = (box.width, box.height)
         isOpen = row.isOpen
         arrow.isHidden = !row.isFolder
-        arrow.setAccessibilityLabel(row.isOpen ? "Collapse \(row.name)" : "Expand \(row.name)")
+        arrow.says(row.isOpen ? "Collapse \(row.name)" : "Expand \(row.name)")
         indent?.constant = Self.indent(row.depth)
         name.stringValue = row.name
         toolTip = row.folder.isEmpty ? row.name : "\(row.folder)/\(row.name)"

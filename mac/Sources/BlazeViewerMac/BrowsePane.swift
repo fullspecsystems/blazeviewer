@@ -449,7 +449,7 @@ private struct BrowseFilterField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.placeholderString = "Filter"
-        field.setAccessibilityLabel("Filter by name")
+        field.says("Filter by name")
         field.delegate = context.coordinator
         field.focusRingType = .default
         field.sendsSearchStringImmediately = true

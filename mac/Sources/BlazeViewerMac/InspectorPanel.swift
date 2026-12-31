@@ -204,6 +204,7 @@ struct InspectorPanelView: View {
         .buttonStyle(.plain)
         .help(iconTabs ? label : "")
         .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .modifier(ShowAlongsideOnTab(model: model, tool: index))
     }
 

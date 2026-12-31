@@ -367,13 +367,13 @@ final class BrowseTests: XCTestCase {
             return cell?.subviews.compactMap { $0 as? NSButton }.first { !$0.isHidden }
         }
         XCTAssertNil(arrow(1), "a file has none")
-        XCTAssertEqual(arrow(0)?.accessibilityLabel(), "Expand Day 2")
+        XCTAssertEqual(arrow(0)?.said, "Expand Day 2")
         arrow(0)?.performClick(nil)
         wait("open") { browse.state.rows == 7 }
         list.show(browse.state, width: 400)
         XCTAssertEqual([browse.row(0).isOpen, browse.row(1).isOpen], [true, false])
         XCTAssertEqual([browse.row(1).name, "\(browse.row(1).depth)"], ["Ferry.jpg", "1"])
-        XCTAssertEqual(arrow(0)?.accessibilityLabel(), "Collapse Day 2")
+        XCTAssertEqual(arrow(0)?.said, "Collapse Day 2")
         XCTAssertTrue(browse.state.folder.hasSuffix("/Iceland"), "nobody goes in")
         arrow(0)?.performClick(nil)
         wait("closed") { browse.state.rows == 6 }
@@ -1636,6 +1636,10 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowseCount.said("Holiday", nil), "Holiday")
         _ = lay(aRow("Holiday", count: 12), .atEnd)
         XCTAssertEqual(cell.accessibilityLabel(), "Holiday, 12 items")
+        // The row says it, so the number beside the name and the icon aren't read out again: a screen reader asks their cells.
+        let inRow = cell.subviews.compactMap { $0 as? NSControl }
+        XCTAssertEqual(inRow.first { $0.identifier == BrowseCount.atEndID }?.isSaid, false)
+        XCTAssertEqual(inRow.compactMap { $0 as? NSImageView }.filter(\.isSaid).count, 1, "only the check is read out, as Checked")
     }
 
     /// The numbers come from the core with the rows, in the list and in the grid, where they're always on the icon.
@@ -2142,14 +2146,14 @@ final class BrowseTests: XCTestCase {
         }
         let open = { [unowned self] in (0..<browse.state.rows).map { browse.row($0) }.filter(\.isOpen).map(\.name) }
         let first = try XCTUnwrap(arrow(0))
-        XCTAssertEqual(first.accessibilityLabel(), "Expand Day 2")
+        XCTAssertEqual(first.said, "Expand Day 2")
         turnTheOrder()
         XCTAssertEqual(Array(names()[0...1]), ["Zoo", "Day 2"])
         first.performClick(nil)
         settle()
         XCTAssertEqual(open(), [], "the triangle that was drawn beside Day 2")
         list.show(browse.state, width: 400)
-        XCTAssertEqual(arrow(1)?.accessibilityLabel(), "Expand Day 2")
+        XCTAssertEqual(arrow(1)?.said, "Expand Day 2")
         arrow(1)?.performClick(nil)
         wait("open") { open() == ["Day 2"] }
     }

@@ -433,9 +433,16 @@ struct VideoScrubber: View {
                     .accessibilityHidden(true)
                 }
             }
-            .accessibilityElement()
-            .accessibilityLabel("Playback position")
-            .accessibilityValue("\(model.videoElapsed) of \(model.videoTotal)")
+            // A slider for assistive programs. As an element without a kind it could be read and not moved.
+            .accessibilityRepresentation {
+                Slider(
+                    value: Binding(get: { model.videoFraction }, set: { model.seekVideoFraction($0) }),
+                    in: 0...1
+                ) {
+                    Text("Playback position")
+                }
+                .accessibilityValue("\(model.videoElapsed) of \(model.videoTotal)")
+            }
         }
         .frame(height: knobRadius * 2)
         .frame(minWidth: 120)

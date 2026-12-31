@@ -55,7 +55,7 @@ struct FileNameField: NSViewRepresentable {
         field.delegate = context.coordinator
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
-        field.setAccessibilityLabel("Name")
+        field.says("Name")
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }

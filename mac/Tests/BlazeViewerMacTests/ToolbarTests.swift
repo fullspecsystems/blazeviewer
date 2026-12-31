@@ -55,6 +55,22 @@ final class ToolbarTests: XCTestCase {
         }
     }
 
+    /// What a screen reader calls the six buttons for moving on: a segment takes its name from its image, and these had none ("Forward" for
+    /// Next Photo, as Browse's own Forward is called, and nothing at all for the two Random and the two Folder buttons).
+    func testTheButtonsForMovingOnHaveNames() throws {
+        let (_, toolbar) = try installed()
+        let item = { (id: NSToolbarItem.Identifier) in try XCTUnwrap(toolbar.items.first { $0.itemIdentifier == id }, id.rawValue) }
+        for (id, names) in [(NSToolbarItem.Identifier.navigation, ["Previous Photo", "Next Photo"]), (.random, ["Previous Random", "Random"])] {
+            let segments = try XCTUnwrap(try item(id).view as? NSSegmentedControl, id.rawValue)
+            XCTAssertEqual((0..<segments.segmentCount).map { segments.image(forSegment: $0)?.accessibilityDescription }, names)
+            // And as the system asks: the segments are the cell's children.
+            let said = (segments.cell?.accessibilityChildren() ?? []).compactMap { ($0 as? NSAccessibilityProtocol)?.accessibilityLabel() }
+            XCTAssertEqual(said, names, id.rawValue)
+        }
+        let folders = try XCTUnwrap(try item(.folderNav) as? NSToolbarItemGroup)
+        XCTAssertEqual(folders.subitems.map { $0.image?.accessibilityDescription }, ["Previous Folder", "Next Folder"])
+    }
+
     /// An item put into the toolbar comes as it was made: Slideshow says "4s" whatever the interval is, and Play
     /// Animation looks ready on a still. They stayed so until something else changed. The toolbar now asks to be told
     /// the state again a moment after an item was added, when the item is among its items.

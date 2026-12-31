@@ -11,6 +11,8 @@ import SwiftUI
 struct ComboBox: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String = ""
+    /// What a screen reader calls the field, as it has no label of its own beside it.
+    var name: String = ""
     /// The literal dropdown row strings, in display order.
     var options: [String] = []
     /// Maps a selected row's literal text to the value written into `text` — e.g.
@@ -26,6 +28,7 @@ struct ComboBox: NSViewRepresentable {
         let box = NSComboBox()
         box.completes = false
         box.delegate = context.coordinator
+        if !name.isEmpty { box.says(name) }
         return box
     }
 

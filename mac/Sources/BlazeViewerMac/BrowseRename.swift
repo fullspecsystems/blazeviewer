@@ -212,7 +212,7 @@ final class BrowseRenameField: NSTextField {
         wantsLayer = true
         layer?.cornerRadius = 6
         layer?.zPosition = 3
-        setAccessibilityLabel("Name")
+        says("Name")
     }
 
     @available(*, unavailable)

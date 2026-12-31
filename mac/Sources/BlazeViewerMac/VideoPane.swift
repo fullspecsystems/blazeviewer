@@ -244,16 +244,23 @@ struct VideoPane: View {
         _ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>,
         _ format: String, step: Double? = nil
     ) -> some View {
-        HStack(spacing: 8) {
+        // The label and the number are texts of their own beside the slider, so it has to be told both: a screen reader heard a slider
+        // without a name, at "3.999999910593033".
+        let printed = String(format: format, value.wrappedValue)
+        return HStack(spacing: 8) {
             Text(label)
                 .lineLimit(1)
                 .frame(width: Self.labelW, alignment: .leading)
-            if let step {
-                Slider(value: value, in: range, step: step)
-            } else {
-                Slider(value: value, in: range)
+            Group {
+                if let step {
+                    Slider(value: value, in: range, step: step)
+                } else {
+                    Slider(value: value, in: range)
+                }
             }
-            Text(String(format: format, value.wrappedValue))
+            .accessibilityLabel(label)
+            .accessibilityValue(printed)
+            Text(printed)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(width: Self.valueW, alignment: .trailing)
