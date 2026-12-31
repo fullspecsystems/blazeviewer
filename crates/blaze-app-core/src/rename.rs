@@ -259,7 +259,7 @@ fn volume(path: &windows::core::HSTRING) -> Option<Vec<u16>> {
 /// A path Windows takes at any length. The standard library does this for its own calls.
 /// Worked on as UTF-16, as Windows stores names, so a name that isn't valid Unicode survives.
 #[cfg(windows)]
-fn long(path: &Path) -> io::Result<std::ffi::OsString> {
+pub(crate) fn long(path: &Path) -> io::Result<std::ffi::OsString> {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     let full: Vec<u16> = std::path::absolute(path)?
         .as_os_str()
