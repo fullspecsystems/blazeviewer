@@ -2816,7 +2816,7 @@ final class CoreModel {
     /// What was thrown away in this session goes for good only on a click on its button (task #412): Return and Esc both cancel that.
     private func presentConfirmAlert(_ message: String, toTrash: Bool, trashed: Bool = false) {
         if trashed {
-            let alert = Self.trashedAlert(message)
+            let alert = Self.trashedAlert(message, TrashedLine.all(core.trashed_lines().toString()))
             let cancel = alert.buttons[0]
             // Return cancels as well: made the default button, Cancel would lose Esc.
             let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -2849,13 +2849,18 @@ final class CoreModel {
         }
     }
 
-    static func trashedAlert(_ message: String) -> NSAlert {
+    static func trashedAlert(_ message: String, _ items: [TrashedLine] = []) -> NSAlert {
         let alert = NSAlert()
         let lines = message.split(separator: "\n", maxSplits: 1)
         alert.messageText = lines.first.map(String.init) ?? message
         if lines.count > 1 { alert.informativeText = String(lines[1]) }
         alert.alertStyle = .critical
-        // It has Esc because of its title, and then AppKit gives it no Return (`returnCancels`).
+        if !items.isEmpty {
+            let list = NSHostingView(rootView: TrashedList(lines: items))
+            list.frame = NSRect(x: 0, y: 0, width: TrashedList.width, height: TrashedList.height(items.count))
+            alert.accessoryView = list
+        }
+        // It has Esc because of its title, and then AppKit gives it no Return: the caller sees to that.
         let cancel = alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Delete Permanently").hasDestructiveAction = true
         // With full keyboard access the ring would start on the second one, and Space would press it.

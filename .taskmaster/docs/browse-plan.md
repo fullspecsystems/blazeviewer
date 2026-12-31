@@ -222,6 +222,8 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
   - **The real Trash, tried on the test Mac (macOS 27.3, 407962dc):** macOS moves an entry's `ctime` within seconds, so going by that left nearly everything alone. It goes by
     the time it came into the folder now (`ATTR_CMN_ADDEDTIME`): attributes and a new name in place don't touch that, and taking it out does. Blaze may rename and delete there
     without any permission. Three went, and a file from another program and two from an earlier start stayed. A drive that keeps no such time never gets on the list.
+  - **The question has a list** (the owner, 2026-12-30: with Blaze open for days, somebody can have forgotten what went first): name, folder, size and when, the oldest at the
+    top, from `Trashed::lines`. A single item is named in the question and has no list. `TrashedList.swift` on the Mac. **Owed:** the same on Windows (Ember).
   - Undo on the Mac checks the number, too, and doesn't bring back a stranger of the same name (Fabio's find).
   - Tests with a pretend Trash: `trashed_tests.rs`. **Owed:** Fabio's round on the test Mac (folders, Live Photos, twins, exFAT and Mac OS Extended images); Windows by handle
     on NTFS and ReFS (Ember), then in the test account of the VM (Armin); a real memory card (around January 3).

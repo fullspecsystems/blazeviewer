@@ -230,6 +230,47 @@ final class BrowseTests: XCTestCase {
         wait("as before") { names() == ["Papers", "Fountain.jpg"] }
     }
 
+    func testTheListOfTrashedItems() throws {
+        let all = TrashedLine.all("a\tb.jpg\u{1f}Trip\u{1f}4.2 MB\u{1f}1798650000\u{1e}c.jpg\u{1f}\u{1f}5 bytes\u{1f}1798650001\u{1e}")
+        XCTAssertEqual(all.map(\.name), ["a\tb.jpg", "c.jpg"])
+        XCTAssertEqual(all.map(\.folder), ["Trip", ""])
+        XCTAssertEqual(TrashedLine.all(""), [])
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 9)))
+        let ago = { (days: Int) in TrashedLine.words(calendar.date(byAdding: .day, value: -days, to: now)!.addingTimeInterval(3600), now: now, calendar: calendar) }
+        XCTAssertFalse(ago(0).contains(","))
+        XCTAssertTrue(ago(1).hasPrefix("Yesterday, "), "ten in the morning, though it's less than a day ago")
+        XCTAssertTrue(ago(2).hasPrefix("Monday, "), ago(2))
+        XCTAssertTrue(ago(9).hasPrefix("Dec 21, "), ago(9))
+        XCTAssertEqual(TrashedList.height(2), 74)
+        XCTAssertLessThan(TrashedList.height(5000), 240)
+        let alert = CoreModel.trashedAlert("Permanently delete 2 items?\nThey total 4.2 MB.", all)
+        XCTAssertEqual(alert.accessoryView?.frame.width, TrashedList.width)
+        XCTAssertIdentical(alert.window.initialFirstResponder, alert.buttons[0])
+    }
+
+    /// BLAZE_TRASH_SHOT=FILE draws the question with a list, for looking at.
+    func testPictureOfTheTrashedItems() throws {
+        guard let to = ProcessInfo.processInfo.environment["BLAZE_TRASH_SHOT"] else { throw XCTSkip("no BLAZE_TRASH_SHOT") }
+        let names = ["DSC_0412.NEF", "DSC_0413.NEF", "Harbour at dusk, second try with the long lens.jpg", "IMG_2210.HEIC", "Old exports", "DSC_0497.NEF", "DSC_0498.NEF", "DSC_0502.NEF"]
+        let hours = [51.0, 50.9, 26, 25.5, 4, 1.2, 0.4, 0.1]
+        let lines = names.enumerated().map { n, name in
+            TrashedLine(id: n, name: name, folder: n < 4 ? "Lighthouse" : "Winter walk", size: ["48.1 MB", "47.9 MB", "12.4 MB", "3.1 MB", "212 MB"][n % 5], when: .now - hours[n] * 3600)
+        }
+        for dark in [false, true] {
+            let text = "You moved these items to the Trash in Blaze Viewer during this session. They total 470 MB. Other items in the Trash will be left alone. You can’t undo this action."
+            let alert = CoreModel.trashedAlert("Permanently delete 8 items?\n\(text)", lines)
+            alert.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            alert.layout()
+            let view = try XCTUnwrap(alert.window.contentView)
+            view.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to + (dark ? "-dark.png" : "-light.png")))
+        }
+    }
+
     /// Which program would get a file, and what's never started (task #411). By the ending alone.
     func testWhatOpensAFileElsewhere() {
         let edit = URL(fileURLWithPath: "/Applications/TextEdit.app"), terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")

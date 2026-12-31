@@ -131,7 +131,7 @@ Folder, Undo, deleting or moving files.
 
 - **File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace).** Deletes for good what somebody has moved to the Trash in Blaze since it was started. Everything
   else in the Trash stays, whichever program put it there. It's gray while there's nothing.
-- It asks first, with the number and the size. Cancel is what Return and Esc do. There's no Undo for it, and Undo goes on with whatever is left.
+- It asks first, with the number, the size and a list: each item with its folder, its size and when it went, the oldest at the top. Cancel is what Return and Esc do. There's no Undo for it, and Undo goes on with whatever is left.
 - What was brought back isn't in it. Neither is a photo deleted from the Apple Photos library, nor anything from an earlier session: the list is only in memory, and quitting deletes
   nothing.
 - An item that was changed, replaced, or taken out of the Trash and put back since then is left alone, and Blaze says so. A Live Photo goes with its video, or both stay.

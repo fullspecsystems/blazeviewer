@@ -11,8 +11,9 @@
 use crate::delete::RestoreHandle;
 use crate::file_stamp::FileStamp;
 use crate::folder_contents::Contents;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
 
 /// Which entry of the Trash that is, for comparing.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -45,12 +46,37 @@ impl Noted {
 #[derive(Clone)]
 pub(crate) struct Discard {
     pub number: u64,
-    pub name: String,
+    /// Where it was, and when somebody has thrown it away.
+    pub from: PathBuf,
+    pub when: SystemTime,
     /// The photo first. Without a note there's no telling, so it stays in the Trash.
     pub parts: Vec<Noted>,
 }
 
+/// One line of the list in the question: what it is, the folder that it was in, when it went, and how large it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub name: String,
+    pub folder: String,
+    pub when: SystemTime,
+    pub size: String,
+}
+
 impl Discard {
+    pub fn name(&self) -> String {
+        crate::engine::file_name_of(&self.from.to_string_lossy())
+    }
+
+    fn line(&self) -> Line {
+        let folder = self.from.parent().unwrap_or(Path::new(""));
+        Line {
+            name: self.name(),
+            folder: crate::engine::file_name_of(&folder.to_string_lossy()),
+            when: self.when,
+            size: crate::words::size(self.size()),
+        }
+    }
+
     pub fn size(&self) -> u64 {
         self.parts.iter().map(Noted::size).sum()
     }
@@ -78,7 +104,7 @@ pub struct Trashed {
     list: Vec<Discard>,
     next: u64,
     /// Folders, while somebody notes what's in them.
-    pub(crate) noting: Vec<(String, std::sync::mpsc::Receiver<Vec<Noted>>)>,
+    pub(crate) noting: Vec<(PathBuf, SystemTime, std::sync::mpsc::Receiver<Vec<Noted>>)>,
     /// Somebody looks at them, before the question.
     pub(crate) looking: Option<Looking>,
     /// The ones that the question on screen is about. Whatever is thrown away after it came up isn't.
@@ -114,14 +140,24 @@ impl Trashed {
         self.list.clone()
     }
 
-    pub(crate) fn add(&mut self, name: String, parts: Vec<Noted>) {
+    /// What the question on screen is about, line by line, and what went first is at the top: with Blaze open for days somebody may have forgotten about that (the
+    /// owner, 2026-12-30). Empty for a single one, which the question names.
+    pub fn lines(&self) -> Vec<Line> {
+        let asked = self.asked.as_deref().unwrap_or_default();
+        let mut all: Vec<&Discard> = asked.iter().filter(|_| asked.len() > 1).collect();
+        all.sort_by_key(|d| d.when);
+        all.into_iter().map(Discard::line).collect()
+    }
+
+    pub(crate) fn add(&mut self, from: PathBuf, when: SystemTime, parts: Vec<Noted>) {
         if parts.is_empty() {
             return;
         }
         self.next += 1;
         self.list.push(Discard {
             number: self.next,
-            name,
+            from,
+            when,
             parts,
         });
     }
@@ -179,7 +215,7 @@ pub(crate) fn question(there: &[Discard], others: usize, away: usize) -> (String
     let size = crate::words::size(there.iter().map(Discard::size).sum());
     let (title, what) = match there {
         [one] => (
-            format!("Permanently delete “{}”?", one.name),
+            format!("Permanently delete “{}”?", one.name()),
             format!("You moved it to the {TRASH} in {app} during this session. Its size is {size}."),
         ),
         all => (
@@ -253,9 +289,4 @@ pub(crate) fn nothing() -> String {
 
 pub(crate) fn checking() -> String {
     format!("Checking what’s in the {TRASH}…")
-}
-
-/// A file's name, for the question.
-pub(crate) fn called(path: &Path) -> String {
-    crate::engine::file_name_of(&path.to_string_lossy())
 }

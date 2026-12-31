@@ -2528,6 +2528,18 @@ impl AppCoreHandle {
         self.confirm_trashed
     }
 
+    fn trashed_lines(&self) -> String {
+        // A name on the Mac may have anything in it.
+        let plain = |text: &str| text.replace(char::is_control, " ");
+        let line = |l: blaze_app_core::trashed::Line| {
+            let since = l.when.duration_since(std::time::UNIX_EPOCH);
+            let when = since.unwrap_or_default().as_secs();
+            let (name, folder) = (plain(&l.name), plain(&l.folder));
+            format!("{name}\u{1f}{folder}\u{1f}{}\u{1f}{when}\u{1e}", l.size)
+        };
+        self.core.trashed.lines().into_iter().map(line).collect()
+    }
+
     fn dialog_message(&self) -> String {
         self.dialog_message.clone()
     }
@@ -8101,6 +8113,8 @@ mod ffi {
         // Whether the "confirm" question is about the Trash, where Undo reaches, or for good.
         fn dialog_confirm_to_trash(&self) -> bool;
         fn dialog_confirm_trashed(&self) -> bool;
+        // What that question is about, when it's several: name, folder, size and the second it went (since 1970), between U+001F, and U+001E after each line.
+        fn trashed_lines(&self) -> String;
         fn dialog_password_error(&self) -> String;
         fn dialog_dismissed(&mut self);
         fn dialog_closed(&mut self);

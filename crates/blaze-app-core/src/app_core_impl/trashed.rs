@@ -16,9 +16,9 @@ impl AppCore {
     /// Somebody has thrown this away, and it's in the Trash.
     pub(super) fn note_discard(&mut self, path: &Path, noted: Vec<Noted>) {
         let folder = noted.first().is_some_and(|n| n.stamp.is_folder());
-        let name = crate::trashed::called(path);
+        let (from, when) = (path.to_path_buf(), std::time::SystemTime::now());
         if !folder {
-            return self.trashed.add(name, noted);
+            return self.trashed.add(from, when, noted);
         }
         // What's in a folder is noted as well, on a thread. Until then it isn't on the list.
         let (tell, answer) = std::sync::mpsc::channel();
@@ -30,7 +30,7 @@ impl AppCore {
                 .map(|n| crate::delete::note_contents(n, &never));
             let _ = tell.send(all.collect::<Option<Vec<Noted>>>().unwrap_or_default());
         });
-        self.trashed.noting.push((name, answer));
+        self.trashed.noting.push((from, when, answer));
     }
 
     /// `File > Permanently Delete 37 Trashed Items…`
@@ -66,15 +66,15 @@ impl AppCore {
         let mut noted = Vec::new();
         self.trashed
             .noting
-            .retain(|(name, answer)| match answer.try_recv() {
+            .retain(|(from, when, answer)| match answer.try_recv() {
                 Ok(parts) => {
-                    noted.push((name.clone(), parts));
+                    noted.push((from.clone(), *when, parts));
                     false
                 }
                 Err(e) => e == TryRecvError::Empty,
             });
-        for (name, parts) in noted {
-            self.trashed.add(name, parts);
+        for (from, when, parts) in noted {
+            self.trashed.add(from, when, parts);
         }
         let Some(looking) = &mut self.trashed.looking else {
             return;

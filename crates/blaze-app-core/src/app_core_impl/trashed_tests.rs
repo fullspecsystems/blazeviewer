@@ -348,3 +348,36 @@ fn only_the_very_one_is_noted() {
         assert!(crate::delete::note(&handle, other).is_none());
     }
 }
+
+/// The question has a list of all of them, with what went first at the top, and no longer than it's on screen.
+#[test]
+fn the_question_lists_them_all() {
+    let mut r = rig("lines", &ABCDE);
+    for name in ["c.jpg", "a.jpg", "b.jpg"] {
+        throw_away(&mut r, name);
+    }
+    assert!(r.core.trashed.lines().is_empty());
+    ask(&mut r).unwrap();
+    let lines = r.core.trashed.lines();
+    let names: Vec<_> = lines.iter().map(|l| (&*l.name, &*l.folder)).collect();
+    assert_eq!(
+        names,
+        [
+            ("c.jpg", "photos"),
+            ("a.jpg", "photos"),
+            ("b.jpg", "photos")
+        ]
+    );
+    assert!(lines.is_sorted_by_key(|l| l.when) && lines.iter().all(|l| l.size.ends_with("bytes")));
+    answer(&mut r, false);
+    assert!(r.core.trashed.lines().is_empty());
+    r.core.undo();
+    r.settle();
+    r.core.undo();
+    r.settle();
+    ask(&mut r).unwrap();
+    assert!(
+        r.core.trashed.lines().is_empty(),
+        "the question names a single one"
+    );
+}
