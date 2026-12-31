@@ -1,0 +1,23 @@
+# From every page of Settings to every other, with real clicks, while something listens for what's on the screen: Blaze ended once at such a click (0.11).
+#   -Listen no: nobody listens, and this script asks nothing either      uia: this script asks for the window's parts, as such a program does      narrator: Windows' own Narrator, with -Go: it turns the sound off meanwhile and puts Narrator's setting back
+#   -Scroll: on each page also down to its end      -Look: only a picture of each page
+param([ValidateSet('no','uia','narrator')][string]$Listen='no',[switch]$Scroll,[switch]$Go,[switch]$Look)
+if($Listen -eq 'narrator' -and -not $Go){ throw 'this starts Narrator and turns the sound off for a while: say -Go' }
+. "$PSScriptRoot\common.ps1"; . "$PSScriptRoot\real.ps1"; Add-Type -TypeDefinition (Get-Content "$PSScriptRoot\uia.cs" -Raw); Add-Type -TypeDefinition (Get-Content "$PSScriptRoot\sound.cs" -Raw); $at0=[B]::Mouse().Split(',')
+if($Listen -eq 'narrator' -and (Get-Process Narrator -EA SilentlyContinue)){ throw 'Narrator runs already: somebody needs it, so leave it' }
+$name="pages-$Listen-$PID"; $made="$BF\c-$name"; $null=New-Item -ItemType Directory $made; $b=New-Object Drawing.Bitmap 600,400; $b.Save("$made\a.png"); $b.Dispose(); $o=@("== settings pages, listening: $Listen$(if($Scroll){', scrolled'})"); $loud=$null; $set='HKCU:\Software\Microsoft\Narrator\NarratorHome'; $auto=if(Test-Path $set){ (Get-ItemProperty $set).AutoStart }; $mineN=$null; $went=0; $clock=[Diagnostics.Stopwatch]::StartNew()
+$pages='General','Appearance','Playback','AI','Quick Sort','Shortcuts'
+function Settings-Window { @([B]::Tops($P.Id)|Where-Object{ $_ -ne $Main -and [B]::Text($_) -like '*Settings*' })[0] }
+Start-Bf $made $name 1500 1100; [B]::Limit(100000,$P.Id)
+try{
+ if($Listen -eq 'narrator'){ $loud=-not [Sound]::Muted(); [Sound]::Mute($true); if(-not (Test-Path $set)){ $null=New-Item $set }; Set-ItemProperty $set AutoStart 0 -Type DWord; Raise $Main; Click-Title $Main; Start-Process "$env:SystemRoot\System32\Narrator.exe"; if(-not (Until {Get-Process Narrator -EA SilentlyContinue} 8000)){ throw 'Narrator does not start' }; $mineN=(Get-Process Narrator).Id; Pump 3000 }
+ Raise $Main; Click-Title $Main; $null=Cmd '*>Settings*'; if(-not (Until {Settings-Window} 4000)){ throw 'no Settings' }; Pump 900; $w=Settings-Window; $r=New-Object B+RECT;[void][B]::GetWindowRect($w,[ref]$r); [void][B]::SetWindowPos($w,[IntPtr]::Zero,700,80,0,0,0x15); Pump 400; [void][B]::GetWindowRect($w,[ref]$r); $o+="   '$([B]::Text($w))' $($r.R-$r.L) x $($r.B-$r.T)"; Pic $w "pages-first"
+ # Where the pages' names are, in points at 200 %, from a picture.
+ $places=201,360,525,645,774,934
+ if($Look -or $places.Count -ne $pages.Count){ $o+="   only the picture"; throw "the places of the pages are not measured" }
+ function Page($n){ $x=$r.L+$places[$n]; $y=$r.T+140; if([B]::At($x,$y) -ne $w){ throw 'something is over Settings' }; To $x $y; Tap-Mouse; Pump $(if($Listen -eq 'no'){260}else{420}); if($Scroll){ To ($r.L+500) ($r.T+700); foreach($k in 1..4){ Turn-Wheel -1200 }; Pump 250 }; if($Listen -eq 'uia'){ $script:parts=@([Uia]::Below($w)).Count }; $script:went++; if($P.HasExited){ throw "BLAZE ENDED at $($pages[$n]), after $script:went clicks, code 0x$($P.ExitCode.ToString('X8'))" }; if(-not [B]::IsWindow($w)){ throw "Settings went away at $($pages[$n])" }; if(-not [B]::Alive($w,2000)){ throw "Settings stands still at $($pages[$n])" } }
+ foreach($n in 0..5){ Page $n; Pic $w "pages-$n" }
+ foreach($a in 0..4){ foreach($c in ($a+1)..5){ Page $a; Page $c }; if($clock.ElapsedMilliseconds -gt 60000){ $o+="   stopped at page $a, for the time"; break } }
+ $o+="   $went pages opened, Blaze is there, $(if($Listen -eq 'uia'){"$parts parts on the last one, "})Settings answers $([B]::Alive($w,2000))"; [B]::Post($w,0x10,0,0); Pump 700
+}catch{ $o+="script: line $($_.InvocationInfo.ScriptLineNumber) $($_.Exception.Message)" }
+finally{ if($mineN){ $v=Get-Process -Id $mineN -EA SilentlyContinue; if($v){ foreach($k in 0x5B,0x11,0x0D){ [B]::RealKey($k,$true) }; Start-Sleep -Milliseconds 60; foreach($k in 0x0D,0x11,0x5B){ [B]::RealKey($k,$false) }; if(-not $v.WaitForExit(5000)){ $o+="   Narrator does not end by its keys: ended by force"; $v.Kill() } }; $o+="   Narrator still runs: $([bool](Get-Process Narrator -EA SilentlyContinue))" }; if($Listen -eq 'narrator'){ if($null -eq $auto){ Remove-ItemProperty $set AutoStart -EA SilentlyContinue }else{ Set-ItemProperty $set AutoStart $auto -Type DWord }; if($loud){ [Sound]::Mute($false) } }; [B]::LetGo(); try{ To ([int]$at0[0]) ([int]$at0[1]) }catch{}; $o+=(Stop-Bf) -join ' '; $o -join "`n"; Get-Content "$BF\$name.err" -EA Ignore|Select-Object -Last 5 }

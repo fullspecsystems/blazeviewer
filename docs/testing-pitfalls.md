@@ -131,6 +131,16 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **Blaze ends at once with exit code 0, and no window comes:** another Blaze is open, perhaps the owner's. A second start hands its files to that
   one and ends, also with a profile of its own, so the test may also have changed what the open one shows. Start the tested build with
   `--new-window`, unless the hand-over itself is being tested. (Hit 2026-12-31.)
+- **A real click on a window of the test script's own process hangs the script, with the button down.**
+  The press is handled on the same thread that still has to send the release.
+  Give the window a process of its own, and a watchdog that lets go of the button. The same script
+  works with posted messages, so it looks like Blaze hanging. (Hit 2026-12-31.)
+- **Delete sent with `SendInput` or `keybd_event` arrives as the number pad's key** unless it's marked as
+  extended (`KEYEVENTF_EXTENDEDKEY`). With it, Shift+Delete brings its question; without it, it didn't. By Windows'
+  documentation the arrows, Home, End, Page Up and Page Down are extended keys too. (Hit 2026-12-31.)
+- **A window switched off with `EnableWindow` still gets posted messages.** `PostMessage` with a key or a click
+  goes round the lock, so a test that posts reports a fault that nobody can cause by hand. Test what's
+  behind a question with real input. (Hit 2026-12-31.)
 
 ## Updates (Velopack)
 
