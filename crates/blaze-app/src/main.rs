@@ -740,6 +740,9 @@ struct App {
     /// shell sets the `native_*` panel flags so the core suppresses the CPU-HUD versions
     /// of these panels and drives this instead.
     egui_overlay: Option<egui_overlay::EguiOverlay>,
+    /// What screen readers read of the panels (task #416): made with the main window before it's first shown, as AccessKit
+    /// wants, and handed to the overlay when that's made.
+    overlay_access: Option<access::Access>,
     /// The toolbar's last-drawn state (task #61), diffed each turn so the overlay re-renders
     /// only when a button's state actually changes (the counter/play state change on nav).
     last_toolbar_state: Option<toolbar::ToolbarState>,
@@ -1544,6 +1547,7 @@ impl App {
             settings_at_quick_sort: false,
             requested_wake: None,
             egui_overlay: None,
+            overlay_access: None,
             last_toolbar_state: None,
             last_overlay_render: None,
             last_highlight_sig: None,
@@ -6112,6 +6116,8 @@ impl ApplicationHandler for App {
 
         // Present the first frame WHILE HIDDEN, then reveal — no white startup gap.
         let _ = renderer.render();
+        // Screen readers' view of the panels, before the window is first shown (task #416).
+        self.overlay_access = Some(access::Access::new(&window));
         window.set_visible(true);
         window.request_redraw();
 
@@ -6159,6 +6165,7 @@ impl ApplicationHandler for App {
                     dark,
                     size.width,
                     size.height,
+                    self.overlay_access.take(),
                 ));
             }
         }

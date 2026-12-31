@@ -35,6 +35,8 @@ const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 pub struct EguiOverlay {
     ctx: egui::Context,
     state: egui_winit::State,
+    /// What Narrator, NVDA and Orca read of the panels (task #416). Nothing is built until one asks.
+    access: Option<crate::access::Access>,
     renderer: egui_wgpu::Renderer,
     target: wgpu::Texture,
     target_view: wgpu::TextureView,
@@ -55,7 +57,14 @@ pub struct EguiOverlay {
 impl EguiOverlay {
     /// Build the overlay for `window`, sharing the main renderer's `device`. `w`/`h` are
     /// the surface's physical pixel size; the offscreen texture tracks it.
-    pub fn new(window: &Arc<Window>, device: &wgpu::Device, dark: bool, w: u32, h: u32) -> Self {
+    pub fn new(
+        window: &Arc<Window>,
+        device: &wgpu::Device,
+        dark: bool,
+        w: u32,
+        h: u32,
+        access: Option<crate::access::Access>,
+    ) -> Self {
         let ctx = egui::Context::default();
         // Lock egui to the OS-resolved theme (explicit, not `System`) so `blaze_ui`'s
         // palette isn't re-clobbered by egui's per-frame light/dark resolution.
@@ -79,6 +88,7 @@ impl EguiOverlay {
         Self {
             ctx,
             state,
+            access,
             renderer,
             target,
             target_view,
@@ -99,6 +109,9 @@ impl EguiOverlay {
         window: &Window,
         event: &winit::event::WindowEvent,
     ) -> egui_winit::EventResponse {
+        if let Some(access) = self.access.as_mut() {
+            access.on_event(window, event);
+        }
         self.state.on_window_event(window, event)
     }
 
@@ -240,9 +253,15 @@ impl EguiOverlay {
         // already in sync, which is every normal frame.
         let live = window.inner_size();
         self.resize(device, live.width, live.height);
-        let raw_input = frame_input(self.state.take_egui_input(window), window.has_focus());
+        let mut raw_input = frame_input(self.state.take_egui_input(window), window.has_focus());
+        if let Some(access) = self.access.as_mut() {
+            access.before_frame(&self.ctx, &mut raw_input);
+        }
         let mut full_output = self.ctx.run(raw_input, build);
         self.shaped.apply(&self.ctx, &mut full_output);
+        if let Some(access) = self.access.as_mut() {
+            access.after_frame(&mut full_output.platform_output);
+        }
         // Capture egui's desired cursor for the shell's single-writer cursor resolve (the
         // shell overrides the window cursor authoritatively each frame, after this).
         self.cursor = full_output.platform_output.cursor_icon;

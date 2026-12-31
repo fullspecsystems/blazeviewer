@@ -3298,13 +3298,13 @@ fn header_bar(
     let icon = 20.0;
     let mut cx = rect.right() - HEADER_PAD_H - icon / 2.0;
     let close_rect = sq(cx, cy, icon);
-    let close_resp = icon_hit(ui, close_rect, "hdr_close");
+    let close_resp = icon_hit(ui, close_rect, "hdr_close", "Close");
     draw_x(ui.painter(), close_rect, icon_tone(close_resp.hovered(), p));
     let mut copy = false;
     cx -= icon + 4.0;
     if let Some(tip) = copy_tooltip {
         let copy_rect = sq(cx, cy, icon);
-        let copy_resp = icon_hit(ui, copy_rect, "hdr_copy").on_hover_text(tip);
+        let copy_resp = icon_hit(ui, copy_rect, "hdr_copy", tip).on_hover_text(tip);
         draw_copy(
             ui.painter(),
             copy_rect,
@@ -3389,12 +3389,30 @@ fn icon_tone(hovered: bool, p: &Palette) -> Color32 {
 /// the glyph into the same rect with a `draw_*` helper — so geometry (and thus vertical
 /// centering) is the caller's, not egui's. `salt` must be unique within the panel (include
 /// the row path for per-row buttons, or egui reports an ID clash).
-fn icon_hit(ui: &mut egui::Ui, rect: egui::Rect, salt: impl std::hash::Hash) -> egui::Response {
+fn icon_hit(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    salt: impl std::hash::Hash,
+    name: &str,
+) -> egui::Response {
     let resp = ui.interact(rect, ui.id().with(salt), egui::Sense::click());
+    // An icon has no words of its own: a screen reader is told what it does (task #416).
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp
+}
+
+/// A tab, for a screen reader: its name, and whether it's the one shown (task #416). The tab bars draw their own segments.
+fn named_tab(ui: &egui::Ui, resp: &egui::Response, label: &str, selected: bool) {
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+    });
+    ui.ctx().accesskit_node_builder(resp.id, |b| {
+        b.set_role(egui::accesskit::Role::Tab);
+        b.set_selected(selected);
+    });
 }
 
 /// A square rect of side `s` centered on `(cx, cy)`.
@@ -4392,6 +4410,7 @@ fn inspector_tabs(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let selected = *tab == current;
+        named_tab(ui, &resp, label, selected);
         if selected {
             crate::sdf_rect::round_rect(ui, seg, 5.0, p.accent, 0.0, Color32::TRANSPARENT);
         }
@@ -5108,11 +5127,9 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
         // moves less than a pixel each time.
         draw_spinner(ui, chev_rect.center(), 4.5, 15, p);
     } else if row.has_children {
-        let resp = icon_hit(ui, chev_rect, ("chev", &row.path)).on_hover_text(if row.expanded {
-            "Collapse"
-        } else {
-            "Expand"
-        });
+        let what = if row.expanded { "Collapse" } else { "Expand" };
+        let named = format!("{what} {}", row.name);
+        let resp = icon_hit(ui, chev_rect, ("chev", &row.path), &named).on_hover_text(what);
         draw_chevron(
             ui.painter(),
             chev_rect,
@@ -5345,6 +5362,7 @@ fn left_pane_tabs(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let is_sel = *tab == selected;
+        named_tab(ui, &resp, label, is_sel);
         if is_sel {
             crate::sdf_rect::round_rect(ui, seg, 5.0, p.accent, 0.0, Color32::TRANSPARENT);
         }
@@ -5419,6 +5437,11 @@ fn resize_handle(
         ui.id().with(("resize", edge == ResizeEdge::Left)),
         egui::Sense::drag(),
     );
+    // For a screen reader: the edge that sets the panel's width (task #416).
+    ui.ctx().accesskit_node_builder(resp.id, |b| {
+        b.set_role(egui::accesskit::Role::Splitter);
+        b.set_name("Panel width");
+    });
     if resp.hovered() || resp.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         let col = if resp.dragged() {
@@ -7381,5 +7404,46 @@ mod tests {
             "wide card off-centre by {} — placed with the previous card's width",
             wide.center().x - screen_cx
         );
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::{icon_hit, named_tab};
+    use egui::accesskit::Role;
+
+    /// What a screen reader finds of the panels' icons and tabs (task #416): a named button for an icon, and a tab with its
+    /// name and whether it's shown. They were nameless before.
+    #[test]
+    fn panel_icons_and_tabs_have_names() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut update = None;
+        for _ in 0..2 {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let rect =
+                        egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(20.0, 20.0));
+                    let _ = icon_hit(ui, rect, "hdr_close", "Close");
+                    let tab =
+                        egui::Rect::from_min_size(egui::pos2(40.0, 10.0), egui::vec2(60.0, 20.0));
+                    let resp = ui.interact(tab, ui.id().with("tab"), egui::Sense::click());
+                    named_tab(ui, &resp, "Details", true);
+                });
+            });
+            update = out.platform_output.accesskit_update.or(update);
+        }
+        let nodes = update.expect("a tree").nodes;
+        let find = |role: Role, name: &str| {
+            nodes
+                .iter()
+                .find(|(_, n)| n.role() == role && n.name() == Some(name))
+        };
+        assert!(
+            find(Role::Button, "Close").is_some(),
+            "the icon is a button named Close"
+        );
+        let (_, tab) = find(Role::Tab, "Details").expect("a tab named Details");
+        assert_eq!(tab.is_selected(), Some(true));
     }
 }
