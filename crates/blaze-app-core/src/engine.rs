@@ -1319,18 +1319,21 @@ pub fn video_placeholder(container: crate::video::VideoContainer) -> DecodedImag
 }
 
 /// A near-black neutral: visibly "an item", clearly not a decoded photo.
-const FLAT: [u8; 4] = [24, 24, 26, 255];
+pub(crate) const FLAT: [u8; 4] = [24, 24, 26, 255];
+/// How large the placeholder says it is.
+pub(crate) const FLAT_SIZE: (u32, u32) = (320, 180);
 
 /// Whether that's all there is of a picture.
 pub(crate) fn is_flat_placeholder(img: &DecodedImage) -> bool {
-    (img.width, img.height, img.format) == (320, 180, PixelFormat::Rgba8)
+    (img.width, img.height) == FLAT_SIZE
+        && img.format == PixelFormat::Rgba8
         && img.pixels.chunks_exact(4).all(|p| p == FLAT)
 }
 
 /// The flat dark tile behind [`video_placeholder`], with `codec` as its codec row.
 pub(crate) fn flat_placeholder(codec: &'static str) -> DecodedImage {
-    const W: u32 = 320;
-    const H: u32 = 180;
+    const W: u32 = FLAT_SIZE.0;
+    const H: u32 = FLAT_SIZE.1;
     let pixels: Vec<u8> = FLAT.repeat((W * H) as usize);
     DecodedImage {
         width: W,

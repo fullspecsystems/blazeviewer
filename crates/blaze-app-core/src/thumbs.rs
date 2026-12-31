@@ -54,6 +54,14 @@ pub struct ThumbPixels {
     pub codec: &'static str,
 }
 
+impl ThumbPixels {
+    /// Whether that's only what stands for a film without a picture. Nearly all others are out by their size.
+    pub(crate) fn is_placeholder(&self) -> bool {
+        (self.orig_w, self.orig_h) == crate::engine::FLAT_SIZE
+            && self.rgba.chunks_exact(4).all(|p| p == crate::engine::FLAT)
+    }
+}
+
 struct DeriveJob {
     deck_gen: u64,
     /// The offer's place in line (see [`Thumbs::refresh_where`]'s fence).

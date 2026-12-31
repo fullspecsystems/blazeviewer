@@ -63,6 +63,10 @@ impl AppCore {
             });
         }
         let strips = self.thumbs.cache.get(self.strips_item(listing, entry)?)?;
+        // A film that can't be read has a dark box in the strip. In a list its icon says more (Ember, 2026-12-31).
+        if strips.payload.is_placeholder() {
+            return None;
+        }
         Some(Tile {
             key: strips.gen | STRIPS,
             width: strips.w,

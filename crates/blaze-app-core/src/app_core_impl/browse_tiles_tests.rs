@@ -344,6 +344,38 @@ fn the_strips_tiles_are_used() {
     assert_eq!(core.browse_tile(1).unwrap().rgba, [7; 4]);
 }
 
+/// A film that can't be read is a dark box in the strip. Browse shows its icon there, and takes the strip's picture as soon as there is one (Ember, 2026-12-31).
+#[test]
+fn a_dark_box_of_the_strip_isnt_a_picture() {
+    let (_dir, root) = tree(&["trip/broken.mp4", "trip/photo.jpg"]);
+    let (mut core, _) = browsing(&root);
+    core.thumbs.enable();
+    let put = |core: &mut AppCore, img: blaze_decode::DecodedImage| {
+        let small = blaze_decode::derive_thumbnail(img, crate::thumbs::THUMB_EDGE).unwrap();
+        let demand = core.thumbs.demand(0);
+        let pixels = crate::thumbs::ThumbPixels {
+            rgba: small.pixels,
+            pages: None,
+            orig_w: small.orig_width,
+            orig_h: small.orig_height,
+            codec: small.codec,
+        };
+        let (w, h, bytes) = (small.width, small.height, pixels.rgba.len() as u64);
+        let cache = &mut core.thumbs.cache;
+        cache.clear();
+        cache.insert(0, ThumbTier::Full, w, h, bytes, pixels, &demand);
+    };
+    let dark = crate::engine::video_placeholder(crate::video::VideoContainer::Mp4);
+    put(&mut core, dark);
+    assert_eq!(has_tile(&core), [false, false]);
+    // A real picture, also one that's as large as the box.
+    let mut real = crate::engine::video_placeholder(crate::video::VideoContainer::Mp4);
+    let middle = real.pixels.len() / 2;
+    real.pixels[..middle].fill(180);
+    put(&mut core, real);
+    assert_eq!(has_tile(&core), [true, false]);
+}
+
 /// While somebody holds the arrow key to go through photos, nothing is made for Browse. While a film plays it goes on, on
 /// threads that aren't the viewer's.
 #[test]
