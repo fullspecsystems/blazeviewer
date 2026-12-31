@@ -917,10 +917,15 @@ mod tests {
         let now = core.now;
         let wake = core.maybe_prepare_animation(now);
         assert!(core.anim_stream.is_none() && core.anim_decode.is_none());
+        // There's no such film. Mostly nobody knows yet, but on a busy computer the thread that opens it can be quicker, and then the session is gone again.
+        let failed = core.eager_prep_failed == Some(0);
         assert!(
-            core.prepared_live.is_some(),
+            core.prepared_live.is_some() != failed,
             "a session is prepared instead"
         );
-        assert!(wake.is_some(), "and polled until its head is queued");
+        assert!(
+            wake.is_some() != failed,
+            "and polled until its head is queued"
+        );
     }
 }
