@@ -1138,7 +1138,14 @@ pub struct SelectionItems {
     /// File ▸ Move and Copy Checked Files Here, below it (task #396).
     put_move: MenuItem,
     put_copy: MenuItem,
+    /// File ▸ Permanently Delete Trashed Items, below Delete Permanently, where Blaze can do it (task #412); grey with
+    /// nothing to delete. What it last said.
+    trashed: MenuItem,
+    trashed_shown: std::cell::RefCell<Option<Option<String>>>,
 }
+
+/// What File ▸ Permanently Delete Trashed Items says while there's nothing to delete.
+const TRASHED_WORDS: &str = "Permanently Delete Trashed Items\u{2026}";
 
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 impl SelectionItems {
@@ -1180,6 +1187,8 @@ impl SelectionItems {
             checked_count: std::cell::Cell::new(0),
             put_move: MenuItem::with_id(ids::PUT_CHECKED_MOVE, PUT_WORDS[0], false, None),
             put_copy: MenuItem::with_id(ids::PUT_CHECKED_COPY, PUT_WORDS[1], false, None),
+            trashed: MenuItem::with_id(Action::DeleteTrashed.id(), TRASHED_WORDS, false, None),
+            trashed_shown: std::cell::RefCell::new(None),
         }
     }
 
@@ -1226,6 +1235,16 @@ impl SelectionItems {
         self.checked_count.set(s.selection.count);
         self.delete.set_enabled(s.selection.files);
         enable_sort_selected(&self.sort, s.selection.files);
+        // How many there are and how large, as the core says it; grey when there's nothing. No key.
+        if self.trashed_shown.borrow().as_ref() != Some(&s.trashed) {
+            let words = s
+                .trashed
+                .as_deref()
+                .map_or(TRASHED_WORDS.into(), mnemonic_safe);
+            self.trashed.set_text(words);
+            self.trashed.set_enabled(s.trashed.is_some());
+            *self.trashed_shown.borrow_mut() = Some(s.trashed.clone());
+        }
     }
 }
 
@@ -1340,6 +1359,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let selection = SelectionItems::new(keymap);
     let file = Submenu::new("&File", true);
     *selection.file.borrow_mut() = Some(file.clone());
+
     let _ = file.append_items(&[
         &item(
             ids::OPEN_FILE,
@@ -1370,6 +1390,17 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &sep(),
         &item(ids::EXIT, "Exit\tEsc"),
     ]);
+    // Below Delete Permanently, only where Blaze can be sure that each entry it deletes from the Recycle Bin is its own
+    // (task #412).
+    if blaze_app_core::delete::deletes_from_trash() {
+        let at = file
+            .items()
+            .iter()
+            .position(|i| i.id() == ids::DELETE_PERMANENTLY);
+        if let Some(at) = at {
+            let _ = file.insert(&selection.trashed, at + 1);
+        }
+    }
 
     // Edit: undo (top, the convention) + clipboard ops (Windows convention — Copy lives
     // under Edit, not File). Undo starts disabled; the app toggles its label + enabled

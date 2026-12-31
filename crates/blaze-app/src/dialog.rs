@@ -38,6 +38,9 @@ pub enum DialogKind {
     Confirm,
     /// The same for several files on their way to the Recycle Bin, where Undo reaches them.
     ConfirmTrash,
+    /// What was thrown away in Blaze during this session, deleted for good (task #412): the first line of the text is the
+    /// question. Cancel is the default, Return and Esc cancel, and only a click deletes.
+    DeleteTrashed,
     /// A one-button informational / error notice (e.g. an archive-open failure):
     /// a warning icon + the body text + a single OK button. The body is carried on
     /// the [`DialogWindow`]; OK / Esc close it (OK surfaces as
@@ -646,6 +649,7 @@ fn geometry(kind: DialogKind) -> (f64, f64, bool, String) {
         DialogKind::Confirm | DialogKind::ConfirmTrash => {
             (450.0, 172.0, false, "Confirm Delete".to_string())
         }
+        DialogKind::DeleteTrashed => (480.0, 215.0, false, "Confirm Delete".to_string()),
         DialogKind::Message => (470.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
         DialogKind::QuitPrompt => (450.0, 200.0, false, blaze_app_core::APP_NAME.to_string()),
         DialogKind::LoseSelection => (450.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
@@ -670,6 +674,7 @@ pub(crate) fn dialog_shot(tab: &str) -> Option<(f64, f64, DialogKind)> {
         "lose-selection" => DialogKind::LoseSelection,
         "quit" => DialogKind::QuitPrompt,
         "confirm" => DialogKind::Confirm,
+        "delete-trashed" => DialogKind::DeleteTrashed,
         "rename-question" => DialogKind::RenameQuestion,
         "rename-interrupted" => DialogKind::RenameInterrupted,
         _ => return None,
@@ -707,6 +712,12 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
                 ["Skip This File", "Try Again", "Stop Renaming"],
                 Some(("Skip others with the same problem", &mut false)),
             );
+        }
+        DialogKind::DeleteTrashed => {
+            let longest = "Permanently delete 1,234 items?\nYou moved these items to the Recycle Bin in Blaze Viewer during \
+                           this session. They total 123.4 GB. Other items in the Recycle Bin will be left alone. You \
+                           can\u{2019}t undo this action.";
+            delete_trashed_dialog(ctx, &sample(longest));
         }
         DialogKind::RenameInterrupted => {
             let (title, text) = blaze_app_core::rename_words::interrupted(4, 12);
@@ -1326,6 +1337,9 @@ impl DialogWindow {
             DialogKind::ConfirmTrash => {
                 confirm_click = confirm_dialog(ctx, &msg, true);
             }
+            DialogKind::DeleteTrashed => {
+                confirm_click = delete_trashed_dialog(ctx, &msg);
+            }
             DialogKind::Message => {
                 confirm_click = message_dialog(ctx, &msg, archive_optout, store_url);
             }
@@ -1874,6 +1888,50 @@ fn confirm_dialog(ctx: &egui::Context, message: &str, undoable: bool) -> Option<
                             false => "This operation cannot be undone.",
                         })
                         .color(p.text_secondary),
+                    );
+                },
+            );
+        });
+    result
+}
+
+/// What was thrown away in this session, deleted for good (task #412). `message`: the question, a newline, and the rest.
+/// Cancel has the focus, Return cancels too, and Delete Permanently goes only with a click of the mouse: nothing on the
+/// keyboard deletes.
+fn delete_trashed_dialog(ctx: &egui::Context, message: &str) -> Option<bool> {
+    let mut result = None;
+    let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
+    let (title, text) = message.split_once('\n').unwrap_or((message, ""));
+    // Right-to-left, like the other questions: [Delete Permanently] [Cancel].
+    button_bar(ctx, "delete_trashed_bar", |ui| {
+        let cancel = pbui::secondary_button(ui, "Cancel");
+        if cancel.clicked() {
+            result = Some(false);
+        }
+        if ui.memory(|m| m.focused().is_none()) {
+            cancel.request_focus();
+        }
+        let delete = pbui::danger_button(ui, &p, "Delete Permanently");
+        if delete.clicked_by(egui::PointerButton::Primary) {
+            result = Some(true);
+        }
+    });
+    if result.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        result = Some(false);
+    }
+    egui::CentralPanel::default()
+        .frame(dialog_frame(ctx))
+        .show(ctx, |ui| {
+            pbui::icon::lead_row(
+                ui,
+                &p,
+                pbui::icon::Icon::Trash,
+                pbui::icon::Tone::Danger,
+                |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(title).size(16.0)).wrap());
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).color(p.text_secondary)).wrap(),
                     );
                 },
             );

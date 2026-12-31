@@ -176,7 +176,7 @@ impl Drop for Looking {
     }
 }
 
-// Only the Mac says where in the tests' own Trash something is.
-#[cfg(all(test, target_os = "macos"))]
+// The Mac and Windows say where in the tests' own Trash something is.
+#[cfg(all(test, any(target_os = "macos", windows)))]
 #[path = "trashed_tests.rs"]
 mod tests;

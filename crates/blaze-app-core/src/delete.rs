@@ -157,15 +157,26 @@ pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
 
 /// A restorable handle to a just-recycled file — the `trash` crate's [`trash::TrashItem`] on the
 /// platforms that can list and restore the bin (Windows/Linux).
+///
+/// The number tells handles apart for good: two entries never have the same key, even where one has gone from the bin and
+/// another has since been given its name.
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 #[derive(Clone)]
-pub struct RestoreHandle(trash::TrashItem);
+pub struct RestoreHandle(trash::TrashItem, u64);
 
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 impl RestoreHandle {
+    fn new(item: trash::TrashItem) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(
+            item,
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
     /// Which entry of the bin that is.
     pub(crate) fn key(&self) -> crate::trashed::Key {
-        crate::trashed::Key(format!("{:?}", self.0.id))
+        crate::trashed::Key(format!("{:?} #{}", self.0.id, self.1))
     }
 
     /// The folder it goes back to has another name.
@@ -192,7 +203,7 @@ pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
         // Confirm the file actually reached a restorable bin: a bypass-the-bin volume that slipped
         // past `will_recycle` will have permanently deleted it, and there's nothing to restore.
         Ok(match find_trashed(&places) {
-            Some(item) => RecycleOutcome::Recycled(RestoreHandle(item)),
+            Some(item) => RecycleOutcome::Recycled(RestoreHandle::new(item)),
             // `trash` never deletes anything for good.
             None => RecycleOutcome::Unfound,
         })
@@ -481,7 +492,7 @@ mod windows_bin {
             original_parent: parent.to_path_buf(),
             time_deleted: deleted,
         };
-        Ok(Some(RecycleOutcome::Recycled(RestoreHandle(item))))
+        Ok(Some(RecycleOutcome::Recycled(RestoreHandle::new(item))))
     }
 }
 
@@ -489,6 +500,14 @@ mod windows_bin {
 /// occupies that path (`RestoreCollision`) or the item can't be restored.
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 pub fn restore(handle: RestoreHandle) -> Result<(), String> {
+    // The tests' own bin is a folder beside the file.
+    #[cfg(all(test, windows))]
+    if let Some(at) = elsewhere::entry_path(&handle)
+        .filter(|p| p.parent().is_some_and(|f| f.ends_with(".test-trash")))
+    {
+        let home = handle.0.original_parent.join(&handle.0.name);
+        return crate::rename::rename_no_replace(&at, &home).map_err(|e| e.to_string());
+    }
     trash::os_limited::restore_all([handle.0]).map_err(|e| e.to_string())
 }
 
@@ -572,7 +591,14 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
         trashed: to,
         is,
     }));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    return Ok(Some(RestoreHandle::new(trash::TrashItem {
+        id: to.into_os_string(),
+        name: name.to_os_string(),
+        original_parent: path.parent().ok_or("no folder")?.to_path_buf(),
+        time_deleted: 0,
+    })));
+    #[cfg(not(any(target_os = "macos", windows)))]
     Ok(None)
 }
 
@@ -641,13 +667,21 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
 /// Whether Blaze can delete one entry of the Trash for good, and be sure that it's that one (task #412). Where it can't, there's no such command.
 pub const DELETES_FROM_TRASH: bool = cfg!(target_os = "macos");
 
+/// The same, and on Windows also while it's being tried: in the tests, and with `PB_DELETE_TRASHED=1` in the VM's test account
+/// (Armin), until the real Recycle Bin has shown it. The shells show the command when this says so.
+pub fn deletes_from_trash() -> bool {
+    static TRIED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let tried = || std::env::var_os("PB_DELETE_TRASHED").is_some_and(|v| v == "1");
+    DELETES_FROM_TRASH || (cfg!(windows) && (cfg!(test) || *TRIED.get_or_init(tried)))
+}
+
 #[cfg(not(target_os = "macos"))]
 pub(crate) use elsewhere::*;
 #[cfg(target_os = "macos")]
 pub(crate) use from_trash::*;
 
 /// Not proven there yet: the bin's entries aren't told apart for sure.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod elsewhere {
     use super::RestoreHandle;
     use crate::file_stamp::FileStamp;
@@ -669,6 +703,119 @@ mod elsewhere {
 
     pub(crate) fn delete_from_trash(_: &Noted, _: &AtomicBool) -> Result<(), Stays> {
         Err(Stays::Failed)
+    }
+}
+
+/// Deleting single entries of the Recycle Bin (task #412), by handle ([`crate::bin_entry`]): each part is checked through the
+/// handle that deletes it, a folder whole before anything goes, `$R` before `$I`. NTFS and ReFS only. Everything here asks a
+/// drive, so it's for a thread.
+#[cfg(windows)]
+mod elsewhere {
+    use super::RestoreHandle;
+    use crate::bin_entry::{self, Refused};
+    use crate::file_stamp::FileStamp;
+    use crate::folder_contents::Contents;
+    use crate::trashed::{Noted, Stays};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
+
+    /// The Recycle Bin's own folder among the shell's names.
+    const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}\\";
+
+    /// Where the entry lies, `<volume>\$Recycle.Bin\<SID>\$R…`, from the name the shell gave it. Anything else isn't offered.
+    pub(super) fn entry_path(handle: &RestoreHandle) -> Option<PathBuf> {
+        let id = handle.0.id.to_str()?;
+        let id = match id.get(..BIN.len()) {
+            Some(head) if head.eq_ignore_ascii_case(BIN) => &id[BIN.len()..],
+            _ => id,
+        };
+        let path = PathBuf::from(id);
+        let name = path.file_name()?.to_str()?;
+        let bin = path.parent()?.parent()?.file_name()?.to_str()?;
+        let in_bin = name.starts_with("$R") && bin.eq_ignore_ascii_case("$Recycle.Bin");
+        #[cfg(test)]
+        let in_bin = in_bin || path.parent()?.ends_with(".test-trash");
+        (path.is_absolute() && in_bin).then_some(path)
+    }
+
+    /// What has just been put into the bin. `before`: what it was in its folder, just before that, and it has to be that one by its
+    /// numbers, read through the same handle as the entry's own. `None` for a link, on a drive without lasting numbers, or while it's
+    /// switched off.
+    pub(crate) fn note(handle: &RestoreHandle, before: Option<FileStamp>) -> Option<Noted> {
+        if !super::deletes_from_trash() {
+            return None;
+        }
+        let at = entry_path(handle)?;
+        let entry = bin_entry::note(&at).ok()?;
+        let (volume, number) = entry.short;
+        let stamp = FileStamp::of(&at).filter(|s| s.has_number() && s.number_is(volume, number))?;
+        if !before.is_some_and(|b| b.number_is(volume, number))
+            || !FileStamp::is_the_very_one(&at, before)
+        {
+            return None;
+        }
+        Some(Noted {
+            handle: handle.clone(),
+            stamp,
+            came_in: None,
+            holds: None,
+            entry,
+        })
+    }
+
+    /// For a folder also what's in it, which can take a while.
+    pub(crate) fn note_contents(mut noted: Noted, stop: &AtomicBool) -> Option<Noted> {
+        if noted.entry.folder {
+            bin_entry::note_contents(&mut noted.entry, stop).ok()?;
+            let holds = Contents::of(&noted.entry.path, stop);
+            noted.holds = Some(holds).filter(Contents::is_known);
+            noted.holds.as_ref()?;
+        }
+        Some(noted)
+    }
+
+    fn stays(refused: Refused, at: &Path) -> Stays {
+        match refused {
+            // Its folder in the bin is there: the entry has gone. Otherwise the drive has.
+            Refused::Gone => match at
+                .parent()
+                .is_some_and(|bin| bin.symlink_metadata().is_ok())
+            {
+                true => Stays::Another,
+                false => Stays::Away,
+            },
+            Refused::Changed | Refused::NotThisDrive => Stays::Another,
+            Refused::Stopped => Stays::Stopped,
+            Refused::Partly(why) | Refused::Failed(why) => {
+                eprintln!(
+                    "an item stays in the Recycle Bin: {}",
+                    crate::console::reason(&why)
+                );
+                Stays::Failed
+            }
+        }
+    }
+
+    pub(crate) fn still_in_trash(noted: &Noted, stop: &AtomicBool) -> Result<(), Stays> {
+        bin_entry::still_there(&noted.entry, stop).map_err(|r| stays(r, &noted.entry.path))
+    }
+
+    /// Delete it for good, through the handles that checked it, and tell an open Recycle Bin window.
+    pub(crate) fn delete_from_trash(noted: &Noted, stop: &AtomicBool) -> Result<(), Stays> {
+        let deleted = bin_entry::delete(&noted.entry, stop);
+        if matches!(deleted, Ok(()) | Err(Refused::Partly(_))) {
+            tell_the_shell(&noted.entry.path, noted.entry.folder);
+        }
+        deleted.map_err(|r| stays(r, &noted.entry.path))
+    }
+
+    fn tell_the_shell(at: &Path, folder: bool) {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_DELETE, SHCNE_RMDIR, SHCNF_PATHW};
+        let wide: Vec<u16> = at.as_os_str().encode_wide().chain([0]).collect();
+        let what = if folder { SHCNE_RMDIR } else { SHCNE_DELETE };
+        // SAFETY: a path ending in a nul, read during the call.
+        unsafe { SHChangeNotify(what, SHCNF_PATHW, Some(wide.as_ptr().cast()), None) };
     }
 }
 

@@ -4850,9 +4850,11 @@ impl App {
                 // every edit was already applied + persisted live via `live_edit` above.
                 Some(dialog::DialogKind::Settings) => DialogOutcome::SettingsCancelled,
                 Some(dialog::DialogKind::Loading) => DialogOutcome::LoadingCancelled,
-                Some(dialog::DialogKind::Confirm | dialog::DialogKind::ConfirmTrash) => {
-                    DialogOutcome::ConfirmAnswered(confirmed)
-                }
+                Some(
+                    dialog::DialogKind::Confirm
+                    | dialog::DialogKind::ConfirmTrash
+                    | dialog::DialogKind::DeleteTrashed,
+                ) => DialogOutcome::ConfirmAnswered(confirmed),
                 Some(dialog::DialogKind::QuitPrompt) => DialogOutcome::QuitAnswered {
                     quit: confirmed,
                     remember: self.dialog.as_ref().is_some_and(|d| d.remember),
@@ -5258,9 +5260,16 @@ impl App {
                             .show_toast(&format!("Blaze can't show “{name}”"));
                     }
                     contract::CoreEffect::OpenElsewhere(_) => {}
-                    // What was thrown away in this session goes for good (task #412). Only asked where `delete::DELETES_FROM_TRASH` is true, which isn't so here yet.
-                    contract::CoreEffect::ShowDeleteTrashed { .. } => {
-                        self.core.dialog_open = false;
+                    // What was thrown away in this session goes for good (task #412). Only asked where
+                    // `delete::deletes_from_trash()` says so.
+                    contract::CoreEffect::ShowDeleteTrashed { title, text } => {
+                        self.pending_dialog = Some(DialogRequest::Simple {
+                            kind: dialog::DialogKind::DeleteTrashed,
+                            message: format!("{title}\n{text}"),
+                            password_error: String::new(),
+                            archive_optout: false,
+                            store_url: None,
+                        });
                     }
                     // Renaming many files (task #369): one can't be renamed, or an earlier renaming was interrupted.
                     contract::CoreEffect::ShowRenameQuestion { title, text } => {
@@ -7596,9 +7605,9 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
     match kind {
         dialog::DialogKind::About => contract::DialogKind::About,
         dialog::DialogKind::Settings => contract::DialogKind::Settings,
-        dialog::DialogKind::Confirm | dialog::DialogKind::ConfirmTrash => {
-            contract::DialogKind::Confirm
-        }
+        dialog::DialogKind::Confirm
+        | dialog::DialogKind::ConfirmTrash
+        | dialog::DialogKind::DeleteTrashed => contract::DialogKind::Confirm,
         dialog::DialogKind::Message => contract::DialogKind::Message,
         dialog::DialogKind::Password => contract::DialogKind::Password,
         dialog::DialogKind::AskImage => contract::DialogKind::AskImage,

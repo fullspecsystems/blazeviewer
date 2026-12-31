@@ -69,14 +69,22 @@ fn only_what_was_thrown_away_here_goes() {
     throw_away(&mut r, "d.jpg");
     let (title, text) = ask(&mut r).unwrap();
     assert_eq!(title, "Permanently delete 2 items?");
+    // Each system's own word for it.
+    let bin_word = if cfg!(windows) {
+        "Recycle Bin"
+    } else {
+        "Trash"
+    };
     assert!(
-        text.starts_with(
-            "You moved these items to the Trash in Blaze Viewer during this session. They total "
-        ),
+        text.starts_with(&format!(
+            "You moved these items to the {bin_word} in Blaze Viewer during this session. They total "
+        )),
         "{text}"
     );
     assert!(
-        text.ends_with("Other items in the Trash will be left alone. You can’t undo this action."),
+        text.ends_with(&format!(
+            "Other items in the {bin_word} will be left alone. You can’t undo this action."
+        )),
         "{text}"
     );
     // Cancel leaves it all as it is.
@@ -125,7 +133,21 @@ fn an_entry_that_isnt_the_same_stays() {
         ("a link to somebody's file", |at| {
             let kept = at.with_file_name("kept");
             std::fs::rename(at, &kept).unwrap();
+            #[cfg(unix)]
             std::os::unix::fs::symlink(&kept, at).unwrap();
+            // Only an administrator may make a link to a file on Windows. A junction, to the folder it's in, anybody can.
+            #[cfg(windows)]
+            {
+                // cmd takes a forward slash for a switch.
+                let at: std::path::PathBuf = at.components().collect();
+                let made = std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(&at)
+                    .arg(at.parent().unwrap())
+                    .output()
+                    .unwrap();
+                assert!(made.status.success(), "{made:?}");
+            }
         }),
         ("gone", |at| std::fs::remove_file(at).unwrap()),
     ];
@@ -166,6 +188,7 @@ fn an_entry_that_isnt_the_same_stays() {
 /// Another program has taken it out, and has thrown away another photo of that name. Undo doesn't put a stranger into the folder, whatever it's called, and an
 /// edited one is still the same.
 #[test]
+#[cfg(target_os = "macos")]
 fn undo_brings_back_the_very_one_or_none() {
     for stranger in [false, true] {
         let mut r = rig("stranger", &ABCDE);
@@ -191,6 +214,7 @@ fn undo_brings_back_the_very_one_or_none() {
 
 /// macOS notes this and that about what's in the Trash, within seconds (tried with the real one, 2026-12-30). It's still the same.
 #[test]
+#[cfg(target_os = "macos")]
 fn what_the_system_notes_about_it_changes_nothing() {
     let mut r = rig("notes", &ABCDE);
     throw_away(&mut r, "a.jpg");

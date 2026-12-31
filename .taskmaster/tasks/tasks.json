@@ -2988,6 +2988,16 @@
         "details": "Rowan to coordinate. See the #412 handoff in .taskmaster/docs/browse-plan.md. File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace on Mac). Show the count, total size when known, scope and loss of Undo. Cancel by default. Track successful explicit trash operations in RAM only. Freeze the confirmed set, verify each exact Trash entry again on a worker and skip anything uncertain. Exclude internal moves, copy cleanup, other apps, previous sessions and restored items. Report partial results and prune Undo per item. No deletion on quit. Prove each platform separately. 2026-12-30: the shared part and the Mac are built, with tests on a pretend Trash. Owed: the real Trash on the test Mac, Windows (Ember, by handle on NTFS and ReFS), then Armin in the VM's test account. Not on Linux. Tried with the real Trash of the test Mac: works, without any permission.",
         "testStrategy": "Start with failing tests using a fake Trash. Mix other apps’ items with discards from several folders, a Live Photo pair, Undo, a cross-drive move, a same-name replacement with identical size and date, a late delete after confirmation and an unavailable drive. Check cancellation, partial success, remaining Undo, an empty set after relaunch and no new history writes. Use disposable accounts or VMs with synthetic files for real OS checks. Never empty a real user's Trash.",
         "subtasks": []
+      },
+      {
+        "id": 413,
+        "title": "Windows: every start waits about 0.6 s in the Vulkan loader on the window's thread",
+        "description": "Found with the stall watch (PB_STALL_DIAG=1, #403) on Gremlin, 2026-12-30: at every start the window stands still for 0.55 to 0.7 s in resumed → blaze_render::gpu::WgpuRenderer::new → wgpu::Instance::new → wgpu_hal::vulkan::Instance::desired_extensions → vkEnumerateInstanceExtensionProperties → vulkan-1 loader_icd_scan → windows_read_data_files_in_registry → dxgi CreateDXGIFactory1 → directxdatabasehelper. The Vulkan loader looks for drivers in the registry before the first frame, even when Blaze ends up on DX12. Look at whether the instance can leave Vulkan out when it will use DX12, or be made on a thread before the window needs it, without changing which adapter or backend is chosen.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Ember's, after the side buttons and #412 (Rowan, 2026-12-30). Measure first with the stall watch and --metrics on Gremlin (x64, NVIDIA) and ask Armin for the ARM64 VM: the cost and the backend chosen there may differ. Keep a way back to all backends, for comparison."
       }
     ],
     "metadata": {

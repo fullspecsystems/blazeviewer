@@ -28,6 +28,9 @@ pub(crate) struct Noted {
     pub came_in: Option<(i64, i64)>,
     /// What's in it, for a folder.
     pub holds: Option<Contents>,
+    /// The entry in the Recycle Bin by its numbers, with its `$I` and what's in it, checked through the handles that delete it.
+    #[cfg(windows)]
+    pub entry: crate::bin_entry::Entry,
 }
 
 impl Noted {
