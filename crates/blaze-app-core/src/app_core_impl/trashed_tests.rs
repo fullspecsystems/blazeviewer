@@ -184,8 +184,9 @@ fn an_entry_that_isnt_the_same_stays() {
             let says = match what {
                 "gone" => "One more isn’t in the Trash anymore.",
                 _ => "One more has changed since then, so it stays.",
-            };
-            assert!(text.contains(says), "{what}: {text}");
+            }
+            .replace("Trash", crate::trashed::TRASH);
+            assert!(text.contains(&says), "{what}: {text}");
             answer(&mut r, false);
         } else {
             ask(&mut r).unwrap();
