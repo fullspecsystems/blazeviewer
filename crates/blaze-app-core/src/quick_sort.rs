@@ -716,7 +716,7 @@ pub(crate) const NOT_IN_TRASH: &str = "It isn't in the Trash anymore.";
 const COPY_GONE: &str = "Another program took the copy away or changed it, so the original stays.";
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 22] = [
+const REASONS: [&str; 23] = [
     COPY_GONE,
     NOT_IN_TRASH,
     crate::folder_work::TOO_MUCH,
@@ -738,11 +738,14 @@ const REASONS: [&str; 22] = [
     NO_FOLDER,
     NO_TRASH,
     LOCKED,
+    READ_ONLY,
     IN_PHOTO_LIBRARY,
 ];
 pub(crate) const TAKEN: &str = "That name is taken.";
 /// Somebody has checked "Locked" in Finder's Get Info. The system changes nothing about such a file, and deletes it for nobody, so there's no point in asking.
 pub(crate) const LOCKED: &str = "A file that's locked in Finder can't be changed.";
+/// Somebody may only look at what's in there, or the whole drive is like that, as a memory card with its switch on.
+pub(crate) const READ_ONLY: &str = "Nothing in that folder can be changed.";
 pub(crate) const THERE_ALREADY: &str = "It's in that folder already.";
 const DISK_FULL: &str = "The disk is full.";
 pub(crate) const CHANGED: &str = "Another program has changed it.";
@@ -783,7 +786,14 @@ fn gone_meanwhile(
         let no = reason(why).is_none() && why.contains("(os error 1)");
         (no && source.is_some_and(crate::delete::is_locked)).then_some(LOCKED)
     };
-    now.or_else(alone).or_else(locked).map(|now| (now, lost))
+    let read_only = || {
+        let no = why.contains("(os error 13)") || why.contains("(os error 30)");
+        let folder = source.and_then(Path::parent);
+        let no = no && reason(why).is_none();
+        (no && folder.is_some_and(crate::delete::is_read_only)).then_some(READ_ONLY)
+    };
+    let known = now.or_else(alone).or_else(locked).or_else(read_only);
+    known.map(|now| (now, lost))
 }
 
 /// The part of a sort's error that the person can use, if there is one.

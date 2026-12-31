@@ -81,6 +81,20 @@ final class MenuChordTests: XCTestCase {
         XCTAssertFalse(MenuChord.isFor(NSMenuItem(title: "No key", action: nil, keyEquivalent: ""), press))
     }
 
+    /// Return that's still down from the menu answers no question. Pressed anew it does, and so do all other keys.
+    func testAHeldReturnAnswersNothing() {
+        let (enter, space, esc): (CGKeyCode, CGKeyCode, CGKeyCode) = (36, 49, 53)
+        func held(_ code: CGKeyCode, again: Bool, up: Bool = false) -> Bool {
+            CoreModel.isHeldAnswer(key(code, [], again: again, up: up))
+        }
+        for code in [enter, 76, space] {
+            XCTAssertTrue(held(code, again: true), "\(code)")
+            XCTAssertFalse(held(code, again: false), "\(code)")
+            XCTAssertFalse(held(code, again: false, up: true), "\(code)")
+        }
+        XCTAssertFalse(held(esc, again: true), "Esc only ever cancels")
+    }
+
     /// What the key monitor does with a ⌘ chord that isn't in the keymap: AppKit gets it, or doesn't.
     private func send(_ event: NSEvent, to main: NSMenu) {
         if MenuChord.passesOn(event, bound: false, usedByBrowse: false, menu: main) { _ = main.performKeyEquivalent(with: event) }

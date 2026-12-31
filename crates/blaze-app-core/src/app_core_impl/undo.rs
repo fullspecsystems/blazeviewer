@@ -16,7 +16,9 @@ impl AppCore {
     pub fn undo(&mut self) {
         let sorting = self.quick_sort_queue.as_ref().is_some_and(|q| q.busy());
         let sorting = sorting && self.undo_stack.newest_is_at_work();
-        if self.batch_running() || self.library_change_due() || sorting {
+        // On Windows somebody first looks whether there's a Recycle Bin, and Undo in that moment took back the command before it (Armin, 2026-12-31).
+        let looking = self.selection.question.is_some();
+        if self.batch_running() || self.library_change_due() || sorting || looking {
             // Its own undo doesn't exist yet, and undoing something older instead would surprise.
             self.show_toast("Still working on the last command");
             return;

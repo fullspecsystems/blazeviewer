@@ -122,6 +122,7 @@ pub fn file_commands(facts: &Facts) -> FileCommands {
     let none = match (facts.rows, facts.unchecks) {
         (Some(rows), _) => command("Deselect All", rows.selected > 0),
         // It says how far it reaches, as somebody may not think of those in other folders any more.
+        (None, (1, true)) => command("Uncheck 1 File", true),
         (None, (n, true)) => command(&format!("Uncheck All {} Files", number(n)), true),
         (None, (n, false)) => command("Uncheck All", n > 0),
     };
@@ -306,6 +307,7 @@ mod tests {
         assert_eq!(none((0, false)), ("Uncheck All".into(), false));
         assert_eq!(none((3, false)), ("Uncheck All".into(), true));
         assert_eq!(none((12, true)), ("Uncheck All 12 Files".into(), true));
+        assert_eq!(none((1, true)), ("Uncheck 1 File".into(), true));
     }
 
     /// In the list of a library's place they're about files again, and never about what's checked in the library.

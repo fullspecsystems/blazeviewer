@@ -737,6 +737,35 @@ fn a_refused_file_stays_the_one_its_about() {
     }
 }
 
+/// R9. Undo right after Delete, while somebody still looks at the file. It's never about the command before that (Armin, 2026-12-31).
+#[test]
+fn undo_never_reaches_past_a_delete_that_has_only_begun() {
+    for from_list in [true, false] {
+        let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "trip/c.jpg"]);
+        let mut core = viewing(&root, "trip", 1);
+        core.native_toast = true;
+        core.browse_rename(at(&core, "a.jpg", 0), "z.jpg").unwrap();
+        done(&mut core);
+        settle(&mut core);
+        let renamed = on_disk(&root);
+        assert!(renamed.contains(&"trip/z.jpg".into()), "{renamed:?}");
+        core.browse_focus(at(&core, "b.jpg", 0));
+        core.browse_take_keys(from_list);
+        crate::file_stamp::late::hold();
+        core.handle(CoreEvent::MenuAction(Action::Delete));
+        core.undo();
+        assert_eq!(said(&core), "Still working on the last command");
+        crate::file_stamp::late::let_go();
+        assert_eq!(asks(&mut core), None);
+        let now = on_disk(&root);
+        assert!(now.contains(&"trip/z.jpg".into()), "{from_list}: {now:?}");
+        assert_eq!(now.len(), 2, "{from_list}: {now:?}");
+        core.undo();
+        done(&mut core);
+        assert_eq!(on_disk(&root), renamed, "{from_list}: now it's the delete");
+    }
+}
+
 /// R8. Whoever has gone on to another photo before the Trash refuses isn't taken back.
 #[test]
 fn a_refusal_takes_nobody_back() {
@@ -790,6 +819,44 @@ fn a_locked_file_says_so() {
         assert_eq!(on_disk(&root), before);
     }
     lock(&locked, false);
+}
+
+/// R10. In a folder that can only be looked at, the Trash asks as on a drive without one, since nobody knows that before. When Delete fails as well, the message says why
+/// (Fabio, 2026-12-31), and so it does for a new name.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cant_be_changed_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: it only asks who this is. For root nothing is read-only.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "trip/c.jpg"]);
+    let mode = |mode| std::fs::Permissions::from_mode(mode);
+    std::fs::set_permissions(root.join("trip"), mode(0o555)).unwrap();
+    let before = on_disk(&root);
+    let why = "Nothing in that folder can be changed.";
+    for from_list in [true, false] {
+        let mut core = viewing(&root, "trip", 1);
+        core.native_toast = true;
+        core.browse_focus(at(&core, "b.jpg", 0));
+        core.browse_take_keys(from_list);
+        core.handle(CoreEvent::MenuAction(Action::Delete));
+        assert_eq!(asks(&mut core).as_deref(), Some("b.jpg"));
+        core.dialog_open = false;
+        core.handle(CoreEvent::DialogResolved(
+            contract::DialogResult::ConfirmAnswered(true),
+        ));
+        done(&mut core);
+        assert!(said(&core).ends_with(why), "{from_list}: {}", said(&core));
+        assert_eq!(core.playlist.current(), Some(1));
+        core.browse_rename(at(&core, "b.jpg", 0), "new.jpg")
+            .unwrap();
+        done(&mut core);
+        assert!(said(&core).ends_with(why), "{from_list}: {}", said(&core));
+        assert_eq!(on_disk(&root), before);
+    }
+    std::fs::set_permissions(root.join("trip"), mode(0o755)).unwrap();
 }
 
 /// R10. The pages of a PDF or the photos in an archive have no name to change and no way to the Trash, so with one of them blue the menu offers neither, and a key says so.

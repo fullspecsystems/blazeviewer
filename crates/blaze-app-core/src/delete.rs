@@ -620,6 +620,23 @@ pub(crate) fn is_locked(path: &Path) -> bool {
     }
 }
 
+/// Whether nothing in this folder can be renamed, moved or deleted. Only for a message after something has failed, as a server can say one thing and do another.
+/// **Asks the drive.**
+pub(crate) fn is_read_only(folder: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::CString::new(folder.as_os_str().as_bytes());
+        // SAFETY: the path ends in a zero, and nothing is written.
+        name.is_ok_and(|n| unsafe { libc::access(n.as_ptr(), libc::W_OK) } != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        false
+    }
+}
+
 /// Where tests put what they trash: a folder beside the file. The real Trash is not for tests. A file
 /// with "stuck" in its path is on a drive without one.
 #[cfg(test)]

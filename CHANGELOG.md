@@ -144,6 +144,7 @@ with any pre-release suffix carried only by the tag.
 - If a drive is unplugged when you press Undo, Blaze says so and tries once more the next time, instead of giving up on the photo.
 - When you undo a Quick Sort while the folder you sorted into is open, the photos disappear from it at once. Photos that are still
   on their way when you open that folder show up in it.
+- Holding down Return no longer answers a question, such as whether to delete several files, before you've read it.
 - When checked photos can't be moved to the Trash or Recycle Bin, Blaze Viewer stays at the photo you were on instead of the next one.
 - On the Mac, a file that's locked in Finder says so when you delete or rename it, instead of asking whether to delete it for good.
 - On the Mac, holding down Command-Delete moves one photo to the Trash, and not one after another until you let go.
