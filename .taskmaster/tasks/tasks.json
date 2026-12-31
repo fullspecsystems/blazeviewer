@@ -3317,6 +3317,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 430,
+        "title": "An archive's empty folders in Browse",
+        "description": "On a disk an empty folder has its row, and in an archive it has none, as the table of contents is read without its folders (Fabio, 2026-12-31). After 0.12. Look at each format: ZIP, 7z, tar and RAR name them, a disc image does too.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

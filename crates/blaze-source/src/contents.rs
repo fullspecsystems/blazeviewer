@@ -76,7 +76,12 @@ pub fn contents(
         }
     };
     let ours = |f: &Listed| crate::archive_item(&f.name, &|_| true);
-    Ok(files.into_iter().filter(ours).collect())
+    // As the viewer has them. Written by an old Windows program, with backslashes, every file was in the list twice: once in its folder, and once by its whole name (Fabio, 2026-12-31).
+    let named = |f: Listed| Listed {
+        name: crate::normalize_entry_name(&f.name),
+        ..f
+    };
+    Ok(files.into_iter().filter(ours).map(named).collect())
 }
 
 #[cfg(test)]
@@ -141,5 +146,38 @@ mod tests {
         ] {
             assert!(contents(&bad, kind, &progress).is_err(), "{kind:?}");
         }
+    }
+
+    /// Whatever the viewer shows of an archive is in this list by the same name, or Browse has it twice.
+    #[test]
+    fn names_are_the_viewers_names() {
+        use crate::ItemSource;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        for name in [
+            r"win\dir\p.jpg",
+            "/abs.jpg",
+            "./here.jpg",
+            r"C:\drive.jpg",
+            "in/a.jpg",
+        ] {
+            zip.start_file(name, options).unwrap();
+            std::io::Write::write_all(&mut zip, b"x").unwrap();
+        }
+        zip.finish().unwrap();
+        let is_jpg = |ext: &str| ext == "jpg";
+        let viewer = crate::ZipSource::open(&path, None, is_jpg).unwrap();
+        let progress = OpenProgress::default();
+        let list = contents(&path, ArchiveKind::Zip, &progress).unwrap();
+        let mut list: Vec<&str> = list.iter().map(|f| &*f.name).collect();
+        let mut shown: Vec<&str> = (0..viewer.len()).map(|i| viewer.name(i)).collect();
+        (list.sort_unstable(), shown.sort_unstable());
+        assert_eq!(list, shown);
+        assert!(
+            list.contains(&"win/dir/p.jpg") && list.contains(&"abs.jpg"),
+            "{list:?}"
+        );
     }
 }
