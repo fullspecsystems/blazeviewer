@@ -10,6 +10,8 @@
 //! core so the egui closure holds no `&AppCore`, and [`build`] pushes any interaction
 //! into a [`PanelAction`] list the shell applies afterward.
 
+use blaze_app_core::app_core_impl::archive_look::Contents;
+use blaze_app_core::archive_card::Sign;
 use blaze_app_core::export_panel::{
     dims_label, ExportPanel, FormatChoice, PngCompression, SizeChoice,
 };
@@ -2327,6 +2329,9 @@ fn door_card(
     card: &blaze_app_core::app_core::DoorCard,
     actions: &mut Vec<PanelAction>,
 ) {
+    if card.contents != Contents::Unknown {
+        return door_card_with_contents(ctx, p, base_alpha, content, card, actions);
+    }
     /// The design cap for the artwork's **width**, in points.
     ///
     /// It sizes the *frame*; what the eye measures is the folder inside it, which is 91% of
@@ -2482,6 +2487,168 @@ fn door_card(
                         }
                     });
                 });
+        },
+    );
+}
+
+/// The same card for an archive that can say what's in it (task #419): a small picture beside its name, then the names at the top of it. The Mac's is `DoorCardView`, with the same
+/// measurements. In a low window the names go first.
+fn door_card_with_contents(
+    ctx: &egui::Context,
+    p: &Palette,
+    base_alpha: u8,
+    content: egui::Rect,
+    card: &blaze_app_core::app_core::DoorCard,
+    actions: &mut Vec<PanelAction>,
+) {
+    const WIDTH: f32 = 320.0;
+    const PAD: f32 = 14.0;
+    const ART: f32 = 58.0;
+    const HEAD: f32 = 80.0;
+    const LINE: f32 = 24.0;
+    /// Above the names and below them.
+    const AROUND: f32 = 7.0;
+    const NOTE: &str = "The names in here are encrypted. Opening it asks for the password.";
+    let name_font = FontId::new(15.0, FontFamily::Proportional);
+    let row_font = FontId::new(13.0, FontFamily::Proportional);
+    let small_font = FontId::new(12.0, FontFamily::Proportional);
+    let room = content.shrink(EDGE);
+    let width = WIDTH.min(room.width()).max(200.0);
+    let button = OPEN_BTN_H + 2.0 * 12.0;
+    let fixed = HEADER_H + 1.0 + HEAD + button;
+    let lines = ((room.height() - fixed - 1.0 - 2.0 * AROUND) / LINE).max(0.0) as usize;
+    let (rows, more) = match &card.contents {
+        Contents::Known(inside) if lines > 0 => inside.fit(lines),
+        _ => (&[][..], String::new()),
+    };
+    let note = card.contents == Contents::Encrypted && lines > 1;
+    let count = rows.len() + usize::from(!more.is_empty()) + if note { 2 } else { 0 };
+    let list = match count {
+        0 => 0.0,
+        n => 1.0 + 2.0 * AROUND + n as f32 * LINE,
+    };
+    let height = fixed + list;
+    // From a size that's computed, as the plain card's is, so that its first frame is in the middle already.
+    let top_left = content.center() - egui::vec2(width, height) / 2.0;
+    let offset = top_left - ctx.screen_rect().left_top();
+    sdf_panel(
+        ctx,
+        p,
+        base_alpha,
+        "blaze_door_card",
+        Align2::LEFT_TOP,
+        offset,
+        room.height().max(120.0),
+        PANEL_RADIUS,
+        egui::Margin::ZERO,
+        1.0,
+        |ui| {
+            ui.set_width(width);
+            ui.set_max_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let area = |ui: &mut egui::Ui, height: f32| {
+                let size = egui::vec2(width, height);
+                ui.allocate_exact_size(size, egui::Sense::hover()).0
+            };
+            let head = area(ui, HEADER_H);
+            let semibold = FontFamily::Name(blaze_ui::SEMIBOLD.into());
+            let title = FontId::new(TITLE_SIZE, semibold);
+            let g = galley(ui, &card.format, title, p.text, f32::INFINITY);
+            paint_vtext(ui, head.center().x - g.size().x / 2.0, head.center().y, &g);
+            groove(ui, p);
+
+            let top = area(ui, HEAD);
+            let mut x = top.left() + PAD;
+            if let Some((tex, w, h)) = door_art_texture(ctx) {
+                let size = egui::vec2(ART, ART * h as f32 / w.max(1) as f32);
+                let at = egui::pos2(x + ART / 2.0, top.center().y);
+                let art = egui::Image::new((tex, size));
+                art.paint_at(ui, egui::Rect::from_center_size(at, size));
+                x += ART + 12.0;
+            }
+            let beside = (top.right() - PAD - x).max(40.0);
+            let name = middle_truncate(ui, &card.name, name_font.clone(), p.text, beside);
+            let what = match &card.contents {
+                Contents::Known(inside) if card.size.is_empty() => inside.what.clone(),
+                Contents::Known(inside) => format!("{} · {}", inside.what, card.size),
+                _ => card.size.clone(),
+            };
+            let what = middle_truncate(ui, &what, small_font.clone(), p.text_secondary, beside);
+            let both = name.size().y + 3.0 + what.size().y;
+            let y = top.center().y - both / 2.0;
+            let below = y + name.size().y + 3.0;
+            ui.painter().galley(egui::pos2(x, y), name, p.text);
+            ui.painter()
+                .galley(egui::pos2(x, below), what, p.text_secondary);
+
+            if count > 0 {
+                groove(ui, p);
+                let body = area(ui, list - 1.0);
+                let line = |n: usize| body.top() + AROUND + (n as f32 + 0.5) * LINE;
+                let (left, right) = (body.left() + PAD, body.right() - PAD);
+                for (n, row) in rows.iter().enumerate() {
+                    let y = line(n);
+                    let grey = p.text_secondary.gamma_multiply(0.75);
+                    let (icon, tint) = match row.sign {
+                        Sign::Folder => (Icon::Folder, Color32::from_rgb(0xE8, 0xB3, 0x3C)),
+                        Sign::OtherFolder => (Icon::Folder, grey),
+                        Sign::Photo => (Icon::Images, p.text_secondary),
+                        Sign::Video => (Icon::Film, p.text_secondary),
+                        Sign::Audio => (Icon::Waveform, p.text_secondary),
+                        Sign::Document => (Icon::File, p.text_secondary),
+                        Sign::Other => (Icon::File, grey),
+                    };
+                    let at = egui::pos2(left + 7.0, y);
+                    let at = egui::Rect::from_center_size(at, egui::vec2(14.0, 14.0));
+                    blaze_ui::icon::paint_tinted(ui, at, icon, tint);
+                    let detail = galley(
+                        ui,
+                        &row.detail,
+                        small_font.clone(),
+                        p.text_secondary,
+                        f32::INFINITY,
+                    );
+                    let (from, to) = (left + 22.0, right - detail.size().x);
+                    paint_vtext(ui, to, y, &detail);
+                    let ink = if row.sign.is_shown() { p.text } else { grey };
+                    let room = (to - 10.0 - from).max(30.0);
+                    let name = middle_truncate(ui, &row.name, row_font.clone(), ink, room);
+                    paint_vtext(ui, from, y, &name);
+                }
+                if !more.is_empty() {
+                    let g = galley(
+                        ui,
+                        &more,
+                        small_font.clone(),
+                        p.text_secondary,
+                        f32::INFINITY,
+                    );
+                    paint_vtext(ui, left + 22.0, line(rows.len()), &g);
+                }
+                if note {
+                    let g = galley(ui, NOTE, row_font.clone(), p.text_secondary, right - left);
+                    paint_vtext(ui, left, body.center().y, &g);
+                }
+            }
+
+            let below = area(ui, button);
+            let w = open_button_width(ui, "Open", &card.shortcut);
+            let rect = egui::Rect::from_center_size(below.center(), egui::vec2(w, OPEN_BTN_H));
+            let resp = ui.interact(rect, ui.id().with("open"), egui::Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let btn = if resp.hovered() {
+                p.control_hover
+            } else {
+                p.control
+            };
+            let btn = Color32::from_rgba_unmultiplied(btn.r(), btn.g(), btn.b(), 255);
+            let (icon, key) = (Icon::Archive, &card.shortcut);
+            draw_open_button(ui, rect, p, icon, "Open", key, btn, 1.0);
+            if resp.clicked() {
+                actions.push(PanelAction::PlayPause);
+            }
         },
     );
 }
@@ -7178,6 +7345,8 @@ mod tests {
                 name: name.to_string(),
                 format: "ZIP Archive".into(),
                 shortcut: "P".into(),
+                size: "1.8 GB".into(),
+                contents: Default::default(),
             };
             let mut actions = Vec::new();
             let _ = ctx.run(Default::default(), |ctx| {

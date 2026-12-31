@@ -55,6 +55,8 @@ use zip::ZipArchive;
 
 pub mod bluray;
 pub use blaze_dvd as dvd;
+mod contents;
+pub use contents::contents;
 mod disc_image;
 pub use disc_image::{is_raw_disc, DiscImage};
 mod kind;
@@ -1245,6 +1247,17 @@ pub fn seven_z_projected_bytes(
         .map(|f| f.size())
         .sum();
     Ok(total)
+}
+
+/// The names and sizes of all files in a 7z, from its header. Only a header can be encrypted as well, and then it says so.
+pub(crate) fn seven_z_list(path: &Path) -> Result<Vec<(String, u64)>, OpenError> {
+    let mut file = BufReader::new(File::open(path)?);
+    let none = SevenZPassword::empty();
+    let archive = SevenZArchive::read(&mut file, &none).map_err(seven_z_open_err)?;
+    let files = archive.files.iter().filter(|f| !f.is_directory());
+    Ok(files
+        .map(|f| (normalize_entry_name(f.name()), f.size()))
+        .collect())
 }
 
 impl SevenZSource {

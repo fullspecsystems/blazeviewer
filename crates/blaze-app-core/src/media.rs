@@ -40,13 +40,17 @@ impl Media {
     ];
 
     pub fn of(source: &dyn ItemSource, item: usize) -> Self {
-        match item_kind(source, item) {
+        Self::of_name(source.name(item), item_kind(source, item))
+    }
+
+    /// For a file that's called `name`, once it's known what `kind` it is.
+    pub fn of_name(name: &str, kind: LibraryItemKind) -> Self {
+        match kind {
             LibraryItemKind::Video(_) => return Media::Video,
             LibraryItemKind::Audio(_) => return Media::Audio,
             LibraryItemKind::Archive(_) | LibraryItemKind::PhotoLibrary => return Media::Archive,
             LibraryItemKind::Image => {}
         }
-        let name = source.name(item);
         let ending = ending(name);
         if blaze_decode::pdf::is_pdf(name) || blaze_decode::is_label(name) {
             Media::Document

@@ -189,6 +189,10 @@ pub struct DoorCard {
     pub format: String,
     /// The Open shortcut, from the live keymap. Never hard-code `P`: it is rebindable.
     pub shortcut: String,
+    /// How large the file is, "1.8 GB". Empty when nobody has said so yet.
+    pub size: String,
+    /// What's in it, as far as that's known (task #419).
+    pub contents: crate::app_core_impl::archive_look::Contents,
 }
 
 /// One item's memoized Details data (task #98).
@@ -1107,6 +1111,8 @@ pub struct AppCore {
     /// The waveform of the song on screen, and of the last ones (task #179).
     pub waveform: crate::waveform::Maker,
     pub chapter_art: crate::chapter_art::ChapterArt,
+    /// What's in the archive on screen, for its card.
+    pub archive_look: crate::app_core_impl::archive_look::ArchiveLook,
     /// Where the shell last heard that it is.
     pub waveform_drawn: Option<crate::app_core_impl::WaveformFrame>,
     /// How closely someone looks at it (task #326).

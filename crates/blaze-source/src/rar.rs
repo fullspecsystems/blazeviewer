@@ -202,6 +202,11 @@ struct Member {
 }
 
 impl RarSource {
+    /// All files in there, also those that aren't items.
+    pub(crate) fn listed(self) -> impl Iterator<Item = (String, u64)> {
+        self.entries.into_iter().map(|f| (f.name, f.unpack))
+    }
+
     /// Open `path` as a RAR5 archive: scan the block chain (headers only),
     /// then eagerly decode any solid groups (RAM-budgeted against `budget`,
     /// cancellable and reporting decode progress through `progress`).

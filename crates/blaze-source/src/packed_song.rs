@@ -33,10 +33,11 @@ pub fn zip_list(path: &Path, most: u64) -> Option<Vec<Listed>> {
     if size.entries > most || size.bytes > most * EACH {
         return None;
     }
-    let mut archive = ZipArchive::new(file).ok()?;
-    let mut files = Vec::with_capacity(archive.len());
-    for i in 0..archive.len() {
-        let entry = archive.by_index_raw(i).ok()?;
+    let table = ZipArchive::new(file).ok()?.metadata();
+    let mut files = Vec::with_capacity(table.len());
+    for i in 0..table.len() {
+        // From the table that has been read already. Asking for the entry itself would read a bit of the file for each.
+        let entry = table.entry(i).ok()?;
         let Ok(name) = entry.name() else {
             continue;
         };

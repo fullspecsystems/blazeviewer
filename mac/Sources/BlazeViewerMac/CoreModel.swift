@@ -456,6 +456,8 @@ final class CoreModel {
     private(set) var doorName = ""
     private(set) var doorFormat = ""
     private(set) var doorShortcut = ""
+    /// What's in it. `nil` when nothing can be said about that.
+    private(set) var doorContents: DoorContents?
 
     /// A genuinely undecodable file's reason (task #127): non-empty when the item on
     /// screen could not be decoded by any rung of the recovery ladder, so the canvas
@@ -3944,6 +3946,8 @@ final class CoreModel {
             if name != doorName { doorName = name }
             if format != doorFormat { doorFormat = format }
             if shortcut != doorShortcut { doorShortcut = shortcut }
+            let contents = DoorContents(core.door_contents().map { $0.as_str().toString() })
+            if contents != doorContents { doorContents = contents }
         }
         if door.visible != doorVisible {
             // Fades in with the same chrome animation as the panels — but the card is

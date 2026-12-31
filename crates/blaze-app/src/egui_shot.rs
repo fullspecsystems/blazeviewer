@@ -1006,6 +1006,8 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 },
                 format: "ZIP Archive".into(),
                 shortcut: "P".into(),
+                size: "1.8 GB".into(),
+                contents: Default::default(),
             }),
             dark,
             panel_alpha: shot_alpha(dark),

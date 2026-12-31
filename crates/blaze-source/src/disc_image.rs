@@ -417,6 +417,15 @@ fn list<R: Read + Seek>(
     }
 }
 
+/// The names and sizes of all files in an image.
+pub(crate) fn listed<R: Read + Seek>(
+    file: R,
+    progress: Option<&OpenProgress>,
+) -> Result<Vec<(String, u64)>, OpenError> {
+    let (files, _) = list(file, progress)?;
+    Ok(files.into_iter().map(|f| (f.name, f.size)).collect())
+}
+
 fn only_udf() -> OpenError {
     OpenError::Unsupported(
         "This disc image is in the UDF format, which Blaze can't open yet.".into(),

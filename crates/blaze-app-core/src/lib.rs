@@ -52,6 +52,7 @@ pub mod animation;
 pub mod app_core;
 pub mod app_core_impl;
 pub mod archive;
+pub mod archive_card;
 #[cfg(test)]
 mod asks_no_drive;
 mod copying;

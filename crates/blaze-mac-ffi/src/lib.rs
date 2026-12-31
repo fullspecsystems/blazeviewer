@@ -3904,6 +3904,33 @@ impl AppCoreHandle {
         }
     }
 
+    /// What's in the archive on screen (task #419): "coming", "known" or "encrypted", the size of the file, what's in it in words, how many names there are at the top of it, and then
+    /// for each of the first ones its sign, its name and its size. Empty when the card has only the picture.
+    fn door_contents(&self) -> Vec<String> {
+        use blaze_app_core::app_core_impl::archive_look::Contents;
+        let Some(card) = self.core.door_card() else {
+            return Vec::new();
+        };
+        let head = |state: &str, what: &str, count: usize| {
+            [state, &card.size, what, &count.to_string()]
+                .map(String::from)
+                .to_vec()
+        };
+        match &card.contents {
+            Contents::Unknown => Vec::new(),
+            Contents::Coming => head("coming", "", 0),
+            Contents::Encrypted => head("encrypted", "", 0),
+            Contents::Known(inside) => {
+                let mut all = head("known", &inside.what, inside.count);
+                for row in &inside.rows {
+                    let sign = format!("{:?}", row.sign);
+                    all.extend([sign, row.name.clone(), row.detail.clone()]);
+                }
+                all
+            }
+        }
+    }
+
     /// Horizontal placement from Settings: 0 = left, 1 = center, 2 = right (default).
     fn info_line_align(&self) -> u8 {
         use blaze_app_core::settings::InfoLineAlign;
@@ -8356,6 +8383,7 @@ mod ffi {
         // The archive door card (task #105) + its artwork. The card is a per-pump snapshot;
         // the artwork is a static asset the host pulls exactly once and caches.
         fn door_card(&self) -> DoorCardFfi;
+        fn door_contents(&self) -> Vec<String>;
         fn door_art_width() -> u32;
         fn door_art_height() -> u32;
         fn door_art_rgba() -> Vec<u8>;

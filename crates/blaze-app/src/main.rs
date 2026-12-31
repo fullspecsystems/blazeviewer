@@ -1406,6 +1406,7 @@ impl App {
             live_model: Default::default(),
             waveform: Default::default(),
             chapter_art: Default::default(),
+            archive_look: Default::default(),
             waveform_drawn: None,
             waveform_zoom: Default::default(),
             module_beginning: Default::default(),

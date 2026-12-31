@@ -13,6 +13,7 @@
 /// call site, type, signature or visibility changes. `app_core_impl.rs` keeps lifecycle,
 /// dispatch and the residency engine.
 mod animation;
+pub mod archive_look;
 mod archive_open;
 mod arrows;
 pub mod audio_play;
@@ -479,6 +480,7 @@ impl AppCore {
             live_model: Default::default(),
             waveform: Default::default(),
             chapter_art: Default::default(),
+            archive_look: Default::default(),
             waveform_drawn: None,
             waveform_zoom: Default::default(),
             module_beginning: Default::default(),
@@ -2327,6 +2329,7 @@ impl AppCore {
         let words_wake = self.tick_song_words();
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
+        let archive_wake = self.tick_archive_look(now);
         let karaoke_wake = self.tick_karaoke(now);
         let still_there_wake = self.tick_still_there(now);
         // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
@@ -2335,6 +2338,7 @@ impl AppCore {
         let wake = [
             model_list_wake,
             art_wake,
+            archive_wake,
             karaoke_wake,
             parked_wake,
             transcription_wake,

@@ -18,6 +18,64 @@ import AppKit
 import BlazeMacFfi
 import SwiftUI
 
+/// What's in the archive on screen, as far as the core knows (task #419).
+struct DoorContents: Equatable {
+    enum State: String { case coming, known, encrypted }
+    /// The names are the core's, `archive_card::Sign`.
+    enum Sign: String {
+        case folder = "Folder"
+        case photo = "Photo"
+        case video = "Video"
+        case audio = "Audio"
+        case document = "Document"
+        case otherFolder = "OtherFolder"
+        case other = "Other"
+
+        var symbol: String {
+            switch self {
+            case .folder, .otherFolder: "folder.fill"
+            case .photo: "photo"
+            case .video: "film"
+            case .audio: "waveform"
+            case .document, .other: "doc"
+            }
+        }
+
+        /// Whether opening the archive shows it.
+        var isShown: Bool { self != .otherFolder && self != .other }
+    }
+    struct Row: Equatable {
+        let sign: Sign
+        let name: String
+        let detail: String
+    }
+
+    let state: State
+    let size: String
+    let what: String
+    /// How many names there are at the top of it. `rows` has the first ones.
+    let count: Int
+    let rows: [Row]
+
+    /// From the core's `door_contents`: four words, and then three for each row.
+    init?(_ words: [String]) {
+        guard words.count >= 4, let state = State(rawValue: words[0]), let count = Int(words[3])
+        else { return nil }
+        (self.state, size, what, self.count) = (state, words[1], words[2], count)
+        rows = stride(from: 4, to: words.count - 2, by: 3).map { at in
+            Row(sign: Sign(rawValue: words[at]) ?? .other, name: words[at + 1], detail: words[at + 2])
+        }
+    }
+
+    /// What there's room for in so many lines, as `Inside::fit` in the core has it: the names, and "and 23 more" if that isn't all.
+    func fit(lines: Int) -> (rows: ArraySlice<Row>, more: String) {
+        guard count > min(lines, rows.count) else { return (rows[...], "") }
+        let shown = min(max(lines, 1), rows.count) - 1
+        let left = (count - shown).formatted(.number.locale(Locale(identifier: "en_US")))
+        return (rows.prefix(shown), shown == 0 ? "\(left) items" : "and \(left) more")
+    }
+}
+
 struct DoorCardView: View {
     /// The archive's full file name, e.g. `wedding-photos.zip` — elided to fit below.
     let name: String
@@ -34,6 +92,8 @@ struct DoorCardView: View {
     /// rather than sitting on top of it, and shrinks it rather than clipping it.
     let available: CGSize
     let onOpen: () -> Void
+    /// `nil`: nothing can be said about what's in it, and the card is the picture with the name below.
+    let contents: DoorContents?
 
     /// Plain values rather than the `CoreModel` (the `HelpPanelView` idiom): the view then
     /// renders with no core behind it, which is what lets `--pb-door-shot` shoot it
@@ -41,8 +101,10 @@ struct DoorCardView: View {
     /// and Accessibility are unavailable.
     init(
         name: String, format: String, shortcut: String, artwork: NSImage?,
-        opacity: Double = 1, available: CGSize, onOpen: @escaping () -> Void
+        opacity: Double = 1, available: CGSize, contents: DoorContents? = nil,
+        onOpen: @escaping () -> Void
     ) {
+        self.contents = contents
         self.name = name
         self.format = format
         self.shortcut = shortcut
@@ -57,6 +119,7 @@ struct DoorCardView: View {
         self.init(
             name: model.doorName, format: model.doorFormat, shortcut: model.doorShortcut,
             artwork: model.doorArtwork(), opacity: model.panelOpacity, available: available,
+            contents: model.doorContents,
             // The same command `P` runs, and the same one the egui card's button pushes:
             // entering a door IS play/pause on an archive item.
             onOpen: { model.triggerPlay() })
@@ -97,9 +160,129 @@ struct DoorCardView: View {
     private static let artFloor: CGFloat = 32
 
     var body: some View {
+        if let contents {
+            withContents(contents)
+        } else {
+            plain
+        }
+    }
+
+    /// The measurements of the egui card, `door_card_with_contents`.
+    private static let contentsWidth: CGFloat = 320
+    private static let line: CGFloat = 24
+    private static let head: CGFloat = 80
+
+    private func withContents(_ contents: DoorContents) -> some View {
+        let around: CGFloat = 7
+        let button = Self.buttonHeight + 24
+        let fixed = PanelMetrics.headerHeight + 1 + Self.head + button
+        let lines = Int(max(0, (available.height - fixed - 1 - 2 * around) / Self.line))
+        let (rows, more) = lines > 0 ? contents.fit(lines: lines) : ([], "")
+        return VStack(spacing: 0) {
+            Text(format)
+                .font(.headline)
+                .frame(height: PanelMetrics.headerHeight)
+            PanelDivider()
+            HStack(spacing: 12) {
+                if let artwork {
+                    Image(nsImage: artwork)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: 58)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.title3).lineLimit(1).truncationMode(.middle)
+                    Text([contents.what, contents.size].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: Self.head)
+            if !rows.isEmpty || !more.isEmpty {
+                PanelDivider()
+                VStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        line(row)
+                    }
+                    if !more.isEmpty {
+                        Text(more)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 26)
+                            .frame(height: Self.line)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, around)
+            }
+            if contents.state == .encrypted, lines > 1 {
+                PanelDivider()
+                Text("The names in here are encrypted. Opening it asks for the password.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+            }
+            openButton.frame(height: button)
+        }
+        .frame(width: min(Self.contentsWidth, max(200, available.width)))
+        .panelBackground(opacity: opacity)
+        .help(name)
+        .arrowCursorOnHover()
+    }
+
+    private func line(_ row: DoorContents.Row) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: row.sign.symbol)
+                .foregroundStyle(
+                    row.sign == .folder ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary)
+                )
+                .frame(width: 18)
+            Text(row.name)
+                .foregroundStyle(row.sign.isShown ? .primary : .secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 2)
+            Text(row.detail)
+                .font(.callout)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize()
+        }
+        .opacity(row.sign.isShown ? 1 : 0.75)
+        .frame(height: Self.line)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var openButton: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.zipper")
+                Text("Open")
+                if !shortcut.isEmpty {
+                    ShortcutView(shortcut: shortcut)
+                }
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        // The core owns the keyboard; a focus ring on the only button here reads as
+        // an errant default (the welcome surface makes the same call).
+        .focusEffectDisabled()
+    }
+
+    private var plain: some View {
         let width = cardWidth
         let art = artSize(in: width)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             // The card's own header, centred: it takes no ✕ — a door isn't dismissible,
             // you navigate off it — so there's nothing to balance a leading title against.
             // Same height and groove as every other panel (`PanelMetrics`), so it sits in
@@ -123,20 +306,7 @@ struct DoorCardView: View {
                     .font(.body)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Button(action: onOpen) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "doc.zipper")
-                        Text("Open")
-                        if !shortcut.isEmpty {
-                            ShortcutView(shortcut: shortcut)
-                        }
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                // The core owns the keyboard; a focus ring on the only button here reads as
-                // an errant default (the welcome surface makes the same call).
-                .focusEffectDisabled()
+                openButton
             }
             .padding(Self.bodyPad)
         }
@@ -207,6 +377,28 @@ struct DoorCardView: View {
 /// degrade, or vanish?), the 520×360 minimum window (does the art give way, or does the card
 /// overflow?), and both appearances.
 enum DoorShot {
+    /// Made-up archives with something in them.
+    @MainActor private static func inside(_ room: CGSize, _ art: NSImage?, _ count: Int) -> DoorCardView {
+        let rows = [
+            "Folder", "Day 1 - Reykjavik", "62 items", "Folder", "Day 2 - Golden Circle", "81 items",
+            "Folder", "Day 3 - South Coast", "71 items", "Photo", "Cover.jpg", "4.1 MB",
+            "Video", "Drone over the glacier in the early morning light.mp4", "310 MB",
+            "Other", "Packing list.docx", "",
+        ]
+        let extra = (0..<3).flatMap { ["Audio", "Song \($0).flac", "31 MB"] }
+        let all = count > 6 ? rows + extra : rows
+        let words = ["known", "1.8 GB", "214 photos, 6 videos", "\(count)"] + all
+        return DoorCardView(
+            name: "Iceland 2024.zip", format: "ZIP Archive", shortcut: "P", artwork: art,
+            available: room, contents: DoorContents(words), onOpen: {})
+    }
+
+    @MainActor private static func encrypted(_ room: CGSize, _ art: NSImage?) -> DoorCardView {
+        DoorCardView(
+            name: "Private.7z", format: "7z Archive", shortcut: "P", artwork: art, available: room,
+            contents: DoorContents(["encrypted", "2.4 GB", "", "0"]), onOpen: {})
+    }
+
     @MainActor static func runIfRequested(artwork: NSImage?) {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "--pb-door-shot"), i + 1 < args.count else { return }
@@ -228,6 +420,11 @@ enum DoorShot {
             ("no-art-dark", card("holiday.7z", "7z Archive", nil, roomy), true),
             ("min-window-dark", card("vacation.tar.gz", "TAR.GZ Archive", artwork, minWindow), true),
             ("tiny-dark", card("vacation.tar.gz", "TAR.GZ Archive", artwork, tiny), true),
+            ("contents-dark", inside(roomy, artwork, 6), true),
+            ("contents-light", inside(roomy, artwork, 6), false),
+            ("contents-many-dark", inside(roomy, artwork, 31), true),
+            ("contents-min-window-dark", inside(minWindow, artwork, 31), true),
+            ("contents-encrypted-dark", encrypted(roomy, artwork), true),
         ]
         for (label, view, dark) in cases {
             // The letterbox behind it, so the material reads as it will in the app — a

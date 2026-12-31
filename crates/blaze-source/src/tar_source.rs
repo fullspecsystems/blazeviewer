@@ -161,6 +161,11 @@ pub struct TarSource {
 }
 
 impl TarSource {
+    /// All files in there, also those that aren't items.
+    pub(crate) fn listed(self) -> impl Iterator<Item = (String, u64)> {
+        self.files.into_iter().map(|f| (f.name, f.size))
+    }
+
     /// Open a plain `.tar` lazily: one header-only index pass (file data is
     /// seeked over, never read). `is_supported` is the entry predicate (the app
     /// passes its image+video union). Reports determinate progress (header
