@@ -73,7 +73,7 @@ with any pre-release suffix carried only by the tag.
 - A .cdg file without its song opens as well, and plays silently. Beside its song it isn't listed by itself. Deleting, moving and renaming a song take its .cdg along.
 - **Folders have their size in Browse,** in the Size column, with everything that's in them. Blaze adds that up by itself for folders on your computer's own drives, and you can sort by
   it. For anything else, such as a folder on a network drive, right-click it and choose Calculate Size. That also works for several files and folders together. Nothing is downloaded
-  for it, and links aren't followed.
+  for it, and links aren't followed. A size such as "9 KB+" means that some of the folder couldn't be read.
 - **An archive's folders are in Browse**, as on a disk: open one in the list or go into it, and Up, Back and the path at the top lead through the archive. All Files lists what Blaze can't show, too.
   What's in an archive can't be renamed, moved or deleted.
 - **Disc images** (.iso) open like archives, and so does a .bin file that holds a disc with files. Images that only use UDF, as many DVDs do, can't be opened yet. Blaze is offered under Open With
@@ -136,6 +136,14 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Blaze no longer offers to delete a photo for good only because another program has it open.
+- When you undo a Quick Sort, Blaze says so if a file that belongs with the photo, such as an .xmp, stayed there because it was changed since.
+- Moving photos with Quick Sort from a card that can only be read says that they were copied. Before, it said that they couldn't be moved, and trying again made second copies.
+- When you undo a delete and there's a new file with that name, Blaze says so, and you can undo again once that file is gone.
+- Save Rotation on a photo that's in the folder through a symbolic link rotates the photo itself. Before, the link was replaced with a rotated copy.
+- On the Mac, copying a file that's locked in Finder with Quick Sort works. Before, it failed and left a temporary file behind.
+- On the Mac, a file that you move to another drive with Quick Sort keeps its creation date.
+- When some settings can't be read, the message says that the old file was kept.
 - A photo that you edit in another program shows its new version when you come back to Blaze, or to the photo. Before, the old one stayed until you pressed F5.
 - On Windows, double-clicking a .7z file opens it in File Explorer again after Blaze is installed. Windows asked which app to use instead. Blaze is now listed for .7z files under
   Open With, Choose another app, not in the Open With menu itself.
