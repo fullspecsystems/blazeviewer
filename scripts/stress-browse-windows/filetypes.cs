@@ -1,0 +1,13 @@
+// What Windows offers under "Open with" for a kind of file, all visible windows of the PC, and telling the shell that file types have changed.
+using System;using System.Collections.Generic;using System.Runtime.InteropServices;using System.Text;
+public static class Types{
+ [ComImport,Guid("973810ae-9599-4b88-9e4d-6ee98c9552da"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IEnum{[PreserveSig]int Next(int n,[MarshalAs(UnmanagedType.Interface)]out IOne one,out int got);}
+ [ComImport,Guid("F04061AC-1659-4a3f-A954-775AA57FC083"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IOne{[PreserveSig]int GetName([MarshalAs(UnmanagedType.LPWStr)]out string s);[PreserveSig]int GetUIName([MarshalAs(UnmanagedType.LPWStr)]out string s);[PreserveSig]int GetIcon([MarshalAs(UnmanagedType.LPWStr)]out string s,out int i);[PreserveSig]int IsRecommended();}
+ [DllImport("shell32.dll",CharSet=CharSet.Unicode)]static extern int SHAssocEnumHandlers(string ext,int filter,[MarshalAs(UnmanagedType.Interface)]out IEnum e);
+ // The programs for a kind of file; those that Windows recommends have a star.
+ public static string For(string ext){IEnum e;int r=SHAssocEnumHandlers(ext,0,out e);if(r!=0||e==null)return "none";var l=new List<string>();IOne o;int got;while(e.Next(1,out o,out got)==0&&got==1){string n;o.GetUIName(out n);l.Add((o.IsRecommended()==0?"*":"")+n);}return l.Count==0?"none":string.Join(", ",l);}
+ [DllImport("shell32.dll")]static extern void SHChangeNotify(int what,uint flags,IntPtr a,IntPtr b);public static void Tell(){SHChangeNotify(0x08000000,0x1000,IntPtr.Zero,IntPtr.Zero);}
+ delegate bool Each(IntPtr h,IntPtr l);[DllImport("user32.dll")]static extern bool EnumWindows(Each e,IntPtr l);[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassNameW(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowTextW(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);[DllImport("dwmapi.dll")]static extern int DwmGetWindowAttribute(IntPtr h,int a,out int v,int n);
+ public class W{public IntPtr H;public uint Pid;public string Class,Text;}
+ public static List<W> Windows(){var o=new List<W>();EnumWindows((h,l)=>{int c=0;if(!IsWindowVisible(h))return true;DwmGetWindowAttribute(h,14,out c,4);if(c!=0)return true;var a=new StringBuilder(260);var b=new StringBuilder(260);GetClassNameW(h,a,260);GetWindowTextW(h,b,260);uint p;GetWindowThreadProcessId(h,out p);o.Add(new W{H=h,Pid=p,Class=a.ToString(),Text=b.ToString()});return true;},IntPtr.Zero);return o;}
+}

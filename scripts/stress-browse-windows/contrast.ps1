@@ -1,0 +1,32 @@
+# A contrast theme switched on and off while Blaze is open: does the toolbar take the theme's colours and nothing else, and give them back?
+# It changes the look of the whole PC for about half a minute, moves the real mouse, and puts the look back even when it fails. So it only runs with -Go.
+param([ValidateSet('High Contrast #1','High Contrast #2','High Contrast Black','High Contrast White')][string]$Theme='High Contrast Black',[switch]$Go)
+if(-not $Go){ throw 'this changes the look of the whole PC for a while: say -Go' }
+. "$PSScriptRoot\common.ps1"; . "$PSScriptRoot\real.ps1"; Add-Type -TypeDefinition (Get-Content "$PSScriptRoot\uia.cs" -Raw); Add-Type -TypeDefinition (Get-Content "$PSScriptRoot\contrast.cs" -Raw); $at0=[B]::Mouse().Split(',')
+if([Contrast]::On()){ throw 'a contrast theme is on already: this PC needs it, so leave it' }
+$tag=($Theme -replace '\W','').ToLower(); $name="contrast-$tag-$PID"; $top="$BF\c-$name"; $o=@("== contrast, $Theme"); $bad=0; $checked=0; $null=New-Item -ItemType Directory $top
+foreach($i in 1..6){ $b=New-Object Drawing.Bitmap 480,320; $g=[Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::FromArgb(200,90+$i*20,30)); $g.Dispose(); $b.Save("$top\o00$i.png"); $b.Dispose() }
+function Expect($what,$ok,$got){ $script:checked++; if($ok){ $script:o+="   right: $what ($got)" }else{ $script:bad++; $script:o+="   WRONG: $what`n      $got" } }
+function Bar-Window { [B]::Kid($Main,'BlazeToolbar',$true) }
+function Buttons { @([Uia]::Below((Bar-Window))|Where-Object{$_.Type -ne 50033 -or $_.Name}) }
+function One($like){ $b=@(Buttons|Where-Object{$_.Name -like $like}); if($b.Count -ne 1){ throw "$($b.Count) buttons like $like" }; $b[0] }
+function Short($b){ ($b.Name -split '[(]')[0].Trim() }
+function Strip { $r=New-Object B+RECT; [void][B]::GetWindowRect((Bar-Window),[ref]$r); $r }
+function Look-At($n){ $r=Strip; $w=$r.R-$r.L; $h=$r.B-$r.T; $b=New-Object Drawing.Bitmap $w,$h; $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L,$r.T,0,0,$b.Size); $g.Dispose(); $b.Save("$BF\$name-$n.png"); $b.Dispose() }
+# The buttons one by one. Their icons are smoothed in grey, so every point is a mix of two of the theme's colours. Words are in ClearType, whose edges have colours of their own, so the slideshow's words are left out.
+function Check-Buttons($when){ $t=[Contrast]::Theme(); $wrong=@(); $dim=@(); $l=@(Buttons|Where-Object{-not $_.Off}); foreach($b in $l){ $a=@($b.At|ForEach-Object{[int]$_}); $w=[Math]::Min($a[2],$a[3]); $px=[Contrast]::Take($a[0],$a[1],$w,$a[3]); $s=[Contrast]::Others($px,$t,12); $m=[int]($w*0.22); $ic=[Contrast]::Stands([Contrast]::Take($a[0]+$m,$a[1]+[int]($a[3]*0.22),$w-2*$m,[int]($a[3]*0.56))); if($b.Enabled -and $ic -lt 3){ $dim+="$(Short $b) $ic to 1" }; if($s -notlike '0 of*'){ $wrong+="$(Short $b): $s" } }; Expect "${when}: only the theme's colours on $($l.Count) buttons" (-not $wrong) $(if($wrong){$wrong -join "`n      "}else{'no other point'}); Expect "${when}: every icon can be seen" (-not $dim) $(if($dim){$dim -join ', '}else{'each at least 3 to 1'}) }
+function Over($b){ $x=[int]($b.At[0]+[Math]::Min($b.At[2],$b.At[3])/2); $y=[int]($b.At[1]+$b.At[3]/2); if([B]::At($x,$y) -ne $Main){ throw "another window is over $($b.Name)" }; To $x $y; Pump 250 }
+try{ Start-Bf "$top\o001.png" $name 2000 1200|ForEach-Object{ $o+=$_ }; Pump 1200; Raise $Main; Pump 400; $r=Strip; To ($r.L+900) ($r.B+500); Pump 400; Look-At '0-before'; $first=[Contrast]::Take($r.L,$r.T,$r.R-$r.L,$r.B-$r.T)
+ $w=[Diagnostics.Stopwatch]::StartNew(); $o+="   switched on: $([Contrast]::Set($true,$Theme)) after $($w.ElapsedMilliseconds) ms"; $null=Until {[Contrast]::On()} 5000; Pump 5000; Raise $Main; Pump 600; $o+="   its colours: $(@([Contrast]::Theme()|ForEach-Object{$_.ToString('X6')}) -join ' ') (window, text, highlight, highlight's text, unavailable)"
+ $r=Strip; Expect 'Blaze answers' ([B]::Alive($Main,2000)) "toolbar $($r.R-$r.L) x $($r.B-$r.T)"; Look-At '1-plain'; Check-Buttons 'at rest'
+ $k=[Contrast]::Take($r.L,$r.T,$r.R-$r.L,$r.B-$r.T); $o+="   the whole strip, words included: $([Contrast]::Others($k,[Contrast]::Theme(),12))"
+ $i=One 'Info line*'; if($i.State -ne 1){ [Uia]::Press($i); Pump 500 }; Look-At '2-on'; Check-Buttons 'Info line on'
+ Over (One 'Info line*'); Look-At '3-on-under-the-pointer'; Check-Buttons 'the pointer on it'
+ Over (One 'Next  (*'); Look-At '4-under-the-pointer'; Check-Buttons 'the pointer on Next'; Pump 900; Pic $Main "$name-window"; $tip=@([B]::Tops($P.Id)|Where-Object{[B]::Cls($_) -eq 'tooltips_class32'})[0]; if($tip){ $q=New-Object B+RECT; [void][B]::GetWindowRect($tip,[ref]$q); $o+="   the tooltip: $([Contrast]::Others([Contrast]::Take($q.L+4,$q.T+4,$q.R-$q.L-8,$q.B-$q.T-8),[Contrast]::Theme(),12))"; Pic $tip "$name-tip" }
+ $n=One 'Next  (*'; Over $n; Real {[B]::RealButton($true)}; Pump 120; Look-At '5-pressed'; Check-Buttons 'Next pressed'; Real {[B]::RealButton($false)}; Pump 500; To ($r.L+900) ($r.B+500); Pump 300
+ $n=One 'Slideshow*'; [Uia]::Press($n); Pump 2500; Look-At '6-slideshow'; Check-Buttons 'a slideshow runs'; [Uia]::Press((One 'Slideshow*')); Pump 500
+ $null=Cmd 'File>Settings*'; if(Dialog){ Pic (Dialog) "$name-settings"; [B]::Key((Dialog),0x1B); Pump 500 }; $null=Cmd 'View>Browse'; Pic $Main "$name-browse"; $null=Cmd 'View>Browse'
+ if((One 'Info line*').State -ne $i.State){ [Uia]::Press((One 'Info line*')); Pump 400 }; [B]::Key($Main,0x24); Pump 600
+ [void][Contrast]::Set($false,$null); $null=Until {-not [Contrast]::On()} 5000; Pump 5000; Raise $Main; Pump 500; To ($r.L+900) ($r.B+500); Pump 500; Look-At '7-after'; $r2=Strip; $k=[Contrast]::Take($r2.L,$r2.T,$r2.R-$r2.L,$r2.B-$r2.T); $d=0; if($k.Count -eq $first.Count){ for($j=0;$j -lt $k.Count;$j+=7){ if(($k[$j] -band 0xFFFFFF) -ne ($first[$j] -band 0xFFFFFF)){ $d++ } } }else{ $d=-1 }; Expect 'afterwards it looks as before' ($d -eq 0) "$d of $([int]($k.Count/7)) points looked at differ"
+}catch{ $bad++; $o+="   SCRIPT BROKEN: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
+finally{ $leave=$leaving; $script:leaving=$true; if([Contrast]::On()){ [void][Contrast]::Set($false,$null); Start-Sleep 4 }; [B]::RealButton($false); [B]::RealMove([int]$at0[0],[int]$at0[1]); Start-Sleep -Milliseconds 30; Set-Content $mine "$([B]::LastInput()) $person"; $script:leaving=$leave; $o+=Stop-Bf|ForEach-Object{"   $_"}; $o+="   contrast theme still on: $([Contrast]::On())"; $o+="$checked checked, $bad wrong"; $o }
