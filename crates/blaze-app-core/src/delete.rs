@@ -162,26 +162,34 @@ pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
 /// another has since been given its name.
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 #[derive(Clone)]
-pub struct RestoreHandle(trash::TrashItem, u64);
+pub struct RestoreHandle {
+    item: trash::TrashItem,
+    number: u64,
+    /// Which one it was, just before it went. Windows doesn't need that: it says which item it has made.
+    #[cfg(not(windows))]
+    is: Option<crate::file_stamp::FileStamp>,
+}
 
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 impl RestoreHandle {
     fn new(item: trash::TrashItem) -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        Self(
+        Self {
             item,
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        )
+            number: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            #[cfg(not(windows))]
+            is: None,
+        }
     }
 
     /// Which entry of the bin that is.
     pub(crate) fn key(&self) -> crate::trashed::Key {
-        crate::trashed::Key(format!("{:?} #{}", self.0.id, self.1))
+        crate::trashed::Key(format!("{:?} #{}", self.item.id, self.number))
     }
 
     /// The folder it goes back to has another name.
     pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
-        m.follow(&mut self.0.original_parent);
+        m.follow(&mut self.item.original_parent);
     }
 }
 
@@ -199,11 +207,16 @@ pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
     {
         // Before the delete: a link may not resolve once the file is gone.
         let places = recorded_places(path);
+        let is = crate::file_stamp::FileStamp::of(path);
         trash::delete(path).map_err(|e| NotTrashed::Failed(e.to_string()))?;
         // Confirm the file actually reached a restorable bin: a bypass-the-bin volume that slipped
         // past `will_recycle` will have permanently deleted it, and there's nothing to restore.
-        Ok(match find_trashed(&places) {
-            Some(item) => RecycleOutcome::Recycled(RestoreHandle::new(item)),
+        Ok(match find_trashed(&places, is) {
+            Some(item) => {
+                let mut handle = RestoreHandle::new(item);
+                handle.is = is;
+                RecycleOutcome::Recycled(handle)
+            }
             // `trash` never deletes anything for good.
             None => RecycleOutcome::Unfound,
         })
@@ -505,7 +518,7 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
     if let Some(at) = elsewhere::entry_path(&handle)
         .filter(|p| p.parent().is_some_and(|f| f.ends_with(".test-trash")))
     {
-        let home = handle.0.original_parent.join(&handle.0.name);
+        let home = handle.item.original_parent.join(&handle.item.name);
         crate::rename::rename_no_replace(&at, &home).map_err(|e| e.to_string())?;
         // A restore takes the `$I` with it.
         if let Some(info) = crate::bin_entry::info_path(&at) {
@@ -513,7 +526,26 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
         }
         return Ok(());
     }
-    trash::os_limited::restore_all([handle.0]).map_err(|e| e.to_string())
+    // Somebody can have taken it out, and thrown away another one that has got its name in the Trash.
+    #[cfg(not(windows))]
+    if let Some(at) = from_trash::entry(&handle) {
+        let now = crate::file_stamp::FileStamp::of(&at);
+        if handle
+            .is
+            .zip(now)
+            .is_some_and(|(is, now)| !is.is_the_one(now))
+        {
+            return Err(crate::quick_sort::NOT_IN_TRASH.into());
+        }
+        #[cfg(test)]
+        if at.parent().is_some_and(|f| f.ends_with(".test-trash")) {
+            let home = handle.item.original_path();
+            crate::rename::rename_no_replace(&at, &home).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(&handle.item.id);
+            return Ok(());
+        }
+    }
+    trash::os_limited::restore_all([handle.item]).map_err(|e| e.to_string())
 }
 
 /// The paths the bin may record for `path`: as opened, and with its folder resolved the way
@@ -538,10 +570,21 @@ fn recorded_places(path: &Path) -> Vec<PathBuf> {
     places
 }
 
-/// The newest Trash entry that was at one of `places`, if any. Scans the whole Trash.
+/// The Trash entry that was at one of `places`, if any: the very file by its number, or the newest where a drive has no numbers. Scans the whole Trash.
 #[cfg(all(unix, not(target_os = "macos")))]
-fn find_trashed(places: &[PathBuf]) -> Option<trash::TrashItem> {
+fn find_trashed(
+    places: &[PathBuf],
+    is: Option<crate::file_stamp::FileStamp>,
+) -> Option<trash::TrashItem> {
     let mut items = trash::os_limited::list().ok()?;
+    let the_one = items.iter().position(|it| {
+        let at = from_trash::beside_info(&it.id);
+        places.contains(&it.original_path())
+            && at.is_some_and(|at| crate::file_stamp::FileStamp::is_the_very_one(&at, is))
+    });
+    if let Some(the_one) = the_one {
+        return Some(items.swap_remove(the_one));
+    }
     let entries: Vec<(PathBuf, i64)> = items
         .iter()
         .map(|it| (it.original_path(), it.time_deleted))
@@ -587,7 +630,7 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
     };
     let to = (0..).map(free).find(|p| p.symlink_metadata().is_err());
     let to = to.ok_or("no free name")?;
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let is = crate::file_stamp::FileStamp::of(path);
     std::fs::rename(path, &to).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
@@ -610,8 +653,24 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
         original_parent: path.parent().ok_or("no folder")?.to_path_buf(),
         time_deleted: 0,
     })));
+    // With an info file of its own, as the Trash on Linux has one for each entry.
     #[cfg(not(any(target_os = "macos", windows)))]
-    Ok(None)
+    {
+        let infos = path.with_file_name(".test-info");
+        std::fs::create_dir_all(&infos).map_err(|e| e.to_string())?;
+        let mut info = to.file_name().ok_or("no name")?.to_os_string();
+        info.push(".trashinfo");
+        let info = infos.join(info);
+        std::fs::write(&info, path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        let mut handle = RestoreHandle::new(trash::TrashItem {
+            id: info.into_os_string(),
+            name: name.to_os_string(),
+            original_parent: path.parent().ok_or("no folder")?.to_path_buf(),
+            time_deleted: 0,
+        });
+        handle.is = is;
+        Ok(Some(handle))
+    }
 }
 
 // ── macOS: no `os_limited` in the `trash` crate, so we drive `NSFileManager` ourselves ──
@@ -677,7 +736,7 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
 }
 
 /// Whether Blaze can delete one entry of the Trash for good, and be sure that it's that one (task #412). Where it can't, there's no such command.
-pub const DELETES_FROM_TRASH: bool = cfg!(target_os = "macos");
+pub const DELETES_FROM_TRASH: bool = cfg!(unix);
 
 /// The same, and on Windows also while it's being tried: in the tests, and with `PB_DELETE_TRASHED=1` in the VM's test account
 /// (Armin), until the real Recycle Bin has shown it. The shells show the command when this says so.
@@ -687,36 +746,10 @@ pub fn deletes_from_trash() -> bool {
     DELETES_FROM_TRASH || (cfg!(windows) && (cfg!(test) || *TRIED.get_or_init(tried)))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub(crate) use elsewhere::*;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub(crate) use from_trash::*;
-
-/// Not proven there yet: the bin's entries aren't told apart for sure.
-#[cfg(all(unix, not(target_os = "macos")))]
-mod elsewhere {
-    use super::RestoreHandle;
-    use crate::file_stamp::FileStamp;
-    use crate::trashed::{Noted, Stays};
-    use std::sync::atomic::AtomicBool;
-
-    /// `before`: what it was in its folder, just before it went to the bin. It has to be that one.
-    pub(crate) fn note(_: &RestoreHandle, _before: Option<FileStamp>) -> Option<Noted> {
-        None
-    }
-
-    pub(crate) fn note_contents(noted: Noted, _: &AtomicBool) -> Option<Noted> {
-        Some(noted)
-    }
-
-    pub(crate) fn still_in_trash(_: &Noted, _: &AtomicBool) -> Result<(), Stays> {
-        Err(Stays::Failed)
-    }
-
-    pub(crate) fn delete_from_trash(_: &Noted, _: &AtomicBool) -> Result<(), Stays> {
-        Err(Stays::Failed)
-    }
-}
 
 /// Deleting single entries of the Recycle Bin (task #412), by handle ([`crate::bin_entry`]): each part is checked through the
 /// handle that deletes it, a folder whole before anything goes, `$R` before `$I`. NTFS and ReFS only. Everything here asks a
@@ -736,7 +769,7 @@ mod elsewhere {
 
     /// Where the entry lies, `<volume>\$Recycle.Bin\<SID>\$R…`, from the name the shell gave it. Anything else isn't offered.
     pub(super) fn entry_path(handle: &RestoreHandle) -> Option<PathBuf> {
-        let id = handle.0.id.to_str()?;
+        let id = handle.item.id.to_str()?;
         let id = match id.get(..BIN.len()) {
             Some(head) if head.eq_ignore_ascii_case(BIN) => &id[BIN.len()..],
             _ => id,
@@ -831,15 +864,15 @@ mod elsewhere {
     }
 }
 
-/// Deleting single entries of the Trash (task #412). Everything here asks a drive, so it's for a thread.
-#[cfg(target_os = "macos")]
+/// Deleting single entries of the Trash on the Mac and on Linux (task #412). Everything here asks a drive, so it's for a thread.
+#[cfg(unix)]
 mod from_trash {
     use super::RestoreHandle;
     use crate::file_stamp::FileStamp;
     use crate::folder_contents::Contents;
-    use crate::trashed::{Noted, Stays};
+    use crate::trashed::{CameIn, Noted, Stays};
     use std::io::ErrorKind;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -848,10 +881,47 @@ mod from_trash {
         at.symlink_metadata()
     }
 
+    /// Where the entry lies.
+    #[cfg(target_os = "macos")]
+    fn entry(handle: &RestoreHandle) -> Option<PathBuf> {
+        Some(handle.trashed.clone())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn entry(handle: &RestoreHandle) -> Option<PathBuf> {
+        beside_info(&handle.item.id)
+    }
+
+    /// `Trash/files/a.jpg` for `Trash/info/a.jpg.trashinfo`, as the freedesktop.org specification has it.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn beside_info(info: &std::ffi::OsStr) -> Option<PathBuf> {
+        let info = Path::new(info);
+        let name = info
+            .extension()
+            .filter(|e| *e == "trashinfo")
+            .and(info.file_stem())?;
+        let (folder, trash) = (info.parent()?, info.parent()?.parent()?);
+        match folder.file_name()?.to_str()? {
+            "info" => Some(trash.join("files").join(name)),
+            #[cfg(test)]
+            ".test-info" => Some(trash.join(".test-trash").join(name)),
+            _ => None,
+        }
+    }
+
+    /// The entry's info file, which one it is and what it says. Whoever takes the entry out takes that away as well, and it's another one when it comes back in.
+    #[cfg(not(target_os = "macos"))]
+    fn came_in(handle: &RestoreHandle, _: &Path) -> Option<CameIn> {
+        let info = Path::new(&handle.item.id);
+        let stamp = FileStamp::of(info).filter(|s| s.has_number() && s.size() < 64 * 1024)?;
+        Some((stamp, std::fs::read(info).ok()?))
+    }
+
     /// When it came into the folder it's in now, by the disk's own books. A new name in there or a new attribute leaves that alone, and so does whatever else the
     /// system notes about something in the Trash, which it does (tried on macOS 27, 2026-12-30: the time of its last change moves within seconds). Taking it out
     /// and putting it back in doesn't. `None` on a drive that keeps no such time.
-    fn came_in(at: &Path) -> Option<(i64, i64)> {
+    #[cfg(target_os = "macos")]
+    fn came_in(_: &RestoreHandle, at: &Path) -> Option<CameIn> {
         use std::os::unix::ffi::OsStrExt;
         #[repr(C, packed(4))]
         struct Answer {
@@ -882,15 +952,17 @@ mod from_trash {
     /// What has just been put into the Trash. `before`: what it was in its folder, just before that, and it has to be that one. `None` for a link, or on a drive that
     /// doesn't say which file is which.
     pub(crate) fn note(handle: &RestoreHandle, before: Option<FileStamp>) -> Option<Noted> {
-        look_at(&handle.trashed).ok().filter(|m| !m.is_symlink())?;
-        if !FileStamp::is_the_very_one(&handle.trashed, before) {
+        let at = entry(handle)?;
+        look_at(&at).ok().filter(|m| !m.is_symlink())?;
+        if !FileStamp::is_the_very_one(&at, before) {
             return None;
         }
-        let stamp = FileStamp::of(&handle.trashed).filter(|s| s.has_number())?;
+        let stamp = FileStamp::of(&at).filter(|s| s.has_number())?;
         Some(Noted {
             handle: handle.clone(),
             stamp,
-            came_in: Some(came_in(&handle.trashed)?),
+            came_in: Some(came_in(handle, &at)?),
+            at,
             holds: None,
         })
     }
@@ -898,7 +970,7 @@ mod from_trash {
     /// For a folder also what's in it, which can take a while.
     pub(crate) fn note_contents(mut noted: Noted, stop: &AtomicBool) -> Option<Noted> {
         if noted.stamp.is_folder() {
-            let holds = Contents::of(&noted.handle.trashed, stop);
+            let holds = Contents::of(&noted.at, stop);
             noted.holds = Some(holds).filter(Contents::is_known);
             noted.holds.as_ref()?;
         }
@@ -915,7 +987,7 @@ mod from_trash {
     }
 
     pub(crate) fn still_in_trash(noted: &Noted, stop: &AtomicBool) -> Result<(), Stays> {
-        let at = &noted.handle.trashed;
+        let at = &noted.at;
         let about = match look_at(at) {
             Ok(about) => about,
             Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -925,7 +997,9 @@ mod from_trash {
             Err(_) => return Err(Stays::Away),
         };
         // Taken out and put back in, by somebody else: that's their doing, and the disk remembers.
-        let same = !about.is_symlink() && noted.came_in.is_some() && came_in(at) == noted.came_in;
+        let same = !about.is_symlink()
+            && noted.came_in.is_some()
+            && came_in(&noted.handle, at) == noted.came_in;
         let same = same && is_the_same(noted, at, stop);
         match same {
             true if is_locked(at, stop) => Err(Stays::Locked),
@@ -940,7 +1014,7 @@ mod from_trash {
     pub(crate) fn delete_from_trash(noted: &Noted, stop: &AtomicBool) -> Result<(), Stays> {
         still_in_trash(noted, stop)?;
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let at = &noted.handle.trashed;
+        let at = &noted.at;
         let (id, n) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let own = at.with_file_name(format!("Blaze Viewer is deleting this ({id}-{n})"));
         let why = |e: std::io::Error| {
@@ -975,19 +1049,28 @@ mod from_trash {
             let stays = why(e);
             let whole = is_the_same(noted, &own, &AtomicBool::new(false));
             back(if whole { stays } else { Stays::Partly })
-        })
+        })?;
+        // On Linux its info file, too. One that's left over belongs to nothing.
+        #[cfg(not(target_os = "macos"))]
+        if came_in(&noted.handle, at) == noted.came_in {
+            let _ = std::fs::remove_file(&noted.handle.item.id);
+        }
+        Ok(())
     }
 
     /// Whether the system would refuse it, or something in it: somebody has locked that in Finder, or it's in a folder that they may not change. Then none of it goes, and
     /// not only what's not locked.
     fn is_locked(at: &Path, stop: &AtomicBool) -> bool {
+        #[cfg(target_os = "macos")]
         use std::os::macos::fs::MetadataExt;
         use std::os::unix::ffi::OsStrExt;
+        #[cfg(target_os = "macos")]
         const LOCKS: u32 =
             libc::UF_IMMUTABLE | libc::UF_APPEND | libc::SF_IMMUTABLE | libc::SF_APPEND;
         let Ok(about) = look_at(at) else {
             return false;
         };
+        #[cfg(target_os = "macos")]
         if about.st_flags() & LOCKS != 0 {
             return true;
         }
@@ -1206,6 +1289,86 @@ mod tests {
         undo().unwrap();
         assert_eq!(std::fs::read_to_string(&original).unwrap(), "photo");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The real Trash on Linux, in a container of its own (`scripts/check-linux-trash.sh`): one of ours goes with its info file, and a stranger, an edited one and one that was
+    /// taken out and thrown away again stay (task #412).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    #[ignore = "deletes from the real Trash of whoever runs it: only in a container"]
+    fn only_ours_goes_from_the_real_trash() {
+        use super::{delete_from_trash, from_trash, note, note_contents, restore, still_in_trash};
+        use crate::file_stamp::FileStamp;
+        use crate::trashed::Stays;
+        assert!(std::env::var_os("BLAZE_REAL_TRASH").is_some());
+        let never = Default::default();
+        let dir = std::env::home_dir().unwrap().join("made up");
+        std::fs::create_dir_all(dir.join("trip/in")).unwrap();
+        let names = [
+            "ours.jpg",
+            "stranger.jpg",
+            "edited.jpg",
+            "again.jpg",
+            "trip/in/x.jpg",
+            "undone.jpg",
+        ];
+        for name in names {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let ours = |name: &str| {
+            let at = dir.join(name);
+            let is = FileStamp::of(&at);
+            let super::RecycleOutcome::Recycled(handle) = super::try_recycle(&at).unwrap() else {
+                panic!("{name} wasn't found in the Trash");
+            };
+            let noted = note(&handle, is).and_then(|n| note_contents(n, &never));
+            (noted.expect(name), handle)
+        };
+        trash::delete(dir.join("stranger.jpg")).unwrap();
+        let (one, _) = ours("ours.jpg");
+        // Another one of the same name, thrown away by somebody else, gets another name in there.
+        std::fs::write(dir.join("ours.jpg"), "ours.jpg").unwrap();
+        trash::delete(dir.join("ours.jpg")).unwrap();
+        let (folder, _) = ours("trip");
+        let (edited, _) = ours("edited.jpg");
+        std::fs::write(&edited.at, "edited in there").unwrap();
+        let (again, handle) = ours("again.jpg");
+        restore(handle).unwrap();
+        assert_eq!(still_in_trash(&again, &never), Err(Stays::Gone));
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // the info file has whole seconds
+        trash::delete(dir.join("again.jpg")).unwrap();
+        for (noted, says) in [
+            (&one, Ok(())),
+            (&folder, Ok(())),
+            (&edited, Err(Stays::Another)),
+            (&again, Err(Stays::Another)),
+        ] {
+            assert_eq!(still_in_trash(noted, &never), says, "{:?}", noted.at);
+            assert_eq!(delete_from_trash(noted, &never), says, "{:?}", noted.at);
+        }
+        assert_eq!(delete_from_trash(&one, &never), Err(Stays::Gone));
+        let mut left: Vec<_> = trash::os_limited::list().unwrap();
+        left.sort_by_key(|i| i.name.clone());
+        let names: Vec<_> = left.iter().map(|i| i.name.to_string_lossy()).collect();
+        assert_eq!(
+            names,
+            ["again.jpg", "edited.jpg", "ours.jpg", "stranger.jpg"]
+        );
+        // Nothing is left over, and nothing has a strange name.
+        assert!(left
+            .iter()
+            .all(|i| from_trash::beside_info(&i.id).unwrap().is_file()));
+        let files = one.at.parent().unwrap();
+        assert_eq!(std::fs::read_dir(files).unwrap().count(), 4);
+        assert_eq!(
+            std::fs::read_dir(files.with_file_name("info"))
+                .unwrap()
+                .count(),
+            4
+        );
+        let (_, handle) = ours("undone.jpg");
+        restore(handle).unwrap();
+        assert!(dir.join("undone.jpg").is_file());
     }
 
     /// End-to-end round trip against the **real** Recycle Bin / Trash: recycle throwaway temp

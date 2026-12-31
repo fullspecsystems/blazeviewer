@@ -128,15 +128,24 @@ fn an_entry_that_isnt_the_same_stays() {
             let out = at.ancestors().nth(3).unwrap().join("out");
             std::fs::rename(at, &out).unwrap();
             std::thread::sleep(Duration::from_millis(5));
-            // On Windows a restore takes the `$I` file with it, and deleting again makes a new one.
+            // On Windows and Linux a restore takes the info file with it, and deleting again makes a new one.
             #[cfg(windows)]
-            let info = crate::bin_entry::info_path(at).map(|i| (std::fs::read(&i).unwrap(), i));
-            #[cfg(windows)]
+            let info = crate::bin_entry::info_path(at);
+            #[cfg(target_os = "linux")]
+            let info = Some(
+                at.ancestors()
+                    .nth(2)
+                    .unwrap()
+                    .join(".test-info/a.jpg.trashinfo"),
+            );
+            #[cfg(not(target_os = "macos"))]
+            let info = info.map(|i| (std::fs::read(&i).unwrap(), i));
+            #[cfg(not(target_os = "macos"))]
             if let Some((_, i)) = &info {
                 std::fs::remove_file(i).unwrap();
             }
             std::fs::rename(&out, at).unwrap();
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             if let Some((bytes, i)) = info {
                 std::fs::write(i, bytes).unwrap();
             }
@@ -204,7 +213,7 @@ fn an_entry_that_isnt_the_same_stays() {
 /// Another program has taken it out, and has thrown away another photo of that name. Undo doesn't put a stranger into the folder, whatever it's called, and an
 /// edited one is still the same.
 #[test]
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn undo_brings_back_the_very_one_or_none() {
     for stranger in [false, true] {
         let mut r = rig("stranger", &ABCDE);

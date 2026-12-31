@@ -667,6 +667,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
                 | Action::SelectAll
                 | Action::DeselectAll
                 | Action::DeleteSelected
+                | Action::DeleteTrashed
                 | Action::Rename
                 | Action::AdvancedRename
                 | Action::BrowseGrid
@@ -1921,6 +1922,15 @@ pub fn menu_bar_spec(
                     "Delete Permanently\tShift+Del",
                     s.file_actions_enabled,
                 ),
+                // Only what was thrown away in Blaze since it was started (task #412).
+                item(
+                    MenuAction::Selection(Action::DeleteTrashed),
+                    &l(
+                        s.trashed.as_deref().unwrap_or(TRASHED_WORDS),
+                        Action::DeleteTrashed,
+                    ),
+                    s.trashed.is_some(),
+                ),
                 item(
                     MenuAction::Selection(Action::DeleteSelected),
                     &l("Delete Checked", Action::DeleteSelected),
@@ -3063,6 +3073,8 @@ mod tests {
             action_for(ids::DELETE_PERMANENTLY),
             Some(MenuAction::DeletePermanently)
         );
+        let trashed = MenuAction::Selection(Action::DeleteTrashed);
+        assert_eq!(action_for(Action::DeleteTrashed.id()), Some(trashed));
         assert_eq!(action_for(ids::SETTINGS), Some(MenuAction::Settings));
         assert_eq!(action_for(ids::EXIT), Some(MenuAction::Exit));
         assert_eq!(action_for(ids::UNDO), Some(MenuAction::Undo));

@@ -19,14 +19,23 @@ use std::time::SystemTime;
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Key(pub String);
 
+/// On the Mac the time that the disk has for it. On Linux the entry's info file, and Windows has that in `entry`.
+#[cfg(target_os = "macos")]
+pub(crate) type CameIn = (i64, i64);
+#[cfg(not(target_os = "macos"))]
+pub(crate) type CameIn = (FileStamp, Vec<u8>);
+
 /// One file or folder in the Trash, as it was when Blaze had put it there.
 #[derive(Clone)]
 pub(crate) struct Noted {
     pub handle: RestoreHandle,
     pub stamp: FileStamp,
     /// When it came into the Trash, by its disk. Somebody can have taken it out and put it back in, and then it's their doing.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub came_in: Option<(i64, i64)>,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub came_in: Option<CameIn>,
+    /// Where it lies.
+    #[cfg(unix)]
+    pub at: PathBuf,
     /// What's in it, for a folder.
     pub holds: Option<Contents>,
     /// The entry in the Recycle Bin by its numbers, with its `$I` and what's in it, checked through the handles that delete it.

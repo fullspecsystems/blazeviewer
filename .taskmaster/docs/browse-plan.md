@@ -227,8 +227,11 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
   - Undo on the Mac checks the number, too, and doesn't bring back a stranger of the same name (Fabio's find).
   - Tests with a pretend Trash: `trashed_tests.rs`. **Owed:** Fabio's round on the test Mac (folders, Live Photos, twins, exFAT and Mac OS Extended images); Windows by handle
     on NTFS and ReFS (Ember), then in the test account of the VM (Armin); a real memory card (around January 3).
-    **Linux has no such command:** the entry is found
-    there by path and time, which isn't enough.
+  - **Fabio's round with the real Trash (407962dc, macOS 27.3):** nothing went that shouldn't, in some thirty attempts, and only a click deletes. Fixed after it: a folder with a
+    locked file in it was half deleted (it's looked for first now), items that aren't in the Trash any more were said to stay, and on exFAT nobody heard why nothing is listed.
+    Left as it is: the red button on glass is macOS's own. Finder's Put Back asked about another folder once, for a second file of the same name: its own memory, not ours.
+  - **Linux has it as well:** `from_trash` serves both. The entry is found by the file's number, and its `.trashinfo` with number and content is what "came in" is on the Mac.
+    Undo there checks the number, too. `scripts/check-linux-trash.sh` runs it with the real Trash of a container. Not looked at on a screen yet.
 - **2026-12-30 · Rowan · #411, a file that Blaze can't show, opened in another app.** The owner: ask first, for privacy, and be careful with scripts. `elsewhere.rs` has the words and
   what's never started, by the ending (also none at all). The host only says which program its system would use for that ending, and whether its system knows better
   (`Elsewhere.swift`: uniform types, and programs that run what they get). Whatever the answer, a file that could start something isn't opened: Show in Finder instead. The
