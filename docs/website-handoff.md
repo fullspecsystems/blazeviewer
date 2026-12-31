@@ -129,6 +129,10 @@ Folder, Undo, deleting or moving files.
 - **Commands for checked files name them and count them:** Rename 12 Checked Files…, Move 12 Checked Files to Trash… (Recycle Bin on Windows), Move or Copy 12 Checked Files Here. They
   include checked files in other folders and those that a filter hides, and they work from the list as well. The first two have no key. Somebody can give them one under Shortcuts.
 - **Moving checked files to the Trash asks** when there are several, and when the single one isn't in sight. The three dots in the menu say so beforehand.
+  "In sight" means the photo on screen, or a row in the visible part of the list.
+- **When the Trash refuses a file,** the photo and the highlighted row stay at it. Mac: a file that's locked in Finder gets the message "A file that's locked in Finder
+  can't be changed." for the Trash, for Delete Immediately and for Rename, and no question.
+- **A page of a PDF or a photo in an archive** can be checked and viewed, but Rename and Move to Trash are gray for it. The commands for checked files are about files on disk.
 - **An example worth having in the guide:** a folder with 100 photos, and a filter that finds 8. While you view a photo, Command-A (Ctrl+A) checks all 100. In the list it selects the
   8, and Command-K (Ctrl+K) then checks those. To view only the 8, choose View, and then Command-A by the photo checks those 8.
 - **Correct every guide that says Rename, Move or Delete by the photo act on the checked files.** Pictures of the File menu are out of date, too.

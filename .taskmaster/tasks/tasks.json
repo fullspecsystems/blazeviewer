@@ -3026,18 +3026,18 @@
             "id": 3,
             "title": "Apply the same command rules in the Mac host",
             "description": "Check the bridge, first responder, native menus, shortcuts, controls, context clicks and drag sources. Exercise list, grid and text fields.",
-            "status": "in-progress"
+            "status": "done"
           },
           {
             "id": 4,
             "title": "Apply the same command rules on Windows and Linux",
-            "description": "Verify Windows native Browse and menu routing, egui paths and Linux desktop input separately. Preserve remaps and prevent double dispatch.",
+            "description": "Verify Windows native Browse and menu routing, egui paths and Linux desktop input separately. Preserve remaps and prevent double dispatch. 31 December 2026: built for Windows (native and egui menus) and Linux, tried on both. Armin's independent round on Windows is still out.",
             "status": "in-progress"
           },
           {
             "id": 5,
             "title": "Verify the integrated behaviour and report release readiness",
-            "description": "Run R1–R10, record exact target and Undo results per host, compare privacy and speed, and update the guides and Handoff.",
+            "description": "Run R1–R10, record exact target and Undo results per host, compare privacy and speed, and update the guides and Handoff. 31 December 2026: the Mac (Fabio) and Linux (Rowan) are in the plan's Handoff table, with what wasn't tried. Windows is still out.",
             "status": "in-progress"
           }
         ]
