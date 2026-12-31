@@ -257,6 +257,18 @@ thread_local! {
     static SHARED: RefCell<Shared> = RefCell::new(Shared::default());
 }
 
+/// The strip's state, read from a window procedure if nobody is changing it, else `None`. Windows can call a window
+/// procedure while the strip is being changed (a screen reader's hook asking a stand-in for its words, a message passed on),
+/// and a panic there ended Blaze (Armin).
+fn read<R>(f: impl FnOnce(&Shared) -> R) -> Option<R> {
+    SHARED.with(|s| s.try_borrow().ok().map(|s| f(&s)))
+}
+
+/// The same, to change it.
+fn write<R>(f: impl FnOnce(&mut Shared) -> R) -> Option<R> {
+    SHARED.with(|s| s.try_borrow_mut().ok().map(|mut s| f(&mut s)))
+}
+
 /// The toolbar window, while there is one.
 pub struct NativeToolbar {
     hwnd: HWND,
@@ -344,7 +356,7 @@ impl NativeToolbar {
         };
         let scale = scale.max(0.5);
         let (buttons, lines, counter) = lay_out(&st, keymap, width, scale);
-        SHARED.with(|s| {
+        let tools = SHARED.with(|s| {
             let mut s = s.borrow_mut();
             if s.scale != scale || s.icons == 0 {
                 fonts(&mut s, scale);
@@ -360,14 +372,17 @@ impl NativeToolbar {
                     .iter()
                     .zip(&buttons)
                     .any(|(a, b)| a.rect != b.rect);
+            let rects: Vec<RECT> = buttons.iter().map(|b| b.rect).collect();
             s.buttons = buttons;
             s.lines = lines;
             s.counter = counter;
-            if tools_changed {
-                retool(&s);
-            }
-            sync_proxies(&mut s);
+            tools_changed.then(|| (s.tip, s.hwnd, s.dark, rects))
         });
+        // Windows is told only now, with the strip no longer being changed: its calls can come back into it (Armin).
+        if let Some((tip, hwnd, dark, rects)) = tools {
+            retool(tip, hwnd, dark, &rects);
+        }
+        sync_proxies();
         // SAFETY: our own window's repaint.
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
@@ -801,22 +816,41 @@ fn changed(h: HWND, event: u32) {
 /// each button lies a real button control, which draws nothing and lets the mouse through to the strip, so the strip
 /// still draws and handles everything itself. It has the button's words with its key, says whether it can be used, and a
 /// button that's on or off is a push-like check box that says which. Narrator's "press" clicks it ([`proxy_proc`]).
-fn sync_proxies(s: &mut Shared) {
+fn sync_proxies() {
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::Shell::SetWindowSubclass;
     use windows::Win32::UI::WindowsAndMessaging::{WS_EX_TRANSPARENT, WS_VISIBLE};
     const BS_PUSHBUTTON: u32 = 0x0;
     const BS_AUTOCHECKBOX: u32 = 0x3;
     const BS_PUSHLIKE: u32 = 0x1000;
-    let parent = HWND(s.hwnd as *mut _);
-    let kinds: Vec<bool> = s.buttons.iter().map(toggles).collect();
+    const EVENT_OBJECT_STATECHANGE: u32 = 0x800A;
+    const EVENT_OBJECT_NAMECHANGE: u32 = 0x800C;
+    // What each button is now, and the stand-ins as they were, taken while the strip is borrowed; everything that tells
+    // Windows something comes after, with the strip let go. Windows calls back on this thread at once: a screen reader's hook
+    // asked a stand-in for its words, the stand-in borrowed the strip, and Blaze ended (Armin).
+    let taken = write(|s| {
+        let wants: Vec<(bool, (RECT, String, bool, bool))> = s
+            .buttons
+            .iter()
+            .map(|b| (toggles(b), (b.rect, b.tip.clone(), b.on, b.enabled)))
+            .collect();
+        (s.hwnd, wants, std::mem::take(&mut s.proxies))
+    });
+    let Some((parent, wants, mut proxies)) = taken else {
+        return;
+    };
+    let parent = HWND(parent as *mut _);
     // SAFETY: child windows of our own toolbar, made, changed and destroyed on its thread.
     unsafe {
-        if s.proxies.iter().map(|p| p.toggle).ne(kinds.iter().copied()) {
-            for p in s.proxies.drain(..) {
+        if proxies
+            .iter()
+            .map(|p| p.toggle)
+            .ne(wants.iter().map(|w| w.0))
+        {
+            for p in proxies.drain(..) {
                 let _ = DestroyWindow(HWND(p.hwnd as *mut _));
             }
-            for (i, &toggle) in kinds.iter().enumerate() {
+            for (i, &(toggle, _)) in wants.iter().enumerate() {
                 let style = if toggle {
                     BS_AUTOCHECKBOX | BS_PUSHLIKE
                 } else {
@@ -839,7 +873,7 @@ fn sync_proxies(s: &mut Shared) {
                     continue;
                 };
                 let _ = SetWindowSubclass(h, Some(proxy_proc), 0x5450, i);
-                s.proxies.push(Proxy {
+                proxies.push(Proxy {
                     hwnd: h.0 as isize,
                     toggle,
                     said: None,
@@ -849,16 +883,10 @@ fn sync_proxies(s: &mut Shared) {
         // Nothing is set on a stand-in: a button control draws itself whenever its words or its check are set, and the
         // slideshow's showed "Slideshow (S)" in large black letters on white for a moment at each step (JD). It answers
         // from the strip instead ([`proxy_proc`]); here it's only moved, enabled, and the system told what changed.
-        const EVENT_OBJECT_STATECHANGE: u32 = 0x800A;
-        const EVENT_OBJECT_NAMECHANGE: u32 = 0x800C;
-        let Shared {
-            proxies, buttons, ..
-        } = s;
-        for (p, b) in proxies.iter_mut().zip(buttons.iter()) {
+        for (p, (_, now)) in proxies.iter_mut().zip(wants) {
             let h = HWND(p.hwnd as *mut _);
-            let now = (b.rect, b.tip.clone(), b.on, b.enabled);
             let before = p.said.replace(now.clone());
-            let r = b.rect;
+            let r = now.0;
             if before.as_ref().map(|w| w.0) != Some(r) {
                 let _ = SetWindowPos(
                     h,
@@ -870,8 +898,8 @@ fn sync_proxies(s: &mut Shared) {
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
-            if before.as_ref().map(|w| w.3) != Some(b.enabled) {
-                let _ = EnableWindow(h, b.enabled);
+            if before.as_ref().map(|w| w.3) != Some(now.3) {
+                let _ = EnableWindow(h, now.3);
             }
             if let Some(before) = before {
                 if before.1 != now.1 {
@@ -883,6 +911,7 @@ fn sync_proxies(s: &mut Shared) {
             }
         }
     }
+    write(|s| s.proxies = proxies);
 }
 
 /// A stand-in draws nothing, lets the mouse through to the strip, and Narrator's click on it uses its button.
@@ -908,7 +937,7 @@ unsafe extern "system" fn proxy_proc(
     const BM_GETSTATE: u32 = 0x00F2;
     const BM_SETSTATE: u32 = 0x00F3;
     let button =
-        |f: &dyn Fn(&Button) -> isize| SHARED.with(|s| s.borrow().buttons.get(index).map_or(0, f));
+        |f: &dyn Fn(&Button) -> isize| read(|s| s.buttons.get(index).map_or(0, f)).unwrap_or(0);
     match msg {
         WM_NCHITTEST => return LRESULT(HTTRANSPARENT),
         WM_ERASEBKGND => return LRESULT(1),
@@ -921,13 +950,13 @@ unsafe extern "system" fn proxy_proc(
             if room == 0 || out.is_null() {
                 return LRESULT(0);
             }
-            let words: Vec<u16> = SHARED.with(|s| {
-                s.borrow()
-                    .buttons
+            let words: Vec<u16> = read(|s| {
+                s.buttons
                     .get(index)
                     .map(|b| b.tip.encode_utf16().collect())
                     .unwrap_or_default()
-            });
+            })
+            .unwrap_or_default();
             let n = words.len().min(room - 1);
             std::ptr::copy_nonoverlapping(words.as_ptr(), out, n);
             *out.add(n) = 0;
@@ -959,8 +988,7 @@ unsafe extern "system" fn proxy_proc(
             return LRESULT(0);
         }
         BM_CLICK => {
-            SHARED.with(|s| {
-                let mut s = s.borrow_mut();
+            write(|s| {
                 if let Some(does) = s.buttons.get(index).filter(|b| b.enabled).map(|b| b.does) {
                     used(does, &mut s.actions);
                 }
@@ -1001,18 +1029,18 @@ fn make_tip(owner: HWND) {
 }
 
 /// One tool for each button, where it is, its words asked for when shown (`TTN_GETDISPINFOW`).
-fn retool(s: &Shared) {
+fn retool(tip: isize, hwnd: isize, dark: bool, rects: &[RECT]) {
     const TTM_ADDTOOLW: u32 = 0x0400 + 50;
     const TTM_DELTOOLW: u32 = 0x0400 + 51;
     const TTF_SUBCLASS: u32 = 0x10;
-    if s.tip == 0 {
+    if tip == 0 {
         return;
     }
-    let tip = HWND(s.tip as *mut _);
-    let hwnd = HWND(s.hwnd as *mut _);
+    let tip = HWND(tip as *mut _);
+    let hwnd = HWND(hwnd as *mut _);
     // SAFETY: our own tooltip, told of rectangles of our own window.
     unsafe {
-        let theme = if s.dark {
+        let theme = if dark {
             w!("DarkMode_Explorer")
         } else {
             w!("Explorer")
@@ -1032,13 +1060,13 @@ fn retool(s: &Shared) {
                 Some(LPARAM(&info as *const _ as isize)),
             );
         }
-        for (id, b) in s.buttons.iter().enumerate() {
+        for (id, &rect) in rects.iter().enumerate() {
             let info = TTTOOLINFOW {
                 cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
                 uFlags: TOOLTIP_FLAGS(TTF_SUBCLASS),
                 hwnd,
                 uId: id,
-                rect: b.rect,
+                rect,
                 lpszText: windows::core::PWSTR(-1isize as *mut u16), // LPSTR_TEXTCALLBACKW
                 ..Default::default()
             };
@@ -1053,8 +1081,8 @@ fn retool(s: &Shared) {
 }
 
 fn hit(x: i32, y: i32) -> Option<usize> {
-    SHARED.with(|s| {
-        s.borrow().buttons.iter().position(|b| {
+    read(|s| {
+        s.buttons.iter().position(|b| {
             b.enabled
                 && x >= b.rect.left
                 && x < b.rect.right
@@ -1062,6 +1090,7 @@ fn hit(x: i32, y: i32) -> Option<usize> {
                 && y < b.rect.bottom
         })
     })
+    .flatten()
 }
 
 fn point(lp: LPARAM) -> (i32, i32) {
@@ -1093,7 +1122,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_MOUSEMOVE => {
             let (x, y) = point(lp);
             let at = hit(x, y);
-            let changed = SHARED.with(|s| std::mem::replace(&mut s.borrow_mut().hover, at) != at);
+            let changed = write(|s| std::mem::replace(&mut s.hover, at) != at).unwrap_or(false);
             if changed {
                 redraw(h);
             }
@@ -1107,15 +1136,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         // WM_MOUSELEAVE
         0x02A3 => {
-            SHARED.with(|s| s.borrow_mut().hover = None);
+            write(|s| s.hover = None);
             redraw(h);
         }
         WM_LBUTTONDOWN => {
             let (x, y) = point(lp);
             if let Some(i) = hit(x, y) {
                 SetCapture(h);
-                SHARED.with(|s| {
-                    let mut s = s.borrow_mut();
+                write(|s| {
                     s.pressed = Some(i);
                     // Held, Previous and Next go on until it's let go, as their keys do.
                     if let Does::Hold(action) = s.buttons[i].does {
@@ -1129,10 +1157,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_LBUTTONUP => {
             let (x, y) = point(lp);
             let over = hit(x, y);
-            let pressed = SHARED.with(|s| s.borrow_mut().pressed.take());
+            let pressed = write(|s| s.pressed.take()).flatten();
             if let Some(i) = pressed {
-                SHARED.with(|s| {
-                    let mut s = s.borrow_mut();
+                write(|s| {
                     match s.buttons[i].does {
                         Does::Hold(_) => s.actions.push(PanelAction::ToolbarNavRelease),
                         // A click is a press and a release on the same button.
@@ -1152,10 +1179,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         // Another window took the mouse in the middle of a press: a held button lets go.
         WM_CAPTURECHANGED => {
-            let pressed = SHARED.with(|s| s.borrow_mut().pressed.take());
+            let pressed = write(|s| s.pressed.take()).flatten();
             if let Some(i) = pressed {
-                SHARED.with(|s| {
-                    let mut s = s.borrow_mut();
+                write(|s| {
                     if matches!(s.buttons[i].does, Does::Hold(_)) {
                         s.actions.push(PanelAction::ToolbarNavRelease);
                     }
@@ -1165,13 +1191,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_TIMER if wp.0 == TIMER => {
             // Only the slideshow's button.
-            let at = SHARED.with(|s| {
-                s.borrow()
-                    .buttons
-                    .iter()
-                    .find(|b| b.label.is_some())
-                    .map(|b| b.rect)
-            });
+            let at =
+                read(|s| s.buttons.iter().find(|b| b.label.is_some()).map(|b| b.rect)).flatten();
             if let Some(r) = at {
                 let _ = InvalidateRect(Some(h), Some(&r), false);
             }
@@ -1183,16 +1204,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             if head.code == TTN_GETDISPINFOW {
                 let info = &mut *(lp.0 as *mut windows::Win32::UI::Controls::NMTTDISPINFOW);
                 let id = info.hdr.idFrom;
-                thread_local! {
-                    static WORDS: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
-                }
-                let words = SHARED.with(|s| s.borrow().buttons.get(id).map(|b| b.tip.clone()));
+                // Into the tooltip's own buffer, which it keeps. The words were in a buffer of ours made anew at each
+                // question, and the tooltip asks more than once as it opens: for a moment it showed something else (JD).
+                let words = read(|s| s.buttons.get(id).map(|b| b.tip.clone())).flatten();
                 if let Some(words) = words {
-                    WORDS.with(|w| {
-                        let mut w = w.borrow_mut();
-                        *w = wide(&words);
-                        info.lpszText = windows::core::PWSTR(w.as_mut_ptr());
-                    });
+                    let units: Vec<u16> =
+                        words.encode_utf16().take(info.szText.len() - 1).collect();
+                    info.szText[..units.len()].copy_from_slice(&units);
+                    info.szText[units.len()] = 0;
+                    info.lpszText = windows::core::PWSTR(info.szText.as_mut_ptr());
                 }
                 return LRESULT(0);
             }
@@ -1224,7 +1244,10 @@ unsafe fn paint(h: HWND, screen: HDC) {
     let dc = CreateCompatibleDC(Some(screen));
     let bitmap = CreateCompatibleBitmap(screen, w, hh);
     let old_bitmap = SelectObject(dc, HGDIOBJ(bitmap.0));
-    SHARED.with(|s| draw(dc, r, &s.borrow()));
+    // Not while the strip is being changed: drawn again when it has been.
+    if read(|s| draw(dc, r, s)).is_none() {
+        fill(dc, r, 0x202020);
+    }
     let _ = BitBlt(screen, 0, 0, w, hh, Some(dc), 0, 0, SRCCOPY);
     SelectObject(dc, old_bitmap);
     let _ = DeleteObject(HGDIOBJ(bitmap.0));
@@ -1491,6 +1514,60 @@ mod tests {
         let plain = look(false, None, 0xFF7A1A);
         assert!(plain.ours);
         assert_eq!((plain.on, plain.back), (0xFF7A1A, LIGHT.back));
+    }
+
+    /// A window procedure called while the strip is being changed answers emptily and never panics (Armin: a screen
+    /// reader's in-context hook asked a stand-in for its words while `show` held the strip, and Blaze ended with
+    /// "RefCell already mutably borrowed"). Once the strip is free again, the same questions get the button's answers.
+    #[test]
+    fn a_window_procedure_called_mid_change_never_panics() {
+        const WM_GETTEXT: u32 = 0x000D;
+        const WM_GETTEXTLENGTH: u32 = 0x000E;
+        const BM_GETCHECK: u32 = 0x00F0;
+        const BM_CLICK: u32 = 0x00F5;
+        let keymap = Keymap::defaults();
+        let (buttons, _, _) = lay_out(&state(), &keymap, 1400, 1.0);
+        let info = buttons
+            .iter()
+            .position(|b| b.does == Does::Click(Action::FullExif))
+            .unwrap();
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.buttons = buttons;
+            s.actions.clear();
+        });
+        let none = HWND(std::ptr::null_mut());
+        let ask = |msg: u32, wp: usize, lp: isize| unsafe {
+            proxy_proc(none, msg, WPARAM(wp), LPARAM(lp), 0, info).0
+        };
+        let mut buf = [0xFFFFu16; 64];
+        let busy = SHARED.with(|s| {
+            let _held = s.borrow_mut();
+            (
+                ask(WM_GETTEXT, buf.len(), buf.as_mut_ptr() as isize),
+                ask(WM_GETTEXTLENGTH, 0, 0),
+                ask(BM_GETCHECK, 0, 0),
+                ask(BM_CLICK, 0, 0),
+            )
+        });
+        assert_eq!(
+            busy,
+            (0, 0, 0, 0),
+            "empty answers while the strip is borrowed"
+        );
+        assert_eq!(buf[0], 0);
+        assert!(
+            SHARED.with(|s| s.borrow().actions.is_empty()),
+            "nothing done mid-change"
+        );
+        // Free again: the button's own answers.
+        let n = ask(WM_GETTEXT, buf.len(), buf.as_mut_ptr() as isize) as usize;
+        assert!(String::from_utf16_lossy(&buf[..n]).starts_with("Info panel"));
+        assert_eq!(
+            ask(BM_GETCHECK, 0, 0),
+            1,
+            "the info panel is on in the sample"
+        );
     }
 
     /// Narrator's press: a held button goes once, the others as their click; the panels and Play are on or off.
