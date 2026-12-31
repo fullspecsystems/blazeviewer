@@ -108,7 +108,7 @@ pub(crate) fn read(text: &str, here: Option<&Path>, home: Option<&Path>) -> Opti
         return None;
     }
     if let Some(path) = from_file_address(line) {
-        return Some(tidy(&path));
+        return Some(tidy(&from_the_root(path)));
     }
     let line = &*variables(line);
     let after_home = line
@@ -118,10 +118,7 @@ pub(crate) fn read(text: &str, here: Option<&Path>, home: Option<&Path>) -> Opti
         let rest = rest.trim_start_matches(std::path::is_separator);
         return Some(tidy(&home.join(rest)));
     }
-    let mut path = PathBuf::from(line);
-    if cfg!(windows) && line.len() == 2 && line.ends_with(':') {
-        path.push("\\"); // "D:" is the drive, and not whatever folder a program was in on it
-    }
+    let path = from_the_root(line.into());
     match path.is_absolute() {
         true => Some(tidy(&path)),
         false => here.map(|here| tidy(&here.join(path))),
@@ -199,6 +196,20 @@ fn variables(line: &str) -> std::borrow::Cow<'_, str> {
         }
     }
     (out + rest).into()
+}
+
+/// "D:" is the drive, and "D:Trips" a folder on it, and not whatever folder a program was in there: nobody sees which one that is, and it was the one Blaze was started in.
+fn from_the_root(path: PathBuf) -> PathBuf {
+    let mut parts = path.components();
+    match parts.next() {
+        Some(Component::Prefix(drive)) if !path.has_root() => {
+            let mut text = drive.as_os_str().to_os_string();
+            text.push("\\");
+            text.push(parts.as_path());
+            text.into()
+        }
+        _ => path,
+    }
 }
 
 /// Without `.` and `..`, as a terminal takes them: by the text, wherever a link leads.
@@ -332,6 +343,9 @@ mod tests {
         for (text, path) in [
             (r#""D:\My Trips\a.jpg""#, r"D:\My Trips\a.jpg"),
             ("D:", r"D:\"),
+            ("D:Trips", r"D:\Trips"),
+            (r"D:Trips\..\Rome", r"D:\Rome"),
+            ("file:///D:Trips", r"D:\Trips"),
             ("D:/Trips/Rome", r"D:\Trips\Rome"),
             (r"~\Pictures", r"C:\Users\me\Pictures"),
             ("Day 2", r"D:\Trips\Iceland\Day 2"),

@@ -758,11 +758,11 @@ pub fn path_pieces<'a>(
     paths: impl IntoIterator<Item = &'a std::path::Path>,
 ) -> Option<(String, Vec<std::ops::Range<usize>>)> {
     let paths: Vec<&std::path::Path> = paths.into_iter().collect();
-    let text = paths.last()?.display().to_string();
+    let text = blaze_app_core::shown_path(paths.last()?);
     let mut ranges = Vec::new();
     let mut from = 0;
     for path in paths {
-        let p = path.display().to_string();
+        let p = blaze_app_core::shown_path(path);
         if p.is_empty() {
             return None;
         }
@@ -826,5 +826,15 @@ mod path_pieces_tests {
         assert!(path_pieces(steps.iter().map(Path::new)).is_none());
         let others = [r"C:\Users", r"D:\Media"];
         assert!(path_pieces(others.iter().map(Path::new)).is_none());
+    }
+
+    /// In an archive it's drawn as `C:`, and not with the sign that stands in for the colon (Armin, 2026-12-31).
+    #[test]
+    fn a_drive_letter_in_an_archive_has_its_colon() {
+        let steps = ["/", "/a.zip", "/a.zip/C\u{F03A}", "/a.zip/C\u{F03A}/Users"];
+        let (text, ranges) = path_pieces(steps.iter().map(Path::new)).unwrap();
+        assert_eq!(text, "/a.zip/C:/Users");
+        let names: Vec<&str> = ranges.into_iter().map(|r| &text[r]).collect();
+        assert_eq!(names, ["/", "a.zip", "C:", "Users"]);
     }
 }

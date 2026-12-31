@@ -266,6 +266,20 @@ pub(crate) fn shown_name(folder: &Path) -> String {
     as_name(&crate::fs_tree::display_name(folder))
 }
 
+/// A path as somebody reads it: with the real names of an archive's folders. A folder on a disk that has one of the stand-ins in its own name keeps it.
+pub fn shown_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    let made_up = |text: &str| text.contains(STAND_INS.map(|s| s.1));
+    let in_an_archive = || {
+        path.ancestors()
+            .any(|p| blaze_source::archive_kind(p).is_some())
+    };
+    match made_up(&text) && in_an_archive() {
+        true => as_name(&text),
+        false => text,
+    }
+}
+
 impl Packed {
     /// The folders in the archive that a made-up path stands for. None of them for the archive itself, and `None` for a path that isn't in it.
     fn inside(&self, folder: &Path) -> Option<Vec<String>> {
@@ -327,11 +341,15 @@ impl Packed {
                 name => names.push(name),
             }
         }
-        Some(
-            names
-                .into_iter()
-                .fold(self.at.clone(), |at, name| self.child(&at, name)),
-        )
+        // In other capitals it's the same folder, as on most disks, unless there are two of them.
+        let folder = |at: PathBuf, name: &str| {
+            let there = self.folders_in(&at);
+            let wanted = name.to_lowercase();
+            let exact = there.iter().any(|n| n == name);
+            let other = there.iter().find(|n| !exact && n.to_lowercase() == wanted);
+            self.child(&at, other.map_or(name, String::as_str))
+        };
+        Some(names.into_iter().fold(self.at.clone(), folder))
     }
 
     /// The folder with this name in another one.
@@ -339,12 +357,23 @@ impl Packed {
         folder.join(as_part(name))
     }
 
-    /// What the folders in there are called.
+    /// What the folders in there are called. It's asked with every letter that somebody types, so it makes no list of the files.
     pub fn folders_in(&self, folder: &Path) -> Vec<String> {
-        let list = self.list(folder, false);
-        list.map_or(Vec::new(), |l| {
-            l.folders.iter().map(|f| f.name.clone()).collect()
-        })
+        let Some(inside) = self.inside(folder) else {
+            return Vec::new();
+        };
+        let shown = (0..self.whole.len()).map(|i| self.whole.name(i));
+        let all = shown.chain(self.contents.iter().map(|f| f.name.as_str()));
+        let mut found = std::collections::BTreeSet::new();
+        for name in all {
+            let mut parts = parts(name);
+            if inside.iter().all(|folder| parts.next() == Some(folder)) {
+                if let (Some(folder), Some(_)) = (parts.next(), parts.next()) {
+                    found.insert(folder);
+                }
+            }
+        }
+        found.into_iter().map(str::to_string).collect()
     }
 
     /// What's directly in `folder`, folders first and by name, as in a folder on a disk. `others`: with the files that Blaze can't show. `None` when the archive has no such folder.

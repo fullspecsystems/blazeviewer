@@ -490,3 +490,62 @@ fn a_typed_path_stays_in_the_archive() {
     settle(&mut o.core);
     assert!(o.core.browse.packed().is_some_and(|f| f != o.at));
 }
+
+/// The archive is closed, and Back has three places in it. All of them are the folder that the archive is in now, so somebody who's there goes past them at once: every press shows
+/// something.
+#[test]
+fn back_past_an_archive_thats_closed() {
+    let mut o = open(&TRIP);
+    let folder = o.dir.path().to_path_buf();
+    let above = folder.parent().unwrap().to_path_buf();
+    o.core.browse_to(above.clone());
+    settle(&mut o.core);
+    for inside in ["", "Trip", "Trip/Rome"] {
+        o.go(inside);
+    }
+    let names = photos_named(&["x.jpg", "y.jpg"]);
+    o.core
+        .rebuild_playlist(names, PathBuf::from("p"), None, false, 0);
+    shown(&mut o.core);
+    settle(&mut o.core);
+    o.core.browse_to(folder.clone());
+    settle(&mut o.core);
+    let mut walk = |step: fn(&mut AppCore) -> bool, can: fn(&AppCore) -> bool| {
+        let mut places = vec![o.core.browse.place.clone()];
+        while can(&o.core) {
+            assert!(step(&mut o.core), "it said that there's a way");
+            settle(&mut o.core);
+            assert_ne!(places.last(), Some(&o.core.browse.place), "{places:?}");
+            places.push(o.core.browse.place.clone());
+        }
+        assert!(!step(&mut o.core), "it said that there's none");
+        places
+    };
+    let back = walk(AppCore::browse_back, |c| c.browse_view().can_go_back);
+    assert!(back.contains(&Place::Folder(above.clone())), "{back:?}");
+    let on = walk(AppCore::browse_forward, |c| c.browse_view().can_go_forward);
+    assert!(on.contains(&Place::Folder(above)), "{on:?}");
+    assert_eq!(on.last(), Some(&Place::Folder(folder)));
+}
+
+/// In other capitals, as on most disks.
+#[test]
+fn a_typed_path_in_other_capitals() {
+    let mut o = open(&["cover.jpg", "C:/Users/two.jpg", "Trip/a.jpg", "trip/b.jpg"]);
+    let slash = std::path::MAIN_SEPARATOR;
+    for (typed, folder) in [
+        (format!("c:{slash}users"), "C:/Users"),
+        // Two that differ only in that are two folders.
+        ("trip".into(), "trip"),
+        ("Trip".into(), "Trip"),
+    ] {
+        o.core.browse_open_address();
+        let text = format!("{}{slash}{typed}", o.at.display());
+        o.core.browse_address_typed(&text);
+        o.core.browse_address_go();
+        settle(&mut o.core);
+        let names = o.core.open_archive_names().unwrap();
+        let here = o.core.browse.packed().and_then(|f| names.name_of(f));
+        assert_eq!(here.as_deref(), Some(folder), "{typed}");
+    }
+}

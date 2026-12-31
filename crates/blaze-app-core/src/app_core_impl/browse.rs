@@ -429,6 +429,11 @@ impl AppCore {
 
     /// The place before this one, as it was left. `false`: this is where it began.
     pub fn browse_back(&mut self) -> bool {
+        let mut from = self.browse.back.iter();
+        let Some(at) = from.rposition(|stop| self.leads_elsewhere(stop)) else {
+            return false;
+        };
+        self.browse.back.truncate(at + 1);
         let Some(stop) = self.browse.back.pop() else {
             return false;
         };
@@ -438,6 +443,11 @@ impl AppCore {
     }
 
     pub fn browse_forward(&mut self) -> bool {
+        let mut from = self.browse.forward.iter();
+        let Some(at) = from.rposition(|stop| self.leads_elsewhere(stop)) else {
+            return false;
+        };
+        self.browse.forward.truncate(at + 1);
         let Some(stop) = self.browse.forward.pop() else {
             return false;
         };
@@ -545,6 +555,20 @@ impl AppCore {
             focus: Some(Spot { entry: 0, id }),
             ..Default::default()
         }
+    }
+
+    /// Whether somebody would see that they've gone there. The folders of an archive that isn't open any more are all the folder that it's in, so three presses of Back did nothing
+    /// there (Armin, 2026-12-31).
+    fn leads_elsewhere(&self, stop: &Stop) -> bool {
+        if !matches!(stop.place, Place::Packed(_)) {
+            return true;
+        }
+        let only_the_place = Stop {
+            place: stop.place.clone(),
+            ..Default::default()
+        };
+        let to = self.still_a_place(only_the_place).place;
+        to == stop.place || to != self.browse.place
     }
 
     pub(super) fn go_in_browse(&mut self, stop: Stop) {
@@ -1142,8 +1166,12 @@ impl AppCore {
                 None => self.nothing_checked_words(),
             },
             not_allowed: b.trouble == Some(Trouble::NotAllowed),
-            can_go_back: !b.back.is_empty(),
-            can_go_forward: !b.forward.is_empty(),
+            can_go_back: b.back.iter().rev().any(|stop| self.leads_elsewhere(stop)),
+            can_go_forward: b
+                .forward
+                .iter()
+                .rev()
+                .any(|stop| self.leads_elsewhere(stop)),
             can_go_up: self.above_browse().is_some(),
             pending: b.pending(),
             focus: row(&b.focus),

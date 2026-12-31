@@ -151,6 +151,10 @@ fn a_drive_letter_in_an_archive_is_a_folder_in_it() {
         rows(&p.list(c.parent().unwrap(), true).unwrap()),
         ["two.jpg"]
     );
+    assert!(shown_path(c.parent().unwrap()).ends_with("Users"));
+    assert!(shown_path(&c).contains("C:") && !shown_path(&c).contains('\u{F03A}'));
+    // On a disk the sign belongs to the name.
+    assert!(shown_path(Path::new("/a/b\u{F03A}")).ends_with('\u{F03A}'));
     // What isn't in there isn't a folder either.
     assert!(p.list(Path::new("C:/Users"), true).is_none());
 }
@@ -193,6 +197,9 @@ proptest::proptest! {
                 proptest::prop_assert_eq!(f.at().parent(), Some(&*folder), "it leads out of there");
                 left.push(f.at().to_path_buf());
             }
+            let mut names: Vec<String> = list.folders.iter().map(|f| f.name.clone()).collect();
+            names.sort();
+            proptest::prop_assert_eq!(p.folders_in(&folder), names);
             for f in list.folders.iter() {
                 let inside = p.list(f.at(), true).unwrap();
                 proptest::prop_assert_eq!(f.count, Some(inside.len()), "{}", f.name);

@@ -1168,3 +1168,25 @@ fn browse_has_a_key_that_can_be_changed() {
         assert!(core.browse_on_screen());
     }
 }
+
+/// Next in the menu bar is about the photo, and so it says while the list has the keys. It did nothing, and looked broken (Armin, 2026-12-31).
+#[test]
+fn next_in_the_menu_says_where_the_keys_are() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 1);
+    core.native_toast = true;
+    core.browse_take_keys(true);
+    for action in [Action::Next, Action::Prev, Action::Random] {
+        core.toast_native = None;
+        core.handle(CoreEvent::MenuAction(action));
+        assert_eq!(core.playlist.current(), Some(1), "{action:?}");
+        let said = core.toast_native.as_ref().map(|t| t.message.as_str());
+        assert!(
+            said.is_some_and(|s| s.contains("photo")),
+            "{action:?}: {said:?}"
+        );
+    }
+    core.browse_take_keys(false);
+    core.handle(CoreEvent::MenuAction(Action::Next));
+    assert_eq!(core.playlist.current(), Some(2));
+}

@@ -106,7 +106,12 @@ impl AppCore {
 
     /// The same for a command from the menu bar.
     pub(super) fn browse_command(&mut self, action: Action) -> bool {
-        self.list_has_the_keys() && self.browse_does(of_command(action))
+        // A key that means nothing here can stay silent. Somebody who chose it in a menu waits for something to happen (Armin, 2026-12-31).
+        let meaning = match of_command(action) {
+            Meaning::Nothing => Meaning::AboutThePhoto,
+            meaning => meaning,
+        };
+        self.list_has_the_keys() && self.browse_does(meaning)
     }
 
     fn browse_does(&mut self, meaning: Meaning) -> bool {

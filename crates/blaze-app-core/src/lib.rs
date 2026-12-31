@@ -145,6 +145,7 @@ pub mod mojibake;
 pub mod nav_tip;
 pub mod overlay;
 mod packed_folder;
+pub use packed_folder::shown_path;
 pub mod panels;
 pub mod parts_list;
 pub mod passing_date;
