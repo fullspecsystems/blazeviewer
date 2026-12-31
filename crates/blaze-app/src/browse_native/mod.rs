@@ -431,6 +431,8 @@ struct Geometry {
     count_right: i32,
     /// The Viewing row above the sidebar, and its x.
     viewing: Option<(RECT, RECT)>,
+    /// The pinned Checked row below it (JD, 2026-12-31): its strip and its x.
+    checked_pinned: Option<(RECT, RECT)>,
     /// The bar for checked files, at the foot of the list.
     checked: Option<CheckedGeometry>,
 }
@@ -570,6 +572,8 @@ struct Shared {
     viewing_from: Option<String>,
     /// The Viewing row above the sidebar: what's viewed ("6 Files"), and whether Browse lists it.
     viewing_row: Option<(String, bool)>,
+    /// How many files are checked, and whether Browse lists them, while there are some: the pinned Checked row.
+    checked_pinned: Option<(usize, bool)>,
     /// The pane's tooltip window, and the words it was given last (kept until it asks again).
     tip: isize,
     tip_words: Vec<u16>,
@@ -1237,7 +1241,7 @@ fn copy_path(owner: HWND, path: &Path) {
 }
 
 /// What the pane was last laid out for: its rectangle, the tree's width, the types, Go to Viewed and the sidebar.
-type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, (bool, bool, u8));
+type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, (bool, bool, u8, bool));
 
 /// The pane and its controls.
 pub struct NativePane {
@@ -1737,6 +1741,7 @@ impl NativePane {
     /// `current`: whether there's Go to Viewed, which leads to what's in the viewer.
     fn layout(&mut self, rect: (i32, i32, i32, i32), types_on: bool, current: bool, sidebar: bool) {
         let viewing = SHARED.with(|s| s.borrow().viewing_row.is_some());
+        let checked_row = SHARED.with(|s| s.borrow().checked_pinned.is_some());
         // The bar for checked files: 0 none, 1 with Move and Copy, 2 without (no folder is listed).
         let bar = SHARED.with(|s| match &s.borrow().checked_bar {
             None => 0u8,
@@ -1751,7 +1756,7 @@ impl NativePane {
             self.tree_width,
             types_on,
             i32::from(current),
-            (sidebar, viewing, bar),
+            (sidebar, viewing, bar, checked_row),
         );
         if self.layout_key == Some(key) {
             return;
@@ -1897,7 +1902,8 @@ impl NativePane {
                 .clamp(least_tree, w - edge - split_zone - least_list);
             // What's viewed together: a row above the part that scrolls, always in sight while it's there (the owner,
             // 2026-12-30: scrolled down, he never saw it come). The tree is below it.
-            let strip = if viewing { self.px(34.0) } else { 0 };
+            // And Checked below it, while something is checked: one block of pinned rows (JD, 2026-12-31).
+            let strip = (i32::from(viewing) + i32::from(checked_row)) * self.px(34.0);
             Self::place(
                 self.tree.hwnd,
                 0,
@@ -1933,6 +1939,21 @@ impl NativePane {
             };
             (strip, x)
         });
+        let checked_rects = (has_tree && checked_row).then(|| {
+            let top = top + 1 + if viewing { self.px(34.0) } else { 0 };
+            let strip = RECT {
+                left: 0,
+                top,
+                right: self.tree_width,
+                bottom: top + self.px(34.0),
+            };
+            let x = RECT {
+                left: strip.right - self.px(26.0),
+                right: strip.right - self.px(6.0),
+                ..strip
+            };
+            (strip, x)
+        });
         let list_w = w - edge - list_x;
         // The bar for checked files, under the list and above the count (task #396). The list gives up its bottom: the rows
         // at the top stay where they are when it comes or goes.
@@ -1955,6 +1976,7 @@ impl NativePane {
                 slider,
                 count_right,
                 viewing: viewing_rects,
+                checked_pinned: checked_rects,
                 checked,
             };
             s.pane_width = w;
@@ -2242,6 +2264,25 @@ impl NativePane {
                 }
             }
         });
+        // The pinned Checked row: laid out again when it comes or goes, drawn again when its count or its mark changes.
+        let checked = core.browse_checked();
+        let row = (checked.count > 0).then_some((checked.count, checked.here));
+        let (came, strip) = SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            let was = std::mem::replace(&mut s.checked_pinned, row);
+            (
+                was.is_some() != row.is_some(),
+                (was != row).then_some(s.geometry.checked_pinned).flatten(),
+            )
+        });
+        if came {
+            self.layout_key = None;
+        } else if let Some((strip, _)) = strip {
+            // SAFETY: repaint part of our own window.
+            unsafe {
+                let _ = InvalidateRect(Some(self.pane), Some(&strip), false);
+            }
+        }
         // The bar for checked files (task #396): drawn again when what it says changes; laid out again when it comes, goes,
         // or gets or loses Move and Copy (the layout's key says so).
         let bar = core.browse_checked_bar();
@@ -4027,6 +4068,12 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     return LRESULT(0);
                 }
             }
+            if let Some((strip, _)) = SHARED.with(|s| s.borrow().geometry.checked_pinned) {
+                if x >= strip.left && x < strip.right && y >= strip.top && y < strip.bottom {
+                    checked_menu(h, x, y);
+                    return LRESULT(0);
+                }
+            }
         }
         WM_SETCURSOR => {
             let p = cursor_in(h);
@@ -4066,6 +4113,19 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     if let Some(button) = button {
                         push(Event::Checked(button));
                     }
+                    return LRESULT(0);
+                }
+            }
+            // The pinned Checked row: its x unchecks them all, with Undo and without a question; anywhere else lists them.
+            if let Some((strip, close)) = SHARED.with(|s| s.borrow().geometry.checked_pinned) {
+                let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+                if inside(strip) {
+                    push(if inside(close) {
+                        Event::UncheckAll
+                    } else {
+                        Event::ToChecked
+                    });
+                    push(Event::TakeKeys(true));
                     return LRESULT(0);
                 }
             }
@@ -4314,6 +4374,82 @@ unsafe fn paint_viewing(hdc: HDC, strip: RECT, x: RECT, dark: bool, line: HBRUSH
             flags | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS,
         );
     }
+    SelectObject(hdc, old);
+    draw_icon(hdc, x, px(9.0), c.dim, blaze_ui::icon::Icon::Xmark);
+    let under = RECT {
+        top: strip.bottom - 1,
+        ..strip
+    };
+    FillRect(hdc, &under, line);
+}
+
+/// The pinned Checked row (JD, 2026-12-31): a check in a disc of the accent, "Checked", how many, and its x, which
+/// unchecks all of them at once, with Undo.
+unsafe fn paint_checked_pinned(hdc: HDC, strip: RECT, x: RECT, dark: bool, line: HBRUSH) {
+    let (row, scale, font) = SHARED.with(|s| {
+        let s = s.borrow();
+        (s.checked_pinned, s.scale, s.font)
+    });
+    let Some((count, here)) = row else {
+        return;
+    };
+    let c = colors(dark);
+    let px = |points: f64| (points * scale).round() as i32;
+    let back = CreateSolidBrush(rgb(c.back));
+    FillRect(hdc, &strip, back);
+    let _ = DeleteObject(HGDIOBJ(back.0));
+    let inner = RECT {
+        left: strip.left + px(5.0),
+        top: strip.top + px(4.0),
+        right: strip.right - px(5.0),
+        bottom: strip.bottom - px(4.0),
+    };
+    if here {
+        smooth_round_rect(hdc, inner, px(6.0) / 2, c.hover, None);
+    }
+    let side = px(14.0);
+    let disc = RECT {
+        left: inner.left + px(6.0),
+        top: (inner.top + inner.bottom - side) / 2,
+        right: inner.left + px(6.0) + side,
+        bottom: (inner.top + inner.bottom + side) / 2,
+    };
+    draw_disc(hdc, disc, side, accent());
+    draw_icon(
+        hdc,
+        disc,
+        (f64::from(side) * 0.56).round() as i32,
+        0xFFFFFF,
+        blaze_ui::icon::Icon::Check,
+    );
+    SetBkMode(hdc, TRANSPARENT);
+    let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
+    let flags = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+    let mut number = wide(&blaze_app_core::words::number(count));
+    let mut size = SIZE::default();
+    let _ = GetTextExtentPoint32W(hdc, &number[..number.len() - 1], &mut size);
+    let mut count_r = RECT {
+        left: x.left - px(4.0) - size.cx,
+        right: x.left - px(4.0),
+        ..inner
+    };
+    SetTextColor(hdc, rgb(c.dim));
+    let len = number.len() - 1;
+    DrawTextW(hdc, &mut number[..len], &mut count_r, flags | DT_RIGHT);
+    SetTextColor(hdc, rgb(c.text));
+    let mut words = RECT {
+        left: disc.right + px(7.0),
+        right: count_r.left - px(4.0),
+        ..inner
+    };
+    let mut name = wide("Checked");
+    let len = name.len() - 1;
+    DrawTextW(
+        hdc,
+        &mut name[..len],
+        &mut words,
+        flags | DT_LEFT | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS,
+    );
     SelectObject(hdc, old);
     draw_icon(hdc, x, px(9.0), c.dim, blaze_ui::icon::Icon::Xmark);
     let under = RECT {
@@ -6897,6 +7033,9 @@ unsafe fn paint_pane(h: HWND) {
     }
     if let Some((strip, x)) = g.viewing {
         paint_viewing(hdc, strip, x, dark, line);
+    }
+    if let Some((strip, x)) = g.checked_pinned {
+        paint_checked_pinned(hdc, strip, x, dark, line);
     }
     if let Some(bar) = g.checked {
         paint_checked(hdc, bar, dark, line);

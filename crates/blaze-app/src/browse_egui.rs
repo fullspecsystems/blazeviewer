@@ -1107,6 +1107,8 @@ fn sidebar(
     if let Some(v) = core.browse_viewing() {
         viewing_row(ui, p, &v, events);
     }
+    // And Checked below it, while something is checked: one block of pinned rows (JD, 2026-12-31).
+    checked_row(ui, p, core, events);
     let out = egui::ScrollArea::vertical()
         .id_salt("browse_side")
         .auto_shrink([false, false])
@@ -1134,9 +1136,8 @@ fn sidebar(
             }
             let (favorites, drives) = state.places.clone();
             for (title, places) in [("Favorites", favorites), ("Drives", drives)] {
-                // Favorites is there also without any: the Checked entry is its last row.
-                let with_checked = title == "Favorites";
-                if places.is_empty() && !with_checked {
+                // Checked is a pinned row above the part that scrolls (JD, 2026-12-31), not under Favorites.
+                if places.is_empty() {
                     continue;
                 }
                 section(ui, p, title);
@@ -1150,9 +1151,6 @@ fn sidebar(
                     let resp = side_row(ui, p, glyph, &place.name, 0.0, on, None);
                     place_clicked(&resp.row, &place.path, on, events);
                     pin_menu(&resp.row, &place.path, pins.contains(&place.path), events);
-                }
-                if with_checked {
-                    checked_entry(ui, p, core, events);
                 }
             }
             let rows = core.browse_tree_rows();
@@ -1203,44 +1201,76 @@ fn sidebar(
     scroll_bar(ui, &out)
 }
 
-/// The sidebar's Checked entry (the owner, 2026-12-30): always there, how many at its end, nothing for none. A click lists
-/// them; under the pointer an x takes the number's place, Uncheck All, as Viewing's x does; and its right-click has it too.
-fn checked_entry(ui: &mut egui::Ui, p: &Palette, core: &AppCore, events: &mut Vec<Event>) {
+/// The pinned Checked row (JD, 2026-12-31), below Viewing's, while something is checked: a check in a disc of the accent,
+/// "Checked", how many, and an x that unchecks them all at once, with Undo and without a question. A click lists them; its
+/// right-click has Uncheck All too.
+fn checked_row(ui: &mut egui::Ui, p: &Palette, core: &AppCore, events: &mut Vec<Event>) {
     let c = core.browse_checked();
-    let resp = side_row(ui, p, Icon::Check, "Checked", 0.0, c.here, None);
-    let cell = resp.row.rect;
-    let mut uncheck = false;
-    if c.count > 0 {
-        let x = Rect::from_center_size(
-            egui::pos2(cell.right() - 14.0, cell.center().y),
-            egui::Vec2::splat(16.0),
-        );
-        let close = ui.interact(x, ui.id().with("browse_uncheck_all"), Sense::click());
-        if resp.row.hovered() || close.hovered() {
-            icon::paint_tinted(ui, x.shrink(3.0), Icon::Xmark, p.text_secondary);
-        } else {
-            ui.painter().text(
-                egui::pos2(cell.right() - 8.0, cell.center().y),
-                Align2::RIGHT_CENTER,
-                browse_pane::group(c.count),
-                FontId::proportional(TEXT - 1.0),
-                p.text_secondary,
-            );
-        }
-        uncheck = close.on_hover_text("Uncheck All").clicked();
+    if c.count == 0 {
+        return;
     }
-    if uncheck {
+    let (strip, row) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), Sense::click());
+    let inner = strip.shrink2(egui::vec2(5.0, 4.0));
+    if c.here {
+        ui.painter().rect_filled(inner, 6.0, p.control_hover);
+    }
+    let disc = Rect::from_center_size(
+        egui::pos2(inner.left() + 13.0, inner.center().y),
+        egui::Vec2::splat(14.0),
+    );
+    ui.painter()
+        .circle_filled(disc.center(), disc.width() / 2.0, p.accent);
+    icon::paint_tinted(ui, disc.shrink(3.0), Icon::Check, Color32::WHITE);
+    let x = Rect::from_center_size(
+        egui::pos2(inner.right() - 10.0, inner.center().y),
+        egui::vec2(16.0, 20.0),
+    );
+    let font = FontId::proportional(TEXT);
+    let count = ui.painter().text(
+        egui::pos2(x.left() - 4.0, inner.center().y),
+        Align2::RIGHT_CENTER,
+        browse_pane::group(c.count),
+        FontId::proportional(TEXT - 1.0),
+        p.text_secondary,
+    );
+    let words = Rect::from_min_max(
+        egui::pos2(disc.right() + 7.0, inner.top()),
+        egui::pos2(count.left() - 4.0, inner.bottom()),
+    );
+    let name = ui.painter().layout_no_wrap("Checked".into(), font, p.text);
+    ui.painter().with_clip_rect(words).galley(
+        egui::pos2(words.left(), words.center().y - name.size().y / 2.0),
+        name,
+        p.text,
+    );
+    let close = ui.interact(x, ui.id().with("browse_uncheck_all"), Sense::click());
+    icon::paint_tinted(
+        ui,
+        x.shrink2(egui::vec2(4.0, 6.0)),
+        Icon::Xmark,
+        p.text_secondary,
+    );
+    if close.on_hover_text("Uncheck All").clicked() {
         events.push(Event::UncheckAll);
-    } else if resp.row.clicked() {
+    } else if row
+        .clone()
+        .on_hover_text("All files you've checked, in any folder")
+        .clicked()
+    {
         events.push(Event::ToChecked);
     }
-    resp.row.context_menu(|ui| {
-        let all = ui.add_enabled(c.count > 0, egui::Button::new("Uncheck All"));
-        if all.clicked() {
+    row.context_menu(|ui| {
+        if ui.button("Uncheck All").clicked() {
             events.push(Event::UncheckAll);
             ui.close_menu();
         }
     });
+    ui.painter().hline(
+        strip.x_range(),
+        strip.bottom() - 0.5,
+        Stroke::new(1.0_f32, p.card_stroke),
+    );
 }
 
 /// A heading in the sidebar.
@@ -1351,14 +1381,7 @@ fn side_row(
         Icon::Folder | Icon::Archive => Color32::from_rgb(0xF2, 0xB8, 0x3C),
         _ => p.text_secondary,
     };
-    if glyph == Icon::Check {
-        // The Checked entry: a check in a circle of the accent, as the rows' checks are.
-        ui.painter()
-            .circle_filled(icon_rect.center(), icon_rect.width() / 2.0, p.accent);
-        icon::paint_tinted(ui, icon_rect.shrink(3.5), Icon::Check, Color32::WHITE);
-    } else {
-        icon::paint_tinted(ui, icon_rect, glyph, tint);
-    }
+    icon::paint_tinted(ui, icon_rect, glyph, tint);
     let text = Rect::from_min_max(
         egui::pos2(icon_rect.right() + 6.0, cell.top()),
         egui::pos2(cell.right() - 4.0, cell.bottom()),

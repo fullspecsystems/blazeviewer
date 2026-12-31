@@ -164,8 +164,6 @@ pub const TVM_GETIMAGELIST: u32 = 0x1108;
 pub const LVM_CANCELEDITLABEL: u32 = 0x1000 + 179;
 /// Ends the tree's label edit; with `wParam` true, without a name.
 pub const TVM_ENDEDITLABELNOW: u32 = 0x1116;
-/// The item is under the pointer (`NMCUSTOMDRAW::uItemState`).
-pub const CDIS_HOT: u32 = 0x40;
 pub const TVE_EXPAND: usize = 0x0002;
 /// Folds an open item, or opens a folded one.
 pub const TVE_TOGGLE: usize = 0x0003;
