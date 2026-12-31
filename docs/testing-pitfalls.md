@@ -244,6 +244,17 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   that guard in the built library: `strings` on the library finds "tests leave the real Trash alone". (Hit 2026-12-29.)
 - **Two key logs, one added before the app's own `addLocalMonitorForEvents` and one after it, don't say what the app let through.** AppKit asks its monitors in no fixed order:
   with the same code one run asked the last one first and another run the app's own. Log inside the app's own monitor, what comes in and what it hands on. (Hit 2026-12-31.)
+- **A button says "Expand Trip" in the code and in its test, and a screen reader hears "Forward":** a name set on an AppKit control doesn't reach
+  assistive programs. For a button, a text field, a search field or an image view the system asks the control's cell, so
+  `button.setAccessibilityLabel(…)` and `field.setAccessibilityElement(false)` change nothing that VoiceOver gets, and a test that asks the button
+  passes all the same. A button with a symbol is then called by the symbol's name ("Forward", "go down", "add"), one with a drawn image by nothing.
+  Name controls with `says(…)` and hide them with `saysNothing()` (`Says.swift`), which tell the cell, and let tests ask `said`. To see what really
+  arrives without VoiceOver: ask the application as the system does, `NSApp.accessibilityHitTest(point)`, and read the label of what it returns. A
+  walk over `accessibilityChildren` alone misleads the other way: SwiftUI forms give a control its name through `accessibilityTitleUIElement`, and
+  rows and cells of a table only answer the older `accessibilityAttributeValue(_:)`. (Hit 2026-12-31: triangles, a + and a filter field in Browse.)
+- **One Swift test about a song is skipped, or the Mac's tests "can't play anything":** `swift test` uses the core as `build-swift-host.sh` built it
+  last. After `--no-ffvideo` that core knows no songs and no MKV, and a test that waits for a song used to fail after thirty seconds with "never: the
+  song". Build with `--ffvideo` before running the Mac's tests, and read the number of skipped tests in the last line. (Hit 2026-12-31.)
 - **macOS asks for the photo library in a virtual Mac, in the name of the tool that runs your commands, and nobody clicked anything:** a command sent into
   the machine walked a home folder. `find`, `du` or `ls -R` over `~/Pictures` goes into the photo library, and over the home folder into Desktop, Documents
   and Downloads as well. The question then names the tool (with Parallels, "prltoolsd"), not the app under test. The command hangs until its timeout and
