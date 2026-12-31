@@ -108,7 +108,7 @@ Folder, Undo, deleting or moving files.
   .aiff to .aif; two files with one name never come out the same, one is marked "Still .jpeg"). What Find has found is highlighted in both names. With Regular
   expression on, each ( ) has a color, `\1` is the same as `$1`, and a ? lists the common signs. "Duplicate names" is called "Duplicates" now. On all three systems. On Windows and Linux, a name in Hebrew, Arabic or the like is shown without the colors.
 - **The address bar** at the top, in place of the folder's name: a folder icon and the names of the path with narrow chevrons between them, "Users > me > Pictures", and every one is a button (since 2026-12-30
-  without the drive's name, so pictures with "Macintosh HD >" are out of date). A click beside them makes a field of it, and the names stay where they are. How far apart the names are on Windows isn't decided yet, so no pictures of it there. A click on one goes
+  without the drive's name, so pictures with "Macintosh HD >" are out of date). A click beside them makes a field of it, and the names stay where they are. On Windows and Linux each name is exactly where the field has it, so only the chevrons change. That's how it ships, so pictures of it are fine. A click on one goes
   there. What doesn't fit is a menu behind "…". A click beside the names, Go > Go to Folder… or Shift-Command-G (Windows and Linux: Ctrl+L, Alt+D) makes a field of it. It takes `~`, paths in
   quotation marks, `file:` addresses, `..`, and names in the current folder. The arrows and Tab choose a suggested folder, Return goes there, Esc or a click
   elsewhere leaves. The path to a file opens its folder with that file. While typing, nothing is suggested for folders that macOS asks about or on drives that nobody has opened
