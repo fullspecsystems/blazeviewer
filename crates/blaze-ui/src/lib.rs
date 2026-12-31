@@ -998,21 +998,22 @@ fn goes_by_key(ctx: &egui::Context) -> bool {
 /// looked wrong until a field stood next to a combo (the Quick Sort slot rows) and the pair
 /// were visibly misaligned. Deriving it keeps them equal if the body size ever changes.
 pub fn text_field<'t>(ui: &egui::Ui, text: &'t mut String, hint: &str) -> egui::TextEdit<'t> {
-    egui::TextEdit::singleline(text)
-        .margin(field_margin(ui))
-        .hint_text(hint.to_owned())
+    field_height(ui, egui::TextEdit::singleline(text)).hint_text(hint.to_owned())
 }
 
-/// The margin that makes a field with one line exactly [`CONTROL_H`] tall, for one that isn't made by [`text_field`].
-pub fn field_margin(ui: &egui::Ui) -> Margin {
+/// Makes a field with one line exactly [`CONTROL_H`] tall, for one that isn't made by [`text_field`]. The margin leaves the text two points more than it needs and the field's least
+/// height does the rest: a line of text is as tall as the screen's pixels let it be, and at 200 % the field came out a point taller than the button (Armin, 2026-12-31).
+pub fn field_height<'t>(ui: &egui::Ui, edit: egui::TextEdit<'t>) -> egui::TextEdit<'t> {
     let row = ui.text_style_height(&TextStyle::Body);
-    let pad = ((CONTROL_H - row) * 0.5).max(0.0);
-    Margin {
+    let pad = ((CONTROL_H - row) * 0.5 - 1.0).max(0.0);
+    edit.margin(Margin {
         left: FIELD_MARGIN.left,
         right: FIELD_MARGIN.right,
         top: pad,
         bottom: pad,
-    }
+    })
+    .min_size(egui::vec2(0.0, CONTROL_H))
+    .vertical_align(egui::Align::Center)
 }
 
 /// Compact percentage slider for a playback overlay. Keep the hit target
@@ -1364,6 +1365,36 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+
+    /// A field and a button beside each other are equally tall, whatever the screen's scale and however tall the font's lines are.
+    #[test]
+    fn a_field_is_as_tall_as_a_button_at_every_scale() {
+        let scales = [100, 125, 150, 175, 200, 225, 250, 300];
+        let sizes = [13.0, 14.5, 15.3, 16.1];
+        for (percent, size) in scales.iter().flat_map(|p| sizes.map(|s| (*p, s))) {
+            let ctx = egui::Context::default();
+            install_fonts(&ctx);
+            apply_style(&ctx, true);
+            ctx.set_pixels_per_point(percent as f32 / 100.0);
+            ctx.style_mut(|s| {
+                let body = s.text_styles.get_mut(&TextStyle::Body);
+                body.expect("a body font").size = size;
+            });
+            let tall = std::cell::Cell::new((0.0, 0.0));
+            for _ in 0..3 {
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut text = String::from("IMG_4021");
+                        // A field's own response leaves its margin out.
+                        let field = ui.scope(|ui| text_field(ui, &mut text, "").show(ui));
+                        let button = secondary_button(ui, "Add");
+                        tall.set((field.response.rect.height(), button.rect.height()));
+                    });
+                });
+            }
+            assert_eq!(tall.get(), (CONTROL_H, CONTROL_H), "{percent} %, {size}");
+        }
+    }
 
     /// The red button gets a ring when somebody comes to it by key, and not when a question opens with it.
     #[test]
