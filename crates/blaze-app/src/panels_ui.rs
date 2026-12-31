@@ -1737,6 +1737,16 @@ fn info_line(
                         egui::Id::new("blaze_video_bar"),
                         egui::Sense::click_and_drag(),
                     );
+                    // For a screen reader: where it is, in words (task #427).
+                    let at = match &pr.total {
+                        Some(total) => format!("{} of {total}", pr.elapsed),
+                        None => pr.elapsed.clone(),
+                    };
+                    ui.ctx().accesskit_node_builder(resp.id, |b| {
+                        b.set_role(egui::accesskit::Role::Slider);
+                        b.set_name("Time");
+                        b.set_value(at);
+                    });
                     let engaged = resp.is_pointer_button_down_on() || resp.dragged();
                     if let Some(previous) = pr.held {
                         let held = ui.input(|i| i.focused)
@@ -7040,6 +7050,77 @@ mod tests {
         assert_eq!(pointer(1.07, 50., None), Some((true, true)));
         assert_eq!(pointer(1.08, 80., None), None);
         assert_eq!(pointer(1.09, 90., Some(false)), Some((false, false)));
+    }
+
+    /// What a screen reader finds in the playback bar (Armin, task #427): each control by name, where they were "Custom"
+    /// and a nameless slider.
+    #[test]
+    fn a_screen_reader_hears_the_playback_bar() {
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        ctx.enable_accesskit();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 500.));
+        let mut line = info("film.mkv", InfoLineAlign::Center);
+        line.progress = Some(InfoProgress {
+            session: 7,
+            level: 70,
+            speed: 1.,
+            multiple: false,
+            titles: false,
+            subtitles: false,
+            picker: None,
+            song: false,
+            song_words: false,
+            chapters: None,
+            elapsed: "0:42".into(),
+            total: Some("9:01".into()),
+            fraction: 0.1,
+            show_pause: false,
+            playing: false,
+            held: None,
+        });
+        let mut update = None;
+        for _ in 0..3 {
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let out = ctx.run(raw, |ctx| {
+                info_line(
+                    ctx,
+                    &Palette::new(true),
+                    255,
+                    ctx.screen_rect(),
+                    &line,
+                    &mut Vec::new(),
+                )
+            });
+            update = out.platform_output.accesskit_update.or(update);
+        }
+        let nodes = update.expect("a tree").nodes;
+        let named = |name: &str| {
+            nodes
+                .iter()
+                .find(|(_, n)| n.name() == Some(name))
+                .map(|(_, n)| n.clone())
+        };
+        for name in [
+            "Play",
+            "Mute",
+            "Play slower",
+            "Play faster",
+            "Playback speed 1×",
+        ] {
+            assert_eq!(
+                named(name).map(|n| n.role()),
+                Some(egui::accesskit::Role::Button),
+                "{name}"
+            );
+        }
+        assert!(named("Volume").is_some(), "the volume");
+        let time = named("Time").expect("the time bar");
+        assert_eq!(time.role(), egui::accesskit::Role::Slider);
+        assert_eq!(time.value(), Some("0:42 of 9:01"));
     }
 
     #[test]

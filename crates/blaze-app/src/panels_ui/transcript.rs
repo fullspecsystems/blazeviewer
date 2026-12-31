@@ -216,7 +216,9 @@ fn field(
             actions.push(PanelAction::TranscriptSearch(String::new()));
         }
     }
-    if search.focused && !r.has_focus() {
+    // Given back to it while the app says it has the keys, but not in the frame the keys left it: Tab or a screen reader
+    // moved on, and took it back at once, so nobody could leave the field (Armin). The shell hears below that it went.
+    if search.focused && !r.has_focus() && !r.lost_focus() {
         r.request_focus();
     }
     // The keys went back to the app (Esc, a click on the picture): no caret left behind. A click that just
@@ -505,17 +507,17 @@ fn text(
             };
             named(ui, r.id, Some(Role::Button), text.trim(), Some(&when));
             if r.clicked() {
-                if let Some(pos) = r.interact_pointer_pos() {
+                // A screen reader's press, or Enter, has no pointer: the line's start (Armin: 0 of 4 went anywhere).
+                let offset = r.interact_pointer_pos().map_or(0, |pos| {
                     let char_at = g.cursor_from_pos(pos - rect.min).ccursor.index;
-                    let offset = text
-                        .char_indices()
+                    text.char_indices()
                         .nth(char_at)
-                        .map_or(text.len(), |(b, _)| b);
-                    actions.push(PanelAction::TranscriptGo {
-                        paragraph: i,
-                        offset,
-                    });
-                }
+                        .map_or(text.len(), |(b, _)| b)
+                });
+                actions.push(PanelAction::TranscriptGo {
+                    paragraph: i,
+                    offset,
+                });
             }
             if r.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -695,13 +697,12 @@ fn footer(
         egui::Sense::click(),
     );
     let role = (!view.tracks.is_empty()).then_some(Role::Button);
-    named(
-        ui,
-        r.id,
-        role,
-        &format!("Text from {source}"),
-        Some(&status),
-    );
+    let name = match source.is_empty() {
+        // A karaoke song's words are read from its picture: the status says so.
+        true => "Where the text comes from".to_string(),
+        false => format!("Text from {source}"),
+    };
+    named(ui, r.id, role, &name, Some(&status));
     ui.painter().galley(
         src_rect.min,
         src,
@@ -892,6 +893,125 @@ mod tests {
         assert!(nodes
             .iter()
             .any(|(_, n)| n.name() == Some("Search the text")));
+    }
+
+    /// Tab in the search field goes on to the lines, and the app hears that the field let go (Armin: three Tabs stayed in
+    /// it, and Narrator couldn't walk past the first line).
+    #[test]
+    fn tab_leaves_the_search_field() {
+        let mut view = view(true);
+        view.search.focused = true;
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        let p = Palette::new(true);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 500.0));
+        let field = egui::Id::new("blaze_transcript_search");
+        let mut told = false;
+        for frame in 0..4 {
+            let events = match frame {
+                2 => vec![egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                _ => Vec::new(),
+            };
+            let mut actions = Vec::new();
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::none())
+                        .show(ctx, |ui| body(ui, &p, &view, 360.0, 500.0, &mut actions));
+                },
+            );
+            if frame == 1 {
+                assert_eq!(
+                    ctx.memory(|m| m.focused()),
+                    Some(field),
+                    "the field has the keys"
+                );
+            }
+            if actions
+                .iter()
+                .any(|a| matches!(a, PanelAction::TranscriptSearchFocus(false)))
+            {
+                told = true;
+                // As the shell does when it hears it.
+                view.search.focused = false;
+            }
+        }
+        assert!(told, "the app heard that the field let go");
+        assert_ne!(
+            ctx.memory(|m| m.focused()),
+            Some(field),
+            "and the keys stayed gone"
+        );
+    }
+
+    /// A screen reader's press on a line has no pointer: it goes to the line's start (Armin, task #427).
+    #[test]
+    fn a_screen_readers_press_on_a_line_goes_there() {
+        let view = view(true);
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        ctx.enable_accesskit();
+        let p = Palette::new(true);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 500.0));
+        let mut line = None;
+        let mut actions = Vec::new();
+        for frame in 0..3 {
+            let events = match (frame, line) {
+                (2, Some(target)) => vec![egui::Event::AccessKitActionRequest(
+                    egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::Default,
+                        target,
+                        data: None,
+                    },
+                )],
+                _ => Vec::new(),
+            };
+            actions.clear();
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::none())
+                        .show(ctx, |ui| body(ui, &p, &view, 360.0, 500.0, &mut actions));
+                },
+            );
+            if let Some(update) = out.platform_output.accesskit_update {
+                line = line.or_else(|| {
+                    update
+                        .nodes
+                        .iter()
+                        .find(|(_, n)| n.description() == Some("0:00, now"))
+                        .map(|(id, _)| *id)
+                });
+            }
+        }
+        assert!(line.is_some(), "the line heard is in the tree");
+        assert!(
+            actions.iter().any(|a| matches!(
+                a,
+                PanelAction::TranscriptGo {
+                    paragraph: 0,
+                    offset: 0
+                }
+            )),
+            "it went to the line's start ({} actions)",
+            actions.len()
+        );
     }
 
     /// Run the tab in a 360 × 500 room for two frames with `events` in the second; what it asked for.

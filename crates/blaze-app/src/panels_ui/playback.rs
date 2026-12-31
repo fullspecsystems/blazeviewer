@@ -126,6 +126,8 @@ fn button(
     if enabled && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    // Its words for a screen reader too, which had a nameless "Custom" (Armin, task #427).
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     response.on_hover_text(label)
 }
 
@@ -220,6 +222,8 @@ pub(super) fn controls(
                 ui.new_child(egui::UiBuilder::new().max_rect(rail).id_salt("movie_gain"));
             let mut level = pr.level;
             let response = blaze_ui::level_slider(&mut child, &mut level, layout.volume_width);
+            ui.ctx()
+                .accesskit_node_builder(response.id, |b| b.set_name("Volume"));
             held = response.is_pointer_button_down_on() || response.dragged();
             if response.changed() {
                 actions.push(PanelAction::MovieLevel(level));
@@ -299,6 +303,14 @@ pub(super) fn controls(
             }
             let id = ui.id().with("playback_speed");
             let response = ui.interact(number, id, egui::Sense::click());
+            let speed = speed_label(pr.speed);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    true,
+                    format!("Playback speed {speed}"),
+                )
+            });
             let tone = if pr.speed == 1. {
                 icon_tone(response.hovered(), p)
             } else {
