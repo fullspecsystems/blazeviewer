@@ -6236,6 +6236,11 @@ impl ApplicationHandler for App {
                 return;
             }
         }
+        // Clicked or typed behind the Open dialog.
+        #[cfg(not(windows))]
+        if save_dialog::behind::is_from(&event) {
+            return;
+        }
         // Events for our egui dialog window go to egui, not the photo viewer.
         if self.dialog.as_ref().map(|d| d.id()) == Some(id) {
             self.dialog_event(event);
@@ -7326,6 +7331,8 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(windows))]
+        save_dialog::behind::turn();
         // Stamp the injected clock once per tick (NS0 5.5): the core reads `self.core.now`
         // instead of calling `Instant::now()`, so all timing this tick is consistent.
         self.core.now = Instant::now();

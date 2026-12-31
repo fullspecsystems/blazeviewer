@@ -41,7 +41,7 @@ pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
     #[cfg(windows)]
     return native_open(&start, None)?.pop();
     #[cfg(not(windows))]
-    rfd::FileDialog::new().set_directory(&start).pick_folder()
+    behind::nothing_from(|| rfd::FileDialog::new().set_directory(&start).pick_folder())
 }
 
 pub fn pick_files(start: &Path, extensions: &[&str]) -> Option<Vec<PathBuf>> {
@@ -49,14 +49,69 @@ pub fn pick_files(start: &Path, extensions: &[&str]) -> Option<Vec<PathBuf>> {
     #[cfg(windows)]
     return native_open(&start, Some(extensions));
     #[cfg(not(windows))]
-    rfd::FileDialog::new()
-        .add_filter(
-            "Images, videos & archives",
-            &extensions.iter().map(|e| any_case(e)).collect::<Vec<_>>(),
-        )
-        .add_filter("All files", &["*"])
-        .set_directory(&start)
-        .pick_files()
+    behind::nothing_from(|| {
+        rfd::FileDialog::new()
+            .add_filter(
+                "Images, videos & archives",
+                &extensions.iter().map(|e| any_case(e)).collect::<Vec<_>>(),
+            )
+            .add_filter("All files", &["*"])
+            .set_directory(&start)
+            .pick_files()
+    })
+}
+
+/// What was clicked or typed behind a dialog. Blaze's own loop stands still meanwhile, so all of it came at once when the dialog was closed: a click on the toolbar's Trash
+/// button there took the photo (Armin on Windows and Rowan on Linux, 2026-12-31). On Windows the dialog's owner takes no clicks. Here they're thrown away, up to the second turn
+/// of the loop, as the first one may have begun before the dialog.
+#[cfg(not(windows))]
+pub mod behind {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use winit::event::{ElementState, WindowEvent};
+
+    static TURNS: AtomicU8 = AtomicU8::new(0);
+
+    pub(super) fn nothing_from<T>(dialog: impl FnOnce() -> T) -> T {
+        let answer = dialog();
+        TURNS.store(2, Ordering::Relaxed);
+        answer
+    }
+
+    /// The loop has nothing more to hand out for now.
+    pub fn turn() {
+        let left = TURNS.load(Ordering::Relaxed);
+        TURNS.store(left.saturating_sub(1), Ordering::Relaxed);
+    }
+
+    /// Whether this event came while a dialog was up. A key or button that's let go always counts.
+    pub fn is_from(event: &WindowEvent) -> bool {
+        TURNS.load(Ordering::Relaxed) > 0
+            && match event {
+                WindowEvent::KeyboardInput { event, .. } => event.state == ElementState::Pressed,
+                event => crate::waits::waits_for(event) != crate::waits::Then::AsEver,
+            }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_click_behind_a_dialog_counts_for_nothing() {
+        use winit::event::{DeviceId, MouseButton};
+        let click = |state| WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button: MouseButton::Left,
+        };
+        let (down, up) = (click(ElementState::Pressed), click(ElementState::Released));
+        assert!(!is_from(&down));
+        assert_eq!(nothing_from(|| 7), 7);
+        assert!(is_from(&down) && !is_from(&up));
+        turn();
+        assert!(is_from(&down), "the turn that the dialog was in");
+        turn();
+        assert!(!is_from(&down));
+        turn();
+        assert!(!is_from(&down));
+    }
 }
 
 /// GTK compares names exactly, and most cameras write `.JPG`: `jpg` becomes `[jJ][pP][gG]`.
@@ -277,12 +332,15 @@ pub fn save_export(
     extension: &str,
 ) -> Option<PathBuf> {
     let (kind, title) = kind_of(extension);
-    rfd::FileDialog::new()
-        .set_title(title)
-        .set_directory(start_that_answers(Some(start_dir)))
-        .set_file_name(suggested_name)
-        .add_filter(kind, &[extension])
-        .save_file()
+    let start = start_that_answers(Some(start_dir));
+    behind::nothing_from(|| {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .set_directory(start)
+            .set_file_name(suggested_name)
+            .add_filter(kind, &[extension])
+            .save_file()
+    })
 }
 
 #[cfg(all(test, windows))]
