@@ -258,6 +258,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   `request_repaint_after`, so 33 ms becomes 16. Add `predicted_dt` to the delay when the rate matters, and check
   `repaint_delay` in a test. (2026-12-26.)
 - **Release and debug builds differ by an order of magnitude** for decoders and speech engines. Time release builds.
+- **Over Remote Desktop, a held key draws a frame only every 33 ms, and anything that redraws more often looks faster.**
+  The session's display isn't the monitor's. Held Space through 200 photos gave 27 photos a second without a toolbar and
+  30 with the egui toolbar, whose redraw each photo kept the frames coming; on the 120 Hz monitor itself it was 54 and 56,
+  and the loop woke on time (`PB_WAKE_DIAG=1` logs each timed wake against the one asked for). Time playback and blazing
+  on the physical display: from an RDP session, `tscon <session> /dest:console` hands the session back to the monitor.
+  `GetSystemMetrics(SM_REMOTESESSION)` says which you have. (2026-12-31.)
 - **A test passes alone and fails in the whole run, with a count of 0 where 1 was expected.** It counted what a worker
   thread had done right after asking for it. Alone the thread is there in time. With every test running at once it's late.
   Run the whole crate's tests before trusting a new test, and wait for the count to move (with a limit) before checking

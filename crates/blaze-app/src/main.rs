@@ -5844,6 +5844,32 @@ impl App {
 }
 
 impl ApplicationHandler for App {
+    /// `PB_WAKE_DIAG=1`: each timed wake of the loop, how long it slept and how late it woke against what was asked. While
+    /// a key is held the loop should wake each frame on time; Windows' coarse timer can make it late.
+    fn new_events(&mut self, _: &ActiveEventLoop, cause: winit::event::StartCause) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var_os("PB_WAKE_DIAG").is_some()) {
+            return;
+        }
+        if let winit::event::StartCause::ResumeTimeReached {
+            start,
+            requested_resume,
+        } = cause
+        {
+            let now = Instant::now();
+            eprintln!(
+                "[wake] asked {:.2}ms late {:.2}ms",
+                requested_resume
+                    .saturating_duration_since(start)
+                    .as_secs_f64()
+                    * 1e3,
+                now.saturating_duration_since(requested_resume)
+                    .as_secs_f64()
+                    * 1e3
+            );
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         // Stamp the injected clock (NS0 5.5) before any core method runs on this entry.
         self.core.now = Instant::now();
