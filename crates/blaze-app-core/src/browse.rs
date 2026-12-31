@@ -824,11 +824,6 @@ impl Browse {
                 focus: (self.focus.clone()).or_else(|| start().filter(|_| !self.picks.none)),
                 left: self.left.clone().filter(|_| self.focus.is_none()),
                 ours: self.ours.clone(),
-                chosen: self.picks.many.is_none()
-                    || self.focus.as_ref().is_some_and(|f| {
-                        let many = self.picks.many.as_ref();
-                        many.is_some_and(|m| m.set.contains(&f.entry))
-                    }),
                 top: self.top.clone(),
                 check_from: self.check_from.clone(),
             },
@@ -919,12 +914,14 @@ impl Browse {
                 self.focus = first.or(self.focus.take());
             }
         }
-        // None of several is left, and the row that the arrows go on from wasn't one of them. Nobody has chosen that one.
+        // None of several is left. The row that the arrows go on from isn't what somebody has chosen, not even when it was one of them, and it doesn't come back alone when
+        // they're all listed again (task #414).
         let same = self.picks.changes == answer.asked.picks;
         let several = answer.asked.many.is_some() && many.as_ref().is_none_or(|m| m.set.is_empty());
         let ours = answer.asked.ours.as_ref().is_some_and(|o| o.all);
-        if same && several && !answer.asked.chosen && !ours {
+        if same && several && !ours {
             let near = self.focus.take();
+            let near = near.or_else(|| Some(self.left.take()?.near));
             let was = Spot {
                 entry: 0,
                 id: "\0".into(), // it isn't waited for
@@ -1061,8 +1058,6 @@ pub(crate) struct Spots {
     focus: Option<Spot>,
     left: Option<Left>,
     ours: Option<Ours>,
-    /// The row that the arrows go on from is one of the selected ones. After a click that took it out, it isn't.
-    chosen: bool,
     top: Option<Spot>,
     check_from: Option<Spot>,
 }
@@ -1285,7 +1280,6 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
         focus,
         left,
         ours: None,
-        chosen: true,
         many: (spots.many.as_ref())
             .map(|m| Arc::new(Many::of(carry(&m.set, before, &rows, fits), &rows))),
         picks: spots.picks,

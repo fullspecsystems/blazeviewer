@@ -15,8 +15,6 @@ enum BrowseSideRow: Equatable {
     case place(BrowsePlace, pinned: Bool)
     /// Its number in the tree.
     case folder(Int)
-    /// The checked files, below Favorites (the owner, 2026-12-29).
-    case checked(BrowseCheckedFiles)
 
     /// How often the rows were made. A test counts on it: a picture that arrives in the list makes none.
     @MainActor static var made = 0
@@ -28,7 +26,6 @@ enum BrowseSideRow: Equatable {
         guard let places = model.places else { return rows + tree }
         rows.append(.head("Favorites"))
         rows += places.favorites.map { .place($0, pinned: false) }
-        rows.append(.checked(model.checkedFiles))
         rows.append(.pins)
         rows += model.pins.map { path in
             let url = URL(fileURLWithPath: path, isDirectory: true)
@@ -117,24 +114,13 @@ final class BrowseFolderCell: NSTableCellView {
     private var indent: NSLayoutConstraint?
     private var nameEnd: NSLayoutConstraint?
     private var toggled: (() -> Void)?
-    /// The x of the row for the files viewed together. It's there only under the pointer, as the owner chose it.
-    let close = NSButton()
-    private var closed: (() -> Void)?
-    private var area: NSTrackingArea?
-    var pointed = false { didSet { showEnd() } }
     /// The viewer is in this folder: the eye that marks the photo in the list, small, at the row's end (the owner,
     /// 2026-12-29, who missed in Browse what the old Folders panel showed).
     private let eye = NSImageView()
-    private var eyed = false
-    /// How many there are, for the checked files. The x takes its place under the pointer.
-    private let number = browseLabel(11)
 
-    /// The end of the row has room for one thing: the x while the pointer is there, or else the eye.
-    private func showEnd() {
-        close.isHidden = !(pointed && closed != nil)
-        eye.isHidden = !(eyed && close.isHidden)
-        number.isHidden = number.stringValue.isEmpty || !close.isHidden
-        nameEnd?.constant = closed != nil || eyed ? -28 : -4
+    private func showEye(_ there: Bool) {
+        eye.isHidden = !there
+        nameEnd?.constant = there ? -28 : -4
     }
 
     override var backgroundStyle: NSView.BackgroundStyle {
@@ -148,15 +134,6 @@ final class BrowseFolderCell: NSTableCellView {
         arrow.target = self
         arrow.action = #selector(press)
         arrow.refusesFirstResponder = true
-        close.isBordered = false
-        close.imagePosition = .imageOnly
-        close.image = browseSymbol("xmark", size: 9, .secondaryLabelColor)
-        close.target = self
-        close.action = #selector(pressClose)
-        close.refusesFirstResponder = true
-        close.isHidden = true
-        close.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(close)
         eye.image = NSImage(systemSymbolName: "eye.fill", accessibilityDescription: "In the viewer")?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
         eye.contentTintColor = .labelColor
@@ -164,13 +141,6 @@ final class BrowseFolderCell: NSTableCellView {
         eye.isHidden = true
         eye.translatesAutoresizingMaskIntoConstraints = false
         addSubview(eye)
-        number.textColor = .secondaryLabelColor
-        number.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        number.alignment = .right
-        number.isHidden = true
-        number.translatesAutoresizingMaskIntoConstraints = false
-        number.setContentCompressionResistancePriority(.required, for: .horizontal)
-        addSubview(number)
         busy.style = .spinning
         busy.controlSize = .small
         busy.isDisplayedWhenStopped = false
@@ -184,13 +154,7 @@ final class BrowseFolderCell: NSTableCellView {
         NSLayoutConstraint.activate([
             indent,
             nameEnd,
-            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            close.centerYAnchor.constraint(equalTo: centerYAnchor),
-            close.widthAnchor.constraint(equalToConstant: 18),
-            close.heightAnchor.constraint(equalToConstant: 18),
-            number.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -11),
-            number.centerYAnchor.constraint(equalTo: centerYAnchor),
-            eye.centerXAnchor.constraint(equalTo: close.centerXAnchor),
+            eye.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -17),
             eye.centerYAnchor.constraint(equalTo: centerYAnchor),
             arrow.widthAnchor.constraint(equalToConstant: 16),
             arrow.heightAnchor.constraint(equalToConstant: 20),
@@ -208,37 +172,12 @@ final class BrowseFolderCell: NSTableCellView {
         ])
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let area { removeTrackingArea(area) }
-        let new = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(new)
-        area = new
-    }
-    override func mouseEntered(with event: NSEvent) { pointed = true }
-    override func mouseExited(with event: NSEvent) { pointed = false }
-
-    /// Only the row for the files viewed together has an x.
-    private func closes(_ how: (() -> Void)?, help: String = "", eye: Bool, number: String = "") {
-        (closed, eyed) = (how, eye)
-        self.number.stringValue = number
-        // A view that's shown again was told of a pointer that may be long gone, or never of one that's there.
-        let under = window.map { $0.isVisible && bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) }
-        pointed = how != nil && under == true
-        close.toolTip = help
-        close.setAccessibilityLabel(help)
-        showEnd()
-        // The x is only there under the pointer, so the row says it, too.
-        setAccessibilityCustomActions(
-            how.map { how in [NSAccessibilityCustomAction(name: help) { how(); return true }] } ?? [])
-    }
-
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
     func show(_ row: BrowseTreeRow, eye: Bool = false, toggled: @escaping () -> Void) {
         self.toggled = toggled
-        closes(nil, eye: eye && !row.isUp)
+        showEye(eye && !row.isUp)
         name.stringValue = row.name
         name.textColor = row.isUp ? .secondaryLabelColor : .labelColor
         // Deep down there'd be no room left for the names.
@@ -256,7 +195,7 @@ final class BrowseFolderCell: NSTableCellView {
     /// One of Finder's, a pin or a drive, with a line symbol in the accent colour as in Finder.
     func show(_ place: BrowsePlace) {
         toggled = nil
-        closes(nil, eye: false)
+        showEye(false)
         name.stringValue = place.name
         name.textColor = .labelColor
         indent?.constant = -6
@@ -266,23 +205,7 @@ final class BrowseFolderCell: NSTableCellView {
         busy.stopAnimation(nil)
     }
 
-    /// The checked files. Its x takes all checks away, and Undo brings them back.
-    func show(_ checked: BrowseCheckedFiles, close: @escaping () -> Void) {
-        toggled = nil
-        let none = checked.count == 0
-        closes(none ? nil : close, help: "Uncheck All", eye: false, number: none ? "" : checked.count.formatted())
-        name.stringValue = "Checked"
-        name.textColor = .labelColor
-        indent?.constant = -6
-        toolTip = "All files you've checked, in any folder"
-        icon.image = browseSymbol("checkmark.circle", size: 14, .controlAccentColor)
-        arrow.isHidden = true
-        busy.stopAnimation(nil)
-        setAccessibilityLabel(none ? "Checked" : "Checked, \(checked.count.formatted())")
-    }
-
     @objc private func press() { toggled?() }
-    @objc private func pressClose() { closed?() }
 }
 
 /// Its top edge can move without what's in it.
@@ -342,7 +265,8 @@ struct BrowseSidebar: NSViewRepresentable {
             var places: [[BrowsePlace]]
             /// The eye isn't in the tree then.
             var viewing: Bool
-            var checked: BrowseCheckedFiles
+            /// How many rows there are above these.
+            var pinned: Int
             var eye: String
         }
         private var from: From?
@@ -395,12 +319,12 @@ struct BrowseSidebar: NSViewRepresentable {
             let new = From(
                 tree: now.tree, above: now.above, pins: model.pins,
                 places: [model.places?.favorites ?? [], model.places?.drives ?? []], viewing: model.viewing != nil,
-                checked: model.checkedFiles, eye: model.eyeInTree)
+                pinned: BrowsePinnedRows.count(viewing: model.viewing, checked: model.checkedFiles), eye: model.eyeInTree)
             let (other, moved) = (new != from, folder != now.folder)
             guard other || moved else { return }
-            // The row of what's viewed together comes above the part that scrolls, or it goes. What somebody sees there stays where it is.
-            if let from, from.viewing != new.viewing, let scroll = table.enclosingScrollView as? BrowseSideScroll {
-                scroll.keepsInPlace(new.viewing ? BrowseViewingRow.height + 1 : -BrowseViewingRow.height - 1)
+            // The row of what's viewed together, or of the checked files, comes above the part that scrolls, or it goes. What somebody sees there stays where it is.
+            if let from, from.pinned != new.pinned, let scroll = table.enclosingScrollView as? BrowseSideScroll {
+                scroll.keepsInPlace(BrowsePinnedRows.height(new.pinned) - BrowsePinnedRows.height(from.pinned))
             }
             if other { (from, rows) = (new, BrowseSideRow.all(model)) }
             if moved {
@@ -438,7 +362,6 @@ struct BrowseSidebar: NSViewRepresentable {
             switch row {
             case .folder(let i): model.treeRow(i).here
             case .place(let place, _): place.path == folder
-            case .checked(let checked): checked.here
             case .head, .pins: false
             }
         }
@@ -451,7 +374,7 @@ struct BrowseSidebar: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             switch rows[row] {
             case .head, .pins: row == 0 ? 24 : 32
-            case .place, .folder, .checked: 26
+            case .place, .folder: 26
             }
         }
 
@@ -479,10 +402,6 @@ struct BrowseSidebar: NSViewRepresentable {
                 let eye = model.viewing == nil && !model.eyeInTree.isEmpty && r.path == model.eyeInTree
                 cell.show(r, eye: eye) { [model] in model.toggleTree(r) }
                 return cell
-            case .checked(let checked):
-                let cell: BrowseFolderCell = made("checked") // one of its own, since only this one has a label to be read out
-                cell.show(checked) { [model] in model.uncheckAll() }
-                return cell
             }
         }
 
@@ -507,7 +426,6 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.clickTree(model.treeRow(i))
             case .place(let place, _): model.goTo(place.path)
-            case .checked: model.showChecked()
             case .head, .pins, nil: model.takeKeys()
             }
         }
@@ -516,15 +434,12 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.openTree(model.treeRow(i))
             case .place(let place, _): model.openPlace(place.path)
-            case .head, .pins, .checked, nil: break
+            case .head, .pins, nil: break
             }
         }
 
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
-            if case .checked(let checked) = pointedAt, checked.count > 0 {
-                menu.addItem(BrowseMenu.item("Uncheck All") { [model] in model.uncheckAll() })
-            }
             guard let row = pointedAt, let path = path(row) else { return }
             menu.addItem(BrowseMenu.item("View Folder") { [model] in model.openPlace(path) })
             BrowseMenu.place(menu, URL(fileURLWithPath: path, isDirectory: true), isFolder: true, model)
@@ -534,7 +449,7 @@ struct BrowseSidebar: NSViewRepresentable {
             let path = switch row {
             case .folder(let i): model.treeRow(i).path
             case .place(let place, _): place.path
-            case .head, .pins, .checked: ""
+            case .head, .pins: ""
             }
             return path.isEmpty ? nil : path
         }

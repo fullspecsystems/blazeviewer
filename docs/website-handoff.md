@@ -11,7 +11,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - **Opening it:** in Browse select several files and choose Rename 12 Files… (right-click, the File menu, F2, or Shift-Return on the Mac). For one file it's
   Advanced Rename… in the same menus. Plain Rename for one file is still the field in the list.
 - **Without Browse,** or while the photo has the keys: File > Rename… (F2) asks for the new name of the photo on screen in a small dialog, and Advanced
-  Rename… opens the list for it. With checked photos (V) there's one item instead, Rename 12 Checked Files…, and F2 means those, too. It's gray for what can't
+  Rename… opens the list for it. **Rename 12 Checked Files…** is an item of its own below it (#414), without a key. It's gray for what can't
   be renamed: photos in an archive, pages of a PDF, a photo library.
 - **It's a window and holds nothing up:** move it, look at other photos, play a song, delete a file. A click on a row shows that file. A file that's deleted or renamed
   in Blaze meanwhile leaves the list or changes in it. Rename with other files selected gives the window those, and what was typed stays.
@@ -91,12 +91,13 @@ Folder, Undo, deleting or moving files.
 - **Browse on Linux:** the edge between the browser and the picture can be dragged, and Ctrl+click and Shift+click select several rows, as on the Mac and Windows.
 - **Several folders viewed together** are rows of the list, open, with their files below. The grid has all of their pictures side by side.
 - **Check in the menus** shows Command-K (Ctrl+K on Windows), because that works beside the photo and in the list. V still checks beside the photo, and is in Settings and Help.
-- **Checked:** always the last entry in Favorites, with the number of checked files. It lists them from all folders, with a column that says which. Shift-V leads there,
+- **Checked** (moved on 2026-12-31): a row above the part of the sidebar that scrolls, below Viewing, with the number of checked files and an x that unchecks them all (Undo brings them
+  back). It's there while something is checked. New pictures of the sidebar need it there and not in Favorites. On the Mac so far, Windows and Linux to follow. It lists them from all folders, with a column that says which. Shift-V leads there,
   and a second time back. Command-A selects them all for a command. The x under the pointer, or Uncheck All, takes the checks away, and Undo brings them back.
   Checks are never saved. Files on disk only: what's checked in an archive, a PDF or the Photos library is in the Thumbnails panel.
-- **What the commands beside the photo mean:** all checked files, in other folders, too: Rename, Move Checked To, Move Checked to Trash and Uncheck All. The small count in the
-  corner and the bar below the thumbnails have the whole number, with "2 in other folders" below it. The panel's own All | Checked shows only those of its folder.
-  Deleting asks first when some are in other folders. In an archive or a photo library it's only what's checked in there.
+- **What the commands mean (changed with task #414, see its entry above):** Rename, Advanced Rename and Delete are about the photo or the highlighted rows, never about
+  checked files. Those have commands that name them. The small count in the corner and the bar below the thumbnails have the whole number, with "2 in other folders" below it.
+  The panel's own All | Checked shows only those of its folder.
 - **Checked and selected are two things.** V checks, the checkmark says so, and it goes along from folder to folder. Selected are the blue rows of one list. Right-click has Check,
   Check 12 Files, and Select Checked Files. **All guides that say "selected" for photos with a checkmark need the new word**, and the pictures of those menus.
 - **View Folder** and **Go to Viewed** are beside the filter now, or in a line of their own in a narrow window.
@@ -119,6 +120,18 @@ Folder, Undo, deleting or moving files.
 
 - **Rename, one file:** the small dialog has the name selected and not its ending. Without an ending the file keeps its old one; typing another one that Blaze knows
   changes it (`.jpeg` to `.jpg`).
+
+**Unreleased · Rowan, Ember, Rafael · Which files a command is about (task #414)**
+
+- **Three words, three things:** the photo you're **viewing**, the rows you've **selected** (blue, in one list), and the files you've **checked** (a checkmark, across folders).
+- **Ordinary commands follow the keys.** Rename (F2), Advanced Rename and Delete are about the photo while you view it, and about the blue rows while you're in the list. Checking
+  files never changes that. With nothing selected in the list they do nothing and say "Nothing is selected in the file list".
+- **Commands for checked files name them and count them:** Rename 12 Checked Files…, Move 12 Checked Files to Trash… (Recycle Bin on Windows), Move or Copy 12 Checked Files Here. They
+  include checked files in other folders and those that a filter hides, and they work from the list as well. The first two have no key. Somebody can give them one under Shortcuts.
+- **Moving checked files to the Trash asks** when there are several, and when the single one isn't in sight. The three dots in the menu say so beforehand.
+- **An example worth having in the guide:** a folder with 100 photos, and a filter that finds 8. While you view a photo, Command-A (Ctrl+A) checks all 100. In the list it selects the
+  8, and Command-K (Ctrl+K) then checks those. To view only the 8, choose View, and then Command-A by the photo checks those 8.
+- **Correct every guide that says Rename, Move or Delete by the photo act on the checked files.** Pictures of the File menu are out of date, too.
 
 **Unreleased · Rowan · What goes along with a file (task #411)**
 

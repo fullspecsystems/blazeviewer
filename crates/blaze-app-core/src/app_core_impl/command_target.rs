@@ -35,6 +35,11 @@ impl AppCore {
             file: self.can_modify_file(),
             checked: self.checked_on_disk().count,
             asks: self.trash_checked_asks(),
+            // As `deselect_all` does it: all files on a disk when some are in other folders, and otherwise what's checked in what's open.
+            unchecks: match self.unchecks_the_disk() {
+                true => (self.browse_checked().count, true),
+                false => (self.selection.len(), false),
+            },
             library,
         }
     }
@@ -69,6 +74,12 @@ impl AppCore {
         rows
     }
 
+    /// Uncheck All by the photo is about every checked file on a disk: some are in other folders, or nothing is checked in what's open, such as an archive.
+    pub(super) fn unchecks_the_disk(&self) -> bool {
+        let others = self.selection.is_empty() && self.browse_checked().count > 0;
+        others || !self.checked_elsewhere().is_empty()
+    }
+
     /// The files that a command for the checked ones is about: all that are on a disk, in whichever folders. What's checked in an archive or a library is only known in there,
     /// so with something checked in the one that's open, it's that, and no file on a disk.
     pub(super) fn checked_files(&self) -> Vec<Placed> {
@@ -85,9 +96,22 @@ impl AppCore {
         if let Some(known) = known.as_ref().filter(|k| k.changes == changes) {
             return known.clone();
         }
-        let mut files = self.checked_files();
-        let count = files.len();
-        let one = files.pop().filter(|_| count == 1);
+        // Counted without making a list, as there can be tens of thousands and somebody checks one after the other.
+        let items = self.selection.items();
+        let on_disk = |path: &Path| blaze_source::photo_library_of(path).is_none();
+        let here = items
+            .iter()
+            .filter(|&&i| self.source.path(i).is_some_and(on_disk));
+        let mut count = here.count() + self.checked_elsewhere().len();
+        if count == 0 && self.selection.is_empty() {
+            count = self
+                .selection
+                .on_disk()
+                .map(Path::new)
+                .filter(|p| on_disk(p))
+                .count();
+        }
+        let one = (count == 1).then(|| self.checked_files().pop()).flatten();
         known
             .insert(CheckedOnDisk {
                 changes,

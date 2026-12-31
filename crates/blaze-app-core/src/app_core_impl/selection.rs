@@ -97,7 +97,7 @@ impl AppCore {
     ///
     /// Where the commands mean files in other folders, too, this one does as well.
     pub fn deselect_all(&mut self) {
-        if !self.checked_elsewhere().is_empty() {
+        if self.unchecks_the_disk() {
             return self.uncheck_all_files();
         }
         let (deck, place, ids) = self.selection.all_ids();

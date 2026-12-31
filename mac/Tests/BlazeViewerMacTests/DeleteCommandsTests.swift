@@ -16,7 +16,7 @@ final class DeleteCommandsTests: XCTestCase {
     /// Each has its own id, so that none can stand in for another.
     func testTheCoreHasThemAll() {
         let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
-        let ids = ["rename", "advanced_rename", "rename_checked", "delete", "delete_permanent", "delete_selected"]
+        let ids = ["rename", "advanced_rename", "rename_checked", "delete", "delete_permanent", "delete_selected", "deselect_all"]
         XCTAssertEqual(model.fileCommands.map(\.id), ids)
         XCTAssertEqual(model.fileCommands.first?.title, "Rename…")
         XCTAssertFalse(model.fileCommands.contains(where: \.enabled), "there's no photo, and nothing is checked")
