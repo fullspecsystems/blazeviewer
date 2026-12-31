@@ -226,7 +226,7 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 - **2026-12-30 · Rowan · #412, the shared part and the Mac.** The command for the whole Trash is gone, with its script, alert, bridge call and its clean-up of Undo.
   - `trashed.rs` has the list (in memory only), its words and what a look finds. `app_core_impl/trashed.rs` has the command: a thread looks at all of them, then comes the
     question about exactly those, and after Yes the file queue takes one after the other. Esc stops between two. `delete.rs` has the four functions that a system fills in
-    (`from_trash` for the Mac, `elsewhere` for the others) and `DELETES_FROM_TRASH`.
+    (`from_trash` for the Mac, `elsewhere` for the others) and `deletes_from_trash()`.
   - **Which one it is:** the disk's number of the file in its folder, just before it went, has to be that of the entry in the Trash. Of a folder, everything in it is noted too. An
     entry whose disk time of last change (`ctime`) is another one counts as changed, so taken out and put back in is somebody else's doing.
   - **Between looking and deleting:** the entry first gets a name that nobody else knows, is looked at again under that name, and then goes, or gets its old name back.

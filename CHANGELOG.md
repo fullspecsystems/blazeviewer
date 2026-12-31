@@ -74,8 +74,8 @@ with any pre-release suffix carried only by the tag.
 
 - Names with accents are sorted beside their letters, as in Finder and Explorer: Äpfel comes after apfel, and not after zebra. That's also the order in which
   photos follow each other.
-- On the Mac and Linux, File > Permanently Delete Trashed Items deletes for good what you moved to the Trash in Blaze since you opened it, and
-  nothing else in the Trash. Sort through your photos with Undo at hand, then free the space in one go. Blaze asks first and lists the
+- File > Permanently Delete Trashed Items deletes for good what you moved to the Trash or Recycle Bin in Blaze since you opened it, and
+  nothing else in there. Sort through your photos with Undo at hand, then free the space in one go. Blaze asks first and lists the
   items, with their size and when you threw them away. The list is never saved, and quitting deletes nothing. The shortcut on the Mac is
   Shift-Command-Backspace.
 - On the Mac, moving something to the Trash has a sound, and undoing that has another one, as in Finder. It follows Play user interface sound effects

@@ -150,7 +150,7 @@ Folder, Undo, deleting or moving files.
 - Programs, scripts and links are never opened from Blaze. For those there's only Show in Finder.
 - Windows has the same question, with Show in File Explorer. Linux names no app and offers Show in File Manager.
 
-**Unreleased · Rowan · Permanently delete what was trashed in this session (Mac and Linux so far, task #412)**
+**Unreleased · Rowan · Permanently delete what was trashed in this session (task #412)**
 
 - **File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace).** Deletes for good what somebody has moved to the Trash in Blaze since it was started. Everything
   else in the Trash stays, whichever program put it there. It's gray while there's nothing.
@@ -158,7 +158,7 @@ Folder, Undo, deleting or moving files.
 - What was brought back isn't in it. Neither is a photo deleted from the Apple Photos library, nor anything from an earlier session: the list is only in memory, and quitting deletes
   nothing.
 - An item that was changed, replaced, or taken out of the Trash and put back since then is left alone, and Blaze says so. A Live Photo goes with its video, or both stay.
-- Don't call it secure erasure. Windows: built, and off until it's been tried with a real Recycle Bin.
+- Don't call it secure erasure. Windows has it too, without a shortcut, on NTFS and ReFS drives. A file that another program has open stays, and Blaze says how many did.
 - A locked item, or a folder with something locked in it, stays whole. On a memory card (exFAT) Blaze can't tell for sure which item is which, so nothing there is offered, and
   it says so.
 - There's no command for the whole Trash. If a draft mentions Empty Trash in Blaze, it never shipped.

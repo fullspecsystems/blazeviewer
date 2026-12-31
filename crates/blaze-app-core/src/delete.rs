@@ -769,15 +769,10 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
     crate::rename::rename_no_replace(&handle.trashed, &handle.original).map_err(|e| e.to_string())
 }
 
-/// Whether Blaze can delete one entry of the Trash for good, and be sure that it's that one (task #412). Where it can't, there's no such command.
-pub const DELETES_FROM_TRASH: bool = cfg!(unix);
-
-/// The same, and on Windows also while it's being tried: in the tests, and with `PB_DELETE_TRASHED=1` in the VM's test account
-/// (Armin), until the real Recycle Bin has shown it. The shells show the command when this says so.
+/// Whether Blaze can delete one entry of the Trash for good, and be sure that it's that one (task #412). Where it can't, there's no such command. Shown with the real Recycle Bin on
+/// 31 December 2026 (Armin): 35 checks, and nothing went but what Blaze had put there.
 pub fn deletes_from_trash() -> bool {
-    static TRIED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let tried = || std::env::var_os("PB_DELETE_TRASHED").is_some_and(|v| v == "1");
-    DELETES_FROM_TRASH || (cfg!(windows) && (cfg!(test) || *TRIED.get_or_init(tried)))
+    cfg!(any(unix, windows))
 }
 
 #[cfg(windows)]
