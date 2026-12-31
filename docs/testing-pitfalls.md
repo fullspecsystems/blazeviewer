@@ -111,6 +111,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **In a PowerShell script, a condition is never true inside `Wait-Until`, though it is outside:** a function sees the variables of whoever calls it, and
   `Wait-Until`'s own parameters are `$c` and `$ms`. A block that uses a `$c` of the script gets the helper's instead. Give the script's variables longer names.
   (Hit 2026-12-31.)
+- **One press of Space moves two photos, in a virtual Mac only.** Keys sent to a Parallels machine as press, a pause of 80 ms and release can arrive held for a third of a second,
+  which is longer than the quarter after which Blaze goes on by itself. It looks like a key that counts twice. Send press and release back to back, and log the key events inside the
+  machine: one key-down without repeats means that it was held. (Hit on macOS 15, 2026-12-31.)
 
 ## Updates (Velopack)
 
