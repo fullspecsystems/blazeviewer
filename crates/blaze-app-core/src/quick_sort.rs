@@ -1157,6 +1157,12 @@ fn move_file_with(
     let before = FileStamp::of(from);
     match rename(from, to) {
         Ok(()) => return Ok((SortMode::Move, renamed_to(before, to))),
+        // It couldn't go away afterwards, and there would be two. On one drive the system says no as well.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::CrossesDevices && crate::delete::is_locked(from) =>
+        {
+            return Err(format!("{LOCKED} {e}"));
+        }
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
         Err(e) => return Err(e.to_string()),
     }
@@ -3786,6 +3792,12 @@ mod tests {
             assert!(done.unwrap().success());
         };
         lock("uchg", &src);
+        let there = to.join("moved.jpg");
+        let other_drive = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+        let moved = move_file_with(&src, &there, other_drive, copy_whole, |p| {
+            std::fs::remove_file(p)
+        });
+        assert!(moved.unwrap_err().starts_with(LOCKED) && !there.exists());
         let out = file_photo(&src, &to, SortMode::Copy, FileStamp::of(&src), None, None);
         let there: Vec<_> = std::fs::read_dir(&to)
             .unwrap()

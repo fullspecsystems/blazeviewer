@@ -40,7 +40,7 @@ fn drawn(core: &mut AppCore, log: &Mutex<AuxLog>) -> usize {
         let reads = core
             .audio_play
             .as_ref()
-            .is_some_and(|a| a.karaoke.is_opening());
+            .is_some_and(|a| a.karaoke.is_opening() || a.karaoke.may_get_better());
         if !reads {
             return log.lock().unwrap().viewer_presents - before;
         }

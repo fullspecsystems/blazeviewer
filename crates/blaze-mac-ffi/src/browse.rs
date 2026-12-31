@@ -910,6 +910,7 @@ mod tests {
         std::fs::write(dir.join("b.jpg"), b"abcd").unwrap();
         let mut h = crate::tests::test_handle(800, 600, 1.0);
         h.browse_show(true);
+        h.browse_sizes_in_sight(false);
         h.browse_to(&dir.display().to_string());
         let settle = |h: &mut AppCoreHandle| {
             let end = Instant::now() + Duration::from_secs(10);
@@ -951,6 +952,15 @@ mod tests {
         assert!(!h.browse_check(view.version, 0, false), "a folder");
         assert!(!h.browse_open(view.version - 1, 2), "it was drawn before");
         assert!(h.browse_row(99).name.is_empty() && h.browse_tile_key(99) == 0);
+        // With a Size column the folder gets its size, too.
+        h.browse_sizes_in_sight(true);
+        let end = Instant::now() + Duration::from_secs(10);
+        while h.browse_row(0).size != 0 {
+            assert!(Instant::now() < end, "no size");
+            settle(&mut h);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!h.browse_row(0).more);
         h.browse_set_filter("B");
         assert_eq!(settle(&mut h).rows, 1);
         assert!(h.browse_back());

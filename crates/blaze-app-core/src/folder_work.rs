@@ -964,6 +964,58 @@ pub(crate) mod tests {
         assert!(Moved::together(&[]).is_none());
     }
 
+    /// The same with a real drive that tells them apart: nothing of the copy stays, and the first folder is as it was, also after a move.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_with_two_names_for_one_stays_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (card, image) = (dir.path().join("card"), dir.path().join("card.dmg"));
+        std::fs::create_dir(&card).unwrap();
+        let run = |args: &[&str]| {
+            let done = std::process::Command::new("hdiutil")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                done.status.success(),
+                "{}",
+                String::from_utf8_lossy(&done.stderr)
+            );
+        };
+        let (image, at) = (image.to_str().unwrap(), card.to_str().unwrap());
+        let fs = "Case-sensitive APFS";
+        run(&[
+            "create", "-quiet", "-size", "32m", "-fs", fs, "-volname", "CARD", image,
+        ]);
+        run(&["attach", "-quiet", "-nobrowse", "-mountpoint", at, image]);
+        let tried = std::panic::catch_unwind(|| {
+            let go = AtomicBool::new(false);
+            let from = card.join("Trip");
+            std::fs::create_dir(&from).unwrap();
+            std::fs::write(from.join("IMG_1.JPG"), "the camera's").unwrap();
+            std::fs::write(from.join("IMG_1.jpg"), "edited").unwrap();
+            let there = dir.path().join("there");
+            std::fs::create_dir(&there).unwrap();
+            let (first, to) = (from.clone(), there.join("Trip"));
+            let copy = FolderWork::Copy {
+                from: first.clone(),
+                to: to.clone(),
+            };
+            for work in [copy, FolderWork::Move { from: first, to }] {
+                let why = work.run_now(&go).map(|done| done.at).unwrap_err();
+                assert!(why.contains("same name"), "{why}");
+                assert_eq!(std::fs::read_dir(&there).unwrap().count(), 0);
+                let text = |name: &str| std::fs::read_to_string(from.join(name)).unwrap();
+                assert_eq!(
+                    (&*text("IMG_1.JPG"), &*text("IMG_1.jpg")),
+                    ("the camera's", "edited")
+                );
+            }
+        });
+        run(&["detach", "-quiet", "-force", at]);
+        tried.unwrap();
+    }
+
     /// `IMG_1.JPG` and `IMG_1.jpg` from a drive that tells them apart, on one that doesn't: the second replaced the first, and after a move the first was only in the Trash. No drive in a test
     /// is like that, so the first one is there already.
     #[test]
