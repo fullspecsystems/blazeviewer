@@ -1434,7 +1434,7 @@ impl AppCore {
         } else {
             folder_name
         };
-        self.show_toast(&format!("No images in \u{201c}{name}\u{201d}"));
+        self.show_toast(&format!("No viewable files in \u{201c}{name}\u{201d}"));
     }
 
     /// Install a resolved archive playlist ([`CoreEvent::ArchiveResolved`], NS0 5.6 Step 3): the
@@ -2097,7 +2097,7 @@ impl AppCore {
                         // Nothing with photos in that direction (or the search
                         // hit its cap/budget): non-blocking feedback, never the
                         // modal — that stays for explicit opens (#49).
-                        self.show_toast("No more folders with images");
+                        self.show_toast("No more folders with viewable files");
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}

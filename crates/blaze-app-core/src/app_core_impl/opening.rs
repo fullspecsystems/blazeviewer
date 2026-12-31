@@ -126,7 +126,7 @@ impl AppCore {
     /// Show exactly these files.
     pub(super) fn open_list(&mut self, list: crate::scan::Resolved) {
         if list.source.is_empty() {
-            eprintln!("{}: no supported images in that selection", crate::APP_NAME);
+            eprintln!("{}: no viewable files in that selection", crate::APP_NAME);
             return;
         }
         // `--start-at`, `--shuffle` and `--reverse` are about what comes up first.

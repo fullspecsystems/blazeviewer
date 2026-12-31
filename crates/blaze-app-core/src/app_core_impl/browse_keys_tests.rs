@@ -849,6 +849,38 @@ fn outline(core: &AppCore) -> Vec<String> {
     (0..core.browse_view().rows).map(|r| line(row(r))).collect()
 }
 
+/// The owner couldn't close C:\\PerfLogs, which nobody may look into, while another folder was open in the list (2026-12-30). With nothing in it the listing was as before,
+/// so nobody drew its arrow anew.
+#[test]
+fn a_folder_with_nothing_in_it_closes_beside_another_open_one() {
+    let (_dir, root) = tree(&FILES);
+    for name in ["empty", "empty too"] {
+        std::fs::create_dir(root.join(name)).unwrap();
+    }
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_to(root.clone());
+    settle(&mut core);
+    let at = |core: &AppCore, name: &str| {
+        let mut rows = 0..core.browse_view().rows;
+        let row = rows.find(|&r| core.browse_row(r).unwrap().name == name);
+        At {
+            version: core.browse_view().version,
+            row: row.unwrap(),
+        }
+    };
+    for name in ["trip", "empty", "empty too"] {
+        for open in [true, false, true] {
+            let row = at(&core, name);
+            assert!(core.browse_set_open(row, open));
+            settle(&mut core);
+            // The hosts draw the rows anew for another version, and only then.
+            assert_ne!(core.browse_view().version, row.version, "{name}, {open}");
+            let now = core.browse_row(at(&core, name).row).unwrap();
+            assert_eq!(now.is_open, open, "{name}");
+        }
+    }
+}
+
 /// The owner, 2026-12-29: the right arrow opens a folder in the list without going into it, as in Finder, and the left one
 /// closes it. From a file in there, the left one goes to its folder first.
 #[test]

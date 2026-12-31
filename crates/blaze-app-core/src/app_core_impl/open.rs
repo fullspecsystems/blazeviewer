@@ -233,7 +233,7 @@ impl AppCore {
                 let names = (0..full.len()).map(|i| full.name(i));
                 match crate::folder_tree::sibling_scope(names, &scope.prefix, dir) {
                     Some(sib) => self.rescope_archive(sib),
-                    None => self.show_toast("No more folders with images"),
+                    None => self.show_toast("No more folders with viewable files"),
                 }
                 return;
             }
@@ -261,7 +261,7 @@ impl AppCore {
                     true, // archives_only — flick archive → archive
                 ));
             } else {
-                self.show_toast("No more folders with images");
+                self.show_toast("No more folders with viewable files");
             }
             return;
         }

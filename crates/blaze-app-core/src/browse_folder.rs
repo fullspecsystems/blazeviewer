@@ -445,6 +445,8 @@ pub(crate) struct Reading {
     pub off: Arc<AtomicBool>,
     pub answer: Receiver<(Read, Parts)>,
     pub asked: Instant,
+    /// A folder was opened or closed in the list, so its row is another one, also when there's nothing in it.
+    pub unfolds: bool,
 }
 
 impl Drop for Reading {

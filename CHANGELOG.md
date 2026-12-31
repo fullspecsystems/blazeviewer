@@ -83,6 +83,7 @@ with any pre-release suffix carried only by the tag.
 - **Fit is 9 now, and Crop to Fill is 8.** They've changed places, so that 9 and 0 are fit and actual size with Command or Ctrl and without, as in Preview. 0 still goes to actual
   size and back.
 - On Windows and Linux, Recursive (This Folder) is Alt+R now, and Ctrl+R turns the photo. On the Mac it's still Control-R. Shortcuts you've changed in Settings stay as they are.
+- A folder with nothing in it for Blaze says "No viewable files", and not "No images": Blaze shows videos, music, PDFs and more as well.
 - The menus show the shortcut with Command or Ctrl for zoom, fit, actual size and rotate, because that one works in Browse's list as well.
 - Command-Return, or Ctrl+Enter, exports only while the Export panel is open. It used to open the panel, too, which E and File > Export still do.
 - Keys without Ctrl or Command go by what's printed on them, on every keyboard: on a French keyboard, M mutes from the key marked M. Menus, tooltips, Help and Settings call each key what's printed on it, such as Ù or ^. Linux still shows the US names.

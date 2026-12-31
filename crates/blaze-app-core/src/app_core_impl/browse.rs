@@ -669,6 +669,7 @@ impl AppCore {
         if !(b.visible && old && wanted) || b.reading.is_some() {
             return;
         }
+        let unfolds = b.opened;
         (b.stale, b.shown, b.opened) = (false, Some(shown), false);
         // What's there already is only woven anew. The rows on screen are still from it, so it stays until then.
         let mut parts = match anew {
@@ -686,6 +687,7 @@ impl AppCore {
             off: off.clone(),
             answer,
             asked,
+            unfolds,
         });
         // A folder that's opened in the list may be on a drive of its own, or one the Mac asks about. That's the one that can
         // take long, so it's the one this counts for.
@@ -715,6 +717,7 @@ impl AppCore {
         let Some(reading) = &self.browse.reading else {
             return false;
         };
+        let unfolds = reading.unfolds;
         let (read, parts) = match reading.answer.try_recv() {
             Ok(read) => read,
             Err(TryRecvError::Empty) => return false,
@@ -727,7 +730,7 @@ impl AppCore {
             _ => Some(false),
         };
         self.browse_was_read(same == Some(false));
-        if same == Some(true) && self.browse.trouble.is_none() {
+        if same == Some(true) && self.browse.trouble.is_none() && !unfolds {
             self.browse.reading = None;
             self.read_for_browse(); // something may have changed in there meanwhile
             return false;

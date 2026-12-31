@@ -8070,7 +8070,9 @@ fn main() {
             resolved.source.len()
         );
         if resolved.source.is_empty() {
-            eprintln!("(no images - drop an image or folder on the window, or press O to open)");
+            eprintln!(
+                "(nothing to view - drop a file or folder on the window, or press O to open)"
+            );
         }
     }
 
