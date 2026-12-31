@@ -138,6 +138,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **Delete sent with `SendInput` or `keybd_event` arrives as the number pad's key** unless it's marked as
   extended (`KEYEVENTF_EXTENDEDKEY`). With it, Shift+Delete brings its question; without it, it didn't. By Windows'
   documentation the arrows, Home, End, Page Up and Page Down are extended keys too. (Hit 2026-12-31.)
+- **A test window outside the screen is never asked to draw.** `UpdateWindow` or an ordinary `RedrawWindow` brings no
+  `WM_PAINT`, since nothing of it can be seen, so a test that counts them gets 0. `RedrawWindow` with
+  `RDW_INTERNALPAINT` sends one anyway. (Hit 2026-12-31.)
 - **A window switched off with `EnableWindow` still gets posted messages.** `PostMessage` with a key or a click
   goes round the lock, so a test that posts reports a fault that nobody can cause by hand. Test what's
   behind a question with real input. (Hit 2026-12-31.)
