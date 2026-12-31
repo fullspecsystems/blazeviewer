@@ -30,6 +30,20 @@ struct Inbox {
     owed: AtomicBool,
 }
 
+impl Inbox {
+    /// What a screen reader asked to be done since the last frame: nothing while the window `waits`, and it's gone then.
+    fn take(&self, waits: bool) -> Vec<ActionRequest> {
+        let Ok(mut actions) = self.actions.lock() else {
+            return Vec::new();
+        };
+        let all: Vec<ActionRequest> = actions.drain(..).collect();
+        match waits {
+            true => Vec::new(),
+            false => all,
+        }
+    }
+}
+
 /// The screen readers' view of one window drawn with egui.
 pub struct Access {
     adapter: Adapter,
@@ -110,16 +124,20 @@ impl Access {
 
     /// Before a frame: egui builds the tree from now on if a screen reader has asked for it, and what it asked to be done
     /// goes in with the frame's input.
-    pub fn before_frame(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+    /// `waits`: the window is switched off behind a question ([`crate::waits`]), and what a screen reader asked to be done
+    /// in it is let go, as a click would be. It's so for everybody, a screen reader too (Rowan).
+    pub fn before_frame(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, waits: bool) {
         let wanted = self.inbox.wanted.load(Ordering::Acquire);
         if wanted && !self.building {
             ctx.enable_accesskit();
         }
         self.building = wanted;
-        if let Ok(mut actions) = self.inbox.actions.lock() {
-            raw.events
-                .extend(actions.drain(..).map(egui::Event::AccessKitActionRequest));
-        }
+        raw.events.extend(
+            self.inbox
+                .take(waits)
+                .into_iter()
+                .map(egui::Event::AccessKitActionRequest),
+        );
     }
 
     /// Nothing of egui's is shown any more, and no frame will say so: the system is given a tree with only the window, so
@@ -140,5 +158,31 @@ impl Access {
             }
             self.adapter.update_if_active(|| update);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::accesskit::{Action, NodeId};
+
+    /// What a screen reader asked to be done in the main window while a question is open is let go, not kept for later
+    /// (Rowan: a viewer that's switched off is so for everybody). Afterwards its requests come as before.
+    #[test]
+    fn a_screen_readers_press_behind_a_question_goes_nowhere() {
+        let inbox = Inbox::default();
+        let press = || ActionRequest {
+            action: Action::Default,
+            target: NodeId(7),
+            data: None,
+        };
+        inbox.actions.lock().unwrap().push(press());
+        assert!(inbox.take(true).is_empty(), "nothing behind the question");
+        assert!(
+            inbox.take(false).is_empty(),
+            "and nothing kept for after it"
+        );
+        inbox.actions.lock().unwrap().push(press());
+        assert_eq!(inbox.take(false).len(), 1);
     }
 }

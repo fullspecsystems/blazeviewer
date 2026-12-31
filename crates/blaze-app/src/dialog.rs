@@ -1464,7 +1464,9 @@ impl DialogWindow {
         // so it survives egui's own theme bookkeeping.
         pbui::apply_style(&self.egui_ctx, self.dark_ui);
         let mut raw_input = self.egui_state.take_egui_input(&self.window);
-        self.access.before_frame(&self.egui_ctx, &mut raw_input);
+        // A question's own window is the one that answers.
+        self.access
+            .before_frame(&self.egui_ctx, &mut raw_input, false);
         let ctx = self.egui_ctx.clone();
         let kind = self.kind;
         let dark_ui = self.dark_ui;
