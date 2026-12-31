@@ -3289,8 +3289,8 @@
           {
             "id": 3,
             "title": "Listen to it with VoiceOver on a Mac",
-            "description": "In a test Mac, not on anybody's own.",
-            "status": "pending"
+            "description": "In a test Mac, not on anybody's own. 2026-12-31 (Fabio): the names were set on the controls and never arrived; they're on the cells now (Says.swift), and the gaps in the toolbar, Browse, the tabs, the playback position and Settings are filled. The reading afterwards in a test Mac follows. Only ears can say how VoiceOver reads a row of Browse and the transcript, which is one text area.",
+            "status": "in-progress"
           },
           {
             "id": 4,
