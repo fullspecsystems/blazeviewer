@@ -144,6 +144,8 @@ struct Shared {
     pressed: Option<usize>,
     /// For the app's next turn.
     actions: Vec<PanelAction>,
+    /// Narrator's stand-in for each button ([`sync_proxies`]), and whether it's one that's on or off.
+    proxies: Vec<(isize, bool)>,
     icons: isize,
     words: isize,
     small: isize,
@@ -265,6 +267,7 @@ impl NativeToolbar {
             if tools_changed {
                 retool(&s);
             }
+            sync_proxies(&mut s);
         });
         // SAFETY: our own window's repaint.
         unsafe {
@@ -596,6 +599,141 @@ fn lay_out(
     });
     buttons.push(full);
     (buttons, lines, counter)
+}
+
+/// Whether a button is on or off rather than done once: Browse, Play, the slideshow and the panels.
+fn toggles(b: &Button) -> bool {
+    matches!(
+        b.does,
+        Does::Browse
+            | Does::Click(
+                Action::PlayPause
+                    | Action::SlideshowToggle
+                    | Action::FolderTree
+                    | Action::Info
+                    | Action::FullExif
+            )
+    )
+}
+
+/// What using a button asks of the app: a held one goes once when it's used without a mouse.
+fn used(does: Does, actions: &mut Vec<PanelAction>) {
+    match does {
+        Does::Browse => actions.push(PanelAction::ToggleBrowse),
+        Does::Click(action) => actions.push(PanelAction::ToolbarAction(action)),
+        Does::Hold(action) => {
+            actions.push(PanelAction::ToolbarNavPress(action));
+            actions.push(PanelAction::ToolbarNavRelease);
+        }
+    }
+}
+
+/// Narrator's view of the strip (Rowan: it mustn't lose that against the egui one, which Narrator can't read at all): on
+/// each button lies a real button control, which draws nothing and lets the mouse through to the strip, so the strip
+/// still draws and handles everything itself. It has the button's words with its key, says whether it can be used, and a
+/// button that's on or off is a push-like check box that says which. Narrator's "press" clicks it ([`proxy_proc`]).
+fn sync_proxies(s: &mut Shared) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowTextW, WS_EX_TRANSPARENT, WS_VISIBLE};
+    const BS_PUSHBUTTON: u32 = 0x0;
+    const BS_AUTOCHECKBOX: u32 = 0x3;
+    const BS_PUSHLIKE: u32 = 0x1000;
+    const BM_SETCHECK: u32 = 0x00F1;
+    let parent = HWND(s.hwnd as *mut _);
+    let kinds: Vec<bool> = s.buttons.iter().map(toggles).collect();
+    // SAFETY: child windows of our own toolbar, made, changed and destroyed on its thread.
+    unsafe {
+        if s.proxies.iter().map(|(_, t)| *t).ne(kinds.iter().copied()) {
+            for (h, _) in s.proxies.drain(..) {
+                let _ = DestroyWindow(HWND(h as *mut _));
+            }
+            for (i, &toggle) in kinds.iter().enumerate() {
+                let style = if toggle {
+                    BS_AUTOCHECKBOX | BS_PUSHLIKE
+                } else {
+                    BS_PUSHBUTTON
+                };
+                let Ok(h) = CreateWindowExW(
+                    WS_EX_TRANSPARENT,
+                    w!("BUTTON"),
+                    PCWSTR::null(),
+                    WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(parent),
+                    Some(HMENU((0x100 + i) as *mut _)),
+                    None,
+                    None,
+                ) else {
+                    continue;
+                };
+                let _ = SetWindowSubclass(h, Some(proxy_proc), 0x5450, i);
+                s.proxies.push((h.0 as isize, toggle));
+            }
+        }
+        for ((h, _), b) in s.proxies.iter().zip(&s.buttons) {
+            let h = HWND(*h as *mut _);
+            let words = wide(&b.tip);
+            let _ = SetWindowTextW(h, PCWSTR(words.as_ptr()));
+            let r = b.rect;
+            let _ = SetWindowPos(
+                h,
+                None,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let _ = EnableWindow(h, b.enabled);
+            if toggles(b) {
+                SendMessageW(
+                    h,
+                    BM_SETCHECK,
+                    Some(WPARAM(usize::from(b.on))),
+                    Some(LPARAM(0)),
+                );
+            }
+        }
+    }
+}
+
+/// A stand-in draws nothing, lets the mouse through to the strip, and Narrator's click on it uses its button.
+unsafe extern "system" fn proxy_proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _: usize,
+    index: usize,
+) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::WM_NCHITTEST;
+    const HTTRANSPARENT: isize = -1;
+    const BM_CLICK: u32 = 0x00F5;
+    match msg {
+        WM_NCHITTEST => return LRESULT(HTTRANSPARENT),
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let _ = BeginPaint(h, &mut ps);
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        BM_CLICK => {
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                if let Some(does) = s.buttons.get(index).filter(|b| b.enabled).map(|b| b.does) {
+                    used(does, &mut s.actions);
+                }
+            });
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    windows::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp)
 }
 
 /// A tooltip window for the toolbar, its words asked for when they're shown. Dark in the dark theme.
@@ -1077,6 +1215,32 @@ mod tests {
             browse: Some(true),
             can_delete: true,
         }
+    }
+
+    /// Narrator's press: a held button goes once, the others as their click; the panels and Play are on or off.
+    #[test]
+    fn a_press_without_the_mouse_does_what_a_click_does() {
+        let mut actions = Vec::new();
+        used(Does::Hold(Action::Next), &mut actions);
+        used(Does::Click(Action::Delete), &mut actions);
+        used(Does::Browse, &mut actions);
+        assert!(matches!(
+            &actions[..],
+            [
+                PanelAction::ToolbarNavPress(Action::Next),
+                PanelAction::ToolbarNavRelease,
+                PanelAction::ToolbarAction(Action::Delete),
+                PanelAction::ToggleBrowse
+            ]
+        ));
+        let keymap = Keymap::defaults();
+        let (buttons, _, _) = lay_out(&state(), &keymap, 1400, 1.0);
+        let on_off: Vec<bool> = buttons.iter().map(toggles).collect();
+        assert_eq!(
+            on_off.iter().filter(|t| **t).count(),
+            6,
+            "Browse, Play, Slideshow and the three panels"
+        );
     }
 
     /// The same buttons as the egui strip, side by side without touching, the counter before Full Screen at the right, and
