@@ -1077,7 +1077,8 @@ fn remove_even_read_only(path: &Path) -> std::io::Result<()> {
         done => return done,
     };
     let about = std::fs::symlink_metadata(path)?;
-    if !about.is_file() || !about.permissions().readonly() {
+    // Elsewhere it's the folder that says no, and then the file's own rights are none of our business.
+    if cfg!(not(windows)) || !about.is_file() || !about.permissions().readonly() {
         return Err(refused);
     }
     let set = |read_only: bool| {
@@ -3346,6 +3347,33 @@ mod tests {
             "its mark came back with it"
         );
         read_only(&src, false);
+    }
+
+    /// Where a file can't be removed because its folder says no, its own rights stay as they are, also for a moment.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_says_no_changes_nothing_about_its_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = TempTree::new("folder_says_no");
+        let file = t.write("kept/a.jpg", "pixels");
+        let set = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        set(&file, 0o440);
+        let before = std::fs::metadata(&file).unwrap();
+        set(&t.path("kept"), 0o500);
+        let refused = remove_even_read_only(&file);
+        let after = std::fs::metadata(&file);
+        set(&t.path("kept"), 0o700);
+        if refused.is_ok() {
+            return; // as root, nothing says no
+        }
+        use std::os::unix::fs::MetadataExt;
+        let after = after.unwrap();
+        assert_eq!(
+            (after.mode(), after.ctime_nsec()),
+            (before.mode(), before.ctime_nsec())
+        );
     }
 
     /// Undo of a copy takes back its own read-only copy, after the same check of what it is, and leaves nothing behind.

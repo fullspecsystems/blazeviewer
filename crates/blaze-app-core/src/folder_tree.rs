@@ -408,14 +408,11 @@ pub(crate) fn hidden(name: &str, path: &Path) -> bool {
 
 /// The Recycle Bin's own folder on a drive, or anything in it: Windows keeps deleted files there under names of its own,
 /// beside the records it shows them by (`$I…`, which aren't what their ending says). It's Windows' to show, and Blaze
-/// leaves it alone (JD, 2026-12-31). Older Windows called it `RECYCLER` or `RECYCLED`.
+/// leaves it alone (JD, 2026-12-31). Not the names it had until Windows XP, `RECYCLER` and `RECYCLED`: somebody may well have a folder of photos that's called that,
+/// and it would look empty.
 pub(crate) fn is_recycle_bin(path: &Path) -> bool {
-    path.components().any(|c| {
-        let name = c.as_os_str().to_string_lossy();
-        ["$Recycle.Bin", "RECYCLER", "RECYCLED"]
-            .iter()
-            .any(|bin| name.eq_ignore_ascii_case(bin))
-    })
+    let is = |name: &std::ffi::OsStr| name.eq_ignore_ascii_case("$Recycle.Bin");
+    path.components().any(|c| is(c.as_os_str()))
 }
 
 #[cfg(windows)]

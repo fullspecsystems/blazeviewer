@@ -1975,6 +1975,7 @@ mod stream_video_tests {
             "$Recycle.Bin/S-1-5-21/$R4KV674.JPG",
             "$Recycle.Bin/S-1-5-21/$I4KV674.JPG",
             ".hidden/b.jpg",
+            "Recycled/art.jpg",
         ] {
             let path = root.join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -2015,13 +2016,22 @@ mod stream_video_tests {
             .filter_map(|i| deck.source.path(i).map(Path::to_path_buf))
             .collect();
         found.sort();
-        assert_eq!(found, [root.join("a.jpg"), root.join("sub").join("c.jpg")]);
-        let bin = root.join("$Recycle.Bin").join("S-1-5-21");
-        let listed = crate::browse_folder::read(
-            &bin,
-            Shown::ALL,
-            &std::sync::atomic::AtomicBool::new(false),
+        let art = root.join("Recycled").join("art.jpg");
+        let own = [art, root.join("a.jpg"), root.join("sub").join("c.jpg")];
+        assert_eq!(
+            found, own,
+            "a folder that somebody has called Recycled is theirs"
         );
+        let read = |folder: &Path| {
+            crate::browse_folder::read(
+                folder,
+                Shown::ALL,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+        };
+        let theirs = read(&root.join("Recycled"));
+        assert!(theirs.is_ok_and(|l| l.files.len() == 1));
+        let listed = read(&root.join("$Recycle.Bin").join("S-1-5-21"));
         let listed = listed.unwrap_or_else(|_| panic!("the bin's folder can be read"));
         assert!(listed.files.is_empty() && listed.folders.is_empty() && listed.left_out == 0);
     }
