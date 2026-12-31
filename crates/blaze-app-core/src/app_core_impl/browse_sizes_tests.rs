@@ -49,7 +49,9 @@ fn added_up(core: &mut AppCore) {
         // The plan has to be about the rows there are now. Read again just as the sizes came in, they had another version, and this ended before the sorting (the CI, 2026-12-31).
         let planned = b.sizes.planned.is_some_and(|plan| plan.0 == b.version);
         let sorted = b.sort.by != SortBy::Size || b.sizes.sorted == b.sizes.told;
-        if b.sizes.adding.is_none() && planned && sorted && b.rows_match() {
+        // Asked for the new order isn't there yet: the rows come from a thread, a moment later.
+        let answered = !core.browse_view().pending;
+        if b.sizes.adding.is_none() && planned && sorted && b.rows_match() && answered {
             return;
         }
         assert!(Instant::now() < end, "it never ends");
