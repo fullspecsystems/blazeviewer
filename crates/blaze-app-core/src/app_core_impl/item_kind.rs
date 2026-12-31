@@ -782,11 +782,14 @@ mod tests {
                     ..Default::default()
                 }];
                 act(&mut core);
+                while core.batch_running() || core.quick_sort_queue().busy() {
+                    core.poll_quick_sort();
+                }
                 let said = core.toast_native.as_ref().map(|t| t.message.clone());
-                assert_eq!(
-                    said.as_deref(),
-                    Some(crate::delete::IN_PHOTO_LIBRARY),
-                    "{name} {}",
+                let said = said.unwrap_or_default();
+                assert!(
+                    said.ends_with(crate::delete::IN_PHOTO_LIBRARY),
+                    "{name} {}: {said}",
                     path.display()
                 );
                 assert!(core.pending_confirm_delete.is_none() && core.pending_delete.is_none());

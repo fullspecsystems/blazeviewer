@@ -629,6 +629,9 @@ mod tests {
         core.handle(CoreEvent::DialogResolved(
             crate::contract::DialogResult::ConfirmAnswered(true),
         ));
+        while core.batch_running() {
+            core.poll_quick_sort();
+        }
         core.flush_pending_delete();
         assert_eq!(core.source.len(), 2, "c.jpg left the deck");
         assert_eq!(

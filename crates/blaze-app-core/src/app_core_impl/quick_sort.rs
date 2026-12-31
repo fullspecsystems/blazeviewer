@@ -127,6 +127,7 @@ impl AppCore {
                 SortDone::Filed(job, result) => {
                     self.finish_quick_sort(current, job, result);
                 }
+                SortDone::Turned(job, result, again) => self.photo_turned(job, result, again),
                 SortDone::Undone {
                     index,
                     from,
@@ -1335,6 +1336,7 @@ mod tests {
         assert_eq!(core.undo_stack.len(), 1, "it can still be turned back");
         drain_worker(&mut core);
         core.undo();
+        drain_worker(&mut core);
         let said = core.toast_native.as_ref().map(|t| t.message.clone());
         assert_eq!(
             (said.as_deref(), src.exists()),

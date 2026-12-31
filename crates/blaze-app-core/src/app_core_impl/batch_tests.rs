@@ -435,7 +435,8 @@ fn delete_doesnt_take_a_folder() {
     let path = r.dir.0.join("photos/a.jpg");
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
-    r.core.do_delete(0, &path, false);
+    r.core.delete_photo(0, &path, false, None);
+    r.finish_sorting();
     assert_eq!(r.said(), "That file has changed. Nothing was deleted.");
     assert!(path.is_dir());
 }
@@ -900,9 +901,11 @@ fn a_rotation_is_undone_from_another_folder() {
     r.core.rotations.insert(0, Rotation::R90);
     r.core.mark_resolved(0);
     r.core.save_rotation();
+    r.finish_sorting();
     assert_ne!(up(&photo), before);
     r.open("other", &["x.jpg"]);
     r.core.undo();
+    r.finish_sorting();
     assert_eq!(up(&photo), before);
     assert_eq!(r.said(), "Rotation of a.jpg undone");
 }
@@ -982,7 +985,10 @@ fn what_took_a_files_place_stays() {
             seen: None,
             movie: None,
             asked: seen.map(|seen| {
-                let was = crate::file_stamp::Was { seen, movie: None };
+                let was = crate::file_stamp::Was {
+                    seen,
+                    ..Default::default()
+                };
                 crate::file_stamp::Asked::known([(path.clone(), was)])
             }),
             batch: 1,

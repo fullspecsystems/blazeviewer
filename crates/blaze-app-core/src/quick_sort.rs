@@ -736,7 +736,7 @@ const REASONS: [&str; 19] = [
 pub(crate) const TAKEN: &str = "That name is taken.";
 pub(crate) const THERE_ALREADY: &str = "It's in that folder already.";
 const DISK_FULL: &str = "The disk is full.";
-const CHANGED: &str = "Another program has changed it.";
+pub(crate) const CHANGED: &str = "Another program has changed it.";
 pub(crate) const GONE: &str = "It's no longer there.";
 pub(crate) const NO_FOLDER: &str = "That folder can't be opened.";
 /// In the middle of it, as when somebody pulls a stick out or a server goes.
@@ -1121,6 +1121,86 @@ pub(crate) struct TrashJob {
     pub batch: u64,
 }
 
+/// A photo's file gets its rotation, or its old one back.
+pub(crate) struct TurnJob {
+    pub path: PathBuf,
+    pub how: Turn,
+    /// The photo on screen, to read it again right away.
+    pub on_screen: Option<OnScreen>,
+    /// Its place among what can be undone.
+    pub undo_place: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Turn {
+    By(blaze_render::Rotation),
+    /// Undo: this orientation again. The file was `was` before it was saved, and `saved` after that.
+    Back {
+        to: u8,
+        was: Option<FileStamp>,
+        saved: Option<FileStamp>,
+    },
+}
+
+pub(crate) struct OnScreen {
+    pub source: std::sync::Arc<dyn blaze_source::ItemSource>,
+    pub item: usize,
+    pub fit: Option<blaze_decode::FitBox>,
+}
+
+pub(crate) type Again = Result<blaze_decode::DecodedImage, blaze_decode::DecodeError>;
+
+impl OnScreen {
+    fn read(&self) -> Again {
+        crate::engine::decode_first(self.source.as_ref(), self.item, self.fit)
+    }
+}
+
+pub(crate) struct Turned {
+    /// Its orientation from before.
+    pub before: u8,
+    pub was: Option<FileStamp>,
+    pub now: Option<FileStamp>,
+}
+
+#[derive(Debug)]
+pub(crate) enum NotTurned {
+    /// Another program has saved the photo since.
+    Changed,
+    Failed {
+        why: std::io::Error,
+        there: bool,
+    },
+}
+
+impl TurnJob {
+    fn run(&self) -> Result<Turned, NotTurned> {
+        let path = &self.path;
+        let done = match self.how {
+            Turn::By(rot) => {
+                let was = FileStamp::of(path);
+                let done = crate::save_rotation::write_orientation(path, rot);
+                done.map(|(before, now)| Turned { before, was, now })
+            }
+            Turn::Back { saved, .. } if FileStamp::changed(path, saved) => {
+                return Err(NotTurned::Changed)
+            }
+            Turn::Back { to, was, .. } => {
+                let done = crate::save_rotation::set_orientation(path, to);
+                done.map(|now| Turned {
+                    before: to,
+                    was,
+                    now,
+                })
+            }
+        };
+        done.map_err(|why| {
+            let there = path.exists();
+            NotTurned::Failed { why, there }
+        })
+    }
+}
+
 /// Where a file or folder went that was to go to the Trash.
 pub(crate) enum Binned {
     /// It can be brought back.
@@ -1165,6 +1245,7 @@ pub(crate) enum SortWork {
         batch: BatchId,
     },
     Trash(TrashJob),
+    Turn(TurnJob),
     Folder(FolderJob),
     Restore {
         index: Option<usize>,
@@ -1191,6 +1272,8 @@ pub(crate) enum SortDone {
         batch: BatchId,
     },
     Trashed(TrashJob, Result<Trashed, String>),
+    /// And the photo as it is now, if it's on screen.
+    Turned(TurnJob, Result<Turned, NotTurned>, Option<Again>),
     /// Where the folder is now, or was.
     Folder(FolderJob, Result<crate::folder_work::Done, String>),
     Restored {
@@ -1210,7 +1293,7 @@ impl SortDone {
             Self::Filed(_, result) => result.as_mut().err(),
             Self::Trashed(_, result) => result.as_mut().err(),
             Self::Folder(_, result) => result.as_mut().err(),
-            Self::Undone { .. } | Self::Restored { .. } => None,
+            Self::Undone { .. } | Self::Restored { .. } | Self::Turned(..) => None,
         }
     }
 }
@@ -1234,7 +1317,7 @@ impl SortWork {
             Self::File(job) => Some(job.command()),
             Self::Trash(job) => Some(Command::Batch(job.batch)),
             Self::Folder(job) => Some(Command::Batch(job.batch)),
-            Self::Undo { .. } | Self::Restore { .. } => None,
+            Self::Undo { .. } | Self::Restore { .. } | Self::Turn(_) => None,
         }
     }
 
@@ -1247,7 +1330,7 @@ impl SortWork {
                 FolderWork::Move { from, .. } | FolderWork::Copy { from, .. } => Some(from),
                 _ => None,
             },
-            Self::Undo { .. } | Self::Restore { .. } => None,
+            Self::Undo { .. } | Self::Restore { .. } | Self::Turn(_) => None,
         }
     }
 
@@ -1272,12 +1355,22 @@ impl SortWork {
             Self::File(job) => SortDone::Filed(job, Err(why())),
             Self::Trash(job) => SortDone::Trashed(job, Err(why())),
             Self::Folder(job) => SortDone::Folder(job, Err(why())),
-            Self::Undo { .. } | Self::Restore { .. } => unreachable!("they aren't stopped"),
+            Self::Undo { .. } | Self::Restore { .. } | Self::Turn(_) => {
+                unreachable!("they aren't stopped")
+            }
         }
     }
 
     fn run(self, stop: &std::sync::atomic::AtomicBool) -> SortDone {
         match self {
+            Self::Turn(job) => {
+                let result = job.run();
+                let again = match &result {
+                    Ok(_) => job.on_screen.as_ref().map(|p| p.read()),
+                    Err(_) => None,
+                };
+                SortDone::Turned(job, result, again)
+            }
             Self::File(job) if !job.makes_folder && !job.dest_dir.is_dir() => {
                 let why = format!("{NO_FOLDER} {}", job.dest_dir.display());
                 SortDone::Filed(job, Err(why))
@@ -1434,7 +1527,12 @@ fn trash_photo(
                 tries -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
-            Err(e) if job.path.symlink_metadata().is_err() => return Err(format!("{GONE} {e}")),
+            Err(e) if job.path.symlink_metadata().is_err() => {
+                // With its folder away as well it's the drive, and that says nothing about the file.
+                let folder = job.path.parent().is_some_and(Path::is_dir);
+                let what = if folder { GONE } else { SOURCE_GONE };
+                return Err(format!("{what} {e}"));
+            }
             Err(e) if job.permanent => return Err(e),
             Err(e) => return Err(format!("{NO_TRASH} {e}")),
         }
@@ -1532,7 +1630,7 @@ impl SortQueue {
                             None => job.seen = FileStamp::of(&job.path),
                         },
                         SortWork::Folder(job) => job.note(),
-                        SortWork::Undo { .. } | SortWork::Restore { .. } => {}
+                        SortWork::Undo { .. } | SortWork::Restore { .. } | SortWork::Turn(_) => {}
                     }
                     if noted.send((deck, work)).is_err() {
                         break;
@@ -1664,6 +1762,7 @@ impl SortQueue {
                     self.alone.retain(|one| one.command != job.command());
                 }
                 match &done {
+                    SortDone::Turned(..) => false,
                     SortDone::Filed(job, _) => self.leaving.remove(&job.src),
                     SortDone::Trashed(job, _) => self.leaving.remove(&job.path),
                     SortDone::Undone { .. } | SortDone::Restored { .. } | SortDone::Folder(..) => {

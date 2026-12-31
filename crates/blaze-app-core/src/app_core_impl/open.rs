@@ -437,14 +437,23 @@ impl AppCore {
     /// Whether a folder can be opened. Somebody who wants to get away from a drive that has stopped answering waits for
     /// the dialog, so such a drive counts as gone (task #317).
     pub(super) fn is_there(&self, dir: &Path) -> bool {
+        self.ask_within(dir, Path::is_dir).unwrap_or(false)
+    }
+
+    /// Ask the drive of `path` something small. This computer's own answers at once. Another one has a second, on a thread, and `None` is all that's known then. **For
+    /// what somebody has just asked for, once**: whatever comes with every photo or frame, or takes a drive longer, belongs on a thread altogether.
+    pub(super) fn ask_within<T: Send + 'static>(
+        &self,
+        path: &Path,
+        ask: impl FnOnce(&Path) -> T + Send + 'static,
+    ) -> Option<T> {
         const LONG_ENOUGH: Duration = Duration::from_secs(1);
-        let place = crate::readers::Place::of(dir);
+        let place = crate::readers::Place::of(path);
         if place == crate::readers::Place::Here {
-            return dir.is_dir();
+            return Some(ask(path));
         }
-        let (readers, dir) = (self.details_desk.readers(), dir.to_path_buf());
-        let answer = readers.answer_within(place, LONG_ENOUGH, move || dir.is_dir());
-        answer.unwrap_or(false)
+        let (readers, path) = (self.details_desk.readers(), path.to_path_buf());
+        readers.answer_within(place, LONG_ENOUGH, move || ask(&path))
     }
 }
 

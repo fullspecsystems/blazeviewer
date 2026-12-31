@@ -164,21 +164,6 @@ pub struct PendingDelete {
 /// field groups off the winit shell; the shell holds one `AppCore` and reaches its state
 /// through `self.core.*` (fields are `pub` during the incremental move — they collapse
 /// behind `handle(CoreEvent)` / accessors once the split is complete).
-/// A delete attempt deferred because the file's video reader was still retiring
-/// (HEVC teardown blocks ~1 s off-thread) — retried a bounded number of times
-/// from `tick`, never blocking the event loop (task #79 phase 7).
-#[derive(Debug, Clone)]
-pub struct DeleteRetry {
-    pub at: Instant,
-    pub path: std::path::PathBuf,
-    pub permanent: bool,
-    pub tries_left: u32,
-    /// Set when `path` is the movie of this Live Photo, whose still is already deleted.
-    pub movie_of: Option<std::path::PathBuf>,
-    /// The file as it was at the first try. Another one that turns up there stays.
-    pub stamp: Option<crate::file_stamp::FileStamp>,
-}
-
 /// What the shells draw over the letterbox when an **archive door** is presented
 /// (task #105) — its artwork, its name, and the key that opens it.
 ///
@@ -1227,7 +1212,6 @@ pub struct AppCore {
     pub video_seek_last: Option<Instant>,
     /// A delete blocked by a still-retiring video reader, awaiting its bounded
     /// retry (task #79 phase 7 — the delete-while-playing case).
-    pub pending_delete_retry: Option<DeleteRetry>,
     /// The Quick Sort worker (task #136), spawned on the first sort so a session that never
     /// uses the feature starts no thread. `poll_quick_sort` drains its results each tick.
     ///

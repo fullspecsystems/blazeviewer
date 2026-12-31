@@ -11,32 +11,24 @@
 //!
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
-use super::still_there::is_gone;
 use super::*;
-use crate::file_stamp::FileStamp;
-use crate::live_pair::live_photo_movie;
+use crate::batch::{is_picture, Batch, What};
+use crate::file_stamp::{Asked, FileStamp, Was};
+use crate::quick_sort::{
+    SortWork, TrashJob, CHANGED, DRIVE_GONE, GONE as NOT_THERE, NO_TRASH, SOURCE_GONE,
+};
+use crate::selection::Then;
 use std::collections::HashSet;
 
 const GONE: &str = "This file isn't in its folder anymore";
-
-/// Trash `path`, or remove it for good (`None`: nothing to restore).
-fn remove(path: &Path, permanent: bool) -> Result<Option<crate::delete::RecycleOutcome>, String> {
-    if cfg!(test) && path.to_string_lossy().contains("stuck") {
-        return Err("the Trash won't take it".into());
-    }
-    if permanent {
-        crate::delete::delete_permanently(path).map(|()| None)
-    } else {
-        crate::delete::recycle(path).map(Some)
-    }
-}
 
 impl AppCore {
     /// After a move or deletion the old frame stays up through the feedback delay
     /// and the next decode. The rebuilt deck can already use the same index for a
     /// different file. Ignore extra commands until that file has been shown.
     pub(super) fn displayed_item_for_file_action(&self) -> Option<usize> {
-        if self.pending_delete.is_some() || self.redraw_pending || self.renaming() {
+        let leaving = self.pending_delete.is_some() || self.deleting_photo();
+        if leaving || self.redraw_pending || self.renaming() {
             return None;
         }
         // A resize or a pending navigation can leave a perfectly usable older frame visible, so
@@ -59,7 +51,8 @@ impl AppCore {
     /// Whether `path` is a photo library or a file in one, which Blaze never changes (task #256).
     /// Its app keeps a database of those files, and would lose track of the photo. Says so.
     pub(super) fn keeps_photo_library(&mut self, path: &Path) -> bool {
-        let kept = crate::delete::in_a_photo_library(path);
+        // By its path. Whoever does the work looks at the drive as well, for a link into one.
+        let kept = blaze_source::photo_library_of(path).is_some();
         if kept {
             self.show_toast(crate::delete::IN_PHOTO_LIBRARY);
         }
@@ -73,21 +66,9 @@ impl AppCore {
         self.presented_epoch.is_none() && self.current.is_none()
     }
 
-    /// Request the permanent-delete confirmation for the displayed photo (`Shift+Del`, or the
-    /// trash-fallback paths in [`delete_to_trash`](Self::delete_to_trash) / [`do_delete`](Self::do_delete)).
-    /// Irreversible, so it never deletes here: it waits for a displayed file, refuses an
-    /// archive entry (no file on disk → toast), **arms `pending_confirm_delete`**, and asks the
-    /// shell to render the confirm dialog. The Yes answer routes back through
-    /// `ConfirmAnswered(true)` → `do_delete(.., true)` (unchanged). The guard + arm were
-    /// duplicated in both shells' `confirm_delete_permanent` (#131 A.3 — inverted off
-    /// `ShellFlowAction`).
-    ///
-    /// Both shells render the confirm from the snapshotted-name effect (#131 A.3): the core
-    /// arms `pending_confirm_delete` and emits `ShowDeleteConfirm { name }`; each shell composes
-    /// its own wording (winit's `open_confirm_delete`, the macOS `ShowDeleteConfirm` render arm)
-    /// and answers back through `ConfirmAnswered(true)`. The macOS cross-machine lever (which
-    /// emitted the legacy `ShellFlowAction(DeletePermanent)` until the native `ShowDeleteConfirm`
-    /// handler landed) was removed once the Mac wired the effect + a green delete test.
+    /// Ask whether the displayed photo may be deleted for good (`Shift+Del`, or a drive without a Trash). It never deletes here: it waits for a displayed file and refuses
+    /// what has none on disk. The question comes up as soon as somebody has looked which file that is, and whether it has a Live Photo's movie, which is done on a
+    /// thread. Yes comes back through `ConfirmAnswered(true)`.
     pub fn request_delete_confirm(&mut self) {
         let Some(item) = self.displayed_item_for_file_action() else {
             return;
@@ -99,17 +80,20 @@ impl AppCore {
         if self.keeps_photo_library(&path) {
             return;
         }
-        let mut name = crate::engine::file_name_of(self.source.name(item));
-        let stamp = FileStamp::of(&path);
-        let movie = live_photo_movie(&path);
-        if let Some((movie, _)) = &movie {
-            // Both files go, so the question names both.
-            name = format!(
-                "{name} + {}",
-                crate::engine::file_name_of(&movie.to_string_lossy())
-            );
-        }
         self.forget_delete_question(); // it's about this photo now
+        let asked = Asked::about_photo(path.clone());
+        self.ask_once_known(asked, Then::AskAboutPhoto(path));
+    }
+
+    /// The question itself. Both files of a Live Photo go, so it names both.
+    pub(super) fn ask_about_photo(
+        &mut self,
+        path: PathBuf,
+        stamp: Option<FileStamp>,
+        movie: Option<(PathBuf, Option<FileStamp>)>,
+    ) {
+        let name = super::batch::refused_name(&path, movie.as_ref().map(|m| &*m.0));
+        self.forget_delete_question();
         self.pending_confirm_delete = Some(crate::app_core::PendingDelete { stamp, path, movie });
         self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
             name,
@@ -143,19 +127,15 @@ impl AppCore {
         let Some(named) = self.pending_confirm_delete.take().filter(|_| confirmed) else {
             return;
         };
-        let path = named.path;
-        if path.exists() && !FileStamp::is_surely(&path, named.stamp) {
-            self.show_toast("That file has changed. Nothing was deleted.");
-            return;
-        }
-        match self.index_of_path(&path) {
+        match self.index_of_path(&named.path) {
             Some(item) => {
-                let same = |(movie, stamp): &(PathBuf, _)| {
-                    FileStamp::is_surely(movie, *stamp)
-                        && live_photo_movie(&path).is_some_and(|(now, _)| now == *movie)
+                let was = Was {
+                    seen: named.stamp,
+                    movie: named.movie,
+                    ..Default::default()
                 };
-                let movie = named.movie.filter(same);
-                self.delete_files(item, &path, named.stamp, movie, true);
+                let asked = Asked::known([(named.path.clone(), was)]);
+                self.delete_photo(item, &named.path, true, Some(asked));
             }
             None => self.show_toast("That file is no longer open. Nothing was deleted."),
         }
@@ -175,271 +155,126 @@ impl AppCore {
         if self.keeps_photo_library(&path) {
             return;
         }
-        // On a drive configured to bypass the Recycle Bin, a "recycle" would silently permanently
-        // delete (the shell honors the per-volume NukeOnDelete policy) — no undo, and (via the
-        // trash crate's FOF_NO_UI) no warning. Route Del through the permanent-delete confirmation
-        // instead: the shell opens the themed confirm dialog, whose Yes calls do_delete(.., true).
-        if !crate::delete::will_recycle(&path) {
-            self.request_delete_confirm(); // #131 A.3 (re-derives the displayed item, same as before)
-            return;
-        }
-        self.do_delete(item, &path, false);
+        self.delete_photo(item, &path, false, None);
     }
 
-    /// Perform the actual deletion of `item` (`path`) — recoverable (Recycle Bin) or permanent —
-    /// then flash an icon-only pill on the still-shown photo and defer the playlist advance a beat
-    /// (`DELETE_ADVANCE_DELAY`) so the feedback registers first. The permanent path reaches here
-    /// only after the shell's confirm dialog answers Yes (`do_delete(.., true)`). An explicit,
-    /// user-initiated file removal — never the passive view path (privacy #2). The trash / remove
-    /// I/O is cross-platform (`crate::delete`), so this is a pure core method.
-    pub fn do_delete(&mut self, item: usize, path: &Path, permanent: bool) {
-        // Found while both files are still there to compare.
-        let stamp = FileStamp::of(path);
-        let movie = live_photo_movie(path);
-        self.delete_files(item, path, stamp, movie, permanent);
-    }
-
-    /// Delete a photo and its movie, each only while it's still the file that was stamped.
-    fn delete_files(
+    /// Delete the photo at `item`, and nothing else: to the Trash, or for good after a question (`asked`: what it was then). **The queue's thread does it**, and looks right
+    /// before whether it's still that file, so a drive that has stopped answering keeps nobody waiting (the owner, 2026-12-30). The photo stays on screen until it's
+    /// gone, which is mostly the same moment, and [`photo_went`](Self::photo_went) goes on from there. An explicit command, never a part of viewing (privacy #2).
+    pub(super) fn delete_photo(
         &mut self,
         item: usize,
         path: &Path,
-        stamp: Option<FileStamp>,
-        movie: Option<(PathBuf, Option<FileStamp>)>,
         permanent: bool,
+        asked: Option<Asked>,
     ) {
-        // Release media handles FIRST (task #79 action matrix): a playing video's
-        // reader holds the file open; stopping starts its (async) retirement so
-        // the delete — or its brief retry below — can succeed.
+        // Whatever plays holds the file open. Stopping it begins that it lets go, and the queue tries again for a moment.
         self.drop_prepared_live();
-        if self.video.as_ref().is_some_and(|v| v.item() == item) {
-            if self.video.as_ref().is_some_and(|v| v.is_live_photo()) {
-                self.end_live_session(item);
-            } else {
-                self.stop_video();
+        let plays = self.video.as_ref().filter(|v| v.item() == item);
+        if let Some(live) = plays.map(|v| v.is_live_photo()) {
+            match live {
+                true => self.end_live_session(item),
+                false => self.stop_video(),
             }
         }
-        // Reading a Live Photo's pair from a slow share takes a while, so look again.
-        // Not a folder either, that another program put in its place.
-        if FileStamp::changed(path, stamp) || path.is_dir() {
-            self.show_toast("That file has changed. Nothing was deleted.");
-            return;
+        let what = if permanent { What::Delete } else { What::Trash };
+        let id = self.next_batch();
+        self.open_batch(id, what, 1, is_picture(path));
+        if let Some(b) = self.selection.batches.last_mut() {
+            b.photo = true;
         }
-        match remove(path, permanent) {
-            Ok(outcome) => {
-                self.finish_delete(Some(item), path, permanent, outcome);
-                if let Some(movie) = movie {
-                    self.delete_movie_of(path, movie, permanent, DELETE_RETRY_MAX);
-                }
-            }
-            // Deleted or moved by another program. It's what they wanted, so on to the next photo.
-            Err(_) if is_gone(path) => self.finish_gone(Some(item)),
-            Err(e) => {
-                // A video's decoder can still be retiring (~1 s on HEVC) — the handle
-                // clears momentarily, so retry off the event loop instead of failing.
-                if self.item_is_video(item) {
-                    eprintln!(
-                        "delete blocked (retrying while the reader retires): {}: {}",
-                        crate::console::file(&path),
-                        crate::console::reason(&e)
-                    );
-                    self.pending_delete_retry = Some(crate::app_core::DeleteRetry {
-                        at: self.now + DELETE_RETRY_INTERVAL,
-                        path: path.to_path_buf(),
-                        permanent,
-                        tries_left: DELETE_RETRY_MAX,
-                        movie_of: None,
-                        stamp,
-                    });
-                    return;
-                }
-                // A recoverable delete the OS refused (a read-only / no-Trash volume — common on
-                // macOS network shares) would otherwise dead-end on "Delete failed". Offer the
-                // permanent-delete confirmation instead (the same themed dialog Shift+Del uses),
-                // so the user can still remove the file deliberately. A *permanent* delete that
-                // fails is a genuine error with nowhere left to escalate.
-                if !permanent {
-                    eprintln!(
-                        "trash refused, offering permanent delete: {}: {}",
-                        crate::console::file(&path),
-                        crate::console::reason(&e)
-                    );
-                    self.request_delete_confirm(); // #131 A.3
-                    return;
-                }
-                eprintln!(
-                    "delete failed: {}: {}",
-                    crate::console::file(&path),
-                    crate::console::reason(&e)
-                );
-                self.show_toast("Delete failed");
-            }
-        }
-    }
-
-    /// The post-I/O half of a successful delete: freeze playback, flash the icon
-    /// pill, defer the playlist advance a beat. `outcome` is `None` for a permanent delete;
-    /// for the recoverable path it carries whether the file actually reached a restorable Recycle
-    /// Bin / Trash (from [`crate::delete::recycle`]) — captured at delete time because macOS can't
-    /// re-derive the Trash location from the original path afterward. When restorable, records the
-    /// Edit ▸ Undo entry. `item` is the file's place in the deck, `None` if it has left the deck.
-    fn finish_delete(
-        &mut self,
-        item: Option<usize>,
-        path: &Path,
-        permanent: bool,
-        outcome: Option<crate::delete::RecycleOutcome>,
-    ) {
-        self.ours_went([&path.to_path_buf()]);
-        // Deleting a playing animation stops playback so the doomed photo freezes on its current
-        // frame under the trash icon (rather than animating until removal).
-        self.stop_playback();
-        debug_assert_eq!(
+        let job = TrashJob {
+            index: Some(item),
+            path: path.to_path_buf(),
             permanent,
-            outcome.is_none(),
-            "a permanent delete carries no recycle outcome; a recoverable one always does"
-        );
-        let _ = permanent;
-        let icon = match outcome {
-            // Explicit Shift+Del / confirmed permanent delete: trash icon, no undo.
-            None => ToastIcon::Delete,
-            // Recoverable delete that reached a restorable bin: record an undo entry
-            // (Ctrl+Z / Edit ▸ Undo) and show the recycle icon.
-            Some(crate::delete::RecycleOutcome::Recycled(handle)) => {
-                let name = crate::engine::file_name_of(&path.to_string_lossy());
-                self.undo_stack.push(UndoAction::Deletion {
-                    index: item,
-                    path: path.to_path_buf(),
-                    name,
-                    handle,
-                    movie: None,
-                });
-                self.trash_sounds(false);
-                ToastIcon::Recycle
-            }
-            // A bypass-the-bin volume slipped past `will_recycle` and nuked it (Windows/Linux):
-            // show the permanent icon rather than a misleading recycle one, and record no undo.
-            Some(crate::delete::RecycleOutcome::Unfound) => ToastIcon::Recycle,
-            Some(crate::delete::RecycleOutcome::Permanent) => ToastIcon::Delete,
+            held: self.item_is_video(item)
+                || self
+                    .live_motion_cache
+                    .get(&item)
+                    .is_some_and(Option::is_some),
+            seen: None,
+            movie: None,
+            asked,
+            batch: id,
         };
-        self.show_toast_icon("", icon);
+        self.submit_for(id, SortWork::Trash(job));
+        self.batch_ended(id); // when it couldn't be handed over
+    }
+
+    /// Whether the photo on screen, or the one that was, is being deleted.
+    pub(super) fn deleting_photo(&self) -> bool {
+        self.selection.batches.iter().any(|b| b.photo)
+    }
+
+    /// The photo is gone, or it couldn't be deleted. An icon says so on the picture, and the next one comes a beat later.
+    pub(super) fn photo_went(&mut self, mut b: Batch) {
+        self.browse_hears_of(&b.touched);
+        let undo = b.undo.pop();
+        let failed = b.failed.pop();
+        if let Some(((_, path), why)) = failed {
+            self.undo_stack.settle(b.undo_place, None);
+            return self.photo_stayed(&path, &why, b.refused.pop());
+        }
+        let Some(path) = b.gone.pop() else {
+            self.undo_stack.settle(b.undo_place, None);
+            return self.show_toast("Delete failed"); // the queue is gone
+        };
+        self.ours_went([&path]);
+        let item = self.index_of_path(&path);
+        let undo = undo.map(|mut undo| {
+            if let UndoAction::Deletion { index, .. } = &mut undo {
+                *index = item;
+            }
+            undo
+        });
+        let binned = b.what == What::Trash && b.for_good == 0;
+        if undo.is_some() {
+            self.trash_sounds(false);
+        }
+        self.undo_stack.settle(b.undo_place, undo);
+        self.photo_leaves(item, &path);
+        match b.movies_left {
+            // Without a sign of the bin where it went for good after all.
+            0 if binned => self.show_toast_icon("", ToastIcon::Recycle),
+            0 => self.show_toast_icon("", ToastIcon::Delete),
+            _ => self.show_toast("The Live Photo's movie couldn't be deleted"),
+        }
         self.rename_window_looks_again();
-        self.pending_delete = item.map(|item| (self.now + DELETE_ADVANCE_DELAY, item));
     }
 
-    /// There was nothing left to delete: the photo leaves the deck, and nothing can be undone.
-    fn finish_gone(&mut self, item: Option<usize>) {
-        self.stop_playback();
-        self.show_toast(GONE);
-        self.pending_delete = item.map(|item| (self.now + DELETE_ADVANCE_DELAY, item));
-    }
-
-    /// Delete a Live Photo's movie after its still, and let the still's Undo bring both back. The
-    /// motion may have been playing, and its reader can hold the file for a moment, so a failure
-    /// is tried again.
-    fn delete_movie_of(
-        &mut self,
-        still: &Path,
-        (movie, stamp): (PathBuf, Option<FileStamp>),
-        permanent: bool,
-        tries_left: u32,
-    ) {
-        if FileStamp::changed(&movie, stamp) {
-            eprintln!(
-                "a Live Photo's movie has changed: {}",
-                crate::console::file(&movie)
-            );
+    fn photo_stayed(&mut self, path: &Path, why: &str, refused: Option<crate::batch::Refused>) {
+        if why.starts_with(NOT_THERE) {
+            // Deleted or moved by another program. It's what they wanted, so on to the next photo, and there's nothing to undo.
+            let item = self.index_of_path(path);
+            self.photo_leaves(item, path);
+            return self.show_toast(GONE);
+        }
+        if why.starts_with(CHANGED) {
+            return self.show_toast("That file has changed. Nothing was deleted.");
+        }
+        if why.starts_with(crate::delete::IN_PHOTO_LIBRARY) {
+            return self.show_toast(crate::delete::IN_PHOTO_LIBRARY);
+        }
+        // A drive without a Trash, as most shares have none on a Mac. Offer the only thing that's left, but never on top of something else.
+        if let Some(it) = refused.filter(|_| why.starts_with(NO_TRASH)) {
+            if !self.dialog_open && !self.quitting() {
+                self.ask_about_photo(it.path, it.seen, it.movie);
+            }
             return;
         }
-        match remove(&movie, permanent) {
-            Ok(Some(crate::delete::RecycleOutcome::Recycled(handle))) => {
-                let entry = self
-                    .undo_stack
-                    .iter_mut()
-                    .rev()
-                    .find_map(|entry| match entry {
-                        UndoAction::Deletion { path, movie, .. } if path == still => Some(movie),
-                        _ => None,
-                    });
-                if let Some(slot) = entry {
-                    *slot = Some(handle);
-                }
-            }
-            Ok(_) => {}
-            Err(e) if tries_left == 0 => {
-                eprintln!(
-                    "a Live Photo's movie stayed: {}: {}",
-                    crate::console::file(&movie),
-                    crate::console::reason(&e)
-                );
-                self.show_toast("The Live Photo's movie couldn't be deleted");
-            }
-            Err(_) => {
-                self.pending_delete_retry = Some(crate::app_core::DeleteRetry {
-                    at: self.now + DELETE_RETRY_INTERVAL,
-                    stamp,
-                    path: movie,
-                    permanent,
-                    tries_left,
-                    movie_of: Some(still.to_path_buf()),
-                });
-            }
-        }
+        let away = [SOURCE_GONE, DRIVE_GONE];
+        let away = away.into_iter().find(|w| why.starts_with(w));
+        self.show_toast(away.unwrap_or("Delete failed"));
     }
 
-    /// `still` is back, so its movie stays: it may still be waiting for a player to let go of it.
-    pub(super) fn call_off_movie_of(&mut self, still: &Path) {
-        self.pending_delete_retry
-            .take_if(|r| r.movie_of.as_deref() == Some(still));
-    }
-
-    /// Drive a scheduled delete retry (a video whose reader was still retiring).
-    /// Called from `tick`; bounded — after the tries run out it reports honestly.
-    pub fn poll_delete_retry(&mut self) {
-        let due = self
-            .pending_delete_retry
-            .as_ref()
-            .is_some_and(|r| self.now >= r.at);
-        if !due {
-            return;
-        }
-        let mut retry = self.pending_delete_retry.take().expect("checked above");
-        if FileStamp::changed(&retry.path, retry.stamp) {
-            eprintln!(
-                "delete given up, another file is there: {}",
-                crate::console::file(&retry.path)
-            );
-            self.show_toast("Delete failed");
-            return;
-        }
-        if let Some(still) = retry.movie_of {
-            let movie = (retry.path, retry.stamp);
-            return self.delete_movie_of(&still, movie, retry.permanent, retry.tries_left - 1);
-        }
-        match remove(&retry.path, retry.permanent) {
-            Ok(outcome) => {
-                // Looked up now: the deck can have changed while the retry waited.
-                let item = self.index_of_path(&retry.path);
-                self.finish_delete(item, &retry.path, retry.permanent, outcome);
-            }
-            Err(_) if is_gone(&retry.path) => {
-                let item = self.index_of_path(&retry.path);
-                self.finish_gone(item);
-            }
-            Err(e) => {
-                retry.tries_left = retry.tries_left.saturating_sub(1);
-                if retry.tries_left == 0 {
-                    eprintln!(
-                        "delete failed: {}: {}",
-                        crate::console::file(&retry.path),
-                        crate::console::reason(&e)
-                    );
-                    self.show_toast("Delete failed");
-                } else {
-                    retry.at = self.now + DELETE_RETRY_INTERVAL;
-                    self.pending_delete_retry = Some(retry);
-                }
-            }
+    /// The deleted photo leaves the deck: after a beat if it's still the one on screen, so that the icon is seen on it. Whoever has gone on meanwhile stays where they are.
+    fn photo_leaves(&mut self, item: Option<usize>, path: &Path) {
+        if item.is_some() && item == self.playlist.current() {
+            // A picture that moves stops at this frame.
+            self.stop_playback();
+            self.pending_delete = item.map(|item| (self.now + DELETE_ADVANCE_DELAY, item));
+        } else {
+            self.take_out_paths(&[path.to_path_buf()]);
         }
     }
 
@@ -521,6 +356,17 @@ mod tests {
             self.core.handle(contract::CoreEvent::DialogResolved(
                 contract::DialogResult::ConfirmAnswered(true),
             ));
+            finish(&mut self.core);
+        }
+    }
+
+    /// The queue's thread does the deleting. In a test somebody waits for it.
+    fn finish(core: &mut AppCore) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while core.batch_running() {
+            assert!(std::time::Instant::now() < end, "it never came back");
+            core.poll_quick_sort();
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -549,7 +395,10 @@ mod tests {
         );
         deck.answer_yes();
         assert_eq!((a.exists(), b.exists(), c.exists()), (true, false, true));
-        assert_eq!(deck.core.pending_delete.map(|(_, item)| item), Some(2));
+        // Another photo is on screen by then, and stays there.
+        assert_eq!(deck.core.source.len(), 3);
+        assert!(deck.core.index_of_path(&b).is_none());
+        assert_eq!(deck.core.playlist.current(), Some(0));
     }
 
     #[test]
@@ -574,23 +423,35 @@ mod tests {
         assert!(toast.message.contains("Nothing was deleted"));
     }
 
-    /// A retry waits for a video's reader, and the deck can change while it does.
+    /// It can take a while, and the deck can change while it does, or somebody goes on to another photo and stays there.
     #[test]
-    fn a_retried_delete_retires_the_file_it_named() {
-        let mut deck = FolderDeck::new("retry", &["a.jpg", "film.mp4"]);
-        let film = deck.paths[1].clone();
-        deck.core.pending_delete_retry = Some(crate::app_core::DeleteRetry {
-            at: deck.core.now,
-            path: film.clone(),
-            permanent: true,
-            tries_left: 1,
-            movie_of: None,
-            stamp: FileStamp::of(&film),
-        });
-        deck.core.source = Arc::new(FsSource::new(vec![film.clone(), deck.paths[0].clone()]));
-        deck.core.poll_delete_retry();
+    fn a_photo_leaves_wherever_it_is_by_then() {
+        let mut deck = FolderDeck::new("meanwhile", &["a.jpg", "film.mp4", "c.jpg"]);
+        let [a, film, c] = [0, 1, 2].map(|i| deck.paths[i].clone());
+        deck.core.mark_resolved(1);
+        deck.core.delete_photo(1, &film, true, None);
+        assert!(deck.core.deleting_photo());
+        let on_screen = deck.core.displayed_item_for_file_action();
+        assert_eq!(on_screen, None, "one at a time");
+        let root = deck.dir.clone();
+        let other = Arc::new(FsSource::new(vec![film.clone(), a.clone(), c]));
+        deck.core.rebuild_playlist(other, root, None, false, 0);
+        finish(&mut deck.core);
         assert!(!film.exists());
         assert_eq!(deck.core.pending_delete.map(|(_, item)| item), Some(0));
+
+        let mut deck = FolderDeck::new("gone_on", &["a.jpg", "b.jpg", "c.jpg"]);
+        let a = deck.paths[0].clone();
+        deck.core.delete_photo(0, &a, true, None);
+        deck.core.playlist.jump_to(2);
+        deck.core.mark_resolved(2);
+        finish(&mut deck.core);
+        assert_eq!(
+            (deck.core.pending_delete, deck.core.source.len()),
+            (None, 2)
+        );
+        let now = deck.core.playlist.current().unwrap();
+        assert!(deck.core.source.name(now).ends_with("c.jpg"));
     }
 
     /// The movie goes with its Live Photo, and the question names both. A video that only shares
@@ -647,37 +508,19 @@ mod tests {
         deck.answer_yes();
         assert_eq!(std::fs::read(&a).unwrap(), b"another photo");
 
-        // Or after the answer, while a Live Photo's pair was read from a slow share.
+        // The movie alone was replaced, so it stays.
         let mut deck = FolderDeck::new("rereading", &["a.jpg", "a.mov"]);
         let [a, movie] = [0, 1].map(|i| deck.paths[i].clone());
-        let stamp = FileStamp::of(&a);
-        let named = Some((movie.clone(), FileStamp::of(&movie)));
-        std::fs::write(&a, b"another photo").unwrap();
-        deck.core.delete_files(0, &a, stamp, named.clone(), true);
-        assert!(a.exists() && movie.exists());
+        let was = Was {
+            seen: FileStamp::of(&a),
+            movie: Some((movie.clone(), FileStamp::of(&movie))),
+            ..Default::default()
+        };
         std::fs::write(&movie, b"another movie").unwrap();
-        deck.core
-            .delete_files(0, &a, FileStamp::of(&a), named, true);
+        let asked = Asked::known([(a.clone(), was)]);
+        deck.core.delete_photo(0, &a, true, Some(asked));
+        finish(&mut deck.core);
         assert!(!a.exists() && movie.exists());
-    }
-
-    /// Undo brings the photo back, so its movie, still waiting to follow it, stays too.
-    #[test]
-    fn undoing_a_live_photo_delete_calls_off_its_movie() {
-        let mut deck = FolderDeck::new("calloff", &["IMG_1.JPG", "IMG_1.MOV", "c.mp4"]);
-        let [still, movie, other] = [0, 1, 2].map(|i| deck.paths[i].clone());
-        for (of, called_off) in [(&still, true), (&other, false)] {
-            deck.core.pending_delete_retry = Some(crate::app_core::DeleteRetry {
-                at: deck.core.now,
-                path: movie.clone(),
-                permanent: true,
-                tries_left: 1,
-                movie_of: Some(of.clone()),
-                stamp: None,
-            });
-            deck.core.photo_restored(0, &still, "IMG_1.JPG");
-            assert_eq!(deck.core.pending_delete_retry.is_none(), called_off);
-        }
     }
 
     /// While a folder loads, a photo that comes back can land out of place. The next batch puts
@@ -973,8 +816,6 @@ mod tests {
             .any(|e| matches!(e, contract::CoreEffect::ShellFlowAction(_))));
     }
 
-    /// The `do_delete` trash-refused fallback (delete.rs:90) re-offers permanent delete via
-    /// `request_delete_confirm` → `ShowDeleteConfirm`, not the old `ShellFlowAction(DeletePermanent)`.
     /// Somebody has deleted the photo with the Finder already (the owner, 2026-12-29). There's nothing to ask, and nothing has failed.
     #[test]
     fn a_file_that_is_gone_already_only_leaves_the_deck() {
@@ -989,26 +830,30 @@ mod tests {
             core.source = Arc::new(FsSource::new(paths.to_vec()));
             core.mark_resolved(1);
             std::fs::remove_file(&paths[1]).unwrap();
-            core.do_delete(1, &paths[1], permanent);
+            core.delete_photo(1, &paths[1], permanent, None);
+            finish(&mut core);
             let asks = |e: &contract::CoreEffect| {
                 matches!(e, contract::CoreEffect::ShowDeleteConfirm { .. })
             };
             assert!(!core.effects.iter().any(asks), "nothing to delete for good");
-            assert!(core.pending_delete_retry.is_none() && core.undo_stack.is_empty());
+            assert!(!core.batch_running() && core.undo_stack.is_empty());
             let said = core.toast_native.as_ref().map(|t| t.message.as_str());
             assert_eq!(said, Some(GONE));
             core.flush_pending_delete();
             assert_eq!(core.source.len(), 2);
             assert!(paths[0].is_file() && paths[2].is_file());
-            // The whole folder is away, as with a drive that's been unplugged: that says nothing about the file.
+            // The whole folder is away, as with a drive that's been unplugged: that says nothing about the file, and it stays.
+            core.mark_resolved(0);
             drop(dir);
-            assert!(!is_gone(&paths[0]));
+            core.delete_photo(0, &paths[0], true, None);
+            finish(&mut core);
+            assert_eq!((core.source.len(), core.pending_delete), (2, None));
         }
     }
 
-    /// In tests, a file with "stuck" in its name is one that the Trash won't take.
+    /// A drive without a Trash, as most shares have none on a Mac: somebody is asked whether it may go for good, by the same dialog as with `Shift+Del`.
     #[test]
-    fn do_delete_trash_refused_reoffers_via_show_delete_confirm() {
+    fn a_photo_the_trash_wont_take_is_asked_about() {
         let mut core = test_core();
         let dir = tempfile::tempdir().unwrap();
         let stuck = dir.path().join("stuck.jpg");
@@ -1016,7 +861,9 @@ mod tests {
         core.source = Arc::new(FsSource::new(vec![stuck.clone()]));
         core.mark_resolved(0);
 
-        core.do_delete(0, &stuck, false);
+        core.delete_photo(0, &stuck, false, None);
+        finish(&mut core);
+        assert!(stuck.is_file());
 
         assert!(
             core.effects

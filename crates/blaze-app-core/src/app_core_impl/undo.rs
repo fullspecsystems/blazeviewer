@@ -7,7 +7,6 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
-use crate::file_stamp::FileStamp;
 use crate::quick_sort::SortWork;
 
 impl AppCore {
@@ -55,124 +54,13 @@ impl AppCore {
                 prev,
                 was,
                 saved,
-            } => {
-                if FileStamp::changed(&path, saved) {
-                    self.show_toast("That photo has changed since, so it was left alone");
-                    return;
-                }
-                match crate::save_rotation::set_orientation(&path, prev) {
-                    Ok(now) => {
-                        // An earlier save of the same photo finds the file it left, back again.
-                        for earlier in self.undo_stack.iter_mut() {
-                            earlier.restamp(&path, was, now);
-                        }
-                        // Re-resolve the photo's *current* index by path — an intervening delete
-                        // may have reshaped the deck since the save — to drop its stale cached
-                        // decode so it re-reads the reverted orientation.
-                        let idx = self.index_of_path(&path);
-                        if let Some(idx) = idx {
-                            self.rotations.remove(&idx);
-                            self.meta_cache.remove(&idx);
-                            self.forget_details(idx); // EXIF Orientation reverted on disk
-                            self.failed.remove(&idx);
-                            self.failed_reason.remove(&idx);
-                            self.preview_resident.remove(&idx);
-                            self.upgrade_done.remove(&idx);
-                        }
-                        // The reverted orientation rewrote the file's pixels → content change,
-                        // REGARDLESS of whether the photo is on screen (item-6 spec Part B): the
-                        // ring retains Originals across geometry changes now, so a navigated-away
-                        // neighbour's resident Original would otherwise keep the stale
-                        // orientation. (The pre-item-6 code only invalidated when displayed — a
-                        // latent hole that retention would have promoted to a visible bug.) The
-                        // purge + re-prefetch run for any in-deck photo; the synchronous reload
-                        // stays displayed-only.
-                        if idx.is_some() {
-                            self.invalidate_content();
-                            if idx == self.displayed_item {
-                                self.stop_playback();
-                                self.load_current_sync();
-                            }
-                            self.target_item = self.playlist.current();
-                            self.request_prefetch();
-                        }
-                        let said = match idx {
-                            Some(_) => "Rotation undone".to_string(),
-                            // Nobody sees it turn back.
-                            None => {
-                                self.browse_hears_of(std::slice::from_ref(&path));
-                                let name = crate::engine::file_name_of(&path.to_string_lossy());
-                                format!("Rotation of {name} undone")
-                            }
-                        };
-                        self.show_toast_icon(&said, ToastIcon::Undo);
-                    }
-                    Err(e) => {
-                        eprintln!("undo rotation failed: {}: {e}", crate::console::file(&path));
-                        self.show_toast("Undo failed");
-                        // A transient I/O error leaves the file unchanged, so keep the entry for a
-                        // retry. But a *vanished* file (e.g. permanently deleted after the
-                        // rotation) is unrecoverable — drop it rather than jam the stack.
-                        if path.exists() {
-                            self.undo_stack.push(UndoAction::SaveRotation {
-                                path,
-                                prev,
-                                was,
-                                saved,
-                            });
-                        }
-                    }
-                }
+            } => self.turn_back(path, prev, was, saved),
+            // Undo a delete: the file comes back from the Trash and into the deck at its old place, where it's shown. Its drive may be asleep or gone by now, so
+            // that's done on the queue's thread, whichever folder is open.
+            deleted @ UndoAction::Deletion { .. } => {
+                let one = vec![deleted];
+                self.undo_batch(false, Default::default(), Default::default(), one, false);
             }
-            // Another folder is open. This one's drive may be asleep or gone by now, so it's asked on the worker.
-            elsewhere @ UndoAction::Deletion { index: None, .. } => {
-                self.undo_batch(
-                    false,
-                    Default::default(),
-                    Default::default(),
-                    vec![elsewhere],
-                    false,
-                );
-            }
-            // Undo a delete: restore the file from the Recycle Bin and re-insert it into the
-            // playlist at its old position, navigating to it so the "Restored …" toast lands on
-            // the recovered photo.
-            UndoAction::Deletion {
-                index,
-                path,
-                name,
-                handle,
-                movie,
-            } => match crate::delete::restore(handle.clone()) {
-                Ok(()) => {
-                    if let Some(Err(e)) = movie.map(crate::delete::restore) {
-                        let why = crate::console::reason(&e);
-                        eprintln!("undo delete: a Live Photo's movie stayed in the bin: {why}");
-                    }
-                    self.trash_sounds(true);
-                    self.photo_restored(index.unwrap_or(0), &path, &name);
-                }
-                Err(e) => {
-                    let why = crate::console::reason(&e);
-                    eprintln!("undo delete failed: {}: {why}", crate::console::file(&path));
-                    if !crate::undo::folder_is_there(&path) {
-                        self.show_toast(&crate::batch::couldnt_bring_back(&name));
-                        let again = UndoAction::Deletion {
-                            index,
-                            path,
-                            name,
-                            handle,
-                            movie,
-                        };
-                        self.undo_stack.push(UndoAction::Again(Box::new(again)));
-                        return;
-                    }
-                    // A collision (a file already occupies the original path) is the usual
-                    // failure; either way the file stays recoverable in the Recycle Bin, so the
-                    // entry is spent and we just report it.
-                    self.show_toast("Couldn't restore");
-                }
-            },
             // Undo a Quick Sort: return the file (and its sidecars) and put it back in the
             // deck — or, for a Copy, take back the copy we made. See `UndoAction::Sorted`.
             UndoAction::Sorted {
@@ -259,7 +147,6 @@ impl AppCore {
     }
 
     pub(super) fn photo_restored(&mut self, index: usize, path: &Path, name: &str) {
-        self.call_off_movie_of(path);
         // Undone at once, the photo is still on its way out of the deck. Let it leave first, or
         // it would be listed twice.
         self.flush_pending_delete();
@@ -355,7 +242,12 @@ mod tests {
             core.rotations.insert(0, Rotation::R90);
             core.mark_resolved(0);
             core.save_rotation();
+            finish(core);
             facing()
+        };
+        let undo = |core: &mut AppCore| {
+            core.undo();
+            finish(core);
         };
 
         std::fs::write(&photo, FIXTURE).unwrap();
@@ -369,19 +261,66 @@ mod tests {
         core.presented_epoch = None;
         assert!(!core.can_save_rotation());
         core.save_rotation();
+        assert!(!core.quick_sort_queue().busy());
         assert_eq!(facing(), third);
         core.rotations.clear();
-        core.undo();
+        undo(&mut core);
         assert_eq!(facing(), second);
-        core.undo();
+        undo(&mut core);
         assert_eq!(facing(), first);
 
         turn(&mut core);
         let other = [FIXTURE, b"another photo"].concat();
         std::fs::write(&photo, &other).unwrap();
-        core.undo();
+        undo(&mut core);
         assert_eq!(std::fs::read(&photo).unwrap(), other);
         assert!(core.undo_stack.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn finish(core: &mut AppCore) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while core.quick_sort_queue().busy() {
+            assert!(std::time::Instant::now() < end, "it never came back");
+            core.poll_quick_sort();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// The file is written on a thread. Saving twice doesn't turn it twice, and what somebody turns meanwhile is still there to be saved.
+    #[test]
+    fn a_photo_can_be_turned_while_its_file_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("a.jpg");
+        std::fs::write(&photo, FIXTURE).unwrap();
+        let facing = || blaze_decode::exif_orientation(&std::fs::read(&photo).unwrap());
+        let mut core = test_core();
+        core.native_toast = true;
+        core.source = Arc::new(FsSource::new(vec![photo.clone()]));
+        core.playlist = Playlist::new(1, 0);
+        core.mark_resolved(0);
+        let said = |core: &AppCore| core.toast_native.as_ref().map(|t| t.message.clone());
+        core.rotations.insert(0, Rotation::R90);
+        core.save_rotation();
+        assert!(!core.can_save_rotation(), "it's being saved");
+        core.save_rotation();
+        assert_eq!(
+            said(&core).as_deref(),
+            Some(library_change::SAVING_ROTATION)
+        );
+        core.rotations.insert(0, Rotation::R180); // once more
+        assert!(core.can_save_rotation());
+        finish(&mut core);
+        assert_eq!(facing(), 6, "from 1, one quarter on");
+        assert_eq!(core.rotations.get(&0), Some(&Rotation::R90));
+        assert!(core.can_save_rotation());
+        core.save_rotation();
+        finish(&mut core);
+        assert_eq!((facing(), core.rotations.get(&0)), (3, None));
+        core.undo();
+        finish(&mut core);
+        core.undo();
+        finish(&mut core);
+        assert_eq!(facing(), 1);
     }
 }

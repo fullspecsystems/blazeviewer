@@ -38,6 +38,16 @@ impl Rotation {
         }
     }
 
+    /// What's left of this one when `other` is taken away from it.
+    pub fn without(self, other: Self) -> Self {
+        match other {
+            Rotation::R0 => self,
+            Rotation::R90 => self.ccw(),
+            Rotation::R180 => self.cw().cw(),
+            Rotation::R270 => self.cw(),
+        }
+    }
+
     /// True for 90°/270°, where the displayed width/height swap.
     pub fn swaps_axes(self) -> bool {
         matches!(self, Rotation::R90 | Rotation::R270)

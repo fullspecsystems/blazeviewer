@@ -1416,7 +1416,6 @@ impl App {
             video_read_tx,
             video_read_rx,
             video_seek_last: None,
-            pending_delete_retry: None,
             quick_sort_queue: None,
             quit_waits: Default::default(),
             quit_failures: Vec::new(),
