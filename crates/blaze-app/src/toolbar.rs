@@ -105,8 +105,34 @@ impl SlideFill {
         }
     }
 
-    fn part(self) -> f32 {
+    pub fn part(self) -> f32 {
         (f32::from(self.steps) / Self::STEPS).min(1.0)
+    }
+}
+
+/// A tooltip: a short name and the action's first key from the keymap, read live so that a key given to something else is
+/// never named. Unbound actions show the name alone.
+pub fn tip(keymap: &Keymap, name: &str, action: Action) -> String {
+    match keymap.bindings_for(action).first() {
+        Some(c) => format!("{name}  ({})", c.shortcut_label()),
+        None => name.to_string(),
+    }
+}
+
+/// Previous and Next also say what holding them does (task #242).
+pub fn hold_tip(keymap: &Keymap, name: &str, action: Action) -> String {
+    let hint = blaze_app_core::nav_tip::HOLD_HINT;
+    format!("{} \u{b7} {hint}", tip(keymap, name, action))
+}
+
+/// The slideshow's interval, short: whole seconds as "4s", otherwise one decimal, "2.5s" (`[` and `]` step it by tenths and
+/// half seconds).
+pub fn interval(every: Duration) -> String {
+    let deci = (every.as_secs_f64() * 10.0).round() as u64;
+    if deci.is_multiple_of(10) {
+        format!("{}s", deci / 10)
+    } else {
+        format!("{}.{}s", deci / 10, deci % 10)
     }
 }
 
@@ -323,18 +349,8 @@ pub fn toolbar(
     // A tooltip = a short name + the action's **live** first binding, read from the keymap so a
     // remap is always reflected (never a hand-typed shortcut that silently lies after the user
     // rebinds a key). Unbound actions show the name alone.
-    let tip = |name: &str, action: Action| -> String {
-        match keymap.bindings_for(action).first() {
-            Some(c) => format!("{name}  ({})", c.shortcut_label()),
-            None => name.to_string(),
-        }
-    };
-
-    // Previous and Next also say what holding them does (task #242).
-    let hold_tip = |name: &str, action: Action| {
-        let hint = blaze_app_core::nav_tip::HOLD_HINT;
-        format!("{} \u{b7} {hint}", tip(name, action))
-    };
+    let tip = |name: &str, action: Action| tip(keymap, name, action);
+    let hold_tip = |name: &str, action: Action| hold_tip(keymap, name, action);
 
     // Accumulated across both nav groups, reconciled after the panel closes.
     let pressed_now = egui::TopBottomPanel::top("blaze_toolbar")
@@ -470,12 +486,7 @@ pub fn toolbar(
                 // Compact decisecond label: whole seconds → "4s", otherwise one decimal → "2.5s"
                 // (`[` / `]` step the slideshow interval by tenths and half seconds, so it
                 // can be non-integer).
-                let deci = (st.slideshow_interval.as_secs_f64() * 10.0).round() as u64;
-                let interval = if deci.is_multiple_of(10) {
-                    format!("{}s", deci / 10)
-                } else {
-                    format!("{}.{}s", deci / 10, deci % 10)
-                };
+                let interval = interval(st.slideshow_interval);
                 if let Some(next) = st.slide.and_then(|s| s.next) {
                     ui.ctx().request_repaint_after(next);
                 }

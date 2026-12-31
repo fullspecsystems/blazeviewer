@@ -72,6 +72,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- On Windows the toolbar is drawn the way Windows 11 draws Explorer's: its icons and spacing, and Windows' own tooltips. Narrator reads each
+  button with its shortcut and says whether it's on, and a high-contrast theme's colors are used as they are. The slideshow button fills
+  smoothly as the photo's time goes by. In a narrow window the toolbar leaves out buttons rather than crowd them.
 - Names with accents are sorted beside their letters, as in Finder and Explorer: Äpfel comes after apfel, and not after zebra. That's also the order in which
   photos follow each other.
 - File > Permanently Delete Trashed Items deletes for good what you moved to the Trash or Recycle Bin in Blaze since you opened it, and
