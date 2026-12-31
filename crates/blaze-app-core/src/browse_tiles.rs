@@ -66,7 +66,14 @@ pub struct Facts {
 impl Facts {
     /// It asks the drive, so never on the app's own thread.
     pub(crate) fn of(path: &std::path::Path) -> Self {
-        std::fs::metadata(path).map_or(Facts::default(), |m| Facts::from(&m))
+        let facts = std::fs::metadata(path).map_or(Facts::default(), |m| Facts::from(&m));
+        // Windows says a file's number only once it's opened, as the listing does in its own go (`folder_list`).
+        #[cfg(windows)]
+        let facts = Facts {
+            number: crate::file_stamp::number(path),
+            ..facts
+        };
+        facts
     }
 }
 
