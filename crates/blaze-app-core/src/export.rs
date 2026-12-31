@@ -255,7 +255,15 @@ pub fn suggested_name(display_name: &str, ext: &str, is_taken: impl Fn(&str) -> 
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("export");
+    let stem = allowed(stem, cfg!(windows));
     crate::quick_sort::unique_name(&format!("{stem}.{ext}"), is_taken)
+}
+
+/// A name from an archive can have any sign in it. Windows takes `C:sunset` for a place on the drive C, and `a:b` for a hidden part of the file `a`, so what it doesn't allow in a name is a
+/// dash in the suggestion.
+fn allowed(stem: &str, windows: bool) -> String {
+    let not = |c: char| windows && (c.is_control() || "<>:\"/\\|?*".contains(c));
+    stem.replace(not, "-")
 }
 
 /// The other extensions a format's file may carry — the ones a save dialog accepts for the
@@ -303,6 +311,21 @@ pub fn quarter_turns(rot: blaze_render::Rotation) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found while looking for the likes of a folder called `C:` in an archive.
+    #[test]
+    fn a_suggested_name_leads_nowhere_else() {
+        assert_eq!(allowed("C:sunset", true), "C-sunset");
+        assert_eq!(allowed("a\\b|c?", true), "a-b-c-");
+        assert_eq!(allowed("Zoé 12:30", false), "Zoé 12:30");
+        let name = suggested_name("Trip/C:sunset.png", "jpg", |_| false);
+        let expected = if cfg!(windows) {
+            "C-sunset.jpg"
+        } else {
+            "C:sunset.jpg"
+        };
+        assert_eq!(name, expected);
+    }
 
     const FALLBACK: &str = "/home/u/Pictures";
 
