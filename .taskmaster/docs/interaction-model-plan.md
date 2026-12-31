@@ -219,7 +219,9 @@ Use distinct synthetic file identities and record the exact affected set, confir
     3. *A real mouse:* every drag so far was made up by a program.
     4. *#412 on Windows* stays switched off until it has been tried with a real Recycle Bin.
     5. *Linux* was tried in a container on X11. Wayland and real hardware are missing.
-    6. *Paste on Windows* holds the window for about 1 s when a computer in the list doesn't answer (Ember).
+    6. *Paste on Windows* held the window for about 1 s when a computer in the list doesn't answer. Fixed on `next` (`7f234502`, `cd09ce24`), after `4a1e9caa`.
+  - **Seen by Armin and not explained:** Blaze took 1.1 and 3.3 s to close after two drags with a dead address in the list, and not again in ten more tries. Once, a folder and a file
+    were selected without a pause right after an Undo, and Delete took only the file. If either comes back, a stack or the selection at that moment is what's needed.
 
 | Host | Revision and fixture | R1–R10 results | Performance and privacy | Outstanding and owner |
 |---|---|---|---|---|
