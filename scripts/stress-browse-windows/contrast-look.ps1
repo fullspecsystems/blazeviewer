@@ -1,7 +1,8 @@
 # What the rest of Blaze looks like in a contrast theme, beside the toolbar: Browse's list, its heading and the tree's arrows, the space round the photo, and Settings with its button.
 # Works with versions that have no toolbar of Windows' own, to compare. Twice: the theme is switched on while Blaze runs, and Blaze is started with the theme on.
+# -Off: instead of the second start, the theme is switched off again while Blaze runs, and Blaze has to look as it did before.
 # It changes the look of the whole PC for about 40 seconds and puts it back even when it fails. So it only runs with -Go.
-param([ValidateSet('High Contrast #1','High Contrast #2','High Contrast Black','High Contrast White')][string]$Theme='High Contrast Black',[switch]$Go)
+param([ValidateSet('High Contrast #1','High Contrast #2','High Contrast Black','High Contrast White')][string]$Theme='High Contrast Black',[switch]$Off,[switch]$Go)
 if(-not $Go){ throw 'this changes the look of the whole PC for a while: say -Go' }
 . "$PSScriptRoot\common.ps1"; . "$PSScriptRoot\real.ps1"; Add-Type -TypeDefinition (Get-Content "$PSScriptRoot\uia.cs" -Raw); Add-Type -TypeDefinition (Get-Content "$PSScriptRoot\contrast.cs" -Raw)
 if([Contrast]::On()){ throw 'a contrast theme is on already: this PC needs it, so leave it' }
@@ -20,6 +21,10 @@ function At-All($n){ Raise $Main; Pump 500; $bar=[B]::Bar($Main); $has=@($bar.Ke
     $w=$a.R-$a.L; $h=$a.B-$a.T; $k=[Contrast]::Take($a.L,$a.T,$w,$h); $b=New-Object Drawing.Bitmap $w,$h; $d=$b.LockBits([Drawing.Rectangle]::new(0,0,$w,$h),'WriteOnly','Format32bppRgb'); [Runtime.InteropServices.Marshal]::Copy($k,0,$d.Scan0,$k.Length); $b.UnlockBits($d); $b.Save("$BF\$name-$n-settings.png"); $b.Dispose(); [B]::Key($s,0x1B); Pump 400 }else{ Note '      Settings did not open' } }
 try{ Note "== $Theme, $rev"; Start-Bf "$top\o001.png" $name 1800 1100|ForEach-Object{ Note "   $_" }; Pump 900; At-All 'before'
  [void][Contrast]::Set($true,$Theme); $null=Until {[Contrast]::On()} 5000; Pump 4500; Note "   its colours: $(@([Contrast]::Theme()|ForEach-Object{$_.ToString('X6')}) -join ' ') (window, text, highlight, highlight's text, unavailable)"; At-All 'switched-on'
+ if($Off){ [void][Contrast]::Set($false,$null); $null=Until {-not [Contrast]::On()} 5000; Pump 5000; At-All 'switched-off'
+  foreach($s in '','-settings'){ $x=[Drawing.Bitmap]::new("$BF\$name-before$s.png"); $y=[Drawing.Bitmap]::new("$BF\$name-switched-off$s.png"); $n=0; $box=99999,99999,-1,-1
+   for($j=0;$j -lt [Math]::Min($x.Height,$y.Height);$j+=4){ for($i=0;$i -lt [Math]::Min($x.Width,$y.Width);$i+=4){ if($x.GetPixel($i,$j) -ne $y.GetPixel($i,$j)){ $n++; if($i -lt $box[0]){$box[0]=$i}; if($j -lt $box[1]){$box[1]=$j}; if($i -gt $box[2]){$box[2]=$i}; if($j -gt $box[3]){$box[3]=$j} } } }
+   $x.Dispose(); $y.Dispose(); Note "   before, and switched off again${s}: $n of the points looked at differ$(if($n){", between $($box -join ' ')"})" }; return }
  Stop-Bf|ForEach-Object{ Note "   $_" }; Start-Bf "$top\o001.png" "$name-b" 1800 1100|ForEach-Object{ Note "   $_" }; Pump 900; At-All 'started-with-it'
 }catch{ Note "   SCRIPT BROKEN: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
 finally{ $leave=$leaving; $script:leaving=$true; if([Contrast]::On()){ [void][Contrast]::Set($false,$null); Start-Sleep 4 }; $script:leaving=$leave; Stop-Bf|ForEach-Object{ Note "   $_" }; Note "   contrast theme still on: $([Contrast]::On())" }
