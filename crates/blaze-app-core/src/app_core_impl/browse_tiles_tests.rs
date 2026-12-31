@@ -26,10 +26,14 @@ fn browsing_where(root: &Path, facts_come_along: bool) -> (AppCore, Made) {
     let decode = move |source: &dyn ItemSource,
                        item: usize,
                        fit: Option<FitBox>,
-                       _: bool,
+                       preview: bool,
                        purpose,
-                       _: &AtomicBool| {
+                       off: &AtomicBool| {
         let name = source.name(item).to_string();
+        if name.ends_with(".zip") {
+            let _on = crate::audio::force(true); // this is another thread
+            return crate::engine::decode_item_for(source, item, fit, preview, purpose, off);
+        }
         if purpose == Purpose::Thumb {
             log.lock().unwrap().push(name.clone());
         }
@@ -459,4 +463,22 @@ fn a_file_only_in_the_cloud_gets_no_tile_and_isnt_read() {
     let read = made.lock().unwrap().clone();
     assert!(!read.iter().any(|n| n.ends_with("0002.jpg")), "{read:?}");
     assert_eq!(has_tile(&core), [true, true, false, true, true, true]);
+}
+
+/// A folder full of karaoke ZIPs is a folder full of songs (task #418). Nobody has looked into them yet, and their small pictures bring it out. Another ZIP keeps its icon.
+#[test]
+fn a_karaoke_zip_gets_its_title() {
+    let _on = crate::audio::force(true);
+    let (_dir, root) = tree(&["trip/a.jpg"]);
+    let zip = crate::app_core_impl::karaoke::tests::zip;
+    let graphics = crate::karaoke::tests::made_up(60, 120);
+    let song = root.join("trip/b.zip");
+    zip(&song, &[("b.cdg", &graphics), ("b.flac", b"fLaC")]);
+    zip(&root.join("trip/c.zip"), &[("c.jpg", b"no song")]);
+    let (mut core, _) = browsing(&root);
+    assert_eq!(rows(&core), ["a.jpg", "b.zip", "c.zip"]);
+    let archives = |core: &AppCore| [1, 2].map(|r| core.browse_row(r).unwrap().is_archive);
+    look(&mut core, 0..=2, 64);
+    assert_eq!(archives(&core), [false, true]);
+    assert_eq!(has_tile(&core)[1..], [true, false]);
 }

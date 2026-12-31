@@ -3083,13 +3083,13 @@
             "id": 1,
             "title": "Find the pair and read it with a limit",
             "description": "Pure rules over names, for a folder and for an archive. A picture for a moment.",
-            "status": "in-progress"
+            "status": "done"
           },
           {
             "id": 2,
             "title": "Show it, still and with the music",
             "description": "The whole photo area, from the song's own clock.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 3,
@@ -3101,7 +3101,7 @@
             "id": 6,
             "title": "A ZIP with one song is a song",
             "description": "In its folder: its title card, P plays it, the next one follows, Play Folder goes on. Only the ZIP's table of contents is read to find out.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 4,
@@ -3120,11 +3120,50 @@
       {
         "id": 419,
         "title": "The card of an archive lists what's inside",
-        "description": "JD, 2026-12-31: when it can, for instance not when the names are encrypted. Perhaps only the top level, nested folders if that's easy. From the table of contents alone, on a worker, never unpacking anything. It shares that look with karaoke ZIPs (#418). A mock-up first, as it's new on screen. Solid 7z and RAR have a table of contents as well, a .tar.gz has none and keeps the plain card.",
+        "description": "JD, 2026-12-31: when it can, for instance not when the names are encrypted. Perhaps only the top level, nested folders if that's easy. From the table of contents alone, on a worker, never unpacking anything. It shares that look with karaoke ZIPs (#418). A mock-up first, as it's new on screen. Solid 7z and RAR have a table of contents as well, a .tar.gz has none and keeps the plain card. The same for disc images (#421).",
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 420,
+        "title": "Raw CD+G rips: a .bin with music and graphics",
+        "description": "JD, 2026-12-31, for 0.12.0. One file per song, uncompressed: sectors of 2,448 bytes, 75 a second. The first 2,352 are 16-bit little-endian stereo at 44.1 kHz, the last 96 are four .cdg packets. So one file gives the sound and the graphics, and Song::from_bytes takes the joined 96-byte pieces. A .bin can be anything: it's one of these when its size divides by 2,448 and the pieces give a song with parity present and graphics. Whole files have 30 to 50 MB, and the title needs only the first minute. The .cue beside them lists one file per track with old Windows paths, and can wait. Some .bin files are really plain .cdg files. Without parity only the sound plays. Format notes by Rach, who has checked three real ones. Built 2026-12-31 (RawBin, RawSong in blaze-source): three real rips are recognized in 0.1 to 0.3 s over the network and show their title. Still to do: compare the words with real sound, as nobody has measured whether a drive adds a lag. Then the guides.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [
+          418
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 421,
+        "title": "Disc images: .iso, and .bin that holds a disc, opened like archives",
+        "description": "JD, 2026-12-31: at least rudimentary in 0.12.0. Order: 1. ISO 9660 with Joliet names, else Rock Ridge, else the basic ones without ;1. CD001 at byte 32,769. Files lie in one piece and uncompressed, so they're read and played in place. 2. A .bin with 2,352-byte sectors: strip them to 2,048 (mode 1 from byte 16, mode 2 form 1 from byte 24). 3. Music tracks by the .cue, as an album. An image is untrusted: every offset and length is checked against the file, folders that contain themselves end, and there's a fuzz target. UDF only and HFS only say so instead of showing an empty folder. An image of a film disc should keep going to the disc player if it does today. Plan by Rach, not tried on a real image. Tests make their own small images. Built 2026-12-31: DiscImage in blaze-source, .iso by its name and .bin by its content. Compared with images made by macOS. Still to do: music tracks by the .cue, a real old disc, playing large films in place instead of from memory, UDF once somebody needs it.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "ISO 9660 as a source, with Joliet and Rock Ridge names",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Raw sectors of a .bin",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "Music tracks by the .cue",
+            "description": "",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {

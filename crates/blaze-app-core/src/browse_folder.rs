@@ -214,6 +214,12 @@ impl Listing {
         kind.is_some_and(|k| !sign(k)) && !self.is_other(entry)
     }
 
+    /// Whether one should be made. For a ZIP that nobody has looked into, making it is how it turns out to be a karaoke song (task #418). Any other keeps its icon.
+    pub fn may_have_picture(&self, entry: usize) -> bool {
+        let name = self.item(entry).map_or("", |i| self.files.name(i));
+        self.has_picture(entry) || self.is_archive(entry) && crate::karaoke::may_be_packed(name)
+    }
+
     /// The same for its small picture, which is kept from one listing to the next. What's in an archive is only called by
     /// its name there, and every scanned comic has a `001.jpg`.
     pub fn tile_id(&self, entry: usize) -> String {
@@ -330,7 +336,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
                 folders.push((Folder { path, name }, facts));
             }
         } else if entry.is_item() {
-            if crate::scan::admits_library_file(entry.path(), shown) {
+            if crate::scan::lets_in(entry.path(), shown) {
                 files.push((entry.into_path(), facts));
             } else if crate::scan::admits_library_file(entry.path(), Shown::ALL) {
                 left_out += usize::from(!entry.is_hidden());

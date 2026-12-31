@@ -236,7 +236,7 @@ impl Tiles {
         };
         let (from, to) = view.around(count);
         let tile = |&entry: &usize| {
-            let some = listing.has_picture(entry); // a folder has none
+            let some = listing.may_have_picture(entry); // a folder has none
             let id = some.then(|| listing.tile_id(entry))?;
             Some(id).filter(|id| !id.is_empty())
         };

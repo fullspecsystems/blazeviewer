@@ -41,11 +41,12 @@
 //! is a slower open (which the app runs off-thread behind a progress dialog) and
 //! the resident memory.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use sevenz_rust2::{
     Archive as SevenZArchive, BlockDecoder, EncoderMethod, Password as SevenZPassword,
@@ -54,7 +55,11 @@ use zip::ZipArchive;
 
 pub mod bluray;
 pub use blaze_dvd as dvd;
+mod disc_image;
+pub use disc_image::{is_raw_disc, DiscImage};
 mod kind;
+mod packed_song;
+pub use packed_song::{zip_list, Listed, PackedSong};
 mod revision;
 pub use revision::Revision;
 pub mod library;
@@ -62,15 +67,19 @@ pub mod order;
 mod rar;
 mod rar4;
 mod rar_crypt;
+mod raw_bin;
 mod shared;
 mod tar_source;
 
+#[cfg(feature = "fuzz-internals")]
+pub use disc_image::fuzz as disc_fuzz;
 pub use kind::{archive_kind, is_photo_library, photo_library_of, ArchiveKind};
 #[cfg(feature = "fuzz-internals")]
 pub use rar::fuzz as rar_fuzz;
 pub use rar::RarSource;
 #[cfg(feature = "fuzz-internals")]
 pub use rar4::fuzz as rar4_fuzz;
+pub use raw_bin::{RawBin, RawSong};
 #[cfg(feature = "fuzz-internals")]
 pub use tar_source::fuzz;
 pub use tar_source::TarSource;
@@ -315,6 +324,13 @@ pub trait ItemSource: Send + Sync {
         ))
     }
 
+    /// The song that an item of a folder really is: a karaoke song in a ZIP of its own (task #418), as a source with that one item. `None` for everything
+    /// else, and until a worker has looked ([`PackedSong::look`]). Touches no disk.
+    fn song_inside(&self, i: usize) -> Option<&dyn ItemSource> {
+        let _ = i;
+        None
+    }
+
     /// The first `first` bytes of a sibling, or all of a shorter one. Where a source can't stop halfway it reads up to `most` for that.
     fn sibling_start(&self, i: usize, name: &str, first: usize, most: u64) -> io::Result<Vec<u8>> {
         let mut bytes = self.sibling_bytes(i, name, most)?;
@@ -335,6 +351,8 @@ pub struct FsSource {
     /// Byte size, resolved at construction for **archives only** — see
     /// [`size_hint`](FsSource::size_hint). `None` for everything else.
     sizes: Vec<Option<u64>>,
+    /// For each ZIP and each `.bin` the song in it, once that's known. By its number among the paths.
+    songs: HashMap<usize, OnceLock<Arc<dyn ItemSource>>>,
 }
 
 impl FsSource {
@@ -437,7 +455,16 @@ impl FsSource {
                 size(p)
             })
             .collect();
+        let may_be = |p: &PathBuf| {
+            let ending = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            ["zip", "bin"]
+                .iter()
+                .any(|e| ending.eq_ignore_ascii_case(e))
+        };
+        let songs = (0..paths.len()).filter(|&i| may_be(&paths[i]));
+        let songs = songs.map(|i| (i, OnceLock::new())).collect();
         Self {
+            songs,
             passwords: Default::default(),
             episodes: bluray::episode_count(&features),
             disc_library: false,
@@ -459,6 +486,19 @@ pub trait DocumentPasswords: Send + Sync {
 }
 
 impl ItemSource for FsSource {
+    fn song_inside(&self, i: usize) -> Option<&dyn ItemSource> {
+        let slot = self.songs.get(&i.checked_sub(self.features.len())?)?;
+        if slot.get().is_none() {
+            let path = self.path(i)?;
+            let song: Arc<dyn ItemSource> = match RawBin::known(path) {
+                Some(RawBin::Song(song)) => song,
+                _ => PackedSong::known(path)?,
+            };
+            let _ = slot.set(song);
+        }
+        slot.get().map(|song| &**song)
+    }
+
     fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
         Some(&self.passwords)
     }
@@ -1542,6 +1582,10 @@ impl ScopedSource {
 }
 
 impl ItemSource for ScopedSource {
+    fn song_inside(&self, i: usize) -> Option<&dyn ItemSource> {
+        self.inner.song_inside(*self.index.get(i)?)
+    }
+
     /// The archive's own slot: a scope is a view of it, never a second deck to unlock.
     fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
         self.inner.document_passwords()

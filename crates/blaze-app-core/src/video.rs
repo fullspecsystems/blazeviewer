@@ -218,6 +218,11 @@ pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
     {
         return Some(LibraryItemKind::Audio(c));
     }
+    // A karaoke song as a CD drive reads it, once somebody has looked (task #420). It plays as what `RawSong` makes of it.
+    if let Some(blaze_source::RawBin::Song(song)) = blaze_source::RawBin::known(path) {
+        let name = blaze_source::ItemSource::name(song.as_ref(), 0);
+        return crate::audio::container_of(name).map(LibraryItemKind::Audio);
+    }
     // Archives are doors (task #104). Classified off the **whole path**, not the
     // extension above, because `archive_kind` is the one classifier that knows
     // `.tar.gz` is not a `.gz`. Must agree with `item_kind`'s archive arm — a
@@ -287,6 +292,11 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
         return LibraryItemKind::Video(c);
     }
     if let Some(c) = crate::audio::container_of(source.name(item)) {
+        return LibraryItemKind::Audio(c);
+    }
+    // A karaoke song in a ZIP of its own, once somebody has looked into it (task #418).
+    let song = source.song_inside(item);
+    if let Some(c) = song.and_then(|s| crate::audio::container_of(s.name(0))) {
         return LibraryItemKind::Audio(c);
     }
     // Doors are **path**-gated (task #104): only an archive sitting on disk is

@@ -153,6 +153,15 @@ fn a_damaged_song_plays_at_once_and_gets_better() {
 fn real_songs() {
     let list = std::fs::read_to_string(std::env::var("BLAZE_KARAOKE_LIST").unwrap()).unwrap();
     let songs: Vec<std::path::PathBuf> = list.lines().map(Into::into).collect();
+    let _on = crate::audio::force(true);
+    for song in &songs {
+        let t = std::time::Instant::now();
+        look_into_bin(song);
+        if let Some(bin) = blaze_source::RawBin::known(song) {
+            let what = matches!(bin, blaze_source::RawBin::Song(_));
+            println!("a raw song: {what}, after {:.1?}", t.elapsed());
+        }
+    }
     let source = FsSource::new(songs.clone());
     let (mut found, mut empty, mut damaged, mut lost) = (0, 0, 0, 0);
     let (mut reading, mut ready, mut first) = (vec![], vec![], vec![]);
@@ -190,5 +199,44 @@ fn real_songs() {
     );
     if let Ok(to) = std::env::var("BLAZE_KARAOKE_SHEET") {
         std::fs::write(to, sheet).unwrap();
+    }
+}
+
+/// What's a karaoke song in a ZIP of its own, and what's a collection that somebody goes into.
+#[test]
+fn a_zip_with_one_pair_is_a_song() {
+    let _on = crate::audio::force(true);
+    let song = |names: &[&str]| {
+        let files = names.iter().map(|n| Listed {
+            name: n.to_string(),
+            size: 1,
+            encrypted: n.contains("secret"),
+        });
+        let files: Vec<Listed> = files.collect();
+        packed(&files).map(|i| names[i].to_string())
+    };
+    let is = |s: &str| Some(s.to_string());
+    assert_eq!(song(&["A.cdg", "A.MP3"]), is("A.MP3"));
+    assert_eq!(
+        song(&["x/A.cdg", "x/A.flac", "read me.txt"]),
+        is("x/A.flac")
+    );
+    // There's nothing else that it could belong to.
+    assert_eq!(
+        song(&["Track 1.cdg", "Song.mp3", "cover.jpg"]),
+        is("Song.mp3")
+    );
+    // The version with a guide voice has another name.
+    assert_eq!(song(&["A.cdg", "A.mp3", "A (vocal).mp3"]), is("A.mp3"));
+    for collection in [
+        &["A.cdg", "A.mp3", "B.cdg", "B.mp3"][..],
+        &["A.mp3"],
+        &["A.cdg"],
+        &["A.cdg", "one.mp3", "two.mp3"],
+        &["x/A.cdg", "y/A.mp3"],
+        &["secret.cdg", "secret.mp3"],
+        &[],
+    ] {
+        assert_eq!(song(collection), None, "{collection:?}");
     }
 }

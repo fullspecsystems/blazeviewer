@@ -77,6 +77,7 @@ hmac = "0.12"
 sha2 = "0.10"
 
 [dev-dependencies]
+tempfile = "3"
 # Fixture generation only: XzWriter needs the encoder feature (test builds unify
 # it in; ship builds stay decode-only).
 lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "xz", "optimization", "encoder"] }

@@ -6,6 +6,18 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · The toolbar on Windows (Windows only)**
+
+- **What changed:** the toolbar is a window of Windows' own now, in the style of Explorer's command bar: Windows 11's icons (Segoe Fluent
+  Icons), 48 points from one button to the next, thin lines between the groups, Windows' tooltips. The same buttons in the same order as
+  before; the info line's icon is a frame with a strip along its bottom. In a narrow window it leaves out the folder buttons, then rotate,
+  then random, then the counter. Linux keeps its toolbar.
+- **Screenshots:** every Windows picture that shows the toolbar needs taking again. The icons have changed shape, the strip is wider, and the
+  counter and Full Screen are at its right end as before.
+- **Accessibility:** Narrator reads each button with its shortcut and says whether a toggle is on; a high-contrast theme's colors are used.
+  Worth a line in the accessibility part of the manual.
+- **The old toolbar:** `BLAZE_TOOLBAR=egui` brings it back for a comparison until 0.13. Not for the manual.
+
 **Unreleased · Rowan, Ember · Renaming many files at once (all platforms)**
 
 - **Opening it:** in Browse select several files and choose Rename 12 Files… (right-click, the File menu, F2, or Shift-Return on the Mac). For one file it's

@@ -96,6 +96,21 @@ fn done(core: &mut AppCore) {
     }
 }
 
+/// Until the list has come to this. Its rows are made on another thread.
+#[cfg(target_os = "macos")]
+fn until(core: &mut AppCore, there: impl Fn(&AppCore) -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !there(core) {
+        assert!(
+            std::time::Instant::now() < end,
+            "it stays at {:?}",
+            core.browse_picked()
+        );
+        core.tick_browse(core.now);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 fn asks(core: &mut AppCore) -> Option<String> {
     done(core);
     core.effects.drain(..).find_map(|e| match e {
@@ -874,17 +889,21 @@ fn a_locked_file_says_so() {
     let locked = root.join("trip/b.jpg");
     lock(&locked, true);
     let before = on_disk(&root);
-    for from_list in [true, false] {
+    // From the list the photo leaves the viewer at once, and the row goes on to the next one with it. The refusal can come before that or after it.
+    for (from_list, went) in [(true, false), (true, true), (false, false)] {
         let mut core = viewing(&root, "trip", 1);
         core.native_toast = true;
         core.browse_focus(at(&core, "b.jpg", 0));
         core.browse_take_keys(from_list);
         core.handle(CoreEvent::MenuAction(Action::Delete));
+        if went {
+            until(&mut core, |core| core.browse_picked() != [locked.clone()]);
+        }
         let asked = asks(&mut core);
         let why = "A file that's locked in Finder can't be changed.";
         assert_eq!(asked, None, "from the list: {from_list}");
         assert!(said(&core).ends_with(why), "{}", said(&core));
-        assert_eq!(core.browse_picked(), std::slice::from_ref(&locked));
+        until(&mut core, |core| core.browse_picked() == [locked.clone()]);
         assert_eq!(core.playlist.current(), Some(1));
         core.browse_rename(at(&core, "b.jpg", 0), "new.jpg")
             .unwrap();

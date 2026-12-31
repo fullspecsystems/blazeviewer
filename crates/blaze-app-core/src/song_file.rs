@@ -21,7 +21,11 @@ pub struct SongFile<'a> {
 
 impl<'a> SongFile<'a> {
     pub fn new(source: &'a dyn ItemSource, item: usize) -> Self {
-        SongFile { source, item }
+        // For everything about the music, a karaoke song in a ZIP of its own is what's in there.
+        match source.song_inside(item) {
+            Some(source) => SongFile { source, item: 0 },
+            None => SongFile { source, item },
+        }
     }
 
     /// `None` in an archive.

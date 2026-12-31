@@ -26,6 +26,21 @@ pub fn system_accent() -> Option<[u8; 3]> {
     None
 }
 
+/// The OS accent in the shade Windows' own apps use for a glyph or text on this theme: `AccentLight2` on dark,
+/// `AccentDark1` on light, so a pale or a deep accent stays readable on both.
+#[cfg(windows)]
+pub fn system_accent_shade(dark: bool) -> Option<[u8; 3]> {
+    use windows::UI::ViewManagement::{UIColorType, UISettings};
+    let settings = UISettings::new().ok()?;
+    let kind = if dark {
+        UIColorType::AccentLight2
+    } else {
+        UIColorType::AccentDark1
+    };
+    let c = settings.GetColorValue(kind).ok()?;
+    Some([c.R, c.G, c.B])
+}
+
 /// Resolve the chosen accent source to a concrete color for the current theme, applying the
 /// legibility guard (a too-pale / near-invisible pick falls back to the brand). `dark` is the
 /// resolved light/dark state so the guard weighs contrast against the right page background.
