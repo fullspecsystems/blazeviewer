@@ -535,14 +535,105 @@ mod windows_bin {
         Ok(Some(RecycleOutcome::Recycled(handle)))
     }
 
+    /// The rights a file or folder inherits are taken again from the folder it's in now, and passed on to all that's in it;
+    /// those set on it stay. Not for one whose inheritance is switched off, nor on a drive without rights (FAT, exFAT),
+    /// where there's no list: set, an empty one would let everybody in. `Err`: Windows' error code.
+    pub(super) fn inherit_from_folder(path: &Path) -> Result<(), u32> {
+        use std::ffi::c_void;
+        use std::os::windows::ffi::OsStrExt;
+        use std::ptr::null_mut;
+        #[link(name = "advapi32")]
+        extern "system" {
+            fn GetNamedSecurityInfoW(
+                name: *const u16,
+                kind: i32,
+                info: u32,
+                owner: *mut *mut c_void,
+                group: *mut *mut c_void,
+                dacl: *mut *mut c_void,
+                sacl: *mut *mut c_void,
+                descriptor: *mut *mut c_void,
+            ) -> u32;
+            fn SetNamedSecurityInfoW(
+                name: *const u16,
+                kind: i32,
+                info: u32,
+                owner: *mut c_void,
+                group: *mut c_void,
+                dacl: *mut c_void,
+                sacl: *mut c_void,
+            ) -> u32;
+            fn GetSecurityDescriptorControl(
+                descriptor: *mut c_void,
+                control: *mut u16,
+                revision: *mut u32,
+            ) -> i32;
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LocalFree(memory: *mut c_void) -> *mut c_void;
+        }
+        const SE_FILE_OBJECT: i32 = 1;
+        const DACL_SECURITY_INFORMATION: u32 = 0x4;
+        const UNPROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x2000_0000;
+        const SE_DACL_PROTECTED: u16 = 0x1000;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let (mut dacl, mut descriptor) = (null_mut(), null_mut());
+        // SAFETY: a path that ends in a nul; what Windows hands back is freed below, once.
+        unsafe {
+            let got = GetNamedSecurityInfoW(
+                wide.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                &mut dacl,
+                null_mut(),
+                &mut descriptor,
+            );
+            if got != 0 {
+                return Err(got);
+            }
+            let (mut control, mut revision) = (0u16, 0u32);
+            let known = GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0;
+            let done = if !known {
+                Err(u32::MAX)
+            } else if dacl.is_null() || control & SE_DACL_PROTECTED != 0 {
+                Ok(())
+            } else {
+                match SetNamedSecurityInfoW(
+                    wide.as_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+                    null_mut(),
+                    null_mut(),
+                    dacl,
+                    null_mut(),
+                ) {
+                    0 => Ok(()),
+                    code => Err(code),
+                }
+            };
+            LocalFree(descriptor);
+            done
+        }
+    }
+
     /// Explorer told that a file came out of the bin, so that an open Recycle Bin window shows no entry that's gone.
     pub(super) fn told_moved(from: &Path, to: &Path) {
-        use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_RENAMEITEM, SHCNF_PATHW};
+        use windows::Win32::UI::Shell::{
+            SHChangeNotify, SHCNE_RENAMEFOLDER, SHCNE_RENAMEITEM, SHCNF_PATHW,
+        };
+        // A folder has its own word for it, or an open Explorer window may keep its old entry (Rowan).
+        let event = match to.is_dir() {
+            true => SHCNE_RENAMEFOLDER,
+            false => SHCNE_RENAMEITEM,
+        };
         let (from, to) = (shell_path(from), shell_path(to));
         // SAFETY: two paths that end in a nul and outlive the call.
         unsafe {
             SHChangeNotify(
-                SHCNE_RENAMEITEM,
+                event,
                 SHCNF_PATHW,
                 Some(from.as_ptr().cast()),
                 Some(to.as_ptr().cast()),
@@ -567,6 +658,12 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
         }
         let home = handle.item.original_parent.join(&handle.item.name);
         crate::rename::rename_no_replace(&at, &home).map_err(|e| e.to_string())?;
+        // Into the bin, the shell swapped what it inherited for the bin's rights; a rename keeps those. It takes them from
+        // its folder again, and everything in it (Armin: others who could read the photo couldn't after Undo). It's back
+        // whatever happens here.
+        if let Err(code) = windows_bin::inherit_from_folder(&home) {
+            eprintln!("undo: the rights weren't taken from the folder again (error {code})");
+        }
         // Its record goes too, so that the bin shows no entry without a file. The tests' bin would otherwise give the next
         // delete this name again.
         if let Some(info) = crate::bin_entry::info_path(&at) {
@@ -739,6 +836,8 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
             original_parent: path.parent().ok_or("no folder")?.to_path_buf(),
             time_deleted: 0,
         });
+        // As the shell does on its way into the bin: what it inherits is the bin's from now on.
+        let _ = windows_bin::inherit_from_folder(&to);
         handle.is = crate::file_stamp::FileStamp::of(&to);
         return Ok(Some(handle));
     }
@@ -1669,6 +1768,80 @@ mod undo_tests {
             crate::quick_sort::NOT_IN_TRASH
         );
         assert!(!file.exists());
+    }
+
+    /// The rights of each item, as icacls lists them below `path`, with `path` itself named the same each time.
+    fn rights(path: &std::path::Path) -> Vec<String> {
+        let out = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/T", "/Q"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).replace(&*path.to_string_lossy(), "<it>");
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect()
+    }
+
+    fn icacls(path: &std::path::Path, args: &[&str]) {
+        let ok = std::process::Command::new("icacls")
+            .arg(path)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            ok.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ok.stdout)
+        );
+    }
+
+    /// The bin takes away what a file or folder inherited and gives it the bin's rights; a rename back kept those, so
+    /// others who could read a photo couldn't after Undo (Armin). After Undo every item has the rights it had: a folder two
+    /// levels deep, with a protected file and a file with a right of its own in it (Rowan).
+    #[test]
+    fn undo_gives_back_the_rights_it_had() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        let deep = shared.join("trip").join("day one");
+        std::fs::create_dir_all(&deep).unwrap();
+        for name in ["plain.jpg", "protected.jpg", "own.jpg"] {
+            std::fs::write(deep.join(name), b"x").unwrap();
+        }
+        let me = std::env::var("USERNAME").unwrap();
+        // Everyone may read what's in the shared folder; the bin is only for this person and the system.
+        icacls(&shared, &["/grant", "*S-1-1-0:(OI)(CI)(RX)"]);
+        let bin = shared.join(".test-trash");
+        std::fs::create_dir(&bin).unwrap();
+        icacls(
+            &bin,
+            &[
+                "/inheritance:r",
+                "/grant",
+                &format!("{me}:(OI)(CI)F"),
+                "/grant",
+                "*S-1-5-18:(OI)(CI)F",
+            ],
+        );
+        icacls(
+            &deep.join("protected.jpg"),
+            &["/inheritance:r", "/grant", &format!("{me}:F")],
+        );
+        icacls(&deep.join("own.jpg"), &["/grant", "*S-1-5-32-545:(R)"]);
+        for item in [shared.join("trip"), shared.join("single.jpg")] {
+            if !item.exists() {
+                std::fs::write(&item, b"y").unwrap();
+            }
+            let before = rights(&item);
+            assert!(before.iter().any(|l| l.contains("Everyone")), "{before:?}");
+            let handle = test_trash(&item).unwrap().unwrap();
+            let in_bin = rights(&bin.join(item.file_name().unwrap()));
+            assert_ne!(in_bin, before, "the bin gave it its own rights");
+            restore(handle).unwrap();
+            assert_eq!(rights(&item), before);
+        }
     }
 
     /// Brought back with its own content, and its record in the bin goes with it.
