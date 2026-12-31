@@ -20,6 +20,7 @@
 //! and marks only for the rows in view, and what somebody did waits in [`take_events`] until the app's next turn.
 
 mod address;
+mod beside;
 pub(crate) mod drag;
 pub(crate) mod drop;
 mod grid;
@@ -4426,7 +4427,15 @@ unsafe fn paint_viewing(hdc: HDC, strip: RECT, x: RECT, dark: bool, line: Option
         right: inner.left + px(22.0),
         ..inner
     };
-    draw_icon(hdc, icon, px(14.0), accent(), blaze_ui::icon::Icon::Images);
+    let line_of_words = beside::Line::of(hdc, font);
+    let icon_place = line_of_words.beside(icon, px(14.0));
+    draw_icon(
+        hdc,
+        icon_place,
+        px(14.0),
+        accent(),
+        blaze_ui::icon::Icon::Images,
+    );
     SetBkMode(hdc, TRANSPARENT);
     let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
     let mut words = RECT {
@@ -4463,6 +4472,7 @@ unsafe fn paint_viewing(hdc: HDC, strip: RECT, x: RECT, dark: bool, line: Option
         );
     }
     SelectObject(hdc, old);
+    let x = line_of_words.beside(x, px(9.0));
     draw_icon(hdc, x, px(9.0), c.dim, blaze_ui::icon::Icon::Xmark);
     if let Some(line) = line {
         let under = RECT {
@@ -4498,11 +4508,11 @@ unsafe fn paint_checked_pinned(hdc: HDC, strip: RECT, x: RECT, dark: bool, line:
         smooth_round_rect(hdc, inner, px(6.0) / 2, c.hover, None);
     }
     let side = px(14.0);
+    let line_of_words = beside::Line::of(hdc, font);
     let disc = RECT {
         left: inner.left + px(6.0),
-        top: (inner.top + inner.bottom - side) / 2,
         right: inner.left + px(6.0) + side,
-        bottom: (inner.top + inner.bottom + side) / 2,
+        ..line_of_words.beside(inner, side)
     };
     draw_disc(hdc, disc, side, accent());
     draw_icon(
@@ -4541,6 +4551,7 @@ unsafe fn paint_checked_pinned(hdc: HDC, strip: RECT, x: RECT, dark: bool, line:
         flags | DT_LEFT | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS,
     );
     SelectObject(hdc, old);
+    let x = line_of_words.beside(x, px(9.0));
     draw_icon(hdc, x, px(9.0), c.dim, blaze_ui::icon::Icon::Xmark);
     let under = RECT {
         top: strip.bottom - 1,
@@ -6914,16 +6925,22 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
     let mut x = d.rcItem.left + ((d.rcItem.right - d.rcItem.left) - total).max(0) / 2;
     // What doesn't fit ends in an ellipsis, a little in from the edge.
     let end = d.rcItem.right - (d.rcItem.bottom - d.rcItem.top) / 4;
+    // Beside words, the icon is where their capitals are.
+    let words_line = (!g.is_empty() && !t.is_empty()).then(|| beside::Line::of(d.hDC, font));
     for (f, s) in [(icon_font, g), (font, t)] {
         if s.is_empty() {
             continue;
         }
         let w = glyph_w(f, &s);
+        let place = match words_line {
+            Some(line) if f == icon_font => line.beside(d.rcItem, eye.unwrap_or(w)),
+            _ => d.rcItem,
+        };
         if let (Some(side), true) = (eye, f == icon_font) {
             let at = RECT {
                 left: x,
                 right: x + side,
-                ..d.rcItem
+                ..place
             };
             draw_eye(d.hDC, at, side, text);
             x += w + space;
@@ -6933,7 +6950,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
         let mut r = RECT {
             left: x,
             right: (x + w + 1).min(end),
-            ..d.rcItem
+            ..place
         };
         let mut s = s;
         DrawTextW(
@@ -6983,10 +7000,11 @@ unsafe fn paint_checked(hdc: HDC, g: CheckedGeometry, dark: bool, line: HBRUSH) 
     FillRect(hdc, &top, line);
     // The check sign and "3 checked".
     let side = px(16.0);
+    let line_of_words = beside::Line::of(hdc, font);
     let mark = RECT {
         left: g.says.left,
         right: g.says.left + side,
-        ..g.says
+        ..line_of_words.beside(g.says, side)
     };
     draw_disc(hdc, mark, side, accent());
     draw_icon(hdc, mark, px(9.0), 0xFFFFFF, blaze_ui::icon::Icon::Check);
@@ -7025,7 +7043,7 @@ unsafe fn paint_checked(hdc: HDC, g: CheckedGeometry, dark: bool, line: HBRUSH) 
                 RECT {
                     left,
                     right: left + icon_side,
-                    ..r
+                    ..line_of_words.beside(r, icon_side)
                 }
             }
             None => r,
