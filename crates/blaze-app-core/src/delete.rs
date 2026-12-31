@@ -664,7 +664,6 @@ mod from_trash {
     use crate::folder_contents::Contents;
     use crate::trashed::{Noted, Stays};
     use std::io::ErrorKind;
-    use std::os::unix::fs::MetadataExt;
     use std::path::Path;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -674,14 +673,41 @@ mod from_trash {
         at.symlink_metadata()
     }
 
-    fn changed(about: &std::fs::Metadata) -> Option<(i64, i64)> {
-        Some((about.ctime(), about.ctime_nsec()))
+    /// When it came into the folder it's in now, by the disk's own books. A new name in there or a new attribute leaves that alone, and so does whatever else the
+    /// system notes about something in the Trash, which it does (tried on macOS 27, 2026-12-30: the time of its last change moves within seconds). Taking it out
+    /// and putting it back in doesn't. `None` on a drive that keeps no such time.
+    fn came_in(at: &Path) -> Option<(i64, i64)> {
+        use std::os::unix::ffi::OsStrExt;
+        #[repr(C, packed(4))]
+        struct Answer {
+            length: u32,
+            has: libc::attribute_set_t,
+            added: libc::timespec,
+        }
+        let at = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+        // SAFETY: both are plain numbers, for which all zeros is a value.
+        let (mut asks, mut answer): (libc::attrlist, Answer) = unsafe { std::mem::zeroed() };
+        asks.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+        asks.commonattr = libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_ADDEDTIME;
+        // SAFETY: the path ends in a zero, and the system writes no more than the size that it's told.
+        let failed = unsafe {
+            libc::getattrlist(
+                at.as_ptr(),
+                (&raw mut asks).cast(),
+                (&raw mut answer).cast(),
+                size_of::<Answer>(),
+                libc::FSOPT_NOFOLLOW,
+            )
+        };
+        let (has, added) = (answer.has, answer.added);
+        let known = failed == 0 && has.commonattr & libc::ATTR_CMN_ADDEDTIME != 0;
+        (known && added.tv_sec != 0).then_some((added.tv_sec, added.tv_nsec))
     }
 
     /// What has just been put into the Trash. `before`: what it was in its folder, just before that, and it has to be that one. `None` for a link, or on a drive that
     /// doesn't say which file is which.
     pub(crate) fn note(handle: &RestoreHandle, before: Option<FileStamp>) -> Option<Noted> {
-        let about = look_at(&handle.trashed).ok().filter(|m| !m.is_symlink())?;
+        look_at(&handle.trashed).ok().filter(|m| !m.is_symlink())?;
         if !FileStamp::is_the_very_one(&handle.trashed, before) {
             return None;
         }
@@ -689,7 +715,7 @@ mod from_trash {
         Some(Noted {
             handle: handle.clone(),
             stamp,
-            changed: changed(&about),
+            came_in: Some(came_in(&handle.trashed)?),
             holds: None,
         })
     }
@@ -724,7 +750,7 @@ mod from_trash {
             Err(_) => return Err(Stays::Away),
         };
         // Taken out and put back in, by somebody else: that's their doing, and the disk remembers.
-        let same = !about.is_symlink() && changed(&about) == noted.changed;
+        let same = !about.is_symlink() && noted.came_in.is_some() && came_in(at) == noted.came_in;
         let same = same && is_the_same(noted, at, stop);
         match same {
             true => Ok(()),

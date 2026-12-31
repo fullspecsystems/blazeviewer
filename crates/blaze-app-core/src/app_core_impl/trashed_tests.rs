@@ -117,7 +117,7 @@ fn an_entry_that_isnt_the_same_stays() {
             std::fs::write(at, "somebody works on it").unwrap()
         }),
         ("taken out and put back in", |at| {
-            let out = at.with_file_name("out");
+            let out = at.ancestors().nth(3).unwrap().join("out");
             std::fs::rename(at, &out).unwrap();
             std::thread::sleep(Duration::from_millis(5));
             std::fs::rename(&out, at).unwrap();
@@ -137,8 +137,10 @@ fn an_entry_that_isnt_the_same_stays() {
         let at = r.dir.0.join("photos/.test-trash/a.jpg");
         if !late {
             change(&at);
-            let (title, _) = ask(&mut r).unwrap();
+            let (title, text) = ask(&mut r).unwrap();
             assert_eq!(title, "Permanently delete “b.jpg”?", "{what}");
+            let says = "One more has changed since then, so it stays.";
+            assert!(text.contains(says), "{what}: {text}");
             answer(&mut r, false);
         } else {
             ask(&mut r).unwrap();
@@ -159,6 +161,25 @@ fn an_entry_that_isnt_the_same_stays() {
             assert_eq!(r.core.delete_trashed_words(), None, "{what}");
         }
     }
+}
+
+/// macOS notes this and that about what's in the Trash, within seconds (tried with the real one, 2026-12-30). It's still the same.
+#[test]
+fn what_the_system_notes_about_it_changes_nothing() {
+    let mut r = rig("notes", &ABCDE);
+    throw_away(&mut r, "a.jpg");
+    let at = r.dir.0.join("photos/.test-trash/a.jpg");
+    std::thread::sleep(Duration::from_millis(5));
+    let note = std::process::Command::new("xattr")
+        .args(["-w", "app.blazeviewer.test", "noted"])
+        .arg(&at)
+        .status();
+    assert!(note.unwrap().success());
+    std::fs::rename(&at, at.with_file_name("x")).unwrap();
+    std::fs::rename(at.with_file_name("x"), &at).unwrap();
+    ask(&mut r).unwrap();
+    answer(&mut r, true);
+    assert_eq!((r.said(), bin(&r).len()), ("1 item permanently deleted", 0));
 }
 
 /// A whole folder goes only if it's as it was, and Undo of a copy, or the first folder of a move to another drive, are never on the list.
@@ -191,7 +212,8 @@ fn folders_go_as_they_were_and_nothing_that_blaze_tidies_up() {
         if touched {
             std::fs::write(there.join("in/new.txt"), "somebody's").unwrap();
             assert_eq!(ask(&mut r), None);
-            assert_eq!(r.said(), "Nothing was deleted");
+            let why = "Nothing was deleted. 1 changed since, so it was left alone";
+            assert_eq!(r.said(), why);
             assert!(there.join("in/new.txt").is_file());
             continue;
         }

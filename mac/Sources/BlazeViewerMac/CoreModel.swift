@@ -2856,8 +2856,11 @@ final class CoreModel {
         if lines.count > 1 { alert.informativeText = String(lines[1]) }
         alert.alertStyle = .critical
         // It has Esc because of its title, and then AppKit gives it no Return (`returnCancels`).
-        alert.addButton(withTitle: "Cancel")
+        let cancel = alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Delete Permanently").hasDestructiveAction = true
+        // With full keyboard access the ring would start on the second one, and Space would press it.
+        alert.layout()
+        alert.window.initialFirstResponder = cancel
         return alert
     }
 

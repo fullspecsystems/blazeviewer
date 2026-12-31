@@ -102,11 +102,12 @@ impl AppCore {
             return; // something else came first
         }
         if looked.there.is_empty() {
-            let stay = vec![Stays::Away; looked.away];
+            let mut stay = vec![Stays::Another; looked.others.len()];
+            stay.extend(vec![Stays::Away; looked.away]);
             return self.show_toast(&crate::trashed::done(0, &stay));
         }
         self.forget_delete_question();
-        let (title, text) = question(&looked.there, looked.away);
+        let (title, text) = question(&looked.there, looked.others.len(), looked.away);
         self.trashed.asked = Some(looked.there);
         self.dialog_open = true;
         self.effects

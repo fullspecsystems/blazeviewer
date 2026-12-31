@@ -236,8 +236,8 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(alert.messageText, "Permanently delete 37 items?")
         XCTAssertEqual(alert.informativeText, "They total 4.2 GB. You can’t undo this action.")
         XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", "Delete Permanently"])
-        alert.layout()
         XCTAssertEqual(alert.buttons.map(\.keyEquivalent), ["\u{1b}", ""], "Esc cancels, and nothing on the keyboard deletes")
+        XCTAssertIdentical(alert.window.initialFirstResponder, alert.buttons[0], "with full keyboard access, Space would press the one with the ring")
         XCTAssertTrue(alert.buttons[1].hasDestructiveAction)
     }
 

@@ -23,9 +23,9 @@ pub(crate) struct Key(pub String);
 pub(crate) struct Noted {
     pub handle: RestoreHandle,
     pub stamp: FileStamp,
-    /// When its disk last changed anything about it. Somebody can have taken it out of the Trash and put it back in, and then it's their doing.
+    /// When it came into the Trash, by its disk. Somebody can have taken it out and put it back in, and then it's their doing.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub changed: Option<(i64, i64)>,
+    pub came_in: Option<(i64, i64)>,
     /// What's in it, for a folder.
     pub holds: Option<Contents>,
 }
@@ -169,8 +169,8 @@ const TRASH: &str = if cfg!(target_os = "windows") {
     "Trash"
 };
 
-/// The question: its first line, and what's below it. `away`: so many are on a drive that isn't there.
-pub(crate) fn question(there: &[Discard], away: usize) -> (String, String) {
+/// The question: its first line, and what's below it. `others`: so many aren't what they were, and `away` are on a drive that isn't there.
+pub(crate) fn question(there: &[Discard], others: usize, away: usize) -> (String, String) {
     let app = crate::APP_NAME;
     let number = crate::words::number;
     let size = crate::words::size(there.iter().map(Discard::size).sum());
@@ -192,8 +192,13 @@ pub(crate) fn question(there: &[Discard], away: usize) -> (String, String) {
             number(n)
         ),
     };
+    let others = match others {
+        0 => String::new(),
+        1 => " One more has changed since then, so it stays.".into(),
+        n => format!(" {} more have changed since then, so they stay.", number(n)),
+    };
     let text = format!(
-        "{what}{away} Other items in the {TRASH} will be left alone. You can’t undo this action."
+        "{what}{others}{away} Other items in the {TRASH} will be left alone. You can’t undo this action."
     );
     (title, text)
 }
