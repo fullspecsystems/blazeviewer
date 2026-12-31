@@ -6273,6 +6273,27 @@ impl ApplicationHandler for App {
                     self.core.set_dragging(false);
                 }
             }
+            // The mouse's side buttons over Browse drawn with egui (Linux): Back and Forward, as over the native pane.
+            if let WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: button @ (MouseButton::Back | MouseButton::Forward),
+                ..
+            } = &event
+            {
+                let over_browse = browse_pane::kind() == Some(browse_pane::Kind::Egui)
+                    && self.core.browse_on_screen()
+                    && self.last_pointer.is_some_and(|(x, y)| {
+                        x < f64::from(self.core.content_insets.left)
+                            && y >= f64::from(self.core.content_insets.top)
+                    });
+                if over_browse {
+                    let event = match button {
+                        MouseButton::Back => browse_pane::Event::Back,
+                        _ => browse_pane::Event::Forward,
+                    };
+                    browse_pane::apply(&mut self.core, event);
+                }
+            }
             self.drain_effects(event_loop);
             return;
         }
@@ -6950,6 +6971,22 @@ impl ApplicationHandler for App {
                     // Down grabs; up may throw a 3D model (the core decides).
                     self.core.set_dragging(pressed);
                 }
+            }
+
+            // The mouse's side buttons over the picture: the previous and the next photo, once per press (JD). Over Browse
+            // they're Back and Forward: the native pane hears them as app commands, egui's above.
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: button @ (MouseButton::Back | MouseButton::Forward),
+                ..
+            } => {
+                // About the photo, so the photo has the keys again, as after a click on it.
+                self.core.browse_take_keys(false);
+                let action = match button {
+                    MouseButton::Back => Action::Prev,
+                    _ => Action::Next,
+                };
+                self.core.handle(contract::CoreEvent::MenuAction(action));
             }
 
             // Right button opens the photo context menu (task #41) — the common per-photo
