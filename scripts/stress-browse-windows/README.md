@@ -5,7 +5,7 @@ that Blaze still answers, that the right files changed, and how it closed. Run t
 in `crates/blaze-app/src/browse_native/`.
 
 They post messages to their own test window only and never empty the Recycle Bin. Only `front.ps1`, `across.ps1 -Case drag` and `between.ps1 -Mouse` move the real mouse. The clipboard
-belongs to whoever uses the PC, so only `commands.ps1 -Case copy`, `across.ps1 -Case cut`, `far.ps1 -Case paste`, `kinds.ps1 -Case late` and some cases of `unmeant.ps1` use it: ask first. They put
+belongs to whoever uses the PC, so only `commands.ps1 -Case copy`, `across.ps1 -Case cut`, `far.ps1 -Case paste`, `batches`, `soon`, `after` or `close`, `kinds.ps1 -Case late` and some cases of `unmeant.ps1` use it: ask first. They put
 back what was there as well as they can. Blaze gets a profile of its own, and it's muted.
 The test windows do appear on the screen and take the keyboard, so tell whoever is using the PC first. On a PC that somebody works
 on, start only after 20 minutes without a key or a move of the mouse, and set `BF_STOP_ON_INPUT` to 1: a test then stops
@@ -64,7 +64,7 @@ halfway as soon as somebody is back, puts back the clipboard and closes its wind
    | `busy.ps1 -Case` | `new`, `filter` | No core stays busy after New Folder |
    | `front.ps1 -Case` | `drop`, `start`, `dialog`, `side` | Whether Blaze comes to the front and gets the keys: a photo dropped from Explorer, a second start, Settings, the mouse's side buttons. **It moves the real mouse and presses real keys** |
    | `across.ps1 -Case` | `key`, `cut`, `drag`, `pinned`, `stuck` | Moves between two drives (this PC's own share is the second one) with Undo. At every moment each file has to be whole on one side. `cut` uses the **clipboard**, `drag` the real mouse. It deletes its own files on the share for good |
-   | `far.ps1 -Case` | `share`, `dialogs`, `gone`, `paste`, `start` | Whether the window ever stands still for a folder on another computer, also one that doesn't answer |
+   | `far.ps1 -Case` | `share`, `dialogs`, `gone`, `paste`, `batches`, `soon`, `after`, `close`, `drag`, `start` | Whether the window ever stands still for a folder on another computer, also one that doesn't answer. `batches` pastes lists with files from several computers and checks where each one arrives, `soon` how fast, `after` whether later pastes wait for a dead address. `drag -Mouse` **moves the real mouse** and opens `source.ps1`, a small window to drag from. Take another `-Nobody` (192.0.2.1 to .254) for each run: Windows remembers for a while that an address didn't answer |
    | `elsewhere.ps1` | none | A double-click on files that Blaze can't show: a document only after a yes, a program or a script never. `-NoShow` leaves out the file manager |
    | `arrows.ps1 -Case` | `list`, `sidebar` | The arrows of folders, for empty ones and for drives |
    | `many.ps1 -On` | `share`, `drive` | Delete with thousands of files selected: how long until the question. It's only ever answered with Esc |
