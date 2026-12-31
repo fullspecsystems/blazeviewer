@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::quick_sort::{PurgeJob, SortWork};
-use crate::trashed::{look, question, Discard, Key, Looked, Looking, Noted, Stays};
+use crate::trashed::{look, question, Discard, Key, Looked, Looking, Noted, Noting, Stays};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::TryRecvError;
 
@@ -14,7 +14,13 @@ pub(crate) type Purged = (u64, Vec<Key>, Result<(), Stays>);
 
 impl AppCore {
     /// Somebody has thrown this away, and it's in the Trash.
-    pub(super) fn note_discard(&mut self, path: &Path, noted: Vec<Noted>) {
+    pub(super) fn note_discard(&mut self, path: &Path, noted: Vec<Noted>, key: Option<Key>) {
+        if noted.is_empty() {
+            let unsure = key.filter(|_| crate::delete::deletes_from_trash());
+            return unsure
+                .into_iter()
+                .for_each(|key| self.trashed.add_unsure(key));
+        }
         let folder = noted.first().is_some_and(|n| n.stamp.is_folder());
         let (from, when) = (path.to_path_buf(), std::time::SystemTime::now());
         if !folder {
@@ -30,7 +36,12 @@ impl AppCore {
                 .map(|n| crate::delete::note_contents(n, &never));
             let _ = tell.send(all.collect::<Option<Vec<Noted>>>().unwrap_or_default());
         });
-        self.trashed.noting.push((from, when, answer));
+        self.trashed.noting.push(Noting {
+            from,
+            when,
+            key,
+            answer,
+        });
     }
 
     /// `File > Permanently Delete 37 Trashed Items…`
@@ -43,7 +54,8 @@ impl AppCore {
         }
         let all = self.trashed.all();
         if all.is_empty() {
-            return self.show_toast(&crate::trashed::nothing());
+            let unsure = self.trashed.unsure();
+            return self.show_toast(&crate::trashed::nothing(unsure));
         }
         let stop = Arc::<AtomicBool>::default();
         let (tell, answer) = std::sync::mpsc::channel();
@@ -63,18 +75,13 @@ impl AppCore {
     }
 
     pub(super) fn tick_trashed(&mut self) {
-        let mut noted = Vec::new();
-        self.trashed
-            .noting
-            .retain(|(from, when, answer)| match answer.try_recv() {
-                Ok(parts) => {
-                    noted.push((from.clone(), *when, parts));
-                    false
-                }
-                Err(e) => e == TryRecvError::Empty,
-            });
-        for (from, when, parts) in noted {
-            self.trashed.add(from, when, parts);
+        for n in std::mem::take(&mut self.trashed.noting) {
+            match n.answer.try_recv() {
+                Err(TryRecvError::Empty) => self.trashed.noting.push(n),
+                Ok(parts) if !parts.is_empty() => self.trashed.add(n.from, n.when, parts),
+                // Not all of it could be looked at.
+                _ => n.key.into_iter().for_each(|k| self.trashed.add_unsure(k)),
+            }
         }
         let Some(looking) = &mut self.trashed.looking else {
             return;
@@ -97,17 +104,15 @@ impl AppCore {
     }
 
     fn ask_about_trashed(&mut self, looked: Looked) {
-        self.trashed.drop_numbers(&looked.others);
+        self.trashed.drop_numbers(&looked.leave);
         if self.dialog_open || self.quitting() {
             return; // something else came first
         }
         if looked.there.is_empty() {
-            let mut stay = vec![Stays::Another; looked.others.len()];
-            stay.extend(vec![Stays::Away; looked.away]);
-            return self.show_toast(&crate::trashed::done(0, &stay));
+            return self.show_toast(&crate::trashed::done(0, &looked.stay));
         }
         self.forget_delete_question();
-        let (title, text) = question(&looked.there, looked.others.len(), looked.away);
+        let (title, text) = question(&looked.there, &looked.stay, self.trashed.unsure());
         self.trashed.asked = Some(looked.there);
         self.dialog_open = true;
         self.effects
@@ -145,7 +150,11 @@ impl AppCore {
             all.iter().flat_map(|p| p.1.iter().cloned()).collect();
         self.undo_stack.forget(&gone);
         let keep = |p: &&Purged| {
-            p.1.is_empty() && matches!(p.2, Err(Stays::Away | Stays::Failed | Stays::Stopped))
+            p.1.is_empty()
+                && matches!(
+                    p.2,
+                    Err(Stays::Away | Stays::Failed | Stays::Stopped | Stays::Locked)
+                )
         };
         let leave: Vec<u64> = all.iter().filter(|p| !keep(p)).map(|p| p.0).collect();
         self.trashed.drop_numbers(&leave);

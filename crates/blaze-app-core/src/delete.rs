@@ -793,7 +793,7 @@ mod elsewhere {
                 .parent()
                 .is_some_and(|bin| bin.symlink_metadata().is_ok())
             {
-                true => Stays::Another,
+                true => Stays::Gone,
                 false => Stays::Away,
             },
             Refused::Changed | Refused::NotThisDrive => Stays::Another,
@@ -920,7 +920,7 @@ mod from_trash {
             Ok(about) => about,
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 let bin = at.parent().is_some_and(|p| look_at(p).is_ok());
-                return Err(if bin { Stays::Another } else { Stays::Away });
+                return Err(if bin { Stays::Gone } else { Stays::Away });
             }
             Err(_) => return Err(Stays::Away),
         };
@@ -928,8 +928,9 @@ mod from_trash {
         let same = !about.is_symlink() && noted.came_in.is_some() && came_in(at) == noted.came_in;
         let same = same && is_the_same(noted, at, stop);
         match same {
-            true => Ok(()),
+            true if is_locked(at, stop) => Err(Stays::Locked),
             _ if stop.load(Ordering::Relaxed) => Err(Stays::Stopped),
+            true => Ok(()),
             _ => Err(Stays::Another),
         }
     }
@@ -970,7 +971,40 @@ mod from_trash {
             true => std::fs::remove_dir_all(&own),
             false => std::fs::remove_file(&own),
         };
-        gone.map_err(|e| back(why(e)))
+        gone.map_err(|e| {
+            let stays = why(e);
+            let whole = is_the_same(noted, &own, &AtomicBool::new(false));
+            back(if whole { stays } else { Stays::Partly })
+        })
+    }
+
+    /// Whether the system would refuse it, or something in it: somebody has locked that in Finder, or it's in a folder that they may not change. Then none of it goes, and
+    /// not only what's not locked.
+    fn is_locked(at: &Path, stop: &AtomicBool) -> bool {
+        use std::os::macos::fs::MetadataExt;
+        use std::os::unix::ffi::OsStrExt;
+        const LOCKS: u32 =
+            libc::UF_IMMUTABLE | libc::UF_APPEND | libc::SF_IMMUTABLE | libc::SF_APPEND;
+        let Ok(about) = look_at(at) else {
+            return false;
+        };
+        if about.st_flags() & LOCKS != 0 {
+            return true;
+        }
+        if !about.is_dir() || stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        let Ok(name) = std::ffi::CString::new(at.as_os_str().as_bytes()) else {
+            return true;
+        };
+        // SAFETY: the path ends in a zero, and nothing is written.
+        let mine =
+            unsafe { libc::access(name.as_ptr(), libc::R_OK | libc::W_OK | libc::X_OK) } == 0;
+        let Ok(all) = std::fs::read_dir(at) else {
+            return true;
+        };
+        let mut all = all.flatten().peekable();
+        (!mine && all.peek().is_some()) || all.any(|one| is_locked(&one.path(), stop))
     }
 }
 

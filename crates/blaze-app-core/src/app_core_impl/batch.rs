@@ -628,9 +628,16 @@ impl AppCore {
         // Only what somebody has asked for by name goes on the list, and not what Blaze tidies up.
         let discard = match &done {
             _ if b.what != What::Trash => None,
-            SortDone::Trashed(job, Ok(trashed)) => Some((job.path.clone(), trashed.noted.clone())),
+            SortDone::Trashed(job, Ok(trashed)) => {
+                let key = trashed.handle.as_ref().map(|h| h.key());
+                Some((job.path.clone(), trashed.noted.clone(), key))
+            }
             SortDone::Folder(job, Ok(done)) => match &job.work {
-                FolderWork::Trash { at } => done.noted.clone().map(|n| (at.clone(), vec![*n])),
+                FolderWork::Trash { at } => {
+                    let key = done.handle.as_ref().map(|h| h.key());
+                    let noted = done.noted.clone().map(|n| *n);
+                    Some((at.clone(), noted.into_iter().collect(), key))
+                }
                 _ => None,
             },
             _ => None,
@@ -767,8 +774,8 @@ impl AppCore {
                 }
             },
         }
-        if let Some((path, noted)) = discard {
-            self.note_discard(&path, noted);
+        if let Some((path, noted, key)) = discard {
+            self.note_discard(&path, noted, key);
         }
         self.batch_ended(id);
         None

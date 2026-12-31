@@ -172,7 +172,10 @@ fn an_entry_that_isnt_the_same_stays() {
             change(&at);
             let (title, text) = ask(&mut r).unwrap();
             assert_eq!(title, "Permanently delete “b.jpg”?", "{what}");
-            let says = "One more has changed since then, so it stays.";
+            let says = match what {
+                "gone" => "One more isn’t in the Trash anymore.",
+                _ => "One more has changed since then, so it stays.",
+            };
             assert!(text.contains(says), "{what}: {text}");
             answer(&mut r, false);
         } else {
@@ -180,11 +183,13 @@ fn an_entry_that_isnt_the_same_stays() {
             change(&at);
             let before = bin(&r);
             answer(&mut r, true);
-            assert_eq!(
-                r.said(),
-                "1 item permanently deleted. 1 changed since, so it was left alone",
-                "{what}"
-            );
+            let why = match what {
+                "gone" => "isn’t in the Trash anymore",
+                _ => "changed since, so it was left alone",
+            };
+            let says = format!("1 item permanently deleted. 1 {why}")
+                .replace("Trash", crate::trashed::TRASH);
+            assert_eq!(r.said(), says, "{what}");
             let left: Vec<_> = before.into_iter().filter(|n| n != "b.jpg").collect();
             assert_eq!(
                 bin(&r),
@@ -380,4 +385,86 @@ fn the_question_lists_them_all() {
         r.core.trashed.lines().is_empty(),
         "the question names a single one"
     );
+}
+
+/// Something in a folder is locked. None of it goes, it stays on the list, and once nothing is locked any more it does.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_folder_with_something_locked_in_it_stays_whole() {
+    use std::os::unix::fs::PermissionsExt;
+    let flags = |flag: &str, at: &Path| {
+        let done = std::process::Command::new("chflags")
+            .arg(flag)
+            .arg(at)
+            .status();
+        assert!(done.unwrap().success());
+    };
+    for closed in [false, true] {
+        let mut r = rig("locked", &ABCDE);
+        let photos = r.dir.0.join("photos");
+        std::fs::create_dir_all(photos.join("trip/in")).unwrap();
+        for name in ["1.jpg", "in/2.jpg", "in/3.jpg", "9.jpg"] {
+            std::fs::write(photos.join("trip").join(name), name).unwrap();
+        }
+        r.core.trash_all(Vec::new(), vec![photos.join("trip")]);
+        r.settle();
+        assert!(asked(&mut r).is_none());
+        let there = photos.join(".test-trash/trip");
+        let mode =
+            |m| std::fs::set_permissions(there.join("in"), PermissionsExt::from_mode(m)).unwrap();
+        let lock = |on: bool| match closed {
+            true => mode(if on { 0o555 } else { 0o755 }),
+            false => flags(if on { "uchg" } else { "nouchg" }, &there.join("in/2.jpg")),
+        };
+        let whole = || {
+            ["1.jpg", "in/2.jpg", "in/3.jpg", "9.jpg"]
+                .iter()
+                .all(|n| there.join(n).is_file())
+        };
+        lock(true);
+        assert_eq!(ask(&mut r), None);
+        assert_eq!(
+            r.said(),
+            "Nothing was deleted. 1 is locked, or has something locked in it"
+        );
+        lock(false);
+        ask(&mut r).unwrap();
+        lock(true); // while the question is up
+        answer(&mut r, true);
+        let still = (
+            whole(),
+            r.core.delete_trashed_words().is_some(),
+            r.undo_title().is_some(),
+        );
+        lock(false);
+        assert_eq!(still, (true, true, true), "{}", r.said());
+        ask(&mut r).unwrap();
+        answer(&mut r, true);
+        assert!(!there.exists(), "{}", r.said());
+    }
+}
+
+/// On a drive that doesn't tell its files apart, as a memory card, nothing gets on the list. Whoever has just thrown something away there hears why.
+#[test]
+fn a_drive_that_doesnt_tell_files_apart_is_named() {
+    let mut r = rig("unsure", &ABCDE);
+    let key = |n: &str| Some(Key(n.into()));
+    r.core
+        .note_discard(Path::new("/card/a.jpg"), Vec::new(), key("a"));
+    assert_eq!((r.core.delete_trashed_words(), ask(&mut r)), (None, None));
+    assert!(
+        r.said()
+            .starts_with("Blaze can’t safely delete from that drive’s "),
+        "{}",
+        r.said()
+    );
+    throw_away(&mut r, "b.jpg");
+    let (_, text) = ask(&mut r).unwrap();
+    assert!(
+        text.contains("One more is on a drive where Blaze can’t do this safely, so it stays."),
+        "{text}"
+    );
+    answer(&mut r, false);
+    r.core.trashed.forget(&key("a").unwrap()); // undone
+    assert!(!ask(&mut r).unwrap().1.contains("One more"));
 }

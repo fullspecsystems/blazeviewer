@@ -89,8 +89,14 @@ impl Discard {
 /// Why one stays in the Trash.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Stays {
-    /// It isn't there any more, or it's another one, or something in it has changed. It's not on the list any longer.
+    /// It's another one by now, or something in it has changed. It's not on the list any longer.
     Another,
+    /// It isn't in the Trash any more.
+    Gone,
+    /// It's locked, or something in it is, or in a folder that nobody may change. Nothing of it was touched.
+    Locked,
+    /// The system stopped in the middle of a folder. The rest of it is there.
+    Partly,
     /// Its drive isn't there.
     Away,
     /// It was that one, and the system didn't let go of it.
@@ -103,12 +109,22 @@ pub(crate) enum Stays {
 pub struct Trashed {
     list: Vec<Discard>,
     next: u64,
+    /// Thrown away as well, but nobody can say for sure which one it is there, as on a memory card (exFAT). Those stay in the Trash.
+    unsure: Vec<Key>,
     /// Folders, while somebody notes what's in them.
-    pub(crate) noting: Vec<(PathBuf, SystemTime, std::sync::mpsc::Receiver<Vec<Noted>>)>,
+    pub(crate) noting: Vec<Noting>,
     /// Somebody looks at them, before the question.
     pub(crate) looking: Option<Looking>,
     /// The ones that the question on screen is about. Whatever is thrown away after it came up isn't.
     pub(crate) asked: Option<Vec<Discard>>,
+}
+
+/// A folder, while somebody notes what's in it.
+pub(crate) struct Noting {
+    pub from: PathBuf,
+    pub when: SystemTime,
+    pub key: Option<Key>,
+    pub answer: std::sync::mpsc::Receiver<Vec<Noted>>,
 }
 
 pub(crate) struct Looking {
@@ -122,9 +138,10 @@ pub(crate) struct Looking {
 #[derive(Default)]
 pub(crate) struct Looked {
     pub there: Vec<Discard>,
-    /// They're others by now, so they leave the list.
-    pub others: Vec<u64>,
-    pub away: usize,
+    /// They aren't what they were, or aren't there, so they leave the list.
+    pub leave: Vec<u64>,
+    /// Why each of the others stays, or isn't there.
+    pub stay: Vec<Stays>,
 }
 
 impl Trashed {
@@ -165,6 +182,15 @@ impl Trashed {
     /// It has been brought back, or it's gone for good.
     pub(crate) fn forget(&mut self, key: &Key) {
         self.list.retain(|d| !d.has(key));
+        self.unsure.retain(|k| k != key);
+    }
+
+    pub(crate) fn add_unsure(&mut self, key: Key) {
+        self.unsure.push(key);
+    }
+
+    pub(crate) fn unsure(&self) -> usize {
+        self.unsure.len()
     }
 
     pub(crate) fn drop_numbers(&mut self, numbers: &[u64]) {
@@ -195,21 +221,25 @@ pub(crate) fn look(all: Vec<Discard>, stop: &AtomicBool) -> Looked {
             .find_map(|p| crate::delete::still_in_trash(p, stop).err());
         match stays {
             None => looked.there.push(one),
-            Some(Stays::Another) => looked.others.push(one.number),
-            Some(_) => looked.away += 1,
+            Some(why) => {
+                if matches!(why, Stays::Another | Stays::Gone) {
+                    looked.leave.push(one.number);
+                }
+                looked.stay.push(why);
+            }
         }
     }
     looked
 }
 
-const TRASH: &str = if cfg!(target_os = "windows") {
+pub(crate) const TRASH: &str = if cfg!(target_os = "windows") {
     "Recycle Bin"
 } else {
     "Trash"
 };
 
-/// The question: its first line, and what's below it. `others`: so many aren't what they were, and `away` are on a drive that isn't there.
-pub(crate) fn question(there: &[Discard], others: usize, away: usize) -> (String, String) {
+/// The question: its first line, and what's below it. `stay`: why each of the others isn't in it, and `unsure` are where Blaze can't tell them apart.
+pub(crate) fn question(there: &[Discard], stay: &[Stays], unsure: usize) -> (String, String) {
     let app = crate::APP_NAME;
     let number = crate::words::number;
     let size = crate::words::size(there.iter().map(Discard::size).sum());
@@ -223,21 +253,42 @@ pub(crate) fn question(there: &[Discard], others: usize, away: usize) -> (String
             format!("You moved these items to the {TRASH} in {app} during this session. They total {size}."),
         ),
     };
-    let away = match away {
-        0 => String::new(),
-        1 => " One more is on a drive that isn’t connected, so it stays.".into(),
-        n => format!(
-            " {} more are on a drive that isn’t connected, so they stay.",
-            number(n)
+    let count = |why: Stays| stay.iter().filter(|s| **s == why).count();
+    let also = [
+        (
+            count(Stays::Another),
+            "has changed since then, so it stays",
+            "have changed since then, so they stay",
         ),
-    };
-    let others = match others {
+        (
+            count(Stays::Gone),
+            "isn’t in the {TRASH} anymore",
+            "aren’t in the {TRASH} anymore",
+        ),
+        (
+            count(Stays::Locked),
+            "is locked, or has something locked in it, so it stays",
+            "are locked, or have something locked in them, so they stay",
+        ),
+        (
+            count(Stays::Away),
+            "is on a drive that isn’t connected, so it stays",
+            "are on a drive that isn’t connected, so they stay",
+        ),
+        (
+            unsure,
+            "is on a drive where Blaze can’t do this safely, so it stays",
+            "are on a drive where Blaze can’t do this safely, so they stay",
+        ),
+    ];
+    let also = also.into_iter().map(|(n, one, many)| match n {
         0 => String::new(),
-        1 => " One more has changed since then, so it stays.".into(),
-        n => format!(" {} more have changed since then, so they stay.", number(n)),
-    };
+        1 => format!(" One more {one}."),
+        n => format!(" {} more {many}.", number(n)),
+    });
+    let also = also.collect::<String>().replace("{TRASH}", TRASH);
     let text = format!(
-        "{what}{others}{away} Other items in the {TRASH} will be left alone. You can’t undo this action."
+        "{what}{also} Other items in the {TRASH} will be left alone. You can’t undo this action."
     );
     (title, text)
 }
@@ -261,9 +312,24 @@ pub(crate) fn done(gone: usize, stay: &[Stays]) -> String {
             "changed since, so they were left alone",
         ),
         (
+            Stays::Gone,
+            "isn’t in the Trash anymore",
+            "aren’t in the Trash anymore",
+        ),
+        (
+            Stays::Locked,
+            "is locked, or has something locked in it",
+            "are locked, or have something locked in them",
+        ),
+        (
             Stays::Away,
             "is on a drive that isn’t there",
             "are on a drive that isn’t there",
+        ),
+        (
+            Stays::Partly,
+            "couldn’t be deleted completely",
+            "couldn’t be deleted completely",
         ),
         (Stays::Failed, "couldn’t be deleted", "couldn’t be deleted"),
         (
@@ -282,9 +348,14 @@ pub(crate) fn done(gone: usize, stay: &[Stays]) -> String {
     all.replace("the Trash", &format!("the {TRASH}"))
 }
 
-/// Nothing is on the list. The menu's command is gray then, but a key may be given to it.
-pub(crate) fn nothing() -> String {
-    format!("Nothing from this session is in the {TRASH}")
+/// Nothing is on the list. The menu's command is gray then, but a key may be given to it. `unsure`: something was thrown away, on a drive that doesn't tell its files
+/// apart.
+pub(crate) fn nothing(unsure: usize) -> String {
+    let place = crate::elsewhere::SHOW.trim_start_matches("Show in ");
+    match unsure {
+        0 => format!("Nothing from this session is in the {TRASH}"),
+        _ => format!("Blaze can’t safely delete from that drive’s {TRASH}. {place} can"),
+    }
 }
 
 pub(crate) fn checking() -> String {
