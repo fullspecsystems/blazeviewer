@@ -563,11 +563,14 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
     };
     let to = (0..).map(free).find(|p| p.symlink_metadata().is_err());
     let to = to.ok_or("no free name")?;
+    #[cfg(target_os = "macos")]
+    let is = crate::file_stamp::FileStamp::of(path);
     std::fs::rename(path, &to).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     return Ok(Some(RestoreHandle {
         original: path.to_path_buf(),
         trashed: to,
+        is,
     }));
     #[cfg(not(target_os = "macos"))]
     Ok(None)
@@ -582,6 +585,8 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
 pub struct RestoreHandle {
     original: std::path::PathBuf,
     trashed: std::path::PathBuf,
+    /// Which one it was, just before it went.
+    is: Option<crate::file_stamp::FileStamp>,
 }
 
 #[cfg(target_os = "macos")]
@@ -606,10 +611,12 @@ impl RestoreHandle {
 pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
     trash_is_left_alone().map_err(NotTrashed::Failed)?;
     not_in_a_photo_library(path).map_err(NotTrashed::Failed)?;
+    let is = crate::file_stamp::FileStamp::of(path);
     let trashed = macos::trash_item(path)?;
     Ok(RecycleOutcome::Recycled(RestoreHandle {
         original: path.to_path_buf(),
         trashed,
+        is,
     }))
 }
 
@@ -618,6 +625,15 @@ pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
 /// `RestoreCollision` behavior — leaving the file safely in the Trash.
 #[cfg(target_os = "macos")]
 pub fn restore(handle: RestoreHandle) -> Result<(), String> {
+    // Somebody can have taken it out, and thrown away another one of its name.
+    let now = crate::file_stamp::FileStamp::of(&handle.trashed);
+    if handle
+        .is
+        .zip(now)
+        .is_some_and(|(is, now)| !is.is_the_one(now))
+    {
+        return Err(crate::quick_sort::NOT_IN_TRASH.into());
+    }
     // The Trash lives on the deleted file's own volume, so this is a same-volume atomic rename.
     crate::rename::rename_no_replace(&handle.trashed, &handle.original).map_err(|e| e.to_string())
 }
@@ -983,7 +999,12 @@ mod tests {
         std::fs::write(&trashed, "photo").unwrap();
         let undo = || {
             let (original, trashed) = (original.clone(), trashed.clone());
-            super::restore(super::RestoreHandle { original, trashed })
+            let is = None;
+            super::restore(super::RestoreHandle {
+                original,
+                trashed,
+                is,
+            })
         };
         std::os::unix::fs::symlink(dir.join("gone"), &original).unwrap();
         assert!(undo().is_err());

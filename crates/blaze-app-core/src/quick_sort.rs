@@ -710,11 +710,14 @@ impl SortedFile {
     }
 }
 
+/// Undo leaves a stranger in the Trash that only has the name of what somebody threw away.
+pub(crate) const NOT_IN_TRASH: &str = "It isn't in the Trash anymore.";
 const COPY_GONE: &str = "Another program took the copy away or changed it, so the original stays.";
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 19] = [
+const REASONS: [&str; 20] = [
     COPY_GONE,
+    NOT_IN_TRASH,
     crate::folder_work::TOO_MUCH,
     DRIVE_GONE,
     SOURCE_GONE,

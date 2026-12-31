@@ -163,6 +163,32 @@ fn an_entry_that_isnt_the_same_stays() {
     }
 }
 
+/// Another program has taken it out, and has thrown away another photo of that name. Undo doesn't put a stranger into the folder, whatever it's called, and an
+/// edited one is still the same.
+#[test]
+fn undo_brings_back_the_very_one_or_none() {
+    for stranger in [false, true] {
+        let mut r = rig("stranger", &ABCDE);
+        throw_away(&mut r, "a.jpg");
+        let at = r.dir.0.join("photos/.test-trash/a.jpg");
+        if stranger {
+            std::fs::rename(&at, r.dir.0.join("taken out.jpg")).unwrap();
+        }
+        std::fs::write(&at, "somebody's").unwrap();
+        r.core.undo();
+        r.settle();
+        let back = r.files("photos").contains(&"a.jpg".to_string());
+        assert_eq!((back, at.exists()), (!stranger, stranger), "{}", r.said());
+        if stranger {
+            assert!(
+                r.said().ends_with(crate::quick_sort::NOT_IN_TRASH),
+                "{}",
+                r.said()
+            );
+        }
+    }
+}
+
 /// macOS notes this and that about what's in the Trash, within seconds (tried with the real one, 2026-12-30). It's still the same.
 #[test]
 fn what_the_system_notes_about_it_changes_nothing() {
@@ -217,6 +243,8 @@ fn folders_go_as_they_were_and_nothing_that_blaze_tidies_up() {
             assert!(there.join("in/new.txt").is_file());
             continue;
         }
+        // Finder leaves this in every folder that somebody has looked into.
+        std::fs::write(there.join(".DS_Store"), "Finder was here").unwrap();
         let (title, text) = ask(&mut r).unwrap();
         assert_eq!(title, "Permanently delete “trip”?");
         assert!(text.contains("Its size is 10 bytes."), "{text}");
