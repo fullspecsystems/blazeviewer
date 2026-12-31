@@ -73,7 +73,7 @@ fn sequence() -> Option<u32> {
 pub use crate::browse_native::drop::Asking as Later;
 #[cfg(not(windows))]
 #[derive(Default, Debug)]
-pub struct Later;
+pub struct Later {}
 #[cfg(not(windows))]
 impl Later {
     pub fn is_empty(&self) -> bool {
@@ -273,7 +273,7 @@ mod platform {
     pub fn take() -> Option<(Vec<PathBuf>, bool, super::Later)> {
         let mut board = arboard::Clipboard::new().ok()?;
         let files = board.get().file_list().ok()?;
-        (!files.is_empty()).then_some((files, false, super::Later))
+        (!files.is_empty()).then(|| (files, false, super::Later::default()))
     }
 
     pub fn empty() {
