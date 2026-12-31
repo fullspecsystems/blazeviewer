@@ -745,6 +745,58 @@ fn info_alpha(alpha: u8, movie_bar: bool, dark: bool) -> u8 {
     }
 }
 
+/// The photo's part of the window: the window less Browse at the left and an in-client menu bar at the top. Everything
+/// about the photo is placed against this, never against the whole window (JD, 2026-12-31: the scan pill was half under
+/// Browse, and it wasn't the first of its kind). `every_panel_stays_in_the_photos_part_of_the_window` keeps it so.
+pub(crate) fn photo_area(screen: egui::Rect, frame: &PanelFrame) -> egui::Rect {
+    egui::Rect::from_min_max(
+        egui::pos2(
+            (screen.left() + frame.left_inset).min(screen.right()),
+            (screen.top() + frame.top_inset).min(screen.bottom()),
+        ),
+        screen.right_bottom(),
+    )
+}
+
+/// An anchored area's offset for `align` in the photo's part of the window, `offset` from that edge or middle: egui
+/// anchors to the whole window, so the difference between the two goes on top.
+pub(crate) fn in_photo(
+    ctx: &egui::Context,
+    photo: egui::Rect,
+    align: Align2,
+    offset: egui::Vec2,
+) -> egui::Vec2 {
+    let screen = ctx.screen_rect();
+    let along = |a: egui::Align, (s0, s1): (f32, f32), (p0, p1): (f32, f32)| match a {
+        egui::Align::Min => p0 - s0,
+        egui::Align::Center => (p0 + p1 - s0 - s1) / 2.0,
+        egui::Align::Max => p1 - s1,
+    };
+    offset
+        + egui::vec2(
+            along(
+                align.x(),
+                (screen.left(), screen.right()),
+                (photo.left(), photo.right()),
+            ),
+            along(
+                align.y(),
+                (screen.top(), screen.bottom()),
+                (photo.top(), photo.bottom()),
+            ),
+        )
+}
+
+/// Where the info line and the date going by start, `w` wide, in the photo's part of the window. One rule for both, and
+/// for the panels that clear them.
+pub(crate) fn pill_left(photo: egui::Rect, align: InfoLineAlign, w: f32) -> f32 {
+    match align {
+        InfoLineAlign::Left => photo.left() + EDGE,
+        InfoLineAlign::Center => (photo.center().x - w / 2.0).max(photo.left()),
+        InfoLineAlign::Right => (photo.right() - EDGE - w).max(photo.left()),
+    }
+}
+
 /// Lay out the open panels into `ctx`, collecting interactions into `actions`.
 pub fn build(
     ctx: &egui::Context,
@@ -754,6 +806,7 @@ pub fn build(
     let p = panel_palette(frame.dark);
     let alpha = frame.panel_alpha;
     let screen = ctx.screen_rect();
+    let photo = photo_area(screen, frame);
     // The info readout's bottom footprint `(x0, x1, height)` — panels above it that overlap
     // its horizontal span **duck** (shrink their height) so they never cover it.
     let info_size = frame
@@ -771,11 +824,7 @@ pub fn build(
         (a, b) => a.or(b),
     };
     let info_span = pill.map(|((w, h), align)| {
-        let x0 = match align {
-            InfoLineAlign::Left => screen.left() + EDGE,
-            InfoLineAlign::Center => (screen.center().x - w / 2.0).max(screen.left()),
-            InfoLineAlign::Right => (screen.right() - EDGE - w).max(screen.left()),
-        };
+        let x0 = pill_left(photo, align, w);
         (x0, x0 + w, h)
     });
     // How much a panel spanning `[px0, px1]` must yield to clear the info line: the pill height
@@ -803,13 +852,7 @@ pub fn build(
     // Browse is not such a panel: it takes its width from the picture, which is fitted beside
     // it, so the card (and a song's card and waveform) is centred where the picture would be
     // (owner, 2026-12-30: the archive's card sat half under Browse).
-    let content = egui::Rect::from_min_max(
-        egui::pos2(
-            screen.left() + frame.left_inset,
-            screen.top() + frame.top_inset,
-        ),
-        screen.right_bottom(),
-    );
+    let content = photo;
     if let Some(card) = &frame.door {
         door_card(ctx, &p, alpha, content, card, actions);
     }
@@ -835,36 +878,38 @@ pub fn build(
             (None, Some(_)) => EXPORT_WIDTH + EDGE / 2.0,
             (None, None) => 0.0,
         };
-        let at = egui::vec2(beside, frame.top_inset);
         let count = frame.selected_count.as_ref();
-        selection::corner(ctx, &p, alpha, at, frame.selected, count, actions);
+        selection::corner(
+            ctx,
+            &p,
+            alpha,
+            (photo, beside),
+            frame.selected,
+            count,
+            actions,
+        );
     }
     if let Some(info) = &frame.info {
-        info_line(ctx, &p, alpha, info, actions);
+        info_line(ctx, &p, alpha, photo, info, actions);
     }
     if let Some(date) = &frame.date {
-        date_pill::draw(ctx, &p, alpha, date);
+        date_pill::draw(ctx, &p, alpha, photo, date);
     }
     // The play hint rides the bottom-center, `EDGE` above the info line (or `EDGE` off the
     // bottom when the line is hidden), sharing the toast's spot (SwiftUI parity).
     if let Some(ph) = frame.play_hint.as_ref().filter(|_| frame.failure.is_none()) {
         let info_h = info_span.map_or(0.0, |(_, _, h)| h);
-        play_hint_panel(ctx, &p, alpha, (frame.left_inset, info_h), ph, actions);
+        play_hint_panel(ctx, &p, alpha, (photo, info_h), ph, actions);
     }
     // The tree (top-left) and Inspector (top-right) can coexist; Help (centered) is
     // topmost — draw it last so it sits above the others (SwiftUI z-order).
-    let top = frame.top_inset;
     if let Some(tree) = &frame.tree {
-        let left = frame.left_inset;
-        let r = duck(
-            screen.left() + left + EDGE,
-            screen.left() + left + EDGE + frame.pane_width,
-        );
+        let r = duck(photo.left() + EDGE, photo.left() + EDGE + frame.pane_width);
         tree_panel(
             ctx,
             &p,
             alpha,
-            (left, top),
+            photo,
             r,
             tree,
             frame.pane_width,
@@ -874,14 +919,14 @@ pub fn build(
     }
     if let Some(insp) = &frame.inspector {
         let r = duck(
-            screen.right() - EDGE - frame.inspector_width,
-            screen.right() - EDGE,
+            photo.right() - EDGE - frame.inspector_width,
+            photo.right() - EDGE,
         );
         inspector_panel(
             ctx,
             &p,
             alpha,
-            top,
+            photo,
             r,
             insp,
             frame.inspector_width,
@@ -890,13 +935,13 @@ pub fn build(
         );
     }
     if let Some(ex) = &frame.export {
-        let r = duck(screen.right() - EDGE - EXPORT_WIDTH, screen.right() - EDGE);
-        export_panel(ctx, &p, alpha, top, r, ex, actions);
+        let r = duck(photo.right() - EDGE - EXPORT_WIDTH, photo.right() - EDGE);
+        export_panel(ctx, &p, alpha, photo, r, ex, actions);
     }
     // The scan pill rides the top-center, above the corner panels but below Help
     // (SwiftUI z-order) — drawn before Help so Help composites over it.
     if let Some(scan) = &frame.scan {
-        scan_pill(ctx, &p, alpha, (frame.left_inset, top), scan, actions);
+        scan_pill(ctx, &p, alpha, photo, scan, actions);
     } else if let (Some((id, reason)), None) = (frame.disc_notice, &frame.help) {
         sdf_panel(
             ctx,
@@ -904,14 +949,13 @@ pub fn build(
             alpha,
             "blaze_disc_notice",
             Align2::CENTER_TOP,
-            // In the middle of the picture's part of the window: Browse lies over the rest.
-            egui::vec2(frame.left_inset / 2., EDGE + top),
+            in_photo(ctx, photo, Align2::CENTER_TOP, egui::vec2(0., EDGE)),
             f32::INFINITY,
             SCAN_RADIUS,
             egui::Margin::symmetric(SCAN_PAD_H, SCAN_PAD_V),
             1.,
             |ui| {
-                ui.set_max_width((screen.width() - 2. * (EDGE + SCAN_PAD_H)).max(120.));
+                ui.set_max_width((photo.width() - 2. * (EDGE + SCAN_PAD_H)).max(120.));
                 ui.horizontal_wrapped(|ui| {
                     ui.label(egui::RichText::new(reason).color(p.text));
                     if blaze_ui::primary_button(ui, &p, "Browse Clips").clicked() {
@@ -927,13 +971,12 @@ pub fn build(
     // The welcome screen (empty deck). Help takes the center when up, so hide it then
     // (mirrors the SwiftUI `openPanelVisible && !helpVisible`).
     if let (Some(welcome), None) = (&frame.welcome, &frame.help) {
-        welcome_panel(ctx, &p, welcome, frame.left_inset, actions);
+        welcome_panel(ctx, &p, welcome, photo, actions);
     }
     if let Some(help) = &frame.help {
-        // In the middle of the picture's part of the window: the native Browse lies over the rest, and hid part of it.
-        let middle = screen.center().x + frame.left_inset / 2.0;
+        let middle = photo.center().x;
         let r = duck(middle - HELP_WIDTH / 2.0, middle + HELP_WIDTH / 2.0);
-        help_panel(ctx, &p, alpha, (frame.left_inset, r), help, actions);
+        help_panel(ctx, &p, alpha, (photo, r), help, actions);
     }
     frame.info.as_ref()?.progress.as_ref()?;
     info_span.map(
@@ -1481,10 +1524,10 @@ fn info_line(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
+    photo: egui::Rect,
     info: &InfoLine,
     actions: &mut Vec<PanelAction>,
 ) {
-    use blaze_app_core::settings::InfoLineAlign as A;
     let alpha = info_alpha(alpha, info.progress.is_some(), p.dark);
     let (w, pill_h) = info_pill_size(ctx, info);
     // Position by an explicit `fixed_pos` from the *known* pill width — NOT `Area::anchor`,
@@ -1492,13 +1535,8 @@ fn info_line(
     // retained (re-renders once per photo) and the width changes per photo, a width-dependent
     // anchor (center / right) would be placed using the *previous* photo's width and never
     // correct — the info line bounced between photos. Matches `build`'s `info_span` x0 exactly.
-    let screen = ctx.screen_rect();
-    let x0 = match info.align {
-        A::Left => screen.left() + EDGE,
-        A::Center => (screen.center().x - w / 2.0).max(screen.left()),
-        A::Right => (screen.right() - EDGE - w).max(screen.left()),
-    };
-    let y0 = screen.bottom() - EDGE - pill_h;
+    let x0 = pill_left(photo, info.align, w);
+    let y0 = photo.bottom() - EDGE - pill_h;
     egui::Area::new(egui::Id::new("blaze_info_line"))
         .fixed_pos(egui::pos2(x0, y0))
         // Authoritative fixed position. `constrain: true` (egui's default) re-clamps the area to
@@ -1812,7 +1850,7 @@ fn scan_pill(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    (left_inset, top_inset): (f32, f32),
+    photo: egui::Rect,
     pill: &ScanPill,
     actions: &mut Vec<PanelAction>,
 ) {
@@ -1882,7 +1920,7 @@ fn scan_pill(
         Align2::CENTER_TOP,
         // In the middle of the picture's part of the window: Browse lies over the rest, and the native one hid half of
         // the pill (JD).
-        egui::vec2(left_inset / 2.0, EDGE + top_inset),
+        in_photo(ctx, photo, Align2::CENTER_TOP, egui::vec2(0.0, EDGE)),
         f32::INFINITY,
         SCAN_RADIUS,
         egui::Margin::symmetric(SCAN_PAD_H, SCAN_PAD_V),
@@ -2051,11 +2089,14 @@ fn welcome_panel(
     ctx: &egui::Context,
     p: &Palette,
     welcome: &WelcomePanel,
-    left: f32,
+    photo: egui::Rect,
     actions: &mut Vec<PanelAction>,
 ) {
     let opens = egui::Area::new(egui::Id::new("blaze_welcome"))
-        .anchor(Align2::CENTER_CENTER, egui::vec2(left / 2.0, 0.0))
+        .anchor(
+            Align2::CENTER_CENTER,
+            in_photo(ctx, photo, Align2::CENTER_CENTER, egui::Vec2::ZERO),
+        )
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             // Both buttons take the wider one's natural content width, so they line up
@@ -2107,7 +2148,7 @@ fn welcome_panel(
             }
         });
     if !welcome.message_up {
-        navigation_tips(ctx, p, welcome, opens.response.rect.bottom(), left);
+        navigation_tips(ctx, p, welcome, opens.response.rect.bottom(), photo);
     }
 }
 
@@ -2125,7 +2166,7 @@ fn navigation_tips(
     p: &Palette,
     welcome: &WelcomePanel,
     above: f32,
-    left: f32,
+    photo: egui::Rect,
 ) {
     /// Heading to keys, a keycap to its word, and one tip to the next.
     const HEADING_GAP: f32 = 12.0;
@@ -2136,11 +2177,14 @@ fn navigation_tips(
         .filter(|(key, _)| !key.trim().is_empty())
         .collect();
     let height = OPEN_HINT_SIZE * 1.3 + HEADING_GAP + HELP_KEYCAP_H;
-    if tips.is_empty() || ctx.screen_rect().bottom() - EDGE - height < above + OPEN_STACK_GAP {
+    if tips.is_empty() || photo.bottom() - EDGE - height < above + OPEN_STACK_GAP {
         return;
     }
     egui::Area::new(egui::Id::new("blaze_navigation_tips"))
-        .anchor(Align2::CENTER_BOTTOM, egui::vec2(left / 2.0, -EDGE))
+        .anchor(
+            Align2::CENTER_BOTTOM,
+            in_photo(ctx, photo, Align2::CENTER_BOTTOM, egui::vec2(0.0, -EDGE)),
+        )
         .order(egui::Order::Middle)
         .interactable(false)
         .show(ctx, |ui| {
@@ -2823,7 +2867,7 @@ fn play_hint_panel(
     ctx: &egui::Context,
     p: &Palette,
     base_alpha: u8,
-    (left, info_h): (f32, f32),
+    (photo, info_h): (egui::Rect, f32),
     frame: &PlayHintFrame,
     actions: &mut Vec<PanelAction>,
 ) {
@@ -2844,7 +2888,10 @@ fn play_hint_panel(
     };
     // In the middle of the picture's part of the window, as the info line is: Browse lies over the rest.
     egui::Area::new(egui::Id::new("blaze_play_hint"))
-        .anchor(Align2::CENTER_BOTTOM, egui::vec2(left / 2.0, -bottom))
+        .anchor(
+            Align2::CENTER_BOTTOM,
+            in_photo(ctx, photo, Align2::CENTER_BOTTOM, egui::vec2(0.0, -bottom)),
+        )
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             ui.set_opacity(frame.alpha);
@@ -2871,7 +2918,7 @@ fn play_hint_panel(
             let play = open_button_width(ui, label, &frame.shortcut);
             let gap = ui.spacing().item_spacing.x;
             let browse = frame.browse.as_ref().and_then(|(label, key)| {
-                let room = ctx.screen_rect().width() - 2.0 * EDGE - play - gap;
+                let room = photo.width() - 2.0 * EDGE - play - gap;
                 [label.as_str(), "Browse"].into_iter().find_map(|text| {
                     let w = open_button_width(ui, text, key);
                     (w <= room).then_some((text, key, w))
@@ -3251,8 +3298,8 @@ fn groove(ui: &mut egui::Ui, p: &Palette) {
 /// top+bottom edge insets. Applied as the `egui::Window`'s `max_height` (capping the
 /// *window*, not a ScrollArea inside an auto-sizing window — that mis-measures and leaves
 /// the panel far shorter than the space allows, task #54 #2).
-fn panel_max_height(ctx: &egui::Context, floor: f32, top_inset: f32, duck: f32) -> f32 {
-    (ctx.screen_rect().height() - 2.0 * EDGE - top_inset - duck).max(floor)
+fn panel_max_height(photo: egui::Rect, floor: f32, duck: f32) -> f32 {
+    (photo.height() - 2.0 * EDGE - duck).max(floor)
 }
 
 /// A scroll body that fits its content up to `max_h`, then scrolls — usable inside an
@@ -3323,7 +3370,7 @@ fn help_panel(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    (left, duck): (f32, f32),
+    (photo, duck): (egui::Rect, f32),
     help: &HelpPanel,
     actions: &mut Vec<PanelAction>,
 ) {
@@ -3340,7 +3387,12 @@ fn help_panel(
         alpha,
         "blaze_help",
         Align2::CENTER_CENTER,
-        egui::vec2(left / 2.0, 0.0),
+        // In the middle of the picture's part of the window, across: Browse lies over the rest. Up and down it keeps to the
+        // window's middle, as above.
+        egui::vec2(
+            in_photo(ctx, photo, Align2::CENTER_CENTER, egui::Vec2::ZERO).x,
+            0.0,
+        ),
         max_h,
         PANEL_RADIUS,
         egui::Margin::ZERO,
@@ -3578,14 +3630,14 @@ fn inspector_panel(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    top_inset: f32,
+    photo: egui::Rect,
     duck: f32,
     insp: &InspectorFrame,
     width: f32,
     fade: f32,
     actions: &mut Vec<PanelAction>,
 ) {
-    let max_h = panel_max_height(ctx, 200.0, top_inset, duck);
+    let max_h = panel_max_height(photo, 200.0, duck);
     // Content wrap width (pins long EXIF values / Markdown so they wrap instead of widening the
     // Window), tracking the live resizable width less the frame margins and scrollbar gutter.
     let content_w = width - 2.0 * 16.0 - 8.0;
@@ -3595,7 +3647,7 @@ fn inspector_panel(
         alpha,
         "blaze_inspector",
         Align2::RIGHT_TOP,
-        egui::vec2(-EDGE, EDGE + top_inset),
+        in_photo(ctx, photo, Align2::RIGHT_TOP, egui::vec2(-EDGE, EDGE)),
         max_h,
         PANEL_RADIUS,
         egui::Margin::ZERO,
@@ -3721,19 +3773,19 @@ fn export_panel(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    top_inset: f32,
+    photo: egui::Rect,
     duck: f32,
     ex: &ExportPanel,
     actions: &mut Vec<PanelAction>,
 ) {
-    let max_h = panel_max_height(ctx, 200.0, top_inset, duck);
+    let max_h = panel_max_height(photo, 200.0, duck);
     sdf_panel(
         ctx,
         p,
         alpha,
         "blaze_export",
         Align2::RIGHT_TOP,
-        egui::vec2(-EDGE, EDGE + top_inset),
+        in_photo(ctx, photo, Align2::RIGHT_TOP, egui::vec2(-EDGE, EDGE)),
         max_h,
         PANEL_RADIUS,
         egui::Margin::ZERO,
@@ -4629,21 +4681,21 @@ fn tree_panel(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    (left_inset, top_inset): (f32, f32),
+    photo: egui::Rect,
     duck: f32,
     tree: &TreeFrame,
     pane_width: f32,
     fade: f32,
     actions: &mut Vec<PanelAction>,
 ) {
-    let max_h = panel_max_height(ctx, 200.0, top_inset, duck);
+    let max_h = panel_max_height(photo, 200.0, duck);
     sdf_panel(
         ctx,
         p,
         alpha,
         "blaze_tree",
         Align2::LEFT_TOP,
-        egui::vec2(EDGE + left_inset, EDGE + top_inset),
+        in_photo(ctx, photo, Align2::LEFT_TOP, egui::vec2(EDGE, EDGE)),
         max_h,
         PANEL_RADIUS,
         egui::Margin::ZERO,
@@ -5248,7 +5300,10 @@ pub fn thumbs_panel(
     // Cells, not photos: the Selected view leaves some out (task #259).
     let count = core.strip_len();
     let current = core.strip_current();
-    let max_h = panel_max_height(ctx, 200.0, top_inset, 0.0);
+    let screen = ctx.screen_rect();
+    let photo =
+        egui::Rect::from_min_max(screen.min + egui::vec2(left_inset, top_inset), screen.max);
+    let max_h = panel_max_height(photo, 200.0, 0.0);
     // A new deck, or the other view of it: forget the scroll and viewport, and center the current
     // item.
     let deck = (core.text_gen, core.selection.only);
@@ -5279,7 +5334,7 @@ pub fn thumbs_panel(
         alpha,
         "blaze_thumbs",
         Align2::LEFT_TOP,
-        egui::vec2(EDGE + left_inset, EDGE + top_inset),
+        in_photo(ctx, photo, Align2::LEFT_TOP, egui::vec2(EDGE, EDGE)),
         max_h,
         PANEL_RADIUS,
         egui::Margin::ZERO,
@@ -5461,7 +5516,8 @@ pub fn selection_shot(ctx: &egui::Context, dark: bool) {
     if let Some(count) = count.as_mut().filter(|_| !here) {
         count.labels[1] = count.labels[1].replace("Uncheck", "Check");
     }
-    selection::corner(ctx, &p, 235, at, here, count.as_ref(), actions);
+    let photo = ctx.screen_rect().translate(at);
+    selection::corner(ctx, &p, 235, (photo, 0.0), here, count.as_ref(), actions);
 }
 
 /// The Thumbnails path bar (task #185) under the tab header: where the current photo is, from
@@ -5824,7 +5880,13 @@ mod tests {
                 ..Default::default()
             };
             painted = ctx.run(input, |ctx| {
-                welcome_panel(ctx, &Palette::new(true), &welcome, 0.0, &mut Vec::new());
+                welcome_panel(
+                    ctx,
+                    &Palette::new(true),
+                    &welcome,
+                    ctx.screen_rect(),
+                    &mut Vec::new(),
+                );
             });
         }
         painted
@@ -5940,7 +6002,15 @@ mod tests {
                         ..Default::default()
                     },
                     |ctx| {
-                        export_panel(ctx, &Palette::new(true), 255, 44., 40., &ex, &mut actions);
+                        export_panel(
+                            ctx,
+                            &Palette::new(true),
+                            255,
+                            ctx.screen_rect().with_min_y(44.),
+                            40.,
+                            &ex,
+                            &mut actions,
+                        );
                     },
                 )
             };
@@ -6402,7 +6472,9 @@ mod tests {
             screen_rect: Some(screen),
             ..Default::default()
         };
-        let _ = ctx.run(raw, |ctx| info_line(ctx, &p, 255, line, &mut Vec::new()));
+        let _ = ctx.run(raw, |ctx| {
+            info_line(ctx, &p, 255, ctx.screen_rect(), line, &mut Vec::new())
+        });
     }
 
     #[test]
@@ -6469,7 +6541,14 @@ mod tests {
                 ..Default::default()
             };
             let frame = ctx.run(input, |ctx| {
-                info_line(ctx, &Palette::new(true), 255, &line, &mut Vec::new())
+                info_line(
+                    ctx,
+                    &Palette::new(true),
+                    255,
+                    ctx.screen_rect(),
+                    &line,
+                    &mut Vec::new(),
+                )
             });
             let preview = frame
                 .shapes
@@ -6721,7 +6800,16 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| info_line(ctx, &Palette::new(true), 255, &line, &mut actions),
+                |ctx| {
+                    info_line(
+                        ctx,
+                        &Palette::new(true),
+                        255,
+                        ctx.screen_rect(),
+                        &line,
+                        &mut actions,
+                    )
+                },
             );
             actions.into_iter().find_map(|a| match a {
                 PanelAction::SeekVideo { dragging, held, .. } => Some((dragging, held)),
@@ -6783,7 +6871,14 @@ mod tests {
                         ..Default::default()
                     };
                     let _ = ctx.run(raw, |ctx| {
-                        info_line(ctx, &Palette::new(true), 255, &line, &mut actions)
+                        info_line(
+                            ctx,
+                            &Palette::new(true),
+                            255,
+                            ctx.screen_rect(),
+                            &line,
+                            &mut actions,
+                        )
                     });
                 }
                 actions
@@ -6878,7 +6973,14 @@ mod tests {
                         ..Default::default()
                     };
                     let _ = ctx.run(raw, |ctx| {
-                        info_line(ctx, &Palette::new(true), 255, &line, &mut actions)
+                        info_line(
+                            ctx,
+                            &Palette::new(true),
+                            255,
+                            ctx.screen_rect(),
+                            &line,
+                            &mut actions,
+                        )
                     });
                 }
                 actions
@@ -6941,7 +7043,14 @@ mod tests {
                 ..Default::default()
             };
             let _ = ctx.run(raw, |ctx| {
-                info_line(ctx, &Palette::new(true), 255, line, &mut actions)
+                info_line(
+                    ctx,
+                    &Palette::new(true),
+                    255,
+                    ctx.screen_rect(),
+                    line,
+                    &mut actions,
+                )
             });
             actions.into_iter().find_map(|action| match action {
                 PanelAction::VideoControlsHeld(held) => Some(held),

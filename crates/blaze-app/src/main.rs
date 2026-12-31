@@ -5453,8 +5453,27 @@ impl App {
                     contract::CoreEffect::PasteFiles { moving } => {
                         // `ours`: nobody has written to the clipboard since Blaze put its files there (the clipboard says,
                         // not the paths: another program can copy the very same files after that, Armin).
-                        let (files, cut, ours) = file_clipboard::take().unwrap_or_default();
-                        if self.core.browse_paste_from(files, moving || cut, ours) && cut {
+                        let (files, cut, ours, later) = file_clipboard::take().unwrap_or_default();
+                        let moving = moving || cut;
+                        // Those of another drive or computer come when it has said which are folders, into the folder
+                        // that's listed now; the window doesn't wait for it (Rowan). With only those, nothing is said yet.
+                        let folder = self.core.browse_view().folder.clone();
+                        let now = !files.is_empty() || later.is_empty();
+                        let pasted = now && self.core.browse_paste_from(files, moving, ours);
+                        #[cfg(windows)]
+                        let asked = match folder {
+                            Some(folder) if !later.is_empty() => {
+                                later.go(browse_native::drop::Then::Paste { folder, moving });
+                                true
+                            }
+                            _ => false,
+                        };
+                        #[cfg(not(windows))]
+                        let asked = {
+                            let _ = folder;
+                            false
+                        };
+                        if (pasted || asked) && cut {
                             // As Explorer does: files that were cut are pasted once.
                             file_clipboard::pasted_cut();
                         }

@@ -204,6 +204,12 @@ pub enum Event {
         /// Dragged from here. From another program it's exactly those files, and nothing that belongs to them.
         ours: bool,
     },
+    /// The rest of a paste, from a drive or computer that has said which are folders, into the folder it was asked in.
+    PasteTo {
+        files: Vec<PathBuf>,
+        folder: PathBuf,
+        moving: bool,
+    },
     /// Esc in the filter (the owner: "should clear the filter, otherwise just quit"): the core clears it if there's
     /// one, and otherwise quits. The field isn't told the filter is empty first, or the core would quit at once.
     Escape,
@@ -499,6 +505,11 @@ pub fn apply(core: &mut AppCore, event: Event) {
                 false => core.browse_put_from_outside(files, &folder, how),
             }
         }
+        Event::PasteTo {
+            files,
+            folder,
+            moving,
+        } => _ = core.browse_paste_to(folder, files, moving),
         Event::NameTreeFolder(_) => {}
         #[cfg(windows)]
         Event::Menu(_) => {}

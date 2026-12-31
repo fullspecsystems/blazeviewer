@@ -67,6 +67,25 @@ impl AppCore {
             self.show_toast("Go to a folder to paste files there");
             return false;
         };
+        self.paste_into(folder, files, moving, ours)
+    }
+
+    /// The rest of a paste, into the folder it was asked in, whichever is listed now: files on another computer come when it
+    /// has said which of them are folders, and the window doesn't wait for that (Rowan, 2026-12-31). Not Blaze's own copy.
+    pub fn browse_paste_to(&mut self, folder: PathBuf, files: Vec<PathBuf>, moving: bool) -> bool {
+        if self.dialog_open || self.quitting() {
+            return false;
+        }
+        self.paste_into(folder, files, moving, false)
+    }
+
+    fn paste_into(
+        &mut self,
+        folder: PathBuf,
+        files: Vec<PathBuf>,
+        moving: bool,
+        ours: bool,
+    ) -> bool {
         // Some hosts bring them without the slash at a folder's end.
         let plain = |files: &[PathBuf]| -> Vec<PathBuf> {
             files.iter().map(|f| f.components().collect()).collect()

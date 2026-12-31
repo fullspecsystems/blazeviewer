@@ -71,21 +71,19 @@ impl Count {
 
 /// The window's top right corner while photos are selected. One small sign does both (the owner,
 /// 2026-12-24): the count's own circle is the photo on screen's. Where the count isn't there, a selected
-/// one has a check that stands alone. `at` is what a panel there and the
-/// toolbar take.
+/// one has a check that stands alone. In the photo's part of the window, `beside` what a panel at its right takes.
 pub(super) fn corner(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    at: egui::Vec2,
+    (photo, beside): (egui::Rect, f32),
     selected: bool,
     how_many: Option<&Count>,
     actions: &mut Vec<PanelAction>,
 ) {
-    let screen = ctx.screen_rect();
-    let mut right_top = egui::pos2(screen.right() - EDGE - at.x, screen.top() + EDGE + at.y);
-    if right_top.x - CORNER_W < screen.left() {
-        right_top.x = screen.right() - EDGE; // too narrow for the panel and this
+    let mut right_top = egui::pos2(photo.right() - EDGE - beside, photo.top() + EDGE);
+    if right_top.x - CORNER_W < photo.left() {
+        right_top.x = photo.right() - EDGE; // too narrow for the panel and this
     }
     if let Some(how_many) = how_many {
         count(ctx, p, alpha, right_top, (how_many, selected), actions);
