@@ -730,6 +730,18 @@ pub fn card_row<R>(
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let mut out = None;
+    // For screen readers (task #416): the row is a group named by its title, with its description, and its control is in
+    // it, so that a slider, a list or a switch is heard with what it's for ("Start speed, group, slider, 5").
+    let row = ui.id().with(("card_row", title));
+    let ctx = ui.ctx().clone();
+    ctx.accesskit_node_builder(row, |b| {
+        b.set_role(egui::accesskit::Role::Group);
+        b.set_name(title);
+        if let Some(d) = desc {
+            b.set_description(d);
+        }
+    });
+    let control = |ui: &mut egui::Ui| ctx.with_accessibility_parent(row, || control(ui));
     if ui.available_width() < CARD_WRAP_WIDTH {
         // Narrow: stack the control beneath the header, full width, left-aligned. The
         // header gets its own vertical so its tighter line spacing doesn't leak; the
@@ -795,6 +807,9 @@ pub fn toggle(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> egui::Response {
         *on = !*on;
         resp.mark_changed();
     }
+    // For screen readers (task #416): a switch that's on or off. Its name is the row's, which holds it (`card_row`).
+    let state = *on;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, state, ""));
     if ui.is_rect_visible(rect) {
         let how = ui.ctx().animate_bool(resp.id, *on);
         let radius = rect.height() * 0.5;
@@ -1229,6 +1244,14 @@ fn tab_label(
     let height = pad_top + icon_h + icon_gap + text_size.y + gap_below + TAB_INDICATOR_H;
     let width = tab_width(ui, label);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    // For screen readers (task #416): a tab, with its name, and whether it's the one shown.
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+    });
+    ui.ctx().accesskit_node_builder(resp.id, |b| {
+        b.set_role(egui::accesskit::Role::Tab);
+        b.set_selected(selected);
+    });
     if ui.is_rect_visible(rect) {
         let color = if selected || resp.hovered() {
             p.text
@@ -1302,6 +1325,68 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+
+    /// What a screen reader finds in a settings row, a tab bar and a switch (task #416): the row is a group named by its
+    /// title with the control in it, a tab says its name and whether it's shown, a switch is a check box that's on or off.
+    #[test]
+    fn screen_readers_hear_what_each_control_is_for() {
+        use egui::accesskit::{Role, Toggled};
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        ctx.enable_accesskit();
+        let p = Palette::new(true);
+        let (mut on, mut tab) = (true, 1u8);
+        let mut update = None;
+        for _ in 0..2 {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    tab_bar(
+                        ui,
+                        &p,
+                        &mut tab,
+                        0.0,
+                        &[(0, "General", None), (1, "Appearance", None)],
+                    );
+                    card_row(
+                        ui,
+                        &p,
+                        None,
+                        "Show archives",
+                        Some("List archives as files"),
+                        |ui| {
+                            toggle(ui, &p, &mut on);
+                        },
+                    );
+                });
+            });
+            update = out.platform_output.accesskit_update.or(update);
+        }
+        let nodes = update.expect("a tree").nodes;
+        let find = |role: Role, name: &str| {
+            nodes
+                .iter()
+                .find(|(_, n)| n.role() == role && n.name() == Some(name))
+        };
+        let (row, group) =
+            find(Role::Group, "Show archives").expect("the row is a group named by its title");
+        assert_eq!(group.description(), Some("List archives as files"));
+        let switch = nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::CheckBox)
+            .expect("the switch is a check box");
+        assert!(
+            group.children().contains(&switch.0),
+            "the switch is in the row's group"
+        );
+        assert_eq!(switch.1.toggled(), Some(Toggled::True));
+        let (_, general) = find(Role::Tab, "General").expect("a tab with its name");
+        let (_, appearance) = find(Role::Tab, "Appearance").expect("a tab with its name");
+        assert_eq!(
+            (general.is_selected(), appearance.is_selected()),
+            (Some(false), Some(true))
+        );
+        let _ = row;
+    }
     use super::*;
 
     #[test]
