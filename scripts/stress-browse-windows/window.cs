@@ -5,6 +5,11 @@ public static class B{
 [DllImport("user32.dll")]static extern bool GetLastInputInfo(uint[] i);
 // When somebody last used the mouse or the keyboard. Posted messages don't count.
 public static uint LastInput(){ var i=new uint[]{8,0}; return GetLastInputInfo(i)?i[1]:0; }
+[DllImport("user32.dll")]static extern short GetAsyncKeyState(int k);[DllImport("user32.dll")]static extern bool GetCursorPos(int[] p);
+// Has Alt gone down since the last time this was asked? No other key is looked at.
+public static bool AltTapped(){bool a=GetAsyncKeyState(0x12)!=0,l=GetAsyncKeyState(0xA4)!=0,r=GetAsyncKeyState(0xA5)!=0;return a||l||r;}
+public static int Front(){uint p;GetWindowThreadProcessId(GetForegroundWindow(),out p);return (int)p;}
+public static string Mouse(){ var p=new int[2]; GetCursorPos(p); return p[0]+","+p[1]; }
 // A click on something that Blaze draws itself. The real pointer is somewhere else, so after a move Windows says that it left, and a press that comes after
 // that is lost, or counts as one on the photo. Many moves right before it bring the pointer back in time.
 public static void Tap(IntPtr h,int x,int y){for(int i=1;i<=8;i++){Post(h,0x200,0,XY(x+i%2,y));System.Threading.Thread.Sleep(5);}long at=XY(x,y);Post(h,0x200,0,at);Post(h,0x201,1,at);Post(h,0x202,0,at);}
@@ -108,5 +113,42 @@ public static bool CtrlKey(IntPtr main,IntPtr to,int vk){uint p;uint t=GetWindow
 [DllImport("user32.dll")]static extern IntPtr GetMenu(IntPtr h);[DllImport("user32.dll")]static extern IntPtr GetSubMenu(IntPtr m,int i);[DllImport("user32.dll")]static extern uint GetMenuItemID(IntPtr m,int i);
 public static void MenuIds(IntPtr m,string path,Dictionary<string,uint> o){int c=GetMenuItemCount(m);for(int i=0;i<c;i++){var s=new StringBuilder(300);GetMenuStringW(m,(uint)i,s,300,0x400);var n=path+s.ToString().Split((char)9)[0].Replace("&","");var u=GetSubMenu(m,i);if(u!=IntPtr.Zero)MenuIds(u,n+">",o);else if(s.Length>0)o[n]=GetMenuItemID(m,i);}}
 public static Dictionary<string,uint> Bar(IntPtr main){var o=new Dictionary<string,uint>();MenuIds(GetMenu(main),"",o);return o;}
+// One key with Ctrl (C), Shift (S) or Alt (A) held, for the test window's thread alone. The held keys stay down until the window has had time to handle it: a sent
+// message overtakes posted ones, so waiting for an answer to one isn't enough.
+public static bool Chord(IntPtr main,IntPtr to,string with,int vk){uint p;uint t=GetWindowThreadProcessId(main,out p);uint me=GetCurrentThreadId();if(!AttachThreadInput(me,t,true))return false;
+ try{var old=new byte[256];GetKeyboardState(old);var s=(byte[])old.Clone();bool alt=with.Contains("A")&&!with.Contains("C");uint dn=alt?0x104u:0x100u,up=alt?0x105u:0x101u;long bit=alt?1L<<29:0;
+ var held=new List<int>();if(with.Contains("C")){held.Add(0x11);s[0xA2]=0x80;}if(with.Contains("S")){held.Add(0x10);s[0xA0]=0x80;}if(with.Contains("A")){held.Add(0x12);s[0xA4]=0x80;}
+ foreach(int k in held)s[k]=0x80;SetKeyboardState(s);foreach(int k in held)Post(to,dn,k,Lp(k)|bit);Post(to,dn,vk,Lp(vk)|bit);System.Threading.Thread.Sleep(90);
+ Post(to,up,vk,Lp(vk)|bit|0xC0000000L);System.Threading.Thread.Sleep(40);foreach(int k in held)Post(to,up,k,Lp(k)|0xC0000000L);System.Threading.Thread.Sleep(40);
+ foreach(int k in held)s[k]=0;s[0xA2]=0;s[0xA0]=0;s[0xA4]=0;SetKeyboardState(s);return true;}finally{AttachThreadInput(me,t,false);}}
+// Real input, for the few tests that need it (a drag from Explorer, coming to the front). It goes to whatever is in front, so look there first.
+[DllImport("user32.dll")]static extern uint SendInput(uint n,byte[] b,int size);[DllImport("user32.dll")]static extern int GetSystemMetrics(int i);
+[DllImport("user32.dll")]static extern IntPtr WindowFromPoint(long p);[DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr h,uint f);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);
+[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll",EntryPoint="SystemParametersInfoW")]static extern bool Spi(uint a,uint b,ref uint c,uint d);
+// How long after the last input Windows keeps other programs from coming forward, in ms. 0: it never does.
+public static uint LockTime(){uint v=0;Spi(0x2000,0,ref v,0);return v;}
+static readonly List<int> held=new List<int>();static bool button;
+static void MouseIn(int x,int y,uint f){var b=new byte[40];BitConverter.GetBytes(x).CopyTo(b,8);BitConverter.GetBytes(y).CopyTo(b,12);BitConverter.GetBytes(f).CopyTo(b,20);SendInput(1,b,40);}
+public static void RealMove(int x,int y){int l=GetSystemMetrics(76),t=GetSystemMetrics(77),w=GetSystemMetrics(78),h=GetSystemMetrics(79);MouseIn((int)Math.Round((x-l)*65535.0/(w-1)),(int)Math.Round((y-t)*65535.0/(h-1)),0xC001);}
+public static void RealButton(bool down){button=down;MouseIn(0,0,down?2u:4u);}
+// The side buttons: 1 is Back, 2 is Forward.
+public static void RealSide(int which,bool down){var b=new byte[40];BitConverter.GetBytes(which).CopyTo(b,16);BitConverter.GetBytes(down?0x80u:0x100u).CopyTo(b,20);SendInput(1,b,40);}
+public static void RealKey(int vk,bool down){held.Remove(vk);if(down)held.Add(vk);var b=new byte[40];BitConverter.GetBytes(1).CopyTo(b,0);BitConverter.GetBytes((ushort)vk).CopyTo(b,8);BitConverter.GetBytes((ushort)MapVirtualKeyW((uint)vk,0)).CopyTo(b,10);BitConverter.GetBytes((down?0u:2u)|(vk>=0x21&&vk<=0x28?1u:0u)).CopyTo(b,12);SendInput(1,b,40);}
+// One drag from here to there in one go. Explorer answers no other program while it drags, so nothing may be asked of it then, not even by releasing an object
+// of its, which PowerShell does whenever it likes. "" if the button went up over the window it was meant for. The button never stays down: a thread sees to that.
+public static string RealDrag(int x0,int y0,int x1,int y1,IntPtr onto,bool stop){return RealDrag(x0,y0,x1,y1,onto,stop,0);}
+// hold: a key that goes down once the drag has begun, and up after the drop, such as Shift for moving.
+public static string RealDrag(int x0,int y0,int x1,int y1,IntPtr onto,bool stop,int hold){
+ RealMove(x0,y0);System.Threading.Thread.Sleep(150);uint mark=LastInput();RealButton(true);System.Threading.Thread.Sleep(150);mark=LastInput();
+ var net=new System.Threading.Thread(()=>{for(int i=0;i<60&&button;i++)System.Threading.Thread.Sleep(100);if(button)LetGo();});net.IsBackground=true;net.Start();
+ for(int s=1;s<=20;s++){if(stop&&LastInput()!=mark){LetGo();return "somebody";}if(hold!=0&&s==6)RealKey(hold,true);RealMove(x0+(x1-x0)*s/20,y0+(y1-y0)*s/20);System.Threading.Thread.Sleep(25);mark=LastInput();}
+ System.Threading.Thread.Sleep(250);if(stop&&LastInput()!=mark){LetGo();return "somebody";}if(At(x1,y1)!=onto){LetGo();return "covered";}RealButton(false);if(hold!=0){System.Threading.Thread.Sleep(150);RealKey(hold,false);}return "";}
+// Whatever is still held. A drag is called off with Esc before the button goes up, so that nothing is dropped anywhere.
+public static void LetGo(){if(button){RealKey(0x1B,true);RealKey(0x1B,false);System.Threading.Thread.Sleep(120);RealButton(false);}foreach(int k in held.ToArray())RealKey(k,false);}
+// The top window at a point of the screen.
+public static IntPtr At(int x,int y){return GetAncestor(WindowFromPoint(((long)y<<32)|(uint)x),2);}
+// Is a menu open, or the menu bar waiting for a letter?
+public static bool InMenu(IntPtr main){uint p;uint t=GetWindowThreadProcessId(main,out p);var g=new GTI();g.cb=Marshal.SizeOf(typeof(GTI));GetGUIThreadInfo(t,ref g);return (g.flags&4)!=0;}
 public static IntPtr Focus(IntPtr main){uint p;uint t=GetWindowThreadProcessId(main,out p);var g=new GTI();g.cb=Marshal.SizeOf(typeof(GTI));GetGUIThreadInfo(t,ref g);return g.focus;}
 }

@@ -4,8 +4,8 @@ These scripts start Blaze on made-up pictures, use Browse's native pane the way 
 that Blaze still answers, that the right files changed, and how it closed. Run them before a release and after changes
 in `crates/blaze-app/src/browse_native/`.
 
-They post messages to their own test window only. They never move the real mouse and never empty the Recycle Bin. The clipboard
-belongs to whoever uses the PC, so only `commands.ps1 -Case copy` and some cases of `unmeant.ps1` use it: ask first. They put
+They post messages to their own test window only and never empty the Recycle Bin. Only `front.ps1`, `across.ps1 -Case drag` and `between.ps1 -Mouse` move the real mouse. The clipboard
+belongs to whoever uses the PC, so only `commands.ps1 -Case copy`, `across.ps1 -Case cut`, `far.ps1 -Case paste`, `kinds.ps1 -Case late` and some cases of `unmeant.ps1` use it: ask first. They put
 back what was there as well as they can. Blaze gets a profile of its own, and it's muted.
 The test windows do appear on the screen and take the keyboard, so tell whoever is using the PC first. On a PC that somebody works
 on, start only after 20 minutes without a key or a move of the mouse, and set `BF_STOP_ON_INPUT` to 1: a test then stops
@@ -58,9 +58,23 @@ halfway as soon as somebody is back, puts back the clipboard and closes its wind
    | | `undocopy`, `undomove`, `open`, `undolong`, `forgood` | Undo of what was pasted, after somebody has worked in it, put something else there, or has it open. **Uses the clipboard**, and deletes made-up files for good |
    | | `long`, `big`, `share` | Delete at a path of more than 260 characters, and of folders with 2000 files, a deep path, or an open file in them: into the bin as one item, and back by Undo. `share`: Delete and Undo of a copy on this PC's own share, where there's no bin, so Blaze must ask, and Undo removes only what the original still has. The account must be able to open `\\localhost\C$`. It deletes made-up files for good and stops unless Blaze lists exactly the folder it has made. It uses the **clipboard** |
    | | `twin`, `own`, `later` | Paste of what Blaze, Explorer or a plain list of files has put on the **clipboard**: exactly those files, moved or copied as the last of them said |
+   | `shortcuts.ps1 -Case` | `photo`, `list`, `field`, `recursive`, `sort`, `oldkeys`, `close`, `enter` | Keys with Ctrl, Shift and Alt by the photo, from the list and in a text field: zoom, fit, 1:1, rotate, End, Recursive, Quick Sort. It reads the photo's direction and size from the window. `oldkeys`: a `keymap.toml` from before 0.12. `close`: closing with a half typed name never gives it, also while Blaze asks about five checked files (`-Checked 5`) |
    | `fullscreen.ps1 -Case` | `keys`, `field`, `turns` | Full screen and back with Browse open: the window, the list and an open name are as before. **It takes the whole screen** for some seconds |
    | `address-bar.ps1` | none | Clicks all along the address bar and says which folder each spot leads to |
    | `busy.ps1 -Case` | `new`, `filter` | No core stays busy after New Folder |
+   | `front.ps1 -Case` | `drop`, `start`, `dialog`, `side` | Whether Blaze comes to the front and gets the keys: a photo dropped from Explorer, a second start, Settings, the mouse's side buttons. **It moves the real mouse and presses real keys** |
+   | `across.ps1 -Case` | `key`, `cut`, `drag`, `pinned`, `stuck` | Moves between two drives (this PC's own share is the second one) with Undo. At every moment each file has to be whole on one side. `cut` uses the **clipboard**, `drag` the real mouse. It deletes its own files on the share for good |
+   | `far.ps1 -Case` | `share`, `dialogs`, `gone`, `paste`, `start` | Whether the window ever stands still for a folder on another computer, also one that doesn't answer |
+   | `elsewhere.ps1` | none | A double-click on files that Blaze can't show: a document only after a yes, a program or a script never. `-NoShow` leaves out the file manager |
+   | `arrows.ps1 -Case` | `list`, `sidebar` | The arrows of folders, for empty ones and for drives |
+   | `many.ps1 -On` | `share`, `drive` | Delete with thousands of files selected: how long until the question. It's only ever answered with Esc |
+   | `targets.ps1 -Case` | `rename`, `eye`, `all`, `trash`, `look` | Which files a command takes, by key, menu, context menu and button, with checked files here and elsewhere. It writes down what happened and judges nothing |
+   | `rules.ps1 -Seed` | any number, `-Grid` | Random states and commands for the photo, the blue rows and the checked files, each compared with the rule: which files may go or get a name, and how many are checked afterwards |
+   | `between.ps1 -Case` | `question`, `fast`, `held`, `sidebar`, `button`, `menu`, `refused`, `forgood`, `space`, `letters`, `mouse` | Something changes between choosing, the command and the answer: a question stays open, Space or Return is held, the bin refuses a file. `-Mouse` with `button` or `mouse` **moves the real mouse**, and `mouse` presses a real key |
+   | `selection.ps1 -Case` | `select`, `all`, `batch`, `space`, `full` | What stays selected after a filter, another order, folder or layout, and what Delete takes then. Checks that change while 200 files move. `full` **takes the whole screen** |
+   | `kinds.ps1 -Case` | `pairs`, `late`, `pages`, `odd`, `again` | A photo with its `.xmp`, a film with its subtitles, All Files switched midway, a PDF, a ZIP, an empty folder, a read-only photo, a second start with other keys. `-Fixtures`: `crates\blaze-decode\tests\fixtures`. `late` uses the **clipboard** |
+   | `tree.ps1 -Case` | `closed`, `checked`, `parts`, `live`, `pdf`, `quit` | Commands after a folder in the list was closed, on some rows of Checked, on a folder and a file in it, on a Live Photo and on a page of a PDF. `quit`: a key held while Blaze asks before it closes |
+   | `marks.ps1 -Case` | `marks`, `soon`, `after` | Checks after Undo, and Undo right after a new name |
 
 ## Reading the results
 
@@ -104,8 +118,12 @@ A seed repeats the same choices, but not the same timing, so a crash may need a 
   the photo may have the keys, so set everything up again before the next try.
 - `InvokeVerb` with an empty verb opens the file in its program. A list handed over as one argument did that, and seven windows with a made-up
   picture were on somebody's screen. Say which verbs are allowed and stop at any other.
-- `[B]::CtrlKey` sends Ctrl for the test window alone, and now and then Blaze sees only the letter. Look at the effect and press again: `Paste` in
-  `unmeant.ps1` does. V alone checks the photo.
+- `[B]::CtrlKey` sends Ctrl for the test window alone, and now and then Blaze sees only the letter: it lets go too early, because a sent message overtakes
+  the posted ones. `[B]::Chord` waits, and does Shift and Alt as well. Look at the effect in any case. V alone checks the photo.
+- + and - without Ctrl zoom for as long as they're held, so a key that goes down and up at once does nothing.
+- Return in "Quit Blaze Viewer?" is Keep Browsing. Uncheck the files to close Blaze: Edit > Uncheck All is there while the photo has the keys. From the list the same entry is
+  Deselect All, about the rows.
+- Windows' own dialogs (Save As) are `#32770` windows, which `Dialog` doesn't see. Blaze can't close while one is open.
 - The Recycle Bin writes the folder of a file with a path of more than 260 characters in another way, so a search for that folder finds nothing.
   Count the items, or better, see whether Undo brings the file back.
 - A file that takes a deleted one's name within 15 seconds gets its time of birth, too. Wait 20 seconds for one that's really new.
@@ -139,5 +157,19 @@ A seed repeats the same choices, but not the same timing, so a crash may need a 
   `[string]::Equals($a,$b,"Ordinal")` where those matter.
 - In PowerShell an alias wins over a function, names ignore case (`$c` and `$C` are one, and a parameter `-Also` is the same as a variable `$also` further down), and `'x'*30,'y'` isn't the list
   that it looks like.
+- Explorer answers no script while it drags, so everything that needs an answer from it has to be asked before.
+- Explorer takes `\\localhost\...` for this PC and shows an error box, and the script that asked waits until somebody closes it. Give it `\\127.0.0.1\...`.
+- A program that sends real input may bring any window to the front. A test of who comes to the front has to let the input come from another program.
+- A test that's cut off by a time limit may leave the script, its Blaze and its Explorer window running. Look for them before the next one, and end only your own.
+- Start Blaze with a folder when a test needs Browse: with a photo the pane stays closed.
 - `fields.ps1 -Case gone` connects drive Q: to a folder of this PC and disconnects it again. It stops if Q: is in use. It
   needs an account that may open `\\localhost\C$`.
+- Undo of a copy puts every copy into the Recycle Bin, as it should. A test that copied 200 files of 2 MB three times left 1.2 GB there. Move files
+  where a test needs many of them, and count the bin before and after.
+- A file that a test has open for its hash can't be moved or deleted meanwhile. `Snap` in a waiting loop made Undo of a big move fail. While Blaze works
+  on files, only count their names.
+- A picture of the window has the title and the menu bar in it, client coordinates don't. `In-Picture` turns a spot in the picture into the right one.
+- Windows' focus doesn't say whether the list or the photo has the keys. The Edit menu does: Select All is the list, Check All the photo.
+- Alt and a letter opens a menu with its first item chosen already, a context menu opens with none. So the same number of Downs lands one item lower.
+- In full screen there is no menu bar to read or to use.
+- A held key repeats after 250 ms to a second, and the repeats go to whichever window has the keyboard by then, also to a question that has just opened.

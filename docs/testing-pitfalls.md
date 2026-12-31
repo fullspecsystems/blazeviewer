@@ -100,6 +100,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   somewhere in one step (`xdotool mousemove X Y`) gives it none, and after a click egui waits for a movement before it shows any tooltip, so none ever comes. Go there in
   a dozen small steps some 10 ms apart, as a hand does. Before the first click a jump is enough, which makes it look as if the click had broken something. (Hit
   2026-12-30, in the Linux app on Xvfb.)
+- **Some files of a big move, or of its Undo, stay behind, a different number each time:** the test was comparing the files' hashes in
+  a loop while it waited, and on Windows a file that's open for reading can't be moved or deleted. Only count names until the app is
+  done, then compare. The app's own message on stderr says "Bringing back … failed". (Hit 2026-12-31: 32 of 200 files.)
+- **The Recycle Bin grows by a gigabyte in a few minutes:** Undo of a copy puts the copies there, as it should. Count the bin's items
+  and bytes before and after a test, and use a move where many files are needed. (Hit 2026-12-31.)
 
 ## Updates (Velopack)
 

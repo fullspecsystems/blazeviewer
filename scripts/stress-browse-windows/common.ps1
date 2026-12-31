@@ -9,7 +9,9 @@ function Start-Bf([string]$Open,[string]$Name,[int]$W=2100,[int]$H=1200){
  $prof="$BF\prof-$Name"; New-Item -ItemType Directory -Force "$prof\BlazeViewer"|Out-Null; $toml="$prof\BlazeViewer\settings.toml"; $t=if(Test-Path $toml){(Get-Content $toml | Where-Object {$_ -notmatch "^browse_(open|width) "}) -join "`n"}else{""}; Set-Content $toml ("browse_open = true`nbrowse_width = $(if($script:PaneWidth){$script:PaneWidth}else{520}).0`n"+$t)|Out-Null
  $env:APPDATA=$prof;$env:LOCALAPPDATA=$prof
  if(-not $env:BF_EXE -or -not (Test-Path $env:BF_EXE)){ throw "Set BF_EXE to the blazeviewer.exe to test" }; $Exe=$env:BF_EXE; Write-Output "build: $(Split-Path (Split-Path $Exe) -Leaf)"
- $script:P=Start-Process $exe -ArgumentList @('--new-window','--windowed','--mute',"`"$Open`"") -PassThru -RedirectStandardError "$BF\$Name.err" -RedirectStandardOutput "$BF\$Name.out"
+ # With BF_STALLS=1 Blaze writes down each time its window stands still for more than 100 ms, with the names of the functions it's in.
+ if($env:BF_STALLS -eq '1'){ $env:PB_STALL_DIAG='1'; $env:PB_STALL_LOG="$BF\$Name.stalls.log"; Remove-Item -LiteralPath $env:PB_STALL_LOG -EA SilentlyContinue }
+ $script:P=Start-Process $exe -ArgumentList (@(if(-not $script:TakesStarts){'--new-window'})+@('--windowed','--mute',"`"$Open`"")) -PassThru -RedirectStandardError "$BF\$Name.err" -RedirectStandardOutput "$BF\$Name.out"
  $null=$P.Handle; $script:Main=[IntPtr]::Zero
  for($i=0;$i -lt 80 -and $Main -eq [IntPtr]::Zero -and -not $P.HasExited;$i++){Start-Sleep -Milliseconds 125;$script:Main=[B]::Top($P.Id,'Window Class')}
  if($Main -eq [IntPtr]::Zero){throw "no window (exited: $($P.HasExited))"}
@@ -19,8 +21,9 @@ function Start-Bf([string]$Open,[string]$Name,[int]$W=2100,[int]$H=1200){
 function Find-Bf { $script:Pane=[B]::Kid($Main,'BlazeBrowsePane',$false); $script:List=[B]::Kid($Main,'SysListView32',$false); $script:Tree=[B]::Kid($Main,'SysTreeView32',$false) }
 # With BF_STOP_ON_INPUT=1 a test ends as soon as somebody uses the PC: the next wait throws, once, and the script then puts back the clipboard and closes
 # its window as it always does.
-$input0=[B]::LastInput(); $leaving=$false
-function Stop-If-Used { if($env:BF_STOP_ON_INPUT -eq '1' -and -not $script:leaving -and [B]::LastInput() -ne $script:input0){ $script:leaving=$true; throw 'SOMEBODY IS HERE: stopped halfway' } }
+# It says what it can about the input, so that somebody can be told from a program: the mouse, the Alt key, and which program is in front.
+$input0=[B]::LastInput(); $leaving=$false; $mouse0=[B]::Mouse(); $null=[B]::AltTapped()
+function Stop-If-Used { if($env:BF_STOP_ON_INPUT -eq "1" -and -not $script:leaving -and [B]::LastInput() -ne $script:input0){ $script:leaving=$true; $f=[B]::Front(); throw "SOMEBODY IS HERE: stopped halfway (at $(Get-Date -Format HH:mm:ss), mouse moved $([B]::Mouse() -ne $script:mouse0), Alt $([B]::AltTapped()), in front $((Get-Process -Id $f -EA SilentlyContinue).Name)$(if($P -and $f -eq $P.Id){', this test'}), windows of the test $(if($P -and -not $P.HasExited){@([B]::Tops($P.Id)).Count}))" } }
 function Wait-Until([scriptblock]$c,[int]$ms=3000){ $t=[Environment]::TickCount64; while([Environment]::TickCount64-$t -lt $ms){ Stop-If-Used; if(& $c){return $true}; Start-Sleep -Milliseconds 25 }; $false }
 function Get-Rows { $n=[B]::Send($List,0x1004,0,0); if($n -gt 0){0..($n-1)|ForEach-Object{[B]::ItemText($List,$_,0)}} }
 function Popup { [B]::Top($P.Id,'#32768') }
@@ -32,7 +35,13 @@ function Menu-Pick([string]$like){ if(-not (Wait-Until {(Popup) -ne [IntPtr]::Ze
 function Field([IntPtr]$of){ [B]::Kid($of,'Edit',$true) }
 function Shot-Bf([string]$name){ $r=New-Object B+RECT;[void][B]::GetWindowRect($Main,[ref]$r);$b=New-Object Drawing.Bitmap ($r.R-$r.L),($r.B-$r.T);$g=[Drawing.Graphics]::FromImage($b);$dc=$g.GetHdc();[void][B]::PrintWindow($Main,$dc,2);$g.ReleaseHdc($dc);$g.Dispose();$b.Save("$BF\$name.png");$b.Dispose();"$BF\$name.png" }
 
-function Stop-Bf { $P.Refresh(); if($P.HasExited){return "EXITED by itself, code 0x{0:X8}" -f $P.ExitCode}
+# The stalls of this run. The one at every start, in the search for graphics drivers, is known (#413) and only counted.
+function Stalls { if($env:BF_STALLS -ne '1'){ return }; $f=$env:PB_STALL_LOG; if(-not (Test-Path -LiteralPath $f)){ return 'stalls: no log was written' }; $all=@((Get-Content -LiteralPath $f -Raw) -split '(?m)^(?=stall at )'|Where-Object{$_ -like 'stall at*'}); $new=@($all|Where-Object{$_ -notmatch 'wgpu.*Instance.*new'})
+ "stalls: $($all.Count), of which at the start in the graphics drivers $($all.Count-$new.Count)"; $new|Select-Object -First 6|ForEach-Object{ ($_.Trim() -split "`r?`n"|Select-Object -First 14) -join "`n     " } }
+function Stop-Bf { End-Bf; Stalls }
+function End-Bf { $P.Refresh(); if($P.HasExited){return "EXITED by itself, code 0x{0:X8}" -f $P.ExitCode}
+ # Somebody is waiting for the screen, so a question about checked files or an open menu doesn't hold it up.
+ if($leaving){ [B]::Post($Main,0x10,0,0); if(-not $P.WaitForExit(700)){ $P.Kill(); $null=$P.WaitForExit(2000); return 'ended at once, because somebody is back' }; return 'closed, because somebody is back' }
  $pop=(Popup) -ne [IntPtr]::Zero; $f=[B]::Focus($Main); $fc=if($f -ne [IntPtr]::Zero){"$([B]::Cls($f)) id $([B]::GetDlgCtrlID($f))"}else{'none'}
  "before close: menu open $pop, keyboard at $fc, rename field $((Field $List) -ne [IntPtr]::Zero)/$((Field $Tree) -ne [IntPtr]::Zero)"
  "Blaze used $([Math]::Round($P.TotalProcessorTime.TotalSeconds,1)) s of processor in $([Math]::Round(((Get-Date)-$P.StartTime).TotalSeconds,1)) s, $([int]($P.WorkingSet64/1MB)) MB"
@@ -56,6 +65,8 @@ function Address { if(-not (Open-Address)){return '?'}; $e=Ctl 12; $t=[B]::Text(
 function Pic($h,$n){ $r=New-Object B+RECT;[void][B]::GetWindowRect($h,[ref]$r);$b=New-Object Drawing.Bitmap ($r.R-$r.L),($r.B-$r.T);$g=[Drawing.Graphics]::FromImage($b);$dc=$g.GetHdc();[void][B]::PrintWindow($h,$dc,2);$g.ReleaseHdc($dc);$g.Dispose();$b.Save("$BF\$n.png");$b.Dispose() }
 function Cmd($like){ $bar=[B]::Bar($Main); $n=$bar.Keys|Where-Object{$_ -like $like}|Select-Object -First 1; if(-not $n){return "no menu item like $like"}; [B]::Post($Main,0x111,$bar[$n],0); Start-Sleep -Milliseconds 1500; "menu '$n'" }
 function Dialog { [B]::Tops($P.Id)|Where-Object{$_ -ne $Main -and [B]::Cls($_) -eq 'Window Class'}|Select-Object -First 1 }
+# A place in a picture of the whole window (Pic), as a click needs it: clicks count from below the title bar and the menu bar.
+function In-Picture($px,$py){ $r=New-Object B+RECT; [void][B]::GetWindowRect($Main,[ref]$r); $at=[B]::Inside($Main); ($px-($at[0]-$r.L)),($py-($at[1]-$r.T)) }
 function Start-Rename($n){ $x,$y=RowPt ([array]::IndexOf(@(Get-Rows),$n)); [B]::Post($List,0x204,2,[B]::XY($x,$y));[B]::Post($List,0x205,0,[B]::XY($x,$y)); $null=Menu-Pick 'Rename'; [bool](Wait-Until {(Field $List) -ne [IntPtr]::Zero} 2000) }
 # Every made-up file gets its own content, so that a mix-up shows.
 function Mark-Files($in){ $k=0; Get-ChildItem $in -Recurse -File | ForEach-Object { $k++; $fs=[IO.File]::Open($_.FullName,'Append'); $fs.Write([BitConverter]::GetBytes([int]$k),0,4); $fs.Close() } }
@@ -72,3 +83,5 @@ function Keep-Clipboard { $old=Clip {[Windows.Forms.Clipboard]::GetDataObject()}
 function Put-Back($kept){ if($kept){ Clip {[Windows.Forms.Clipboard]::SetDataObject($kept,$true,30,100)} }else{ Clip {[Windows.Forms.Clipboard]::Clear()} } }
 # Files on the clipboard as Explorer puts them there after Copy or Cut.
 function Give-Files([string[]]$paths,[bool]$cut){ $d=New-Object Windows.Forms.DataObject; $l=New-Object Collections.Specialized.StringCollection; foreach($p in $paths){ $null=$l.Add($p) }; $d.SetFileDropList($l); $d.SetData('Preferred DropEffect',$false,[IO.MemoryStream]::new([byte[]]($(if($cut){2}else{5}),0,0,0))); Clip {[Windows.Forms.Clipboard]::SetDataObject($d,$true)} }
+# The list of the checked files: a row in the sidebar, or since 31 December 2026 a pinned row right above the sidebar's tree.
+function Open-Checked { $t=@([B]::TreeItems($Tree)|Where-Object{$_.Name -like 'Checked*'})[0]; if($t){ [B]::Click($Tree,$t.X,$t.Y) }else{ $a=New-Object B+RECT; [void][B]::GetWindowRect($Tree,[ref]$a); $b=New-Object B+RECT; [void][B]::GetWindowRect($Pane,[ref]$b); [B]::Click($Pane,($a.L-$b.L)+60,($a.T-$b.T)-[int](17*[B]::GetDpiForWindow($Main)/96)) }; Start-Sleep -Milliseconds 1000 }
