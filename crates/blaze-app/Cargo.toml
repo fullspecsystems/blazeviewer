@@ -246,6 +246,8 @@ windows = { version = "0.62", features = [
 # Test-only: build archive fixtures for the no-trace integration tests. Same crates
 # blaze-source uses; their writers come with the base crates (pure Rust).
 [dev-dependencies]
+# What Windows and Linux keep the tree for screen readers in, already linked by their adapters. The tests hand it Settings' pages.
+accesskit_consumer = "0.24.3"
 tempfile = "3"
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 sevenz-rust2 = "0.21.3"

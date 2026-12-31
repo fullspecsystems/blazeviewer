@@ -823,6 +823,7 @@ dependencies = [
 name = "blaze-app"
 version = "0.11.2"
 dependencies = [
+ "accesskit_consumer",
  "arboard",
  "blaze-app-core",
  "blaze-cli",
@@ -1173,6 +1174,7 @@ dependencies = [
 name = "blaze-ui"
 version = "0.1.0"
 dependencies = [
+ "accesskit_consumer",
  "blaze-fonts",
  "eframe",
  "egui",

@@ -11,6 +11,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use blaze_ui::access::{only_the_window, Parents};
 use egui::accesskit::{
     ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, TreeUpdate,
 };
@@ -35,6 +36,8 @@ pub struct Access {
     inbox: Arc<Inbox>,
     /// egui has been told to build the tree.
     building: bool,
+    /// What was in what, in the tree that the system has.
+    parents: Parents,
 }
 
 /// Asks the window to draw again; the system's handlers may be called on another thread.
@@ -90,6 +93,7 @@ impl Access {
             adapter,
             inbox,
             building: false,
+            parents: Parents::default(),
         }
     }
 
@@ -124,18 +128,16 @@ impl Access {
         if !self.building {
             return;
         }
-        use egui::accesskit::{NodeBuilder, NodeId, Role, Tree};
-        let root = NodeId(egui::accesskit_root_id().value());
-        self.adapter.update_if_active(|| TreeUpdate {
-            nodes: vec![(root, NodeBuilder::new(Role::Window).build())],
-            tree: Some(Tree::new(root)),
-            focus: root,
-        });
+        self.parents.forget();
+        self.adapter.update_if_active(only_the_window);
     }
 
     /// After a frame: its tree to the system, if one is connected.
     pub fn after_frame(&mut self, output: &mut egui::PlatformOutput) {
         if let Some(update) = output.accesskit_update.take() {
+            if self.parents.moved(&update) {
+                self.adapter.update_if_active(only_the_window);
+            }
             self.adapter.update_if_active(|| update);
         }
     }

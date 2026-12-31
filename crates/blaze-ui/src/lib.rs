@@ -20,6 +20,7 @@
 
 use egui::{Color32, FontFamily, FontId, Margin, Rounding, Stroke, TextStyle};
 
+pub mod access;
 pub mod breadcrumb;
 pub mod icon;
 pub mod mark;
@@ -741,7 +742,9 @@ pub fn card_row<R>(
             b.set_description(d);
         }
     });
-    let control = |ui: &mut egui::Ui| ctx.with_accessibility_parent(row, || control(ui));
+    // Its number has the title in it. egui counts, and by its count alone the control in a row is the one in the same row of another page: see `access`.
+    let control =
+        |ui: &mut egui::Ui| ctx.with_accessibility_parent(row, || ui.push_id(title, control).inner);
     if ui.available_width() < CARD_WRAP_WIDTH {
         // Narrow: stack the control beneath the header, full width, left-aligned. The
         // header gets its own vertical so its tighter line spacing doesn't leak; the
@@ -1325,6 +1328,52 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+
+    /// Settings' pages one after another, given to the library that Windows and Linux keep the tree in. A control had the same number as the one in the same row of
+    /// the page before, under another row. The old row went and took it along, and the library ended Blaze: a click on Shortcuts was enough, with any program
+    /// listening (Dowd, 2026-12-31).
+    #[test]
+    fn another_page_of_rows_doesnt_end_the_program() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        ctx.enable_accesskit();
+        let p = Palette::new(true);
+        let mut on = true;
+        let mut tree: Option<accesskit_consumer::Tree> = None;
+        for width in [300.0, 900.0] {
+            for page in [0, 1, 2, 1, 0] {
+                for _ in 0..3 {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 600.0),
+                        )),
+                        ..Default::default()
+                    };
+                    let out = ctx.run(raw, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            for row in 0..=page + 1 {
+                                let title = format!("Page {page}, row {row}");
+                                card_row(ui, &p, None, &title, None, |ui| {
+                                    if (page + row) % 2 == 0 {
+                                        toggle(ui, &p, &mut on);
+                                    } else {
+                                        let _ = ui.button(&title);
+                                    }
+                                });
+                            }
+                        });
+                    });
+                    let update = out.platform_output.accesskit_update.expect("a tree");
+                    match tree.as_mut() {
+                        Some(tree) => tree
+                            .update_and_process_changes(update, &mut crate::access::tests::Nobody),
+                        None => tree = Some(accesskit_consumer::Tree::new(update, true)),
+                    }
+                }
+            }
+        }
+    }
 
     /// What a screen reader finds in a settings row, a tab bar and a switch (task #416): the row is a group named by its
     /// title with the control in it, a tab says its name and whether it's shown, a switch is a check box that's on or off.

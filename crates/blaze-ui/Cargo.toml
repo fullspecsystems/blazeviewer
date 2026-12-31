@@ -23,3 +23,5 @@ resvg = { version = "0.47", default-features = false }
 # Storybook-style preview of every token + component. eframe supplies the window +
 # egui loop (glow backend by default; no wgpu entanglement). Never shipped in blaze-app.
 eframe = "0.29"
+# What Windows and Linux keep the tree for screen readers in. The tests hand it ours, as it stops the program when one doesn't suit it.
+accesskit_consumer = "0.24.3"

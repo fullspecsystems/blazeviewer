@@ -5761,6 +5761,95 @@ mod access_tests {
         assert_eq!(update.focus, delete, "the default button has the focus");
     }
 
+    struct Nobody;
+    impl accesskit_consumer::TreeChangeHandler for Nobody {
+        fn node_added(&mut self, _: &accesskit_consumer::Node) {}
+        fn node_updated(&mut self, _: &accesskit_consumer::Node, _: &accesskit_consumer::Node) {}
+        fn focus_moved(
+            &mut self,
+            _: Option<&accesskit_consumer::Node>,
+            _: Option<&accesskit_consumer::Node>,
+        ) {
+        }
+        fn node_removed(&mut self, _: &accesskit_consumer::Node) {}
+    }
+
+    /// From every page of Settings to every other, with the library behind it that ended Blaze at a click on Shortcuts (Dowd, 2026-12-31). No control may be another
+    /// row's on the next page. `blaze_ui::access` would catch it, but then a screen reader starts at the top again.
+    #[test]
+    fn every_settings_page_may_follow_every_other() {
+        use super::*;
+        const TABS: [SettingsTab; 6] = [
+            SettingsTab::General,
+            SettingsTab::Display,
+            SettingsTab::Video,
+            SettingsTab::Ai,
+            SettingsTab::QuickSort,
+            SettingsTab::Shortcuts,
+        ];
+        let ctx = egui::Context::default();
+        pbui::install_fonts(&ctx);
+        pbui::apply_style(&ctx, true);
+        ctx.enable_accesskit();
+        let mut draft = SettingsDraft::from_settings(&settings::Settings::default(), 120);
+        let mut keymap = Keymap::defaults();
+        let (mut capturing, mut dirty, mut note) = (None, false, None);
+        let mut raster = blaze_hud::subtitle::SubtitleRasterizer::new();
+        let mut parents = pbui::access::Parents::default();
+        let mut tree: Option<accesskit_consumer::Tree> = None;
+        let mut went = 0;
+        for from in 0..TABS.len() {
+            for to in 0..TABS.len() {
+                for (page, height) in [(from, 720.0), (to, 720.0), (to, 5000.0)] {
+                    for _ in 0..2 {
+                        let raw = egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(560.0, height),
+                            )),
+                            ..Default::default()
+                        };
+                        let out = ctx.run(raw, |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                settings_ui(
+                                    ui,
+                                    &mut draft,
+                                    &mut KbEdit {
+                                        keymap: &mut keymap,
+                                        capturing: &mut capturing,
+                                        dirty: &mut dirty,
+                                        note: &mut note,
+                                    },
+                                    &mut TABS[page].clone(),
+                                    &mut ConnTest::Idle,
+                                    &mut Vec::new(),
+                                    Speech {
+                                        rows: &sample_speech_rows(true),
+                                        actions: &mut Vec::new(),
+                                    },
+                                    &mut PreviewCtx {
+                                        raster: Some(&mut raster),
+                                        cache: &mut None,
+                                    },
+                                    &mut false,
+                                    &mut false,
+                                );
+                            });
+                        });
+                        let update = out.platform_output.accesskit_update.expect("a tree");
+                        assert!(!parents.moved(&update), "page {from} to {to}, at {page}");
+                        match tree.as_mut() {
+                            Some(tree) => tree.update_and_process_changes(update, &mut Nobody),
+                            None => tree = Some(accesskit_consumer::Tree::new(update, true)),
+                        }
+                        went += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(went, 6 * 6 * 6);
+    }
+
     /// Without a screen reader, egui builds no tree: it costs nothing.
     #[test]
     fn without_a_screen_reader_nothing_is_built() {
