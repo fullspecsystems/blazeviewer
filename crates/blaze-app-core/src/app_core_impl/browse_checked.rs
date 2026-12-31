@@ -200,6 +200,12 @@ impl AppCore {
         }
     }
 
+    /// The same for a menu, which asks when it makes its words and gives it back with the click ([`browse_put_checked`](Self::browse_put_checked)). A menu can be open for a
+    /// long time. When the selected folder went away meanwhile, the files would go where nobody has said they should (task #414).
+    pub fn browse_put_checked_to(&self) -> Option<PathBuf> {
+        Some(self.checked_go_to()?.0)
+    }
+
     /// The checked files that aren't in this folder already.
     fn checked_outside(&self, folder: &Path) -> Vec<PathBuf> {
         let files = self.selection.on_disk().map(PathBuf::from);

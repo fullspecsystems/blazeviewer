@@ -446,8 +446,9 @@ final class BrowseMenu: NSObject {
     static func putChecked(_ menu: NSMenu, into folder: String, _ model: BrowseModel) {
         guard let titles = model.putCheckedTitles(into: folder) else { return }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(item(titles.move) { model.putChecked(into: folder, moving: true) })
-        menu.addItem(item(titles.copy) { model.putChecked(into: folder, moving: false) })
+        let to = folder.isEmpty ? model.putCheckedTo : folder
+        menu.addItem(item(titles.move) { model.putChecked(into: to, moving: true) })
+        menu.addItem(item(titles.copy) { model.putChecked(into: to, moving: false) })
     }
 
     /// For the empty part of the list or the grid: it's about the folder that's listed, as in Finder.

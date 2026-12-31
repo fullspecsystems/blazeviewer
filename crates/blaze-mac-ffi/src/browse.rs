@@ -98,6 +98,13 @@ impl AppCoreHandle {
         titles.map(Vec::from).unwrap_or_default()
     }
 
+    /// The folder that those titles without one are about, for the click.
+    pub(crate) fn browse_put_checked_to(&self) -> String {
+        let to = self.core.browse_put_checked_to();
+        to.map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn browse_put_checked(&mut self, into: &str, moving: bool) -> bool {
         self.core.now = Instant::now();
         let into = Some(Path::new(into)).filter(|p| !p.as_os_str().is_empty());

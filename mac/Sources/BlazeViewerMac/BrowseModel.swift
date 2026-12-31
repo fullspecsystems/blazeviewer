@@ -519,7 +519,9 @@ final class BrowseModel {
         return titles.count == 2 ? (titles[0], titles[1]) : nil
     }
 
-    func putChecked(into folder: String = "", moving: Bool) { self.do { _ = core.browse_put_checked(folder, moving) } }
+    /// Where they go without a folder. A menu keeps it with its words, and the click gives it back: the list can change while the menu is open.
+    var putCheckedTo: String { core.browse_put_checked_to().toString() }
+    func putChecked(into folder: String, moving: Bool) { self.do { _ = core.browse_put_checked(folder, moving) } }
     /// The bar's buttons: into the folder that's listed, whatever is selected in it.
     func putCheckedHere(moving: Bool) { self.do { _ = core.browse_put_checked_here(moving) } }
     func trashChecked() { self.do { core.browse_trash_checked() } }

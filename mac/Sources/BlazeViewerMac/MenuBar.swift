@@ -502,10 +502,14 @@ final class MenuBar: NSObject {
             let moving = item.tag == 1
             item.title = titles.map { moving ? $0.move : $0.copy } ?? (moving ? "Move Checked Files Here" : "Copy Checked Files Here")
             item.isEnabled = titles != nil
+            item.representedObject = titles == nil ? nil : model?.browse.putCheckedTo
         }
     }
 
-    @objc private func putChecked(_ sender: NSMenuItem) { model?.browse.putChecked(moving: sender.tag == 1) }
+    @objc private func putChecked(_ sender: NSMenuItem) {
+        guard let to = sender.representedObject as? String, !to.isEmpty else { return }
+        model?.browse.putChecked(into: to, moving: sender.tag == 1)
+    }
     @objc private func makeNewFolder() { model?.browse.makeFolder() }
 
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {

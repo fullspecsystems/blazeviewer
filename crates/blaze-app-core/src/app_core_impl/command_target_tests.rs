@@ -610,6 +610,41 @@ fn checked_files_are_there_with_an_archive_open_too() {
     assert_eq!(core.browse_checked().count, 4);
 }
 
+/// R6. The File menu says "Move 2 Checked Files to “best”", and while it's open that folder goes away. Then nothing is moved. It went into the listed folder.
+#[test]
+fn the_files_only_go_where_the_menu_said() {
+    let (_dir, root, mut core) = shelf(0);
+    std::fs::create_dir(root.join("trip/best")).unwrap();
+    for name in ["b1.jpg", "b2.jpg"] {
+        core.browse_to(root.join("other"));
+        settle(&mut core);
+        core.browse_check(at(&core, name, 0), false);
+    }
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    core.browse_focus(at(&core, "best", 0));
+    let titles = core.browse_put_checked_titles(None).unwrap();
+    assert_eq!(titles[0], "Move 2 Checked Files to “best”");
+    let to = core.browse_put_checked_to().unwrap();
+    std::fs::remove_dir(root.join("trip/best")).unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(
+        core.browse_put_checked_titles(None).unwrap()[0],
+        "Move 2 Checked Files Here"
+    );
+    let before = on_disk(&root);
+    core.browse_put_checked(Some(&to), true);
+    done(&mut core);
+    assert_eq!(on_disk(&root), before);
+    assert_eq!(
+        core.browse_checked().count,
+        2,
+        "and they're still checked: {}",
+        said(&core)
+    );
+}
+
 /// What the menus cost that ask with every frame, with 10,000 rows and as many checks. By hand: `cargo test --release … what_the_menus_cost -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement"]
