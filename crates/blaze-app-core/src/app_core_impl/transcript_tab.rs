@@ -72,10 +72,9 @@ impl AppCore {
         let shell = self.transcription.host.is_some();
         let own = item.is_some_and(|i| !self.own_texts(i).is_empty());
         let lyrics = || item.is_some_and(|i| self.has_lyrics(i));
-        let words = shell
-            && !silent
-            && (sound || film)
-            && (own || lyrics() || self.transcription_available());
+        // The words of a karaoke song need no engine, so they're there in every build.
+        let words = lyrics()
+            || shell && !silent && (sound || film) && (own || self.transcription_available());
         let pictures = !sound || !words;
         [true, pictures, pictures, words]
     }

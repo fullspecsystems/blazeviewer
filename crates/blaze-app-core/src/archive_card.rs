@@ -150,7 +150,7 @@ impl Inside {
         rows.truncate(LINES);
         let opens = counts.iter().any(|c| c.1 > 0);
         let what = match what(&counts) {
-            none if none.is_empty() => "Nothing that Blaze can show".into(),
+            none if none.is_empty() => "Nothing Blaze can show".into(),
             some => some,
         };
         Inside {
@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(fit(4, 4), (4, String::new()));
         assert_eq!(fit(9, 1), (0, "9 items".into()));
         assert_eq!(fit(1300, 99), (8, "and 1,292 more".into()));
-        assert_eq!(inside(&[]).what, "Nothing that Blaze can show");
-        assert_eq!(inside(&[("a.txt", 1)]).what, "Nothing that Blaze can show");
+        assert_eq!(inside(&[]).what, "Nothing Blaze can show");
+        assert_eq!(inside(&[("a.txt", 1)]).what, "Nothing Blaze can show");
     }
 }

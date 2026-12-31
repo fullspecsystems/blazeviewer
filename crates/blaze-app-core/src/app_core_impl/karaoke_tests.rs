@@ -567,6 +567,10 @@ fn the_transcript_of_a_karaoke_song_is_what_the_disc_shows() {
         copied,
         [(all.to_string(), Some("Copied lyrics".to_string()))]
     );
+    // A build without a speech engine has the tab as well.
+    core.set_transcriber(None);
+    assert!(core.inspector_tabs().contains(&InspectorTab::Transcript));
+    core.set_transcriber(Some(host.clone()));
     // A disc without words, or with lettering that nobody can read.
     core.reading.lyrics.learn(song, lyrics(&[]));
     for _ in 0..3 {

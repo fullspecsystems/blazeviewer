@@ -22,7 +22,7 @@ final class DoorContentsTests: XCTestCase {
         let note = DoorContents(["note", "1 GB", "", "0", "Why there are no names."])!
         XCTAssertEqual(note.note, "Why there are no names.")
         XCTAssertTrue(note.rows.isEmpty && known.note == nil)
-        XCTAssertEqual(DoorContents(["nothing", "1 GB", "Nothing that Blaze can show", "0"])?.state, .nothing)
+        XCTAssertEqual(DoorContents(["nothing", "1 GB", "Nothing Blaze can show", "0"])?.state, .nothing)
     }
 
     /// The same numbers as `archive_card::tests::many_names_are_counted`.
