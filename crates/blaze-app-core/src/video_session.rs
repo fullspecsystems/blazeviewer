@@ -3082,6 +3082,8 @@ mod tests {
         let t0 = Instant::now();
         let mut presented = 0usize;
         let mut last_pts = None::<Duration>;
+        // With everything else going on, Windows took 12 s to begin once (the CI, 2026-12-31). That's not what this is about.
+        let mut began = None;
         loop {
             let now = Instant::now();
             let u = s.poll(now);
@@ -3091,6 +3093,7 @@ mod tests {
                     assert!(f.pts > prev, "frames present in PTS order");
                 }
                 last_pts = Some(f.pts);
+                began.get_or_insert(now);
                 presented += 1;
             }
             match s.state() {
@@ -3099,12 +3102,12 @@ mod tests {
                 _ => {}
             }
             assert!(
-                t0.elapsed() < Duration::from_secs(15),
+                t0.elapsed() < Duration::from_secs(60),
                 "fixture must finish (presented {presented})"
             );
             std::thread::sleep(Duration::from_millis(2));
         }
-        let wall = t0.elapsed();
+        let wall = began.expect("a frame").elapsed();
         assert!(
             (25..=35).contains(&presented),
             "~30 fixture frames, got {presented}"
