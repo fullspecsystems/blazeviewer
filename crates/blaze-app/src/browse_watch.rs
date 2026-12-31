@@ -17,13 +17,69 @@ use std::sync::{Arc, Mutex};
 /// What changed since the app last asked, by folder.
 type Changed = Arc<Mutex<Vec<PathBuf>>>;
 
+/// The file on screen, once it was written and then left alone ([`Watcher::take_file`]).
+type FileChanged = Arc<Mutex<Option<PathBuf>>>;
+
+/// A file's size and last write, as a look sees them.
+#[cfg_attr(not(windows), allow(dead_code))]
+type Stamp = (u64, u64);
+
+/// The file on screen, looked at now and then: it's told once its size or time moved and then stayed the same for two
+/// looks in a row, so that a file still being written isn't read half done (Rowan). Nothing is held open.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct FileLook {
+    path: PathBuf,
+    seen: Option<Stamp>,
+    pending: Option<Stamp>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl FileLook {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            seen: None,
+            pending: None,
+        }
+    }
+
+    /// One look's answer (`None`: it couldn't be read, such as while it's away for a moment); whether it's to be told.
+    fn step(&mut self, now: Option<Stamp>) -> bool {
+        let Some(now) = now else {
+            self.pending = None;
+            return false;
+        };
+        match self.seen {
+            None => {
+                self.seen = Some(now);
+                false
+            }
+            Some(seen) if seen == now => {
+                self.pending = None;
+                false
+            }
+            _ if self.pending == Some(now) => {
+                self.seen = Some(now);
+                self.pending = None;
+                true
+            }
+            _ => {
+                self.pending = Some(now);
+                false
+            }
+        }
+    }
+}
+
 /// Drives the system said came (`true`) or went (`false`), by their root, since the app last asked (`Watcher::take_drives`).
 #[cfg_attr(not(windows), allow(dead_code))]
 static DRIVES: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
 
 pub struct Watcher {
     changed: Changed,
+    file_changed: FileChanged,
     watched: Vec<PathBuf>,
+    watched_file: Option<PathBuf>,
     platform: platform::Watch,
 }
 
@@ -31,12 +87,40 @@ impl Watcher {
     /// Start watching nothing yet. `wake` wakes the app's loop, from the watch thread.
     pub fn start(wake: impl Fn() + Send + 'static) -> Option<Self> {
         let changed = Changed::default();
-        let platform = platform::Watch::start(changed.clone(), Box::new(wake))?;
+        let file_changed = FileChanged::default();
+        let platform =
+            platform::Watch::start(changed.clone(), file_changed.clone(), Box::new(wake))?;
         Some(Self {
             changed,
+            file_changed,
             watched: Vec::new(),
+            watched_file: None,
             platform,
         })
+    }
+
+    /// Watch this file too, the one on screen ([`AppCore::shown_file`]), or none: when it's written over in place, which
+    /// its folder's own time doesn't show, the app hears it once the writing is over ([`Watcher::take_file`]).
+    ///
+    /// [`AppCore::shown_file`]: blaze_app_core::AppCore::shown_file
+    /// Asked each turn: nothing is copied or sent unless it's another file.
+    pub fn watch_file(&mut self, file: Option<&std::path::Path>) {
+        if file != self.watched_file.as_deref() {
+            let file = file.map(std::path::Path::to_path_buf);
+            self.watched_file = file.clone();
+            *self.file_changed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            self.platform.watch_file(file);
+        }
+    }
+
+    /// The file on screen, if it was written over since the last time and has been left alone since.
+    pub fn take_file(&self) -> Option<PathBuf> {
+        let file = self
+            .file_changed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()?;
+        (self.watched_file.as_ref() == Some(&file)).then_some(file)
     }
 
     /// Watch these folders now, and only these.
@@ -63,6 +147,13 @@ impl Watcher {
     }
 }
 
+/// Note that the file on screen was written over, and wake the app.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+fn note_file(file_changed: &FileChanged, file: PathBuf, wake: &(dyn Fn() + Send)) {
+    *file_changed.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+    wake();
+}
+
 /// Note a change in `folder`, and wake the app if it wasn't already told.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn note(changed: &Changed, folder: PathBuf, wake: &(dyn Fn() + Send)) {
@@ -83,7 +174,7 @@ mod platform {
     //! change is looked at every so often, which NTFS moves when anything in it is added, deleted or renamed: one cheap
     //! question, on this thread. Elsewhere, a USB stick, a card or a network drive, which a question could wake, the shell
     //! says what was done through it.
-    use super::{note, Changed};
+    use super::{note, note_file, Changed, FileChanged, FileLook, Stamp};
     use std::cell::RefCell;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Component, Path, PathBuf, Prefix};
@@ -118,6 +209,8 @@ mod platform {
     pub struct Watch {
         window: isize,
         wanted: Arc<Mutex<Option<Vec<PathBuf>>>>,
+        /// The file on screen to look at from now on, until the watch thread has taken it: `Some(None)` for none.
+        wanted_file: Arc<Mutex<Option<Option<PathBuf>>>>,
     }
 
     /// How a folder is watched: its last change, looked at now and then, or the shell's word.
@@ -129,9 +222,13 @@ mod platform {
     /// The watch thread's own: what's watched, and where to say what changed.
     struct Here {
         changed: Changed,
+        file_changed: FileChanged,
         wake: Box<dyn Fn() + Send>,
         wanted: Arc<Mutex<Option<Vec<PathBuf>>>>,
+        wanted_file: Arc<Mutex<Option<Option<PathBuf>>>>,
         watched: Vec<(PathBuf, Way)>,
+        /// The file on screen, on a fixed drive: looked at with the folders.
+        file: Option<FileLook>,
     }
 
     thread_local! {
@@ -139,10 +236,16 @@ mod platform {
     }
 
     impl Watch {
-        pub fn start(changed: Changed, wake: Box<dyn Fn() + Send>) -> Option<Self> {
+        pub fn start(
+            changed: Changed,
+            file_changed: FileChanged,
+            wake: Box<dyn Fn() + Send>,
+        ) -> Option<Self> {
             let wanted = Arc::new(Mutex::new(None));
+            let wanted_file = Arc::new(Mutex::new(None));
             let (tell, told) = std::sync::mpsc::channel();
             let thread_wanted = wanted.clone();
+            let thread_wanted_file = wanted_file.clone();
             std::thread::Builder::new()
                 .name("browse-watch".into())
                 .spawn(move || {
@@ -181,9 +284,12 @@ mod platform {
                         HERE.with(|h| {
                             *h.borrow_mut() = Some(Here {
                                 changed,
+                                file_changed,
                                 wake,
                                 wanted: thread_wanted,
+                                wanted_file: thread_wanted_file,
                                 watched: Vec::new(),
+                                file: None,
                             })
                         });
                         let _ = tell.send(window.0 as isize);
@@ -212,13 +318,30 @@ mod platform {
                 })
                 .ok()?;
             let window = told.recv().ok().filter(|&w| w != 0)?;
-            Some(Watch { window, wanted })
+            Some(Watch {
+                window,
+                wanted,
+                wanted_file,
+            })
         }
 
         /// The watch thread's window, for a test to send it what the system would.
         #[cfg(test)]
         pub fn window(&self) -> isize {
             self.window
+        }
+
+        pub fn watch_file(&mut self, file: Option<PathBuf>) {
+            *self.wanted_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+            // SAFETY: a message to the watch thread's own window.
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(self.window as *mut core::ffi::c_void)),
+                    WM_WATCH,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
         }
 
         pub fn watch(&mut self, folders: Vec<PathBuf>) {
@@ -328,6 +451,19 @@ mod platform {
             let Some(here) = here.as_mut() else {
                 return;
             };
+            // The file on screen: looked at only on a fixed drive, where a look wakes nothing; its first look is taken now.
+            if let Some(file) = here
+                .wanted_file
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                here.file = file.filter(|f| on_a_fixed_drive(f)).map(|f| {
+                    let mut look = FileLook::new(f);
+                    look.step(stamp(&look.path));
+                    look
+                });
+            }
             let Some(wanted) = here.wanted.lock().unwrap_or_else(|e| e.into_inner()).take() else {
                 return;
             };
@@ -373,10 +509,33 @@ mod platform {
             .then(|| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime))
     }
 
+    /// A file's size and last write. Nothing is kept open.
+    fn stamp(file: &Path) -> Option<Stamp> {
+        let path = wide(file);
+        let mut data = WIN32_FILE_ATTRIBUTE_DATA::default();
+        // SAFETY: a path of ours, ending in a nul, and a struct for the answer.
+        let ok = unsafe {
+            GetFileAttributesExW(
+                PCWSTR(path.as_ptr()),
+                GetFileExInfoStandard,
+                (&mut data as *mut WIN32_FILE_ATTRIBUTE_DATA).cast(),
+            )
+        };
+        let t = data.ftLastWriteTime;
+        ok.is_ok().then(|| {
+            (
+                (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow),
+                (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime),
+            )
+        })
+    }
+
     /// With nothing to look at, such as while Browse is closed, the thread sleeps until somebody writes to it.
     fn until_the_next_look() -> u32 {
         const FOREVER: u32 = u32::MAX;
-        let looks = |here: &Here| (here.watched.iter()).any(|(_, way)| matches!(way, Way::Look(_)));
+        let looks = |here: &Here| {
+            here.file.is_some() || (here.watched.iter()).any(|(_, way)| matches!(way, Way::Look(_)))
+        };
         match HERE.with(|here| here.borrow().as_ref().is_some_and(looks)) {
             true => EVERY_MS,
             false => FOREVER,
@@ -402,6 +561,11 @@ mod platform {
             }
             for folder in moved {
                 note(&here.changed, folder, here.wake.as_ref());
+            }
+            if let Some(file) = here.file.as_mut() {
+                if file.step(stamp(&file.path)) {
+                    note_file(&here.file_changed, file.path.clone(), here.wake.as_ref());
+                }
             }
         });
     }
@@ -480,7 +644,7 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::{note, Changed};
+    use super::{note, note_file, Changed, FileChanged};
     use std::collections::HashMap;
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -492,13 +656,20 @@ mod platform {
         /// Each watch's number and the folder it's for, shared with the reading thread.
         watches: Arc<Mutex<HashMap<i32, PathBuf>>>,
         wanted: Wanted,
+        /// The file on screen: told when a program that wrote to it closes it (IN_CLOSE_WRITE), so it's never read half
+        /// done. Its folder is watched already, as Browse watches the folder on screen.
+        file: Arc<Mutex<Option<PathBuf>>>,
     }
 
     /// The folders to watch from now on, until a thread has taken them.
     type Wanted = Arc<Mutex<Option<Vec<PathBuf>>>>;
 
     impl Watch {
-        pub fn start(changed: Changed, wake: Box<dyn Fn() + Send>) -> Option<Self> {
+        pub fn start(
+            changed: Changed,
+            file_changed: FileChanged,
+            wake: Box<dyn Fn() + Send>,
+        ) -> Option<Self> {
             // SAFETY: a new inotify instance, closed when the process ends.
             let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
             if fd < 0 {
@@ -506,6 +677,8 @@ mod platform {
             }
             let watches: Arc<Mutex<HashMap<i32, PathBuf>>> = Arc::default();
             let read_watches = watches.clone();
+            let file: Arc<Mutex<Option<PathBuf>>> = Arc::default();
+            let read_file = file.clone();
             std::thread::Builder::new()
                 .name("browse-watch".into())
                 .spawn(move || {
@@ -533,6 +706,20 @@ mod platform {
                                 .get(&event.wd)
                                 .cloned();
                             if let Some(folder) = folder {
+                                // The name follows the event, nul-padded.
+                                let start = at + head;
+                                let end = (start + event.len as usize).min(n as usize);
+                                let name = &buf[start..end];
+                                let name = &name
+                                    [..name.iter().position(|&c| c == 0).unwrap_or(name.len())];
+                                if event.mask & libc::IN_CLOSE_WRITE != 0 && !name.is_empty() {
+                                    let written = folder.join(std::ffi::OsStr::from_bytes(name));
+                                    let shown =
+                                        read_file.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                                    if shown.as_ref() == Some(&written) {
+                                        note_file(&file_changed, written, wake.as_ref());
+                                    }
+                                }
                                 note(&changed, folder, wake.as_ref());
                             }
                             at += head + event.len as usize;
@@ -544,7 +731,12 @@ mod platform {
                 fd,
                 watches,
                 wanted: Wanted::default(),
+                file,
             })
+        }
+
+        pub fn watch_file(&mut self, file: Option<PathBuf>) {
+            *self.file.lock().unwrap_or_else(|e| e.into_inner()) = file;
         }
 
         /// On a thread of its own: adding a watch asks the drive, and the app's thread never does.
@@ -599,17 +791,48 @@ mod platform {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
-    use super::Changed;
+    use super::{Changed, FileChanged};
     use std::path::PathBuf;
 
     pub struct Watch;
 
     impl Watch {
-        pub fn start(_changed: Changed, _wake: Box<dyn Fn() + Send>) -> Option<Self> {
+        pub fn start(
+            _changed: Changed,
+            _file_changed: FileChanged,
+            _wake: Box<dyn Fn() + Send>,
+        ) -> Option<Self> {
             None
         }
 
         pub fn watch(&mut self, _folders: Vec<PathBuf>) {}
+
+        pub fn watch_file(&mut self, _file: Option<PathBuf>) {}
+    }
+}
+
+#[cfg(test)]
+mod file_look_tests {
+    use super::FileLook;
+
+    /// Told once it moved and then stayed for two looks, once; not while it's still growing, nor while it can't be read.
+    #[test]
+    fn a_file_is_told_once_it_was_written_and_left_alone() {
+        let mut look = FileLook::new("a.jpg".into());
+        assert!(!look.step(Some((10, 1))), "the first look only notes it");
+        assert!(!look.step(Some((10, 1))), "unchanged");
+        assert!(!look.step(Some((20, 2))), "being written");
+        assert!(!look.step(Some((30, 3))), "still being written");
+        assert!(!look.step(None), "away for a moment");
+        assert!(!look.step(Some((40, 4))), "written again");
+        assert!(look.step(Some((40, 4))), "the same twice in a row: told");
+        assert!(!look.step(Some((40, 4))), "and once only");
+        assert!(!look.step(Some((40, 5))), "touched");
+        assert!(
+            !look.step(Some((40, 4))),
+            "back as it was before: nothing to tell"
+        );
+        assert!(!look.step(Some((40, 4))));
     }
 }
 
@@ -721,5 +944,35 @@ mod windows_tests {
             woke.load(std::sync::atomic::Ordering::SeqCst) >= 1,
             "the app was woken"
         );
+    }
+
+    /// A file on screen written over in place, which its folder's own time doesn't show: told once the writing is over,
+    /// within a few looks, and only for the file on screen.
+    #[test]
+    fn the_file_on_screen_written_over_in_place_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let shown = dir.path().join("a.jpg");
+        let other = dir.path().join("b.jpg");
+        std::fs::write(&shown, b"first").unwrap();
+        std::fs::write(&other, b"first").unwrap();
+        let mut watcher = Watcher::start(|| {}).expect("the watch thread");
+        watcher.watch_file(Some(&shown));
+        // Its first look is taken when the thread takes the file.
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(&other, b"second, longer").unwrap();
+        std::fs::write(&shown, b"second, longer").unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut told = None;
+        while told.is_none() && Instant::now() < end {
+            told = watcher.take_file();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(told, Some(shown.clone()));
+        std::thread::sleep(Duration::from_millis(3500));
+        assert_eq!(watcher.take_file(), None, "once");
+        watcher.watch_file(None);
+        std::fs::write(&shown, b"third, longer still").unwrap();
+        std::thread::sleep(Duration::from_millis(3500));
+        assert_eq!(watcher.take_file(), None, "no longer on screen");
     }
 }
