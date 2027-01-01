@@ -101,9 +101,18 @@ impl AppCore {
 
     /// The item on the screen is a text that nobody can have read yet.
     pub(super) fn text_is_unseen(&self) -> bool {
-        self.text_view.layer.lays
-            && self.text_on_the_screen().is_some()
-            && !(self.text_page_lies() && self.text_view.layer.seen)
+        if self.text_on_the_screen().is_none() {
+            return false;
+        }
+        match self.text_view.layer.lays {
+            true => !(self.text_page_lies() && self.text_view.layer.seen),
+            // A host with a view of its own shows it as soon as there's something to read, or the reason why not. Until the next tick, the
+            // text before this one is still the open one.
+            false => self.open_text().is_none_or(|open| {
+                let here = Some(open.item) == self.displayed_item && open.of == self.content_gen;
+                !here || open.view.window().is_none() && open.view.trouble().is_none()
+            }),
+        }
     }
 }
 
@@ -192,6 +201,25 @@ mod tests {
         b.core.renderer = Some(Box::new(DeriveOk));
         b.core.draw();
         assert!(!b.core.redraw_pending && !b.core.text_is_unseen());
+        assert_eq!(b.core.displayed_item_for_file_action(), Some(0));
+    }
+
+    /// There, too, a text can take a while on a slow drive, and nothing happens to it before.
+    #[test]
+    fn nothing_is_done_with_a_text_that_is_still_read() {
+        let mut b = files(&[("a.txt", "one"), ("b.txt", "two")]);
+        b.core.renderer = Some(Box::new(DeriveOk));
+        b.core.mark_resolved(1);
+        b.core.draw();
+        assert!(!b.core.redraw_pending, "the window doesn't wait for it");
+        assert_eq!(b.core.displayed_item_for_file_action(), None);
+        b.settle();
+        assert_eq!(b.core.displayed_item_for_file_action(), Some(1));
+        // One that can't be read says so, and can be moved or deleted.
+        std::fs::remove_file(b.core.source.path(0).unwrap()).unwrap();
+        b.core.mark_resolved(0);
+        b.settle();
+        assert!(b.core.text_trouble().is_some());
         assert_eq!(b.core.displayed_item_for_file_action(), Some(0));
     }
 }

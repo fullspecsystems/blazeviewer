@@ -61,7 +61,7 @@ pub struct TextViewing {
 
 pub(super) struct Open {
     pub(super) item: usize,
-    of: u64,
+    pub(super) of: u64,
     pub(super) session: Session,
     pub(super) view: View,
     /// How many lines the file had when that was told last.
