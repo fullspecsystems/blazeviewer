@@ -52,6 +52,8 @@ pub struct Inside {
     pub opens: bool,
     /// Something in it is encrypted, so opening it may ask for the password. Only a ZIP says so without being read: for the others it's `false` (task #440).
     pub locked: bool,
+    /// A ZIP's `FILE_ID.DIZ`, which says in a few lines what it is (task #173). Not from the list of files: whoever has looked into the ZIP adds it.
+    pub diz: Option<crate::scene_art::Diz>,
 }
 
 /// What a file is, by its name, if Blaze can show it.
@@ -171,6 +173,7 @@ impl Inside {
             count,
             opens,
             locked: files.iter().any(|f| f.encrypted),
+            diz: None,
         }
     }
 

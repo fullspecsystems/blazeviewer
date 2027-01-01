@@ -120,7 +120,14 @@ fn look(path: &Path, kind: ArchiveKind, progress: &OpenProgress) -> Contents {
         return Contents::Unknown;
     }
     match blaze_source::contents(path, kind, progress) {
-        Ok(files) => Contents::Known(Arc::new(Inside::of(&files))),
+        Ok(files) => {
+            let mut inside = Inside::of(&files);
+            // A ZIP's FILE_ID.DIZ (task #173): one small file more, unless somebody has gone on.
+            if !progress.is_cancelled() {
+                inside.diz = crate::scene_art::diz_of(path, kind, &files);
+            }
+            Contents::Known(Arc::new(inside))
+        }
         Err(OpenError::PasswordRequired) => Contents::Encrypted,
         Err(OpenError::Corrupt(_)) => Contents::Damaged,
         Err(_) => Contents::Unknown,

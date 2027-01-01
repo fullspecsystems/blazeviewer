@@ -219,6 +219,91 @@ pub fn read_error(error: std::io::Error) -> blaze_decode::DecodeError {
     }
 }
 
+/// A `FILE_ID.DIZ` for an archive's card: the few lines that say what's in it, drawn the way a
+/// bulletin board showed them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Diz {
+    /// Its words, a line for each row: for whoever has the card read aloud, and for a shell
+    /// that can't show the picture.
+    pub text: String,
+    /// The picture in the DOS font, one pixel for each of the font's: RGBA, opaque. It's to be
+    /// shown at a whole multiple of its size, unsmoothed.
+    pub width: u32,
+    pub height: u32,
+    pub rgba: std::sync::Arc<Vec<u8>>,
+}
+
+impl std::fmt::Debug for Diz {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Diz({} by {}, {:?})", self.width, self.height, self.text)
+    }
+}
+
+/// The most of a `FILE_ID.DIZ` that's read: they were meant to be ten lines of 45 characters,
+/// and one with colours is a few times that.
+pub const DIZ_BYTES: u64 = 8 << 10;
+/// The most rows of one a card shows. The rest is left out.
+pub const DIZ_ROWS: u32 = 16;
+/// The name it has, in any case.
+const DIZ_NAME: &str = "file_id.diz";
+
+/// The `FILE_ID.DIZ` at the top of the ZIP at `path`, for its card. `files` is the ZIP's
+/// table of contents, which is read already: without a small, unencrypted file of that name
+/// in it, the ZIP isn't opened. Only that one file is unpacked. For the worker that looks
+/// into an archive once somebody has stopped at it, never while archives go by.
+pub fn diz_of(
+    path: &Path,
+    kind: blaze_source::ArchiveKind,
+    files: &[blaze_source::Listed],
+) -> Option<Diz> {
+    if !enabled() || kind != blaze_source::ArchiveKind::Zip {
+        return None;
+    }
+    let listed = files
+        .iter()
+        .find(|file| file.name.eq_ignore_ascii_case(DIZ_NAME))?;
+    if listed.encrypted || listed.size == 0 || listed.size > DIZ_BYTES {
+        return None;
+    }
+    diz_from(&blaze_source::zip_small_file(path, DIZ_NAME, DIZ_BYTES)?)
+}
+
+/// A `FILE_ID.DIZ`'s bytes as its card's picture and words. `None` when there's nothing in
+/// it to show. At most 80 columns and [`DIZ_ROWS`] rows, whatever the file asks for.
+pub fn diz_from(bytes: &[u8]) -> Option<Diz> {
+    use blaze_decode::blaze_ansi::{open, Format, Limits, Look};
+    let bytes = &bytes[..bytes.len().min(DIZ_BYTES as usize)];
+    let limits = Limits {
+        max_cells: 80 * 50,
+        max_columns: 80,
+    };
+    let whole = open(Format::Diz, bytes, &limits).ok()?;
+    let rows = whole.grid.height().min(DIZ_ROWS);
+    let shown = whole.window(0, rows);
+    let text = shown.grid.text();
+    let text = text.trim_end_matches('\n');
+    if text.trim().is_empty() {
+        return None;
+    }
+    // Eight pixels a cell and square ones, so that a whole multiple of it is sharp.
+    let look = Look {
+        nine: false,
+        dos_aspect: false,
+        ice: whole.ice,
+        blink_off: false,
+    };
+    let (width, height) = shown.native_size(look);
+    let rgba = shown
+        .draw(look, [0.0, 0.0, 1.0, 1.0], (width, height))
+        .ok()?;
+    Some(Diz {
+        text: text.to_string(),
+        width,
+        height,
+        rgba: std::sync::Arc::new(rgba),
+    })
+}
+
 /// The largest file that's read whole to see whether it's a screen's memory: 4,000 rows of 160
 /// columns, which is as far as `blaze_ansi::looks_like_binary_text` goes.
 const WHOLE: u64 = 4000 * 320;
@@ -648,6 +733,98 @@ mod tests {
         }
         assert!(bytes(&source, 0).is_err());
         assert_eq!(bytes(&source, 1).unwrap(), b"\x1b[1;33mpiece");
+    }
+
+    /// A `FILE_ID.DIZ` becomes a small picture in the DOS font, one pixel for each of the
+    /// font's, and its words.
+    #[test]
+    fn a_diz_is_a_small_picture_and_its_words() {
+        let diz =
+            diz_from(b"Blaze Art Pack #1\r\n\xda\xc4\xbf 12 pieces\r\n\xc0\xc4\xd9\r\n").unwrap();
+        assert_eq!(diz.text, "Blaze Art Pack #1\n┌─┐ 12 pieces\n└─┘");
+        // Cut to the 17 columns it uses: 136 pixels, and three rows of 16.
+        assert_eq!((diz.width, diz.height), (136, 48));
+        assert_eq!(diz.rgba.len(), 136 * 48 * 4);
+        assert!(diz.rgba.chunks_exact(4).all(|p| p[3] == 255));
+        // Grey letters on black, and something of both is there.
+        assert!(diz.rgba.chunks_exact(4).any(|p| p[..3] == [170, 170, 170]));
+        assert_eq!(&diz.rgba[..3], [0, 0, 0]);
+        // Saved by an editor of today, it's the same picture.
+        let modern = diz_from("Blaze Art Pack #1\r\n┌─┐ 12 pieces\r\n└─┘\r\n".as_bytes()).unwrap();
+        assert_eq!(modern, diz);
+        // Colour codes are colours, and not in the words.
+        let red = diz_from(b"\x1b[1;31mNEW\x1b[0m today").unwrap();
+        assert_eq!(red.text, "NEW today");
+        assert!(red.rgba.chunks_exact(4).any(|p| p[..3] == [255, 85, 85]));
+    }
+
+    /// A card has room for sixteen rows and a screen's width. What's past that is left out,
+    /// and a file with nothing in it gives no picture.
+    #[test]
+    fn a_diz_is_cut_to_what_a_card_holds() {
+        let long: Vec<u8> = (0..40)
+            .flat_map(|row| format!("row {row}\r\n").into_bytes())
+            .collect();
+        let diz = diz_from(&long).unwrap();
+        assert_eq!(diz.text.lines().count(), 16);
+        assert_eq!(diz.height, 16 * 16);
+        assert!(diz.text.ends_with("row 15"));
+        // 200 letters in a line wrap at a screen's 80 columns.
+        let wide = diz_from(&[b'w'; 200]).unwrap();
+        assert_eq!((wide.width, wide.height), (640, 48));
+        // However much arrives, 8 KB of it are looked at.
+        let huge = vec![b'x'; 1 << 20];
+        assert_eq!(diz_from(&huge).unwrap().height, 16 * 16);
+        for nothing in [&b""[..], b"   \r\n \r\n", b"\x1a", b"\x1b[2J"] {
+            assert_eq!(diz_from(nothing), None, "{nothing:?}");
+        }
+    }
+
+    /// Only a small, unencrypted `FILE_ID.DIZ` at the top of a ZIP is read, and only with the
+    /// switch. What the table of contents rules out isn't looked for in the ZIP at all.
+    #[test]
+    fn only_a_zips_small_diz_is_read() {
+        use blaze_source::{ArchiveKind, Listed};
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let how = zip::write::SimpleFileOptions::default();
+        for (name, bytes) in [
+            ("piece.ans", &b"art"[..]),
+            ("File_Id.Diz", b"A pack of mine"),
+        ] {
+            zip.start_file(name, how).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        let listed = |name: &str, size: u64, encrypted: bool| Listed {
+            name: name.into(),
+            size,
+            encrypted,
+        };
+        let files = [
+            listed("piece.ans", 3, false),
+            listed("File_Id.Diz", 14, false),
+        ];
+        let diz = diz_of(&path, ArchiveKind::Zip, &files).unwrap();
+        assert_eq!(diz.text, "A pack of mine");
+        // The table of contents says no: too large, encrypted, in a folder, or not there.
+        let nowhere = dir.path().join("never-opened.zip");
+        for files in [
+            vec![listed("FILE_ID.DIZ", DIZ_BYTES + 1, false)],
+            vec![listed("FILE_ID.DIZ", 14, true)],
+            vec![listed("sub/FILE_ID.DIZ", 14, false)],
+            vec![listed("piece.ans", 3, false)],
+            vec![listed("FILE_ID.DIZ", 0, false)],
+        ] {
+            assert_eq!(diz_of(&path, ArchiveKind::Zip, &files), None, "{files:?}");
+            assert_eq!(diz_of(&nowhere, ArchiveKind::Zip, &files), None);
+        }
+        // Another kind of archive would have to be unpacked further, and isn't.
+        assert_eq!(diz_of(&path, ArchiveKind::SevenZ, &files), None);
+        let _off = crate::text_file::force(false);
+        assert_eq!(diz_of(&path, ArchiveKind::Zip, &files), None);
     }
 
     /// An `.adf` is an Artworx picture or an Amiga disk. Its first bytes say which, and only

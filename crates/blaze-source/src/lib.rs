@@ -56,7 +56,7 @@ use zip::ZipArchive;
 pub mod bluray;
 pub use blaze_dvd as dvd;
 mod contents;
-pub use contents::contents;
+pub use contents::{contents, zip_small_file};
 mod disc_image;
 pub use disc_image::{is_raw_disc, DiscImage};
 mod kind;
