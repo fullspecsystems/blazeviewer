@@ -62,4 +62,10 @@ struct TextSpring {
     }
 
     mutating func stop() { self = TextSpring() }
+
+    /// Another text is here. What's left of the speed was for the last one.
+    mutating func rest() {
+        stop()
+        ignoresGlide = true
+    }
 }

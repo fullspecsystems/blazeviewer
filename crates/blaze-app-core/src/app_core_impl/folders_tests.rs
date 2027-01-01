@@ -1207,97 +1207,226 @@ fn whoever_stops_at_an_unknown_file_sees_it_if_its_a_text() {
     assert!(said, "it says that it can't");
 }
 
-/// Space goes through the viewer's files. With All Files on it stops at a text whose name says nothing, and goes past what Blaze can't show. Backspace goes
-/// back the same way, and the arrows stop at every row.
-#[test]
-fn space_stops_at_an_unknown_file_if_its_a_text() {
-    let _on = crate::text_file::force(true);
-    let dir = tempfile::tempdir().unwrap();
-    let names = [
-        "1.jpg", "2.jpg", "3 blob", "4 words", "5 blob", "6.jpg", "7 blob", "8 words", "9 blob",
-    ];
-    for name in names {
-        let what: &[u8] = match name.ends_with("blob") {
-            true => b"\0\x01\x02\0\xFF\0",
-            false => b"words",
-        };
-        std::fs::write(dir.path().join(name), what).unwrap();
+/// A folder with photos, texts whose names say nothing, and files that Blaze can't show. The viewer has the photos, and everything is listed.
+struct Steps {
+    dir: tempfile::TempDir,
+    core: AppCore,
+}
+
+impl Steps {
+    fn new(names: &[&str]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for name in names {
+            let what: &[u8] = match name.ends_with("blob") {
+                true => b"\0\x01\x02\0\xFF\0",
+                false => b"words",
+            };
+            std::fs::write(dir.path().join(name), what).unwrap();
+        }
+        let core = crate::app_core_impl::test_support::test_core();
+        let mut steps = Steps { dir, core };
+        let photos = names.iter().filter(|n| n.ends_with(".jpg"));
+        steps.view(&photos.copied().collect::<Vec<_>>(), 0);
+        let core = &mut steps.core;
+        core.native_toast = true;
+        core.show_browse(true);
+        core.browse_to(steps.dir.path().into());
+        core.browse_set_all_files(true);
+        settle(core);
+        core.browse_take_keys(true);
+        steps
     }
-    let mut core = crate::app_core_impl::test_support::test_core();
-    let deck = [0, 1, 5].map(|i| dir.path().join(names[i])).to_vec();
-    core.scan_root = Some(dir.path().into());
-    core.install_playlist(
-        Arc::new(FsSource::new(deck)),
-        dir.path().into(),
-        Some(dir.path().into()),
-        false,
-        0,
-        false,
-    );
-    core.displayed_item = Some(0);
-    core.native_toast = true;
-    core.show_browse(true);
-    core.browse_to(dir.path().into());
-    settle(&mut core);
-    let focus =
-        |core: &AppCore| (core.browse_view().focus).map(|f| core.browse_row(f).unwrap().name);
-    let wait = |core: &mut AppCore| {
+
+    /// The viewer has these files now.
+    fn view(&mut self, names: &[&str], start: usize) {
+        let root = self.dir.path().to_path_buf();
+        let deck = names.iter().map(|n| root.join(n)).collect();
+        self.core.scan_root = Some(root.clone());
+        let source = Arc::new(FsSource::new(deck));
+        (self.core).install_playlist(source, root.clone(), Some(root), false, start, false);
+        self.core.displayed_item = Some(start);
+    }
+
+    fn focus(&self) -> String {
+        let row = self.core.browse_view().focus.unwrap();
+        self.core.browse_row(row).unwrap().name
+    }
+
+    fn click(&mut self, name: &str) {
+        self.core.browse_click(at(&self.core, name, 0));
+    }
+
+    /// The photo that's on its way is there.
+    fn turn(&mut self) {
+        let core = &mut self.core;
+        core.displayed_item = core.playlist.current();
+        core.target_item = core.displayed_item;
+        core.now = Instant::now();
+        core.tick_browse(core.now);
+    }
+
+    fn wait(&mut self) {
         for _ in 0..2000 {
-            core.displayed_item = core.playlist.current();
-            core.target_item = core.displayed_item;
-            core.now = Instant::now();
-            core.tick_browse(core.now);
-            if core
-                .browse
-                .ahead
-                .as_ref()
-                .is_none_or(|a| a.waits().is_none())
-            {
+            self.turn();
+            let ahead = self.core.browse.ahead.as_ref();
+            if ahead.is_none_or(|a| a.waits().is_none()) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
-    };
-    let press = |core: &mut AppCore, key: BlazeKey| {
+    }
+
+    fn down(&mut self, key: BlazeKey, repeat: bool) {
         let mods = contract::Modifiers::NONE;
-        core.now = Instant::now();
-        core.handle(crate::CoreEvent::KeyDown {
-            key,
-            mods,
-            repeat: false,
-        });
-        core.handle(crate::CoreEvent::KeyUp { key });
-    };
-    let all_on = ["2.jpg", "4 words", "6.jpg", "8 words"];
-    let all_back = ["6.jpg", "4 words", "2.jpg", "1.jpg"];
+        self.core.now = Instant::now();
+        (self.core).handle(crate::CoreEvent::KeyDown { key, mods, repeat });
+    }
+
+    fn press(&mut self, key: BlazeKey) {
+        self.down(key, false);
+        self.core.handle(crate::CoreEvent::KeyUp { key });
+    }
+
+    /// The names it comes to. The viewer gets a text that's opened, as it does when its folder is read again.
+    fn goes(&mut self, key: BlazeKey, times: usize) -> Vec<String> {
+        let mut went = Vec::new();
+        for _ in 0..times {
+            self.press(key);
+            self.wait();
+            settle(&mut self.core);
+            let name = self.focus();
+            let deck = |core: &AppCore| -> Vec<String> {
+                let name = |i| core.source.name(i).rsplit('/').next().unwrap().to_string();
+                (0..core.source.len()).map(name).collect()
+            };
+            let mut names = deck(&self.core);
+            if self.core.browse.looking.take().is_some() && !names.contains(&name) {
+                names.push(name.clone());
+                names.sort();
+                let start = names.iter().position(|n| *n == name).unwrap();
+                self.view(&names.iter().map(String::as_str).collect::<Vec<_>>(), start);
+                self.turn();
+                settle(&mut self.core);
+            }
+            went.push(name);
+        }
+        went
+    }
+}
+
+/// Space goes through the viewer's files. With All Files on it stops at a text whose name says nothing, and goes past what Blaze can't show. Backspace goes
+/// back the same way.
+#[test]
+fn space_stops_at_an_unknown_file_if_its_a_text() {
+    let _on = crate::text_file::force(true);
+    let names = [
+        "1.jpg", "2.jpg", "3 blob", "4 words", "5 blob", "6.jpg", "7 blob", "8 words", "9 blob",
+    ];
     // Somebody waits at each row until what's next is known, or presses the key at once.
     for waits in [true, false] {
         for (all, on, back) in [
-            (true, &all_on[..], &all_back[..]),
+            (
+                true,
+                &["2.jpg", "4 words", "6.jpg", "8 words"][..],
+                &["6.jpg", "4 words", "2.jpg", "1.jpg"][..],
+            ),
             (false, &["2.jpg", "6.jpg"], &["2.jpg", "1.jpg"]),
         ] {
-            core.browse_set_all_files(all);
-            core.browse_refresh();
-            settle(&mut core);
-            core.browse_take_keys(true);
-            core.browse_click(at(&core, "1.jpg", 0));
-            for (key, ways) in [(BlazeKey::Space, on), (BlazeKey::Backspace, back)] {
-                let mut went = Vec::new();
-                for _ in ways {
-                    if waits {
-                        wait(&mut core);
-                    }
-                    press(&mut core, key);
-                    wait(&mut core);
-                    // The text that's opened isn't what this is about.
-                    (core.browse.lands, core.browse.looking) = (None, None);
-                    went.push(focus(&core).unwrap());
-                }
-                assert_eq!(went, ways, "all files: {all}, waits: {waits}");
+            let mut s = Steps::new(&names);
+            s.core.browse_set_all_files(all);
+            s.core.browse_refresh();
+            settle(&mut s.core);
+            s.click("1.jpg");
+            if waits {
+                s.wait();
             }
+            let way = format!("all files: {all}, waits: {waits}");
+            assert_eq!(s.goes(BlazeKey::Space, on.len()), on, "{way}");
+            assert_eq!(s.goes(BlazeKey::Backspace, back.len()), back, "{way}");
+            assert!(s.core.toast_native.is_none(), "it says nothing about those");
         }
     }
-    assert!(core.toast_native.is_none(), "it says nothing about those");
+}
+
+/// The list can be sorted another way than the viewer, and the viewer can go through the checked files only. Space goes the viewer's way then, and never
+/// back and forth between two files.
+#[test]
+fn space_goes_the_viewers_way_when_the_list_has_another() {
+    let _on = crate::text_file::force(true);
+    let names = ["1.jpg", "2 words", "3.jpg", "4.jpg"];
+    let mut s = Steps::new(&names);
+    s.view(&names, 0); // somebody was at the text before
+    let mut down = s.core.browse_view().sort;
+    down.reversed = true;
+    s.core.browse_set_sort(down);
+    settle(&mut s.core);
+    s.click("1.jpg");
+    s.wait();
+    assert_eq!(
+        s.goes(BlazeKey::Space, 4),
+        ["2 words", "3.jpg", "4.jpg", "1.jpg"]
+    );
+    // The text isn't the viewer's yet, and two others are checked.
+    let mut s = Steps::new(&["1.jpg", "2 words", "3.jpg", "4 words", "5.jpg"]);
+    for item in [0, 2] {
+        let id = s.core.item_id(item);
+        s.core.selection.set([(item, id)].into_iter(), true);
+    }
+    s.core.native_thumbs = true;
+    s.core.show_selected_cmd();
+    assert!(s.core.among_selected());
+    s.core.browse_take_keys(true);
+    s.click("1.jpg");
+    s.wait();
+    assert_eq!(s.goes(BlazeKey::Space, 2), ["5.jpg", "1.jpg"]);
+}
+
+/// Whoever holds Space goes from photo to photo, also when the list had taken the press.
+#[test]
+fn a_held_space_is_the_viewers() {
+    let _on = crate::text_file::force(true);
+    for waits in [true, false] {
+        let mut s = Steps::new(&["1.jpg", "2 words", "3.jpg", "4.jpg"]);
+        s.click("1.jpg");
+        if waits {
+            s.wait();
+        }
+        s.down(BlazeKey::Space, false);
+        assert_eq!(s.core.held_nav(), None);
+        s.down(BlazeKey::Space, true);
+        assert_eq!(s.core.held_nav(), Some(Nav::Forward), "waits: {waits}");
+        s.core.handle(crate::CoreEvent::KeyUp {
+            key: BlazeKey::Space,
+        });
+        assert_eq!(s.core.held_nav(), None);
+    }
+}
+
+/// A step that waits for a slow drive. A second press doesn't push the first one past a text, and whoever selects something else meanwhile keeps that.
+#[test]
+fn a_step_that_waits_is_taken_once_or_not_at_all() {
+    let _on = crate::text_file::force(true);
+    let mut s = Steps::new(&["1.jpg", "2 words", "3.jpg", "4.jpg"]);
+    s.click("1.jpg");
+    s.turn();
+    s.press(BlazeKey::Space);
+    s.press(BlazeKey::Space);
+    s.wait();
+    assert_eq!(s.focus(), "2 words");
+    let mut s = Steps::new(&["1.jpg", "2 words", "3.jpg", "4.jpg"]);
+    s.click("1.jpg");
+    s.turn();
+    s.press(BlazeKey::Space);
+    s.core.browse_pick_all();
+    let all = s.core.browse_view().selected;
+    assert_eq!(all, 4);
+    s.wait();
+    std::thread::sleep(Duration::from_millis(300));
+    s.turn();
+    assert_eq!(
+        (s.core.browse_view().selected, s.core.playlist.current()),
+        (4, Some(0))
+    );
 }
 
 /// Another program gets a file only after somebody has said yes to that very question, and never one that could start something, whatever the answer is.

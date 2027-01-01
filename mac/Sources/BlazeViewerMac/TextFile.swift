@@ -27,6 +27,8 @@ struct TextFile: NSViewRepresentable {
 /// Where the text comes from, and where the mouse goes. It's the core's.
 @MainActor protocol TextFileSource: AnyObject {
     var textSeq: UInt64 { get }
+    /// Which text it is, and which side of it.
+    var textNumber: UInt64 { get }
     func textPage() -> TextPageFfi
     func textLine(_ line: Int) -> TextLine
     var textFont: String { get }
@@ -272,6 +274,8 @@ final class TextFileView: NSView {
     private var page: TextPageFfi?
     private var style: TextStyle?
     private var seq: UInt64?
+    /// Which text it is.
+    private var number: UInt64?
     private var lines: [TextLine] = []
     private let paper = CALayer()
     private var drawn: [TextLine.Name: TextLineLayer] = [:]
@@ -349,12 +353,22 @@ final class TextFileView: NSView {
 
     private func take(_ source: TextFileSource) {
         let page = source.textPage()
+        if source.textNumber != number { begin(source.textNumber) }
         self.page = page
         lines = (0..<Int(page.lines)).map(source.textLine)
         let new = TextStyle(page: page, family: source.textFont, scale: scale)
         if new != style { style = new }
         sideways = min(sideways, widest)
         trouble.show(page.lines == 0 ? source.textTrouble : [], color: new.foreground)
+    }
+
+    /// Another text, or its other side. Nothing that somebody did to the last one goes on in it: no spring, no speed, and no selecting.
+    private func begin(_ new: UInt64) {
+        number = new
+        spring.rest()
+        showSpring()
+        (selecting, sideways) = (nil, 0)
+        stopGoingOn()
     }
 
     private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
@@ -544,7 +558,7 @@ final class TextFileView: NSView {
     private func place(of event: NSEvent) -> (line: Int, at: Int)? {
         guard let style, let page, !lines.isEmpty else { return nil }
         let point = convert(event.locationInWindow, from: nil)
-        let first = top + Self.space.height - CGFloat(page.off) * style.cell.height
+        let first = top + Self.space.height - CGFloat(page.off) * style.cell.height + spring.over
         let line = Int(((point.y - first) / style.cell.height).rounded(.down))
         if line < 0 { return (0, 0) }
         if line >= lines.count { return (lines.count - 1, (lines[lines.count - 1].text as NSString).length) }
@@ -664,6 +678,7 @@ final class TextTroubleView: NSView {
     }
 
     var textSeq: UInt64 { core.text_seq() }
+    var textNumber: UInt64 { core.text_number() }
     func textPage() -> TextPageFfi { core.text_take() }
     var textFont: String { core.text_font().toString() }
     var textTrouble: [String] { core.text_trouble().map { $0.as_str().toString() } }

@@ -3579,7 +3579,7 @@
       {
         "id": 452,
         "title": "A card in the viewer for a selected file that Blaze can't show",
-        "description": "The owner, 2027-01-01: with All Files on, going to a file that Blaze can't show leaves the photo from before in the viewer, so the row says one file and the viewer shows another. Since then a message says so. A card with the file's name, its system's icon and perhaps a button for the other program would be clearer. Selecting never starts another program. It's new and visible, so a mock-up for the owner comes first.",
+        "description": "The owner, 2027-01-01: with All Files on, going to a file that Blaze can't show leaves the photo from before in the viewer, so the row says one file and the viewer shows another. Since then a message says so. A card with the file's name, its system's icon and perhaps a button for the other program would be clearer. Selecting never starts another program. It's new and visible, so a mock-up for the owner comes first. The owner would like it to say what the file is, with a few facts, \"if we can land it cheaply without bloating the app\" (2027-01-01, through Rach): first a table from endings to what people call them, such as \"WordPerfect document\", which is most of the answer for somebody on an old drive. Then facts for a few kinds whose first bytes have them, such as a Flash file's size, frame rate and version, without a new crate. The question in `elsewhere.rs` and this card say the same words. Nothing runs, and what's in `STARTS` still gets no Open button. If it gets larger than that, it goes back to the owner.",
         "status": "pending",
         "priority": "medium",
         "dependencies": [
@@ -3633,6 +3633,15 @@
         "id": 457,
         "title": "Apple PICT pictures (.pict, .pct)",
         "description": "The owner, 2027-01-01, for the backlog with low priority. Blaze should read old drives (#423 is about StuffIt archives, where many pictures are PICT). The system's `sips` on macOS 27 lists `com.apple.pict`; nobody has opened one with it, and older versions of macOS have to be tried. From memory and to be checked: a PICT is a list of QuickDraw's drawing commands, with vectors, bitmaps or both, often with a JPEG in it, and a file begins with 512 bytes that say nothing. FFmpeg's decoder reads only the bitmaps, as far as we know. Windows and Linux have nothing for it, so drawings there need a reader of our own, with the usual limits for files from strangers. Many old files have no ending, only the Mac's type `PICT`. **The system can't be trusted with it** (Rach, the same day, with 81 files from public test collections on macOS 27.2): `sips` draws 28 as a blank white page without an error, and 4 fail. The other 49 show something, which nobody has compared with what they should look like. FFmpeg gives a picture for 27, and 6 of those are blank in `sips`. In two of the blank ones that were looked into there's a whole JPEG that can be cut out. So a reader of our own may be worth it on the Mac, too. There's a small crate `pict` (0.1.1), not tried. The samples are kept outside the repository, as most have no clear licence: the tests here need files that we make ourselves.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 458,
+        "title": "Flash video files (.flv)",
+        "description": "The owner, 2027-01-01, for the backlog beside #456: old downloads from YouTube are the main use. Flash programs (.swf) are out of scope, by the owner's decision. By the names in the libraries, the Mac's FFmpeg has the container and the decoders for Sorenson Spark, VP6 and Flash Screen Video; nobody has played a file yet. The Windows build (`scripts/setup-libheif.ps1`) has neither, so add them together with the ones for RealMedia and measure the size once. To test, from memory: older downloads have Sorenson Spark with MP3, later ones H.264 with AAC. `.f4v` is really MP4 and may come nearly for free. FFmpeg can make test files of our own.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],

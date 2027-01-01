@@ -633,6 +633,40 @@ import XCTest
         XCTAssertEqual(view.spring.over, 0)
     }
 
+    /// While it springs, a click is for the line that's under the pointer. And nothing of it goes on in the next file.
+    func testASpringIsOnlyForItsOwnText() throws {
+        for name in ["a.txt", "b.txt"] { try Data(String(repeating: "line\n", count: 400).utf8).write(to: folder.appending(path: name)) }
+        try open(folder.appending(path: "a.txt"), size: NSSize(width: 800, height: 600), dark: true)
+        view.layoutSubtreeIfNeeded()
+        view.follow()
+        func line(at y: CGFloat) throws -> Int {
+            let event = try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: .leftMouseDown, location: NSPoint(x: 200, y: 600 - y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 2, pressure: 1))
+            view.mouseDown(with: event)
+            view.mouseUp(with: event)
+            view.follow()
+            let page = source.textPage()
+            return try XCTUnwrap((0..<Int(page.lines)).first { source.textLine($0).selected.length > 0 })
+        }
+        let before = try line(at: 300)
+        view.scrollWheel(with: try wheel(100, phase: 1))
+        view.scrollWheel(with: try wheel(150, phase: 2))
+        let over = view.spring.over
+        XCTAssertGreaterThan(over, 40)
+        XCTAssertEqual(try line(at: 300 + over), before)
+        // The next file begins where it begins, and the speed that's left isn't for it.
+        let first = source.textNumber
+        core.menu_action("next")
+        try settle { self.source.textNumber != first && self.source.textPage().lines > 0 }
+        XCTAssertEqual(view.spring.over, 0)
+        view.scrollWheel(with: try wheel(-90, glide: 2))
+        XCTAssertEqual(source.textPage().thumb_at, 0)
+        view.scrollWheel(with: try wheel(-90, phase: 1))
+        XCTAssertGreaterThan(source.textPage().thumb_at, 0)
+    }
+
     /// One that's wholly on the screen has nowhere to go.
     func testAShortTextStaysWhereItIs() throws {
         try open("a.txt", "one\ntwo\n")

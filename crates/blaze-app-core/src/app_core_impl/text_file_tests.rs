@@ -809,41 +809,43 @@ fn the_menus_wrapping_is_for_one_kind_until_settings_say_otherwise() {
     assert!(b.core.text_wraps() && show(&mut b, 0));
 }
 
-/// Somebody picks a photo's caption in the list. It's there, and when they go on, Next and Previous go past it as past every other. A text of its own keeps
-/// its place.
+/// Somebody picks a photo's caption in the list. It's there, and when they go on, Next and Previous go past it as past every other, however they've left it.
+/// A text of its own keeps its place.
 #[test]
 fn a_caption_has_no_turn_once_somebody_has_left_it() {
     let _on = crate::text_file::force(true);
     for (picked, comes_back) in [("7.txt", false), ("7.jpg.txt", false), ("notes.txt", true)] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut names = ["6.jpg", "7.jpg", "8.jpg", picked];
-        names.sort();
-        let paths: Vec<PathBuf> = names.iter().map(|n| dir.path().join(n)).collect();
-        paths.iter().for_each(|p| std::fs::write(p, "x").unwrap());
-        let start = names.iter().position(|n| *n == picked).unwrap();
-        let mut core = test_core();
-        let root = dir.path().to_path_buf();
-        core.install_playlist(
-            Arc::new(FsSource::new(paths)),
-            root.clone(),
-            Some(root),
-            false,
-            start,
-            false,
-        );
-        assert_eq!(core.playlist.current(), Some(start));
-        for nav in [Nav::Forward, Nav::Backward] {
-            let mut came = Vec::new();
-            for _ in 0..8 {
-                core.mark_resolved(core.playlist.current().unwrap());
-                core.advance(nav);
-                came.push(names[core.playlist.current().unwrap()]);
+        for how in ["a key", "a click", "read again"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut names = ["6.jpg", "7.jpg", "8.jpg", picked];
+            names.sort();
+            let paths: Vec<PathBuf> = names.iter().map(|n| dir.path().join(n)).collect();
+            paths.iter().for_each(|p| std::fs::write(p, "x").unwrap());
+            let at = |name: &str| names.iter().position(|n| *n == name).unwrap();
+            let mut core = test_core();
+            let open = |core: &mut AppCore, start: usize| {
+                let (root, files) = (dir.path().to_path_buf(), FsSource::new(paths.clone()));
+                let root = (root.clone(), Some(root));
+                core.install_playlist(Arc::new(files), root.0, root.1, false, start, false);
+            };
+            open(&mut core, at(picked));
+            assert_eq!(core.playlist.current(), Some(at(picked)));
+            match how {
+                "a click" => core.thumb_jump(at("8.jpg")),
+                "read again" => open(&mut core, at("8.jpg")),
+                _ => {}
             }
-            assert_eq!(came.contains(&picked), comes_back, "{came:?}");
-            assert!(
-                ["6.jpg", "7.jpg", "8.jpg"].iter().all(|n| came.contains(n)),
-                "{came:?}"
-            );
+            for nav in [Nav::Backward, Nav::Forward] {
+                let mut came = Vec::new();
+                for _ in 0..8 {
+                    core.mark_resolved(core.playlist.current().unwrap());
+                    core.advance(nav);
+                    came.push(names[core.playlist.current().unwrap()]);
+                }
+                assert_eq!(came.contains(&picked), comes_back, "{how}: {came:?}");
+                let photos = ["6.jpg", "7.jpg", "8.jpg"];
+                assert!(photos.iter().all(|n| came.contains(n)), "{how}: {came:?}");
+            }
         }
     }
 }

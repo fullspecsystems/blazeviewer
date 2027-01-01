@@ -565,6 +565,8 @@ pub struct Browse {
     pub(crate) ahead: Option<crate::app_core_impl::browse_ahead::Ahead>,
     /// Backspace was pressed last, and not Space.
     pub(crate) goes_back: bool,
+    /// Its last press was taken by the list. If it's held, the viewer goes on.
+    pub(crate) step_key: Option<crate::blaze_key::BlazeKey>,
     pub(crate) watch: crate::app_core_impl::browse_watch::Watch,
     pub(crate) has_keys: bool,
     /// How many tiles there are side by side in the grid.

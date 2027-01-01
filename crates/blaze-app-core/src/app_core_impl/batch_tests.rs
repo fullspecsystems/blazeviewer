@@ -2327,3 +2327,56 @@ fn what_browse_lists_elsewhere_splits_no_photo() {
         assert_eq!(along, !here || hidden, "here: {here}, behind Tab: {hidden}");
     }
 }
+
+/// The same for checked files, which can be in several folders. 0.12.0 split them: with All Files on, an `.xmp` and a Live Photo's movie stayed behind whatever
+/// was listed, and nothing said so (Giz, 2027-01-01).
+#[test]
+fn what_browse_lists_elsewhere_splits_no_checked_photo() {
+    for moves in [true, false] {
+        for (n, (how, goes)) in [
+            ("another folder", true),
+            ("behind Tab", true),
+            ("the checked ones", true),
+            ("closed", true),
+            ("their own folder", false), // somebody sees all of them there, and has checked these
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut r = rig(&format!("split{moves}{n}"), &["a.jpg", "b.jpg", "c.jpg"]);
+            live(&r, "b.jpg", "b.mov");
+            std::fs::write(r.dir.0.join("photos/a.xmp"), "edits").unwrap();
+            std::fs::create_dir_all(r.dir.0.join("other")).unwrap();
+            r.core.toggle_browse();
+            let folder = if how == "another folder" {
+                "other"
+            } else {
+                "photos"
+            };
+            r.core.browse_to(r.dir.0.join(folder));
+            r.core.browse_set_all_files(true);
+            r.settle();
+            r.select(&["a.jpg", "b.jpg"]);
+            match how {
+                "behind Tab" => r.core.toggle_panels(),
+                "the checked ones" => r.core.browse_to_checked(),
+                "closed" => r.core.toggle_browse(),
+                _ => {}
+            }
+            r.settle();
+            if moves {
+                r.core.sort_selected(0);
+                r.finish_sorting();
+                let there = ["a.jpg", "b.jpg", "a.xmp", "b.mov"]
+                    .map(|f| r.dir.0.join("keepers").join(f).exists());
+                assert_eq!(there, [true, true, goes, goes], "{how}");
+            } else {
+                r.trash_checked();
+                r.settle();
+                let gone =
+                    ["a.jpg", "b.jpg", "b.mov"].map(|f| !r.dir.0.join("photos").join(f).exists());
+                assert_eq!(gone, [true, true, goes], "the Trash, {how}");
+            }
+        }
+    }
+}

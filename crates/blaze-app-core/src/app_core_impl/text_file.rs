@@ -53,8 +53,8 @@ pub struct TextViewing {
     /// Which files open as they're meant to be read.
     pub(super) opens: super::text_forms::Opens,
     pub(super) drawing: super::text_forms::DrawingLook,
-    /// The file that the deck was opened with, and whether it's only about the photo beside it, once somebody has asked.
-    pub(super) picked: Option<(PathBuf, Option<bool>)>,
+    /// The texts that somebody has picked in this folder, and whether each is only about the photo beside it, once that's asked.
+    pub(super) picked: std::collections::HashMap<String, Option<bool>>,
     /// A drawing that nobody had seen when it changed its side.
     pub(super) turning: Option<usize>,
     pub(super) moves: Vec<super::text_forms::PageMove>,
@@ -152,7 +152,18 @@ impl AppCore {
         }
     }
 
-    /// Another number whenever there's something else to draw.
+    /// Which text is on the screen, and which side of it. 0: none.
+    pub fn text_number(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let Some(open) = self.open_text() else {
+            return 0;
+        };
+        let mut all = std::collections::hash_map::DefaultHasher::new();
+        (open.of, open.item, open.made).hash(&mut all);
+        all.finish()
+    }
+
+    /// Another number whenever what's drawn is something else.
     pub fn text_seq(&self) -> u64 {
         self.text_view.seq
     }

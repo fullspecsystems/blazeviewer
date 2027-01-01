@@ -115,6 +115,10 @@ impl AppCoreHandle {
         self.core.text_seq()
     }
 
+    pub(crate) fn text_number(&self) -> u64 {
+        self.core.text_number()
+    }
+
     pub(crate) fn text_resize(&mut self, lines: f32, columns: u32) {
         self.core.now = Instant::now();
         self.core.text_resize(lines, columns);

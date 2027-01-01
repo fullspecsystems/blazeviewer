@@ -181,7 +181,9 @@ impl AppCore {
     /// in the list, such as its `.xmp` or a Live Photo's movie. **The rule: nothing goes along that has a row of its own.** So a type that Blaze learns to show has to
     /// stop being a companion.
     pub(super) fn sees_all_files(&self) -> bool {
+        // Among the checked files only those are listed, and nothing that's beside them.
         self.browse_visible()
+            && self.browse.place != Place::Checked
             && (self.all_files() == Some(true)
                 || self.all_files().is_some() && self.browse_lists().others)
     }
@@ -1782,11 +1784,27 @@ impl AppCore {
         if row.here && !left {
             return;
         }
-        if !row.is_other {
+        let path = self.row_path(at);
+        // Somebody has looked into it before, and the viewer doesn't have it: a worker looks again, and nobody asks the disk here.
+        let unnamed = || {
+            let path = path.as_deref();
+            path.is_some_and(crate::text_file::proven::is_an_unnamed_text)
+                && (self.browse_spot(at)).is_some_and(|s| self.browse_item(&s).is_none())
+        };
+        if !row.is_other && !unnamed() {
             self.show_row(at);
-        } else if let Some(path) = self.row_path(at).filter(|_| crate::text_file::enabled()) {
+        } else if let Some(path) = path.filter(|_| crate::text_file::enabled()) {
             self.browse.lands = Some((path, self.now));
         }
+    }
+
+    /// The same for a file that a worker has found to be a text already.
+    pub(super) fn look_into_at_once(&mut self, path: PathBuf) {
+        self.browse.looks_soon = false;
+        let now = self.what_is_looked_at();
+        let mut looking = Looking::at(path, &self.tree_readers, self.now, now);
+        looking.opens = false;
+        (self.browse.looking, self.browse.lands) = (Some(looking), None);
     }
 
     /// Where a row's file is on a disk.
@@ -2128,7 +2146,7 @@ impl AppCore {
     }
 
     /// Where a file is in the viewer's deck there is now.
-    fn browse_item(&self, spot: &Spot) -> Option<usize> {
+    pub(super) fn browse_item(&self, spot: &Spot) -> Option<usize> {
         let rows = self.browse_rows()?;
         let item = rows.listing()?.item(spot.entry)?;
         if rows.from(&self.source) {

@@ -8628,6 +8628,7 @@ mod ffi {
         // The text view (task #173). `text_take` keeps what's to be drawn until the next one, for the calls that ask for its lines.
         fn text_presented(&self) -> bool;
         fn text_seq(&self) -> u64;
+        fn text_number(&self) -> u64;
         fn text_resize(&mut self, lines: f32, columns: u32);
         fn text_take(&mut self) -> TextPageFfi;
         fn text_line(&self, line: usize) -> TextLineFfi;

@@ -184,6 +184,12 @@ impl Playlist {
         }
     }
 
+    /// The item that [`next`](Self::next) goes to, or with `back` [`prev`](Self::prev).
+    pub fn beside(&self, back: bool) -> Option<usize> {
+        let way = if back { -1 } else { 1 };
+        (self.len > 0).then(|| step(self.cursor, way, self.len, self.wrap))
+    }
+
     /// Advance one item (space / right-arrow).
     pub fn next(&mut self) {
         if self.len == 0 {

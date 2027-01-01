@@ -12,6 +12,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::AppCore;
+use crate::action::Action;
+use crate::blaze_key::BlazeKey;
+use crate::browse::Spot;
 use crate::browse_folder::Listing;
 use crate::readers::{Place, Readers};
 use crate::text_file::proven;
@@ -19,6 +22,8 @@ use crate::Nav;
 
 /// So many unknown files in a row are looked into. After that Space goes on to a file that Blaze knows.
 const MOST: usize = 32;
+/// No more rows than that are gone through for it. A folder can have a hundred thousand files that Blaze doesn't know.
+const FARTHEST: isize = 1000;
 /// Nobody reads anything for somebody who only goes past.
 const STAYS: Duration = Duration::from_millis(120);
 /// Space waits no longer than that for a slow drive.
@@ -29,6 +34,9 @@ pub(crate) struct Ahead {
     /// The rows that this is about, and the one they're at.
     rows: Arc<[usize]>,
     at: usize,
+    id: String,
+    /// Which rows were selected.
+    picks: u64,
     on: bool,
     since: Instant,
     /// The unknown files that follow each other right after it, the nearest first.
@@ -53,6 +61,14 @@ impl Ahead {
     /// Since when somebody waits for it, or it waits to begin. `None`: there's nothing more to come.
     pub fn waits(&self) -> Option<Instant> {
         self.told.is_none().then_some(self.since)
+    }
+
+    fn steps(&self, n: usize) -> isize {
+        if self.on {
+            n as isize
+        } else {
+            -(n as isize)
+        }
     }
 
     fn begin(&mut self, readers: &Readers) {
@@ -101,9 +117,16 @@ impl AppCore {
     fn whats_ahead(&self, on: bool) -> Option<Ahead> {
         let rows = self.browse_rows()?;
         let listing = rows.listing()?;
-        let at = rows.row_of(self.browse.focus.as_ref()?.entry)?;
+        let focus = self.browse.focus.as_ref()?;
+        let at = rows.row_of(focus.entry)?;
+        // A text that the viewer has by now comes when it's its turn there.
+        let is_the_viewers = |entry: usize| {
+            let id = || listing.path(entry).map(super::compare::path_id);
+            let spot = id().map(|id| Spot { entry, id });
+            spot.is_some_and(|spot| self.browse_item(&spot).is_some())
+        };
         let (mut unknown, mut known) = (Vec::new(), None);
-        for n in 1.. {
+        for n in 1..=FARTHEST {
             let next = at.checked_add_signed(if on { n } else { -n });
             let Some(&entry) = next.and_then(|n| rows.entries.get(n)) else {
                 break;
@@ -111,7 +134,7 @@ impl AppCore {
             if listing.item(entry).is_none() {
                 break; // a folder
             }
-            if !is_unknown(listing, entry) {
+            if !is_unknown(listing, entry) || !listing.is_other(entry) && is_the_viewers(entry) {
                 known = Some(n.unsigned_abs());
                 break;
             }
@@ -122,6 +145,8 @@ impl AppCore {
         Some(Ahead {
             rows: Arc::clone(&rows.entries),
             at,
+            id: focus.id.clone(),
+            picks: self.browse.picks.changes,
             on,
             since: self.now,
             unknown,
@@ -133,13 +158,13 @@ impl AppCore {
         })
     }
 
-    /// Whether it's still about the row where the list is.
+    /// Whether it's still about the row where the list is, and about the same rows.
     fn is_ahead_of_here(&self, ahead: &Ahead) -> bool {
         let focus = self.browse.focus.as_ref();
         let here = self.browse_rows().zip(focus).is_some_and(|(rows, focus)| {
             Arc::ptr_eq(&rows.entries, &ahead.rows) && rows.row_of(focus.entry) == Some(ahead.at)
         });
-        here && self.browse.rows_match()
+        here && self.browse.rows_match() && self.browse.picks.changes == ahead.picks
     }
 
     /// Whether Space goes by what's in the list at all: it lists everything, and nothing plays.
@@ -151,35 +176,59 @@ impl AppCore {
             && self.browse.rows_match()
     }
 
+    /// Whether the row where the list is has the file on the screen, or one that the viewer doesn't have. `None`: neither of them.
+    fn is_at_the_viewers(&self) -> Option<bool> {
+        let row = self.browse_view().focus.and_then(|r| self.browse_row(r))?;
+        if row.here {
+            return Some(true);
+        }
+        let (rows, at) = self.browse_rows().zip(self.browse.focus.as_ref())?;
+        is_unknown(rows.listing()?, at.entry).then_some(false)
+    }
+
+    /// Space only adds stops to the viewer's own way. So what it comes to next in the list has to be what the viewer comes to next as well: it goes another way when
+    /// the list is sorted differently, or when it goes through the checked files only. Without that, Space went back and forth between two files.
+    fn goes_the_viewers_way(&self, ahead: &Ahead) -> bool {
+        let Some(n) = ahead.known else {
+            return true; // nothing else comes in the list
+        };
+        let next = match self.among_selected() {
+            true => (self.playlist.current()).and_then(|at| self.selection.step(at, !ahead.on)),
+            false => self.playlist.beside(!ahead.on),
+        };
+        let row = ahead.at.checked_add_signed(ahead.steps(n));
+        let in_list = || {
+            let rows = self.browse_rows()?;
+            rows.listing()?.path(*rows.entries.get(row?)?)
+        };
+        next.and_then(|i| self.source.path(i)) == in_list()
+    }
+
     /// Space or Backspace. `false`: it's the viewer's, which goes its own way through its deck, also from photo to photo while the key is held.
     pub(super) fn browse_steps_to_an_unknown_file(&mut self, on: bool) -> bool {
-        // Pressed again before the answer to the last one was there: that one goes on without it.
-        if self
-            .browse
-            .ahead
-            .as_ref()
-            .is_some_and(|a| a.wanted.is_some())
-        {
-            self.go_ahead(None);
+        // One press is still waiting. As in the viewer, the next one counts when that has arrived.
+        if let Some(waits) = self.browse.ahead.as_mut().filter(|a| a.wanted.is_some()) {
+            if waits.on != on {
+                waits.wanted = None;
+            }
+            return true;
         }
         self.browse.goes_back = !on;
         if !self.space_looks_ahead() {
             return false;
         }
-        let row = self.browse_view().focus;
-        let here = row
-            .and_then(|row| self.browse_row(row))
-            .is_some_and(|r| r.here);
-        let unknown = || {
-            let (rows, at) = self.browse_rows().zip(self.browse.focus.as_ref())?;
-            Some(is_unknown(rows.listing()?, at.entry))
-        };
-        if !here && unknown() != Some(true) {
+        let Some(viewers) = self.is_at_the_viewers() else {
             return false; // a file of the viewer's that isn't on the screen
-        }
+        };
         let fits = |a: &Ahead| a.on == on && self.is_ahead_of_here(a);
         if !self.browse.ahead.as_ref().is_some_and(fits) {
             self.browse.ahead = self.whats_ahead(on);
+        }
+        let Some(ahead) = &self.browse.ahead else {
+            return false;
+        };
+        if viewers && !self.goes_the_viewers_way(ahead) {
+            return false;
         }
         let Some(ahead) = &mut self.browse.ahead else {
             return false;
@@ -195,22 +244,19 @@ impl AppCore {
 
     /// To the text that's so many rows further, or to the next file that Blaze knows. `false`: that's the viewer's to do.
     fn goes_to(&mut self, text: Option<usize>) -> bool {
+        let viewers = self.is_at_the_viewers();
         let Some(ahead) = self.browse.ahead.take() else {
             return false;
         };
-        let from_unknown = (self.browse_rows())
-            .and_then(|rows| Some(is_unknown(rows.listing()?, *rows.entries.get(ahead.at)?)))
-            .unwrap_or(false);
-        let Some(n) = text.or(ahead.known.filter(|_| from_unknown)) else {
+        let known = ahead.known.filter(|_| viewers == Some(false));
+        let Some(n) = text.or(known) else {
             return false;
         };
-        self.browse_move_focus(if ahead.on { n as isize } else { -(n as isize) });
-        self.browse_look();
-        if text.is_some() {
-            // Somebody has looked into it already, so it shows at once.
-            if let Some((_, since)) = &mut self.browse.lands {
-                *since = since.checked_sub(STAYS).unwrap_or(*since);
-            }
+        self.browse_move_focus(ahead.steps(n));
+        match text.and_then(|n| ahead.unknown.get(n - 1)) {
+            // A worker has looked into it already, so it shows at once.
+            Some(file) => self.look_into_at_once(file.clone()),
+            None => self.browse_look(),
         }
         self.emit_panels_changed();
         true
@@ -224,10 +270,21 @@ impl AppCore {
         }
     }
 
-    /// The key is held now, or somebody does something else: nobody waits for an answer any more.
-    pub(super) fn browse_wants_no_step(&mut self) {
+    /// The system repeats a key whose press was taken here, so somebody holds it. From now on it's the viewer's: photo after photo, as if it had had the press.
+    pub(super) fn browse_key_is_held(&mut self, key: BlazeKey, action: Action) {
+        if self.browse.step_key.take() != Some(key) {
+            return;
+        }
         if let Some(ahead) = &mut self.browse.ahead {
             ahead.wanted = None;
+        }
+        if !self.folder_plays() {
+            self.held.insert(key, action);
+            self.hold_start = Some(
+                (self.now)
+                    .checked_sub(self.initial_delay)
+                    .unwrap_or(self.now),
+            );
         }
     }
 
@@ -241,7 +298,13 @@ impl AppCore {
         let on = !self.browse.goes_back;
         let fits = |a: &Ahead| self.is_ahead_of_here(a);
         if !self.browse.ahead.as_ref().is_some_and(fits) {
+            let old = self.browse.ahead.take();
             self.browse.ahead = self.whats_ahead(on);
+            // The list was read again, and it's the same file: the key still counts.
+            if let Some((old, new)) = old.as_ref().zip(self.browse.ahead.as_mut()) {
+                let same = old.id == new.id && old.on == new.on && old.picks == new.picks;
+                new.wanted = old.wanted.filter(|_| same);
+            }
         }
         let now = self.now;
         let Some(ahead) = &mut self.browse.ahead else {
@@ -250,7 +313,7 @@ impl AppCore {
         if ahead.unknown.is_empty() {
             ahead.told = Some(None);
         }
-        if now.saturating_duration_since(ahead.since) >= STAYS {
+        if ahead.wanted.is_some() || now.saturating_duration_since(ahead.since) >= STAYS {
             ahead.begin(&self.tree_readers);
         }
         ahead.hear();
