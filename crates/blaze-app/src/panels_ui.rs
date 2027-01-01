@@ -2883,7 +2883,7 @@ fn failure_card(
     const WIDTH: f32 = 264.0;
     const ART_PT: f32 = 176.0;
     const GLYPH_PT: f32 = 72.0;
-    /// A locked PDF's page, shadow and all: the paper is as tall as the folder on an archive's card is wide.
+    /// A locked PDF's page, shadow and all. The padlock on its corner comes on top of its width.
     const PAGE_PT: f32 = 156.0;
     const BODY_PAD: f32 = 16.0;
     const GAP: f32 = 12.0;
@@ -2972,15 +2972,21 @@ fn failure_card(
                             let size = egui::Vec2::splat(art_pt);
                             if let Some((tex, w, h)) = page {
                                 let size = egui::vec2(art_pt * w as f32 / h.max(1) as f32, art_pt);
-                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                egui::Image::new((tex, size)).paint_at(ui, rect);
                                 // The padlock on its lower right corner, a little beyond it, as on an archive's folder.
+                                // The two are centred together.
+                                let beyond = art_pt * 0.045;
+                                let (both, _) = ui.allocate_exact_size(
+                                    size + egui::vec2(beyond, 0.0),
+                                    egui::Sense::hover(),
+                                );
+                                let paper = egui::Rect::from_min_size(both.min, size);
+                                egui::Image::new((tex, size)).paint_at(ui, paper);
                                 if let Some((tex, w, h)) = padlock_texture(ctx) {
-                                    let wide = art_pt * 0.32;
+                                    let wide = art_pt * 0.33;
                                     let size = egui::vec2(wide, wide * h as f32 / w.max(1) as f32);
-                                    let corner =
-                                        rect.right_bottom() + egui::vec2(art_pt * 0.04, 0.0);
+                                    let corner = both.right_bottom();
                                     let over = egui::Rect::from_min_max(corner - size, corner);
+                                    picture_shadow(ui, tex, over);
                                     egui::Image::new((tex, size)).paint_at(ui, over);
                                 }
                             } else if let Some((tex, _, _)) = art {
@@ -3033,6 +3039,21 @@ fn failure_card(
 fn door_art_texture(ctx: &egui::Context) -> Option<(egui::TextureId, u32, u32)> {
     let art = blaze_app_core::engine::door_artwork()?;
     Some(art_texture(ctx, "blaze_door_art", art))
+}
+
+/// A small soft shadow in the shape of a picture with clear parts, as the Mac's cards have: it, in black and very faint, nine times within a point and a half. Together they are 42 % black.
+fn picture_shadow(ui: &egui::Ui, tex: egui::TextureId, at: egui::Rect) {
+    const BLUR: f32 = 1.5;
+    let faint = egui::Color32::from_black_alpha(15);
+    let image = egui::Image::new((tex, at.size())).tint(faint);
+    for (x, y) in [-1.0, 0.0, 1.0]
+        .into_iter()
+        .flat_map(|y| [-1.0, 0.0, 1.0].map(|x| (x, y)))
+    {
+        // The corners of the square aren't farther away than its sides.
+        let off = egui::vec2(x, y) * if x * y == 0.0 { BLUR } else { BLUR * 0.71 };
+        image.paint_at(ui, at.translate(off + egui::vec2(0.0, 1.0)));
+    }
 }
 
 /// The page of a PDF that asks for its password.
@@ -6744,6 +6765,7 @@ mod tests {
     fn a_locked_pdf_has_its_page_with_the_padlock_on_the_corner() {
         use blaze_decode::pdf::PdfError;
         let ctx = egui::Context::default();
+        ctx.style_mut(|s| s.animation_time = 0.0); // egui fades a new window in
         blaze_ui::install_fonts(&ctx);
         let (page, _, _) = pdf_page_texture(&ctx).expect("the page decodes");
         let (padlock, _, _) = padlock_texture(&ctx).expect("the padlock decodes");
@@ -6757,12 +6779,18 @@ mod tests {
                     screen_rect: Some(screen),
                     ..Default::default()
                 };
-                let out = ctx.run(input, |ctx| build(ctx, &frame, &mut Vec::new()));
+                let out = ctx.run(input, |ctx| {
+                    build(ctx, &frame, &mut Vec::new());
+                });
                 found = out
                     .shapes
                     .iter()
                     .filter_map(|s| match &s.shape {
-                        egui::Shape::Rect(r) if [page, padlock].contains(&r.fill_texture_id) => {
+                        // Without the padlock's shadow, which is the same picture in faint black.
+                        egui::Shape::Rect(r)
+                            if [page, padlock].contains(&r.fill_texture_id)
+                                && r.fill == Color32::WHITE =>
+                        {
                             Some((r.fill_texture_id, r.rect))
                         }
                         _ => None,
@@ -6780,7 +6808,7 @@ mod tests {
         };
         assert_eq!([first, second], [page, padlock]);
         assert!(card.contains_rect(paper) && card.contains_rect(lock));
-        assert!((paper.center().x - card.center().x).abs() < 1.);
+        assert!((paper.union(lock).center().x - card.center().x).abs() < 1.);
         assert!(paper.contains(lock.center()) && lock.right() > paper.right());
         assert!(lock.left() > paper.center().x && lock.top() > paper.center().y);
         assert!(drawn(PdfError::Locked, 200.).0.is_empty());
