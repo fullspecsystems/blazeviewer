@@ -424,6 +424,7 @@ const ADF_HEAD: u64 = 193;
 /// `None` from `is_art` means it couldn't be told: the file can't be read just now, or is too
 /// short so far. Nothing is remembered then, as a file that's being copied here is like that
 /// for a moment, and was never looked into again afterwards (Codex's finding, 2027-01-01).
+/// What was said about it before stays until a look can tell.
 fn look(path: &Path, is_art: impl FnOnce() -> Option<bool>) {
     let lock = || LOOKED.lock().unwrap_or_else(|e| e.into_inner());
     // What it is before it's read: a file that changes meanwhile is looked into once more.
@@ -440,8 +441,12 @@ fn look(path: &Path, is_art: impl FnOnce() -> Option<bool>) {
         }
         return;
     };
+    use crate::text_file::proven;
     if is_art {
-        crate::text_file::proven::say(path, LibraryItemKind::Image);
+        proven::say(path, LibraryItemKind::Image);
+    } else if proven::known(path) == Some(LibraryItemKind::Image) {
+        // Another file has this name by now, and it's no piece: its name counts again.
+        proven::unsay(path);
     }
     let mut looked = lock();
     let looked = looked.get_or_insert_default();
@@ -1005,6 +1010,29 @@ mod tests {
         std::fs::write(&empty, &screen).unwrap();
         look_into_bin(&empty);
         assert_eq!(classify_library_file(&empty), Some(LibraryItemKind::Image));
+    }
+
+    /// A file that was a piece, and another one has its name by now: it's no picture any more.
+    #[test]
+    fn a_file_that_stops_being_a_piece_is_taken_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("was.bin");
+        std::fs::write(&bin, [0xDB, 0x1F].repeat(320)).unwrap();
+        look_into_bin(&bin);
+        assert_eq!(classify_library_file(&bin), Some(LibraryItemKind::Image));
+        // A program's data under the same name.
+        let data: Vec<u8> = (0..4097u32).map(|i| (i * 7 % 256) as u8).collect();
+        std::fs::write(&bin, &data).unwrap();
+        look_into_bin(&bin);
+        assert_eq!(classify_library_file(&bin), None);
+        // What a look into a text said is none of this one's business.
+        let ts = dir.path().join("app.ts");
+        std::fs::write(&ts, b"const a = 1;\n").unwrap();
+        crate::text_file::proven::look(&ts);
+        let said = classify_library_file(&ts);
+        assert!(matches!(said, Some(LibraryItemKind::Text(_))));
+        look(&ts, || Some(false));
+        assert_eq!(classify_library_file(&ts), said);
     }
 
     #[test]
