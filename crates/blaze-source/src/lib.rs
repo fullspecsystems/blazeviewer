@@ -1002,6 +1002,11 @@ impl ZipSource {
         self.password.is_none() && self.is_encrypted()
     }
 
+    /// Whether this one item is encrypted. The table of contents says so, and nothing is read.
+    pub fn item_is_encrypted(&self, item: usize) -> bool {
+        self.entries.get(item).is_some_and(|e| e.encrypted)
+    }
+
     /// Validate the currently-held password by actually decrypting the first
     /// encrypted entry. [`open`](ZipSource::open) succeeds even with a **wrong**
     /// password — the central directory is readable without one — so an entry read
