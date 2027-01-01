@@ -134,18 +134,25 @@ fn without_songs_graphics(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
 }
 
 /// The texts in an archive, too, show as they do in a folder: none that's only about a picture beside it, and no code among photos.
+///
+/// They're of two kinds, which come back differently when somebody asks for one: a photo's notes are the photo's, and data among photos is only left
+/// aside for now (`ScopedSource::without_both`).
 fn without_asides(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
     let aside = asides(source.as_ref());
     if aside.is_empty() {
         return source;
     }
-    Arc::new(blaze_source::ScopedSource::without_for_now(source, |i| {
-        aside.contains(&i)
-    }))
+    let (belongs, for_now) = (
+        |i: usize| aside.get(&i) == Some(&Here::Sidecar),
+        |i: usize| aside.get(&i).is_some_and(|here| *here != Here::Sidecar),
+    );
+    Arc::new(blaze_source::ScopedSource::without_both(
+        source, belongs, for_now,
+    ))
 }
 
-/// The texts in an archive that don't show. By their names alone: nothing is read.
-fn asides(source: &dyn ItemSource) -> std::collections::HashSet<usize> {
+/// The texts in an archive that don't show, and what each is where it is. By their names alone: nothing is read.
+fn asides(source: &dyn ItemSource) -> std::collections::HashMap<usize, Here> {
     use text_file::beside::{in_their_folders, shows};
     let folder = |name: &'_ str| {
         name.rsplit_once('/')
@@ -158,14 +165,15 @@ fn asides(source: &dyn ItemSource) -> std::collections::HashSet<usize> {
         let here = here.get(&i).copied().unwrap_or_default();
         kind.is_some_and(|k| !shows(k, here, true, AsFits::Automatic))
     };
-    here.keys().copied().filter(|i| aside(*i)).collect()
+    let aside = here.iter().filter(|(i, _)| aside(**i));
+    aside.map(|(i, here)| (*i, *here)).collect()
 }
 
 /// Whether something that shows in this ZIP is locked. A photo's notes don't show, and nobody is asked for a password on their account:
 /// the photo is there without one.
 fn shown_is_locked(zip: &ZipSource) -> bool {
     let aside = asides(zip);
-    (0..zip.len()).any(|i| zip.item_is_encrypted(i) && !aside.contains(&i))
+    (0..zip.len()).any(|i| zip.item_is_encrypted(i) && !aside.contains_key(&i))
 }
 
 /// A message from the streaming scan worker (`stream_scan`). The walk runs off the event loop and
@@ -1316,12 +1324,31 @@ pub fn load_archive_with_cache(
     (Err(ArchiveOpenError::PasswordRequired), None)
 }
 
+/// The most a text in an archive may have: its view reads one whole, and none that's larger (`text_file::session`). `None` for
+/// everything else, also for what's a picture, a film or a song as well as a text by its ending.
+fn text_ceiling(name: &str) -> Option<u64> {
+    let name = crate::browse::file_name(name);
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    let media = is_supported_extension(ending)
+        || crate::scene_art::is_picture_ending(ending)
+        || crate::video::VideoContainer::from_extension(ending).is_some()
+        || crate::audio::container(ending).is_some();
+    let text = !media && text_file::kind_of(name).is_some();
+    text.then_some(text_file::session::MOST_INSIDE)
+}
+
+/// Whoever opens an archive says this first: the source crate doesn't know which entries are texts.
+fn say_the_ceilings() {
+    blaze_source::entry_ceilings_of_the_app(text_ceiling);
+}
+
 fn load_archive_impl(
     path: &Path,
     kind: ArchiveKind,
     password: Option<String>,
     progress: &blaze_source::OpenProgress,
 ) -> Result<Resolved, crate::archive::ArchiveOpenError> {
+    say_the_ceilings();
     match kind {
         ArchiveKind::Zip => {
             let has_password = password.is_some();
@@ -1425,6 +1452,7 @@ pub fn seven_z_preflight_within(
     password: Option<&str>,
     budget: u64,
 ) -> Result<u64, crate::archive::ArchiveOpenError> {
+    say_the_ceilings();
     let needed = seven_z_projected_bytes(path, password, is_supported_archive_entry)?;
     if needed > budget {
         return Err(crate::archive::ArchiveOpenError::TooLarge { needed, budget });
@@ -1447,6 +1475,7 @@ pub fn load_seven_z(
     progress: &blaze_source::OpenProgress,
     mt_headroom: u64,
 ) -> Result<Resolved, crate::archive::ArchiveOpenError> {
+    say_the_ceilings();
     let src = SevenZSource::open_with_progress(
         path,
         password,
@@ -1525,6 +1554,65 @@ pub(crate) mod archive_video_tests {
         }
         zw.finish().unwrap();
         path
+    }
+
+    /// A text in an archive is read whole, so one over 64 MB isn't read at all
+    /// (`text_file::session::MOST_INSIDE`). An archive that's unpacked as a whole kept it in
+    /// memory all the same, as any file up to 1 GB, and counted it in what opening would
+    /// take: a 7z of a small photo and its notes of 600 MB was refused as too large, or the
+    /// notes stayed in memory for as long as it was open (the review of 2027-01-01). In 0.12.0
+    /// nobody saw the notes. A text that nobody could read is passed over now, as scene art
+    /// that's too large is.
+    #[test]
+    fn a_7z_keeps_no_text_thats_too_large_to_read() {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+        let _text = text_file::force(true);
+        let path = std::env::temp_dir().join(format!("blaze_scan_text_{}.7z", std::process::id()));
+        let large = vec![b' '; text_file::session::MOST_INSIDE as usize + 1];
+        let mut sz = ArchiveWriter::create(&path).unwrap();
+        let files: [(&str, &[u8]); 3] = [
+            ("p.jpg", b"photo"),
+            ("p.jpg.json", &large),
+            ("small.txt", b"notes"),
+        ];
+        for (name, bytes) in files {
+            sz.push_archive_entry(ArchiveEntry::new_file(name), Some(bytes))
+                .unwrap();
+        }
+        sz.finish().unwrap();
+        // What opening will take: the photo and the small text.
+        let needed = seven_z_preflight_within(&path, None, 1 << 20);
+        assert_eq!(needed.ok(), Some(10));
+        let deck = load_seven_z(&path, None, &blaze_source::OpenProgress::new(), 0).unwrap();
+        let _ = std::fs::remove_file(&path);
+        // And what's kept: those two, also counting what doesn't show.
+        let all = deck.source.with_those_aside().unwrap_or(deck.source);
+        let mut names: Vec<_> = (0..all.len()).map(|i| all.name(i).to_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["p.jpg", "small.txt"]);
+        // The limit is the text view's, and only a text has it: what's a picture, a film or a
+        // song by its ending may be as large as any entry.
+        let most = Some(text_file::session::MOST_INSIDE);
+        for text in [
+            "notes.txt",
+            "in/a folder/data.JSON",
+            "main.rs",
+            "read.me.md",
+        ] {
+            assert_eq!(text_ceiling(text), most, "{text}");
+        }
+        for other in [
+            "p.jpg",
+            "film.mkv",
+            "song.mp3",
+            "piece.ans",
+            "drawing.svg",
+            "x.zip",
+        ] {
+            assert_eq!(text_ceiling(other), None, "{other}");
+            assert_eq!(blaze_source::entry_ceiling(other) >= 16 << 20, true);
+        }
+        assert_eq!(blaze_source::entry_ceiling("notes.txt"), most.unwrap());
     }
 
     /// Some files of a ZIP locked with a password, and the others not.

@@ -185,6 +185,12 @@ impl AppCore {
             let Some(&number) = number.and_then(|item| tiles.whose.get(&item)) else {
                 continue;
             };
+            // A piece that was begun in a look that's no longer chosen. Its tile is still stale, so it's ordered again.
+            let old_look = o.look_gen < tiles.art_look
+                && crate::scene_art::is_art_name(listing.files.name(o.key.item));
+            if old_look {
+                continue;
+            }
             let edge = o.fit_tag.map_or(0, |f| f.max_width);
             let Some(tile) = o.into_image() else {
                 tiles.failed.insert(number);

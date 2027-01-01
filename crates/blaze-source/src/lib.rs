@@ -292,6 +292,14 @@ pub trait ItemSource: Send + Sync {
         None
     }
 
+    /// The same files with the one called `name`, which was left out and which somebody has asked for. Data that was left aside for now brings the other
+    /// data with it. A file that's part of another one, such as a photo's caption, comes alone: the other photos' captions stay theirs. `None`: it wasn't
+    /// left out, or nothing here can be asked for.
+    fn with_the_one_asked_for(&self, name: &str) -> Option<Arc<dyn ItemSource>> {
+        let _ = name;
+        None
+    }
+
     /// Names of the files sitting **beside** item `i` — including the ones that are not
     /// library items (task #90.1).
     ///
@@ -1625,6 +1633,8 @@ pub struct ScopedSource {
     index: Vec<usize>,
     /// Items that are left out because they belong to others. They're found beside those, also in an archive that has no way of its own to say what's beside a file.
     beside: Vec<usize>,
+    /// Those of them that are only left aside for now, and come back together.
+    later: Vec<usize>,
     /// Those that were left out can be asked for.
     aside: bool,
 }
@@ -1636,6 +1646,7 @@ impl ScopedSource {
             inner,
             index,
             beside: Vec::new(),
+            later: Vec::new(),
             aside: false,
         }
     }
@@ -1647,15 +1658,29 @@ impl ScopedSource {
             inner,
             index,
             beside,
+            later: Vec::new(),
             aside: false,
         }
     }
 
     /// The same for items that somebody may still ask for ([`ItemSource::with_those_aside`]).
     pub fn without_for_now(inner: Arc<dyn ItemSource>, aside: impl Fn(usize) -> bool) -> Self {
+        Self::without_both(inner, |_| false, aside)
+    }
+
+    /// Without the items that are part of another one (`belongs`) and without those that are only left aside `for_now`. Both can be asked for
+    /// ([`ItemSource::with_the_one_asked_for`]): the first come one at a time, the second all together.
+    pub fn without_both(
+        inner: Arc<dyn ItemSource>,
+        belongs: impl Fn(usize) -> bool,
+        for_now: impl Fn(usize) -> bool,
+    ) -> Self {
+        let later: Vec<usize> = (0..inner.len()).filter(|&i| for_now(i)).collect();
+        let out = |i: usize| belongs(i) || later.binary_search(&i).is_ok();
         ScopedSource {
             aside: true,
-            ..Self::without(inner, aside)
+            later: later.clone(),
+            ..Self::without(inner, out)
         }
     }
 
@@ -1679,6 +1704,7 @@ impl ScopedSource {
             inner,
             index,
             beside: Vec::new(),
+            later: Vec::new(),
             aside: false,
         }
     }
@@ -1687,6 +1713,31 @@ impl ScopedSource {
 impl ItemSource for ScopedSource {
     fn with_those_aside(&self) -> Option<Arc<dyn ItemSource>> {
         self.aside.then(|| Arc::clone(&self.inner))
+    }
+
+    fn with_the_one_asked_for(&self, name: &str) -> Option<Arc<dyn ItemSource>> {
+        if !self.aside {
+            return None;
+        }
+        let ours = |&&j: &&usize| self.inner.name(j) == name;
+        let asked = *self.beside.iter().find(ours)?;
+        let later: std::collections::HashSet<usize> = self.later.iter().copied().collect();
+        // Data brings the other data. What's part of another file comes alone.
+        let comes = |j: usize| match later.contains(&asked) {
+            true => later.contains(&j),
+            false => j == asked,
+        };
+        let stays: Vec<usize> = (self.beside.iter().copied().filter(|&j| !comes(j))).collect();
+        let out: std::collections::HashSet<usize> = stays.iter().copied().collect();
+        let shown: std::collections::HashSet<usize> = self.index.iter().copied().collect();
+        let here = |j: &usize| shown.contains(j) || (!out.contains(j) && comes(*j));
+        Some(Arc::new(ScopedSource {
+            inner: Arc::clone(&self.inner),
+            index: (0..self.inner.len()).filter(here).collect(),
+            later: (self.later.iter().copied().filter(|j| out.contains(j))).collect(),
+            beside: stays,
+            aside: true,
+        }))
     }
 
     fn song_inside(&self, i: usize) -> Option<&dyn ItemSource> {
@@ -1754,12 +1805,19 @@ impl ItemSource for ScopedSource {
             return Vec::new();
         };
         let mut names = self.inner.sibling_names(j);
+        let folder = zip_dir_of(self.inner.name(j));
         let left_out = self.beside.iter().map(|&j| self.inner.name(j));
-        for name in left_out.filter(|n| zip_dir_of(n) == zip_dir_of(self.inner.name(j))) {
-            if !names.iter().any(|n| n == name) {
-                names.push(name.to_string());
-            }
+        let mut left_out = left_out.filter(|n| zip_dir_of(n) == folder).peekable();
+        if left_out.peek().is_none() {
+            return names;
         }
+        // In a set, and not one by one: a folder can have tens of thousands of photos with a caption each, and a ZIP says all of them.
+        let more: Vec<String> = {
+            let there: std::collections::HashSet<&str> = names.iter().map(String::as_str).collect();
+            let new = left_out.filter(|name| !there.contains(name));
+            new.map(str::to_string).collect()
+        };
+        names.extend(more);
         names
     }
 
@@ -1839,10 +1897,25 @@ pub const MAX_SCENE_ENTRY_BYTES: u64 = 16 << 20;
 pub fn entry_ceiling(name: &str) -> u64 {
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
     let scene = ["ans", "ice", "xb", "idf", "tnd"];
-    match scene.iter().any(|e| e.eq_ignore_ascii_case(ending)) {
-        true => MAX_SCENE_ENTRY_BYTES,
-        false => MAX_ENTRY_BYTES,
+    if scene.iter().any(|e| e.eq_ignore_ascii_case(ending)) {
+        return MAX_SCENE_ENTRY_BYTES;
     }
+    let apps = APPS_CEILINGS.get().and_then(|ceiling| ceiling(name));
+    apps.map_or(MAX_ENTRY_BYTES, |most| most.min(MAX_ENTRY_BYTES))
+}
+
+/// What the app knows about entries that this crate doesn't: see [`entry_ceilings_of_the_app`].
+static APPS_CEILINGS: std::sync::OnceLock<fn(&str) -> Option<u64>> = std::sync::OnceLock::new();
+
+/// The app says which entries can't be larger than [`MAX_ENTRY_BYTES`] allows, by their names: the
+/// most such an entry may have, or `None` where it has nothing to say. A text is one: its view
+/// reads no more than so much of a file in an archive, and this crate doesn't know which endings
+/// are texts. An entry over its ceiling is passed over by every kind of archive, so one that's
+/// unpacked as a whole never keeps it and never counts it in what opening will take.
+///
+/// Said once, before the first archive is opened. Saying it again changes nothing.
+pub fn entry_ceilings_of_the_app(ceiling: fn(&str) -> Option<u64>) {
+    let _ = APPS_CEILINGS.set(ceiling);
 }
 
 /// Read up to `size` bytes from `rd` into `out` in chunks, checking `cancel` between
@@ -2895,6 +2968,69 @@ mod tests {
         let projected = seven_z_projected_bytes(&z, None, is_img).unwrap();
         assert_eq!(projected, 12, "sum of the three 4-byte images");
         let _ = std::fs::remove_file(&z);
+    }
+
+    /// What was left out of a folder is added to what the archive says is beside a file. Each such
+    /// name was looked for among all the others one by one: for a film in a ZIP of 50,000
+    /// photos with a caption each, that's 2.5 billion comparisons before its Details are there
+    /// (the review of 2027-01-01). The names are looked up in a set now.
+    #[test]
+    fn what_was_left_out_is_added_to_the_siblings_in_one_pass() {
+        /// A folder of many files that says all of them are beside each other, as a ZIP does.
+        struct Many(Vec<String>);
+        impl ItemSource for Many {
+            fn len(&self) -> usize {
+                self.0.len()
+            }
+            fn name(&self, i: usize) -> &str {
+                &self.0[i]
+            }
+            fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
+                Ok(Vec::new())
+            }
+            fn sibling_names(&self, _: usize) -> Vec<String> {
+                self.0.clone()
+            }
+        }
+        const PHOTOS: usize = 40_000;
+        let mut names = vec!["film.mkv".to_string()];
+        for n in 0..PHOTOS {
+            names.extend([format!("photo {n:05}.jpg"), format!("photo {n:05}.txt")]);
+        }
+        let all: Arc<dyn ItemSource> = Arc::new(Many(names));
+        let caption = |i: usize| all.name(i).ends_with(".txt");
+        let deck = ScopedSource::without(Arc::clone(&all), caption);
+        assert_eq!(deck.len(), PHOTOS + 1);
+        let began = std::time::Instant::now();
+        let beside = deck.sibling_names(0);
+        let took = began.elapsed();
+        // Every name once, the captions among them.
+        assert_eq!(beside.len(), 2 * PHOTOS + 1);
+        let once: std::collections::HashSet<&String> = beside.iter().collect();
+        assert_eq!(once.len(), beside.len());
+        // It was 1.6 billion comparisons, and took 2.1 s here. Now it's 80,000 look-ups.
+        assert!(took < std::time::Duration::from_millis(400), "{took:?}");
+        // A caption that the archive doesn't list beside the film is added, and one from another folder isn't.
+        let few: Arc<dyn ItemSource> = Arc::new(Many(vec![
+            "a/film.mkv".into(),
+            "a/film.srt".into(),
+            "b/other.srt".into(),
+        ]));
+        struct Blind(Arc<dyn ItemSource>);
+        impl ItemSource for Blind {
+            fn len(&self) -> usize {
+                self.0.len()
+            }
+            fn name(&self, i: usize) -> &str {
+                self.0.name(i)
+            }
+            fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
+                Ok(Vec::new())
+            }
+        }
+        let blind: Arc<dyn ItemSource> = Arc::new(Blind(few));
+        let deck = ScopedSource::without(Arc::clone(&blind), |i| blind.name(i).ends_with(".srt"));
+        assert_eq!(deck.sibling_names(0), ["a/film.srt"]);
     }
 
     /// The 7z of Codex's finding (2027-01-01): a file of far more than any piece of scene art

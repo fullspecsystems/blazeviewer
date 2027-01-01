@@ -1935,14 +1935,13 @@ impl AppCore {
     }
 
     /// Data that was left aside among an archive's photos comes back with the others when somebody asks for one of them, as in a folder on a disk.
+    /// A photo's caption that somebody asks for comes alone: the other photos keep theirs.
     fn bring_back_whats_aside(&mut self, name: &str) {
         let Some(scope) = &mut self.archive_scope else {
             return;
         };
-        let has = |s: &Arc<dyn ItemSource>| (0..s.len()).any(|i| s.name(i) == name);
-        let all = scope.full.with_those_aside();
-        if let Some(all) = all.filter(|all| !has(&scope.full) && has(all)) {
-            scope.full = all;
+        if let Some(with) = scope.full.with_the_one_asked_for(name) {
+            scope.full = with;
         }
     }
 
