@@ -124,6 +124,10 @@ pub enum Kind {
     Xbin,
 }
 
+/// How long blinking text is there, and then how long it's gone: VGA changes over every 16
+/// pictures of its 70 a second.
+pub const BLINK_HALF: std::time::Duration = std::time::Duration::from_micros(228_571);
+
 /// How a picture is drawn. Spacing and aspect don't depend on each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Look {

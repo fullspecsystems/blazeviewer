@@ -236,7 +236,7 @@ impl ScenePicture {
             cell: (if look.nine { 9 } else { 8 }, art.font.height()),
             dos_aspect: look.dos_aspect,
             ice: look.ice,
-            blinks: art.has_blink && !look.ice,
+            blinks: self.blinks(),
             cut_short: art.cut_short,
         }
     }
@@ -250,7 +250,21 @@ impl ScenePicture {
     /// without one. Never more than [`crate::MAX_REGION_PIXELS`]: a larger piece comes out
     /// smaller, and its detail comes from [`ScenePicture::render_region`].
     pub fn draw_whole(&self, fit: Option<FitBox>) -> Result<DecodedImage, DecodeError> {
-        let look = self.look();
+        self.draw_phase(fit, false)
+    }
+
+    /// Whether some of its text blinks in the look it's drawn in. With iCE colours nothing does.
+    pub fn blinks(&self) -> bool {
+        self.art.has_blink && !self.look().ice
+    }
+
+    /// [`draw_whole`](Self::draw_whole) in one of blinking's two halves: `dark` is the one in
+    /// which blinking text isn't there. The two change over every [`blaze_ansi::BLINK_HALF`].
+    pub fn draw_phase(&self, fit: Option<FitBox>, dark: bool) -> Result<DecodedImage, DecodeError> {
+        let look = Look {
+            blink_off: dark,
+            ..self.look()
+        };
         let (own_width, own_height) = self.art.size(look);
         let (mut width, mut height) = match fit {
             Some(fit) => self
@@ -512,6 +526,34 @@ mod tests {
             assert_eq!(scene_text("a.ans", &file).unwrap(), "Hi\n");
             assert_eq!(scene_info("a.nfo", b"x").unwrap().kind, "DOS Text");
         });
+    }
+
+    /// Blinking text is there in one half and gone in the other, and only without iCE colours.
+    #[test]
+    fn the_two_halves_of_blinking_differ_where_text_blinks() {
+        let file = modern(b"\x1b[5;37mX\x1b[0m Y");
+        let pictures = |ice| {
+            with_look(SceneLook::AsFile, ice, || {
+                let picture = ScenePicture::open("a.ans", &file).unwrap();
+                let lit = picture.draw_phase(None, false).unwrap();
+                let dark = picture.draw_phase(None, true).unwrap();
+                (picture.blinks(), lit.pixels, dark.pixels)
+            })
+        };
+        let (blinks, lit, dark) = pictures(SceneIce::AsFile);
+        assert!(blinks);
+        // The first cell's text is gone in the dark half, and the steady Y is the same in both.
+        let cell = |pixels: &[u8], column: usize| -> Vec<u8> {
+            (0..16)
+                .flat_map(|y| pixels[(y * 640 + column * 8) * 4..][..32].to_vec())
+                .collect()
+        };
+        assert_ne!(cell(&lit, 0), cell(&dark, 0));
+        assert!(cell(&dark, 0).chunks(4).all(|px| px[..3] == [0, 0, 0]));
+        assert_eq!(cell(&lit, 2), cell(&dark, 2));
+        let (blinks, lit, dark) = pictures(SceneIce::Bright);
+        assert!(!blinks);
+        assert_eq!(lit, dark);
     }
 
     /// The viewer's choice goes over the file's, and changing it is a new look.
