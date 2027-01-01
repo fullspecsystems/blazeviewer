@@ -26,7 +26,7 @@ pub const INLINE_SIZE: f32 = 16.0;
 
 /// A **semantic** icon — named for meaning, not glyph, so changing the glyph is a
 /// one-line edit here, never at the call sites.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Lock,
     Warning,
@@ -142,6 +142,12 @@ pub enum Icon {
     Pin,
     /// Browse: the photo that's in the viewer (matches SF `eye`).
     Eye,
+    EyeSlash,
+    /// A picture that isn't shown, in a page of text.
+    Image,
+    /// Something to do, in a page of text, and when it's done. Drawn for Blaze: a font's own are in two sizes, and one is in colour.
+    BoxEmpty,
+    BoxChecked,
     /// Browse itself, on the toolbar and the welcome screen (matches SF `list.bullet.rectangle`).
     Browse,
 }
@@ -240,6 +246,10 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Drive => glyph!("hard-drive"),
         Icon::Pin => glyph!("thumbtack"),
         Icon::Eye => glyph!("eye"),
+        Icon::EyeSlash => glyph!("eye-slash"),
+        Icon::Image => glyph!("image"),
+        Icon::BoxEmpty => glyph!("box-empty"),
+        Icon::BoxChecked => glyph!("box-checked"),
         Icon::Browse => glyph!("rectangle-list"),
     }
 }
@@ -543,6 +553,10 @@ mod tests {
             Icon::Drive,
             Icon::Pin,
             Icon::Eye,
+            Icon::EyeSlash,
+            Icon::Image,
+            Icon::BoxEmpty,
+            Icon::BoxChecked,
             Icon::Browse,
         ] {
             let img = rasterize_white(svg(icon), 32).expect("icon should rasterize");

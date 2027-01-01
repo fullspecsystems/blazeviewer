@@ -14,6 +14,9 @@ use cosmic_text::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+mod flow;
+pub use flow::{Flow, Kind, Manner, Room, Row, Side};
+
 /// Which picture of a letter: the font, the letter, its size and how far it is between two pixels.
 pub type GlyphKey = cosmic_text::CacheKey;
 
@@ -24,6 +27,14 @@ pub struct Styled {
     pub to: u32,
     pub bold: bool,
     pub italic: bool,
+}
+
+/// The attributes of a line, before some of its letters get others. The line's own are said for all of it: what has none counts for
+/// nothing when a word is looked at, and then the end of a word gets the font of its beginning (cosmic-text 0.19, `ShapeWord::build`).
+fn all_of(text: &str, plain: &Attrs) -> AttrsList {
+    let mut list = AttrsList::new(plain);
+    list.add_span(0..text.len(), plain);
+    list
 }
 
 /// A letter to draw.
@@ -141,6 +152,9 @@ pub struct TextFont {
     swash: SwashCache,
     family: String,
     regular: fontdb::ID,
+    /// The font that the rest of Blaze's window has, for a page of words: its name and its regular letters.
+    reading: String,
+    reads: fontdb::ID,
 }
 
 impl TextFont {
@@ -217,19 +231,26 @@ impl TextFont {
             Some(family) => same(family)?,
             None => called.first()?.0.clone(),
         };
-        for face in blaze_fonts::interface()
-            .iter()
-            .chain(blaze_fonts::fallbacks())
-            .chain(blaze_fonts::emoji())
-        {
+        let mut reads = None;
+        for face in blaze_fonts::interface() {
+            let ids = db.load_font_source(source(face));
+            reads = reads.or(ids.first().copied());
+        }
+        for face in (blaze_fonts::fallbacks().iter()).chain(blaze_fonts::emoji()) {
             db.load_font_source(source(face));
         }
+        let name_of = |id| Some(db.face(id)?.families.first()?.0.clone());
+        let (reading, reads) = reads
+            .and_then(|id| Some((name_of(id)?, id)))
+            .unwrap_or((family.clone(), regular));
         db.set_monospace_family(&family);
         let mut font = TextFont {
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
             swash: SwashCache::new(),
             family,
             regular,
+            reading,
+            reads,
         };
         // A file that isn't a font after all.
         font.fonts.get_font(regular, Weight::NORMAL)?;
@@ -246,6 +267,36 @@ impl TextFont {
         Some(font)
     }
 
+    /// The same as [`Self::open`], with the bold and slanted letters that a page of words needs.
+    pub fn open_for_pages(family: &str) -> Option<Self> {
+        let mut font = Self::open(family)?;
+        for face in blaze_fonts::interface_styles() {
+            font.fonts.db_mut().load_font_source(source(face));
+        }
+        // They're made ready here, too.
+        let all = [(400, false), (600, false), (700, false), (400, true)];
+        for (weight, italic) in all {
+            let kind = Kind {
+                from: 0,
+                to: 1,
+                weight,
+                italic,
+                even: false,
+                px: 16.0,
+            };
+            let of = Manner {
+                weight: 400,
+                even: false,
+                px: 16.0,
+                line: 24.0,
+                width: 100.0,
+                side: Side::Begin,
+            };
+            font.flow("a", &[kind], &[], of);
+        }
+        Some(font)
+    }
+
     /// One that isn't a file.
     pub fn from_bytes(font: &'static [u8]) -> Option<Self> {
         Self::of(vec![Source::Binary(Arc::new(font))])
@@ -257,7 +308,13 @@ impl TextFont {
     }
 
     pub fn sizes(&mut self, px: f32) -> Sizes {
-        let Some(font) = self.fonts.get_font(self.regular, Weight::NORMAL) else {
+        self.sizes_of(true, px)
+    }
+
+    /// `even`: of the font for code, and not of the one for words.
+    pub fn sizes_of(&mut self, even: bool, px: f32) -> Sizes {
+        let id = if even { self.regular } else { self.reads };
+        let Some(font) = self.fonts.get_font(id, Weight::NORMAL) else {
             return Sizes {
                 advance: px * 0.6,
                 ascent: px * 0.8,
@@ -290,7 +347,7 @@ impl TextFont {
                 .disable(FeatureTag::CONTEXTUAL_ALTERNATES);
             plain = plain.font_features(off);
         }
-        let mut attrs = AttrsList::new(&plain);
+        let mut attrs = all_of(text, &plain);
         for s in styles.iter().filter(|s| s.from < s.to) {
             let mut own = plain.clone();
             if s.bold {
@@ -308,26 +365,10 @@ impl TextFont {
             bytes: text.len() as u32,
             ..Line::default()
         };
-        // Large letters don't need four pictures for the places between two pixels.
-        let whole = px > 48.0;
         for laid in &laid {
             let begin = line.width;
-            for glyph in &laid.glyphs {
-                let mut at = glyph.physical((begin, 0.0), 1.0);
-                if whole {
-                    at = cosmic_text::PhysicalGlyph {
-                        x: (begin + glyph.x + glyph.font_size * glyph.x_offset).round() as i32,
-                        ..at
-                    };
-                    at.cache_key.x_bin = cosmic_text::SubpixelBin::Zero;
-                }
-                line.glyphs.push(Glyph {
-                    key: at.cache_key,
-                    x: at.x,
-                    y: at.y,
-                    at: glyph.start as u32,
-                });
-            }
+            line.glyphs
+                .extend(laid.glyphs.iter().map(|g| place(g, begin)));
             cells(text, &laid.glyphs, begin, &mut line.cells);
             line.width += laid.w;
         }
@@ -354,6 +395,34 @@ impl TextFont {
             ink,
         })
     }
+}
+
+/// Where a letter goes in a line that begins at `begin`.
+fn place(glyph: &cosmic_text::LayoutGlyph, begin: f32) -> Glyph {
+    let mut at = glyph.physical((begin, 0.0), 1.0);
+    // Large letters don't need four pictures for the places between two pixels.
+    if glyph.font_size > 48.0 {
+        at.x = (begin + glyph.x + glyph.font_size * glyph.x_offset).round() as i32;
+        at.cache_key.x_bin = cosmic_text::SubpixelBin::Zero;
+    }
+    Glyph {
+        key: at.cache_key,
+        x: at.x,
+        y: at.y,
+        at: glyph.start as u32,
+    }
+}
+
+/// The word that has this letter, or the space or sign that it is, as bytes of the text.
+pub fn word_at(text: &str, at: usize) -> (usize, usize) {
+    let mut last = (0, 0);
+    for (from, word) in text.split_word_bound_indices() {
+        last = (from, from + word.len());
+        if at < last.1 {
+            break;
+        }
+    }
+    last
 }
 
 fn source(face: &blaze_fonts::Face) -> Source {

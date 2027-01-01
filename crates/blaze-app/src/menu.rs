@@ -18,10 +18,12 @@
 //! registered accelerator would double-fire.
 
 use blaze_app_core::command_target::{FileCommand, FileCommands};
+use blaze_app_core::media::Media;
 use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 
 use crate::action::Action;
 use crate::keymap::Keymap;
+use crate::text_menu;
 
 /// Show a file in the program that the system has for folders. On Linux that's a different one for each desktop.
 const SHOW_IN_FILES: &str = if cfg!(windows) {
@@ -95,6 +97,8 @@ pub mod ids {
     pub const SHOW_ARCHIVES: &str = "show_archives";
     /// Matches `Action::ShowAudio.id()` (task #179).
     pub const SHOW_AUDIO: &str = "show_audio";
+    /// View ▸ Show: a kind of files without an action of its own, followed by its number (task #290).
+    pub const SHOW_KIND_PREFIX: &str = "show_kind_";
     /// Matches `Action::PlayFolder.id()` (task #179).
     pub const PLAY_FOLDER: &str = "play_folder";
     /// Matches `Action::ShowTranscript.id()` (task #293).
@@ -414,6 +418,10 @@ pub enum MenuAction {
     Recursive,
     ShowArchives,
     ShowAudio,
+    /// View ▸ Show: the viewer stops on this kind of files, or passes over them.
+    ShowKind(Media),
+    /// What belongs to the text on the screen (task #173).
+    Text(text_menu::Command),
     PlayFolder,
     ShowTranscript,
     Refresh,
@@ -469,6 +477,7 @@ pub fn shell_runs(action: MenuAction) -> bool {
         MenuAction::NewFolder | MenuAction::PutChecked(_) | MenuAction::Browse => true,
         MenuAction::Selection(Action::BrowseGrid | Action::BrowseList) => true,
         MenuAction::BrowseSidebar | MenuAction::SelectChecked => true,
+        MenuAction::ShowKind(_) | MenuAction::Text(_) => true,
         #[cfg(all(unix, not(target_os = "macos")))]
         MenuAction::DiscTitles => true,
         _ => false,
@@ -497,6 +506,8 @@ impl MenuAction {
             MenuAction::SelectChecked => Action::SelectAll,
             MenuAction::NewFolder
             | MenuAction::BrowseSidebar
+            | MenuAction::ShowKind(_)
+            | MenuAction::Text(_)
             | MenuAction::Browse
             | MenuAction::PutChecked(_) => Action::Refresh,
             MenuAction::Exit => Action::Quit,
@@ -676,18 +687,57 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
                 | Action::BrowseList
                 | Action::GoToFolder),
             ) => MenuAction::Selection(a),
-            _ => {
-                let slot = other.strip_prefix(SORT_SELECTED_PREFIX)?.parse().ok()?;
-                MenuAction::SortSelected(slot)
+            _ if text_menu::Command::from_id(other).is_some() => {
+                MenuAction::Text(text_menu::Command::from_id(other)?)
             }
+            _ => match other.strip_prefix(SHOW_KIND_PREFIX) {
+                Some(kind) => {
+                    let kind: usize = kind.parse().ok()?;
+                    MenuAction::ShowKind(*Media::ALL.get(kind)?)
+                }
+                None => {
+                    let slot = other.strip_prefix(SORT_SELECTED_PREFIX)?.parse().ok()?;
+                    MenuAction::SortSelected(slot)
+                }
+            },
         },
     };
     Some(action)
 }
 
+/// The kinds of files in View ▸ Show (task #290), as far as they're switched on. Each one's item: archives and audio have an
+/// action, which somebody can give a key. What Blaze can't show isn't in it.
+pub fn shown_kinds() -> impl Iterator<Item = (Media, MenuAction)> {
+    let on = |kind: &Media| match kind {
+        Media::Audio => blaze_app_core::audio::enabled(),
+        Media::Code => blaze_app_core::text_file::enabled(),
+        Media::Other => false,
+        _ => true,
+    };
+    Media::ALL.into_iter().filter(on).map(|kind| {
+        let action = match kind {
+            Media::Archive => MenuAction::ShowArchives,
+            Media::Audio => MenuAction::ShowAudio,
+            _ => MenuAction::ShowKind(kind),
+        };
+        (kind, action)
+    })
+}
+
+/// A kind's words there, and whether it has a check mark. Code and data can go by the folder, which is neither on nor off. Neither
+/// Windows' menus nor ours have a mark for that, as the Mac's do, so the words say it, with the word that Settings has.
+pub fn kind_state(kind: Media, s: &crate::contract::MenuState) -> (String, bool) {
+    let by_folder = kind == Media::Code && s.code_by_folder;
+    let words = match by_folder {
+        true => format!("{} (Automatic)", kind.words()),
+        false => kind.words().into(),
+    };
+    (words, s.viewed.has(kind) && !by_folder)
+}
+
 /// A folder's name may hold an `&`, which a Windows menu would take for the next letter's
 /// underline ("Beta & Co" showed as "Beta  Co" with the C underlined). muda passes it through.
-fn mnemonic_safe(name: &str) -> String {
+pub fn mnemonic_safe(name: &str) -> String {
     name.replace('&', "&&")
 }
 
@@ -796,10 +846,8 @@ pub struct ViewChecks {
     pub fill: CheckMenuItem,
     pub original: CheckMenuItem,
     pub recursive: CheckMenuItem,
-    /// View ▸ Show ▸ Archives (task #104): checked while archives show as folder doors.
-    pub show_archives: CheckMenuItem,
-    /// View ▸ Show ▸ Audio Files (task #179), only while audio is switched on.
-    pub show_audio: Option<CheckMenuItem>,
+    /// View ▸ Show: the kinds of files that the viewer stops on (task #290).
+    pub shown: Vec<(Media, CheckMenuItem)>,
     /// Playback ▸ Play Folder (task #179), likewise.
     pub play_folder: Option<CheckMenuItem>,
     pub fullscreen: CheckMenuItem,
@@ -876,6 +924,8 @@ pub struct BuiltMenu {
     /// The Playback ▸ Audio Track flyout (task #99) — same rebuilt-per-file contract
     /// (and the same ⚠ never-disable-the-holder rule) as `subtitle_tracks`.
     pub audio_tracks: Submenu,
+    /// View > Text, filled for the file on the screen by [`fill_text`].
+    pub text: Submenu,
     pub speeds: SpeedMenu,
     pub chapters: Submenu,
     pub titles: Submenu,
@@ -1004,6 +1054,46 @@ pub fn fill_quick_sort(
     }
     let _ = sub.append(&PredefinedMenuItem::separator());
     let _ = sub.append(&item(ids::QUICK_SORT_SETTINGS, "Configure Slots\u{2026}"));
+}
+
+/// Fill View > Text. `None`: the file on the screen isn't a text.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub fn fill_text(sub: &Submenu, text: Option<&text_menu::State>, source_keys: &str) {
+    while sub.remove_at(0).is_some() {}
+    match text {
+        Some(text) => append_text(&text.rows(true, source_keys), |row| _ = sub.append(row)),
+        None => {
+            let none = MenuItem::with_id("text_none", "No Text File", false, None);
+            let _ = sub.append(&none);
+        }
+    }
+}
+
+/// A text's commands as Windows' menu items.
+fn append_text(rows: &[text_menu::Row], mut append: impl FnMut(&dyn muda::IsMenuItem)) {
+    let one = |i: &text_menu::Item, append: &mut dyn FnMut(&dyn muda::IsMenuItem)| {
+        let (id, label) = (i.command.id(), mnemonic_safe(&i.label));
+        match i.on {
+            Some(on) => append(&CheckMenuItem::with_id(id, label, i.enabled, on, None)),
+            None => append(&MenuItem::with_id(id, label, i.enabled, None)),
+        }
+    };
+    for row in rows {
+        match row {
+            text_menu::Row::Item(i) => one(i, &mut append),
+            text_menu::Row::Line => append(&PredefinedMenuItem::separator()),
+            text_menu::Row::Encodings(all) => {
+                let sub = Submenu::new("Text Encoding", true);
+                for (n, i) in all.iter().enumerate() {
+                    if n == 1 {
+                        let _ = sub.append(&PredefinedMenuItem::separator());
+                    }
+                    one(i, &mut |item| _ = sub.append(item));
+                }
+                append(&sub);
+            }
+        }
+    }
 }
 
 /// Fill File ▸ Move Selected To: the same folders, for everything that's selected (task #259).
@@ -1418,17 +1508,25 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         ids::RECURSIVE,
         &labeled(keymap, "Recursive (This Folder)", Action::Recursive),
     );
-    // Show archives as browsable folder doors (task #104) — unbound by default, so no hint.
-    let show_archives = check_item(ids::SHOW_ARCHIVES, "Archives");
-    // View ▸ Show: what browsing lists besides pictures and videos. Audio Files only while
-    // audio is switched on (task #179).
-    let show_audio =
-        blaze_app_core::audio::enabled().then(|| check_item(ids::SHOW_AUDIO, "Audio Files"));
+    // View ▸ Show: the kinds of files that the viewer stops on (task #290).
     let show = Submenu::new("Show", true);
-    let _ = show.append(&show_archives);
-    if let Some(a) = &show_audio {
-        let _ = show.append(a);
-    }
+    let shown: Vec<_> = shown_kinds()
+        .map(|(kind, action)| {
+            let words = mnemonic_safe(kind.words());
+            let item = match action {
+                MenuAction::ShowKind(_) => {
+                    let number = kind as usize;
+                    check_item(&format!("{}{number}", ids::SHOW_KIND_PREFIX), &words)
+                }
+                _ => {
+                    let action = action.to_action();
+                    check_item(action.id(), &labeled(keymap, &words, action))
+                }
+            };
+            let _ = show.append(&item);
+            (kind, item)
+        })
+        .collect();
     // Derive the hint from the keymap (F is the primary now, cross-platform), not a hardcoded
     // F11 — so the menu, the help overlay, and the toolbar's exit toast all advertise one key.
     let fullscreen = check_item(
@@ -1453,6 +1551,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let step_down = item(ids::SLIDESHOW_FASTER, "Slideshow Faster\t[");
     let step_up = item(ids::SLIDESHOW_SLOWER, "Slideshow Slower\t]");
 
+    let text = Submenu::new("Text", true);
     let view = Submenu::new("&View", true);
     let _ = view.append_items(&[
         &fit,
@@ -1465,6 +1564,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &fullscreen,
         &recursive,
         &show,
+        &text,
         &item(ids::REFRESH, &labeled(keymap, "Refresh", Action::Refresh)),
         &slideshow,
         &step_down,
@@ -1684,6 +1784,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         quick_sort,
         selection,
         audio_tracks,
+        text,
         speeds,
         chapters,
         titles,
@@ -1693,8 +1794,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
             fill,
             original,
             recursive,
-            show_archives,
-            show_audio,
+            shown,
             play_folder,
             fullscreen,
             slideshow,
@@ -1762,6 +1862,7 @@ pub fn menu_bar_spec(
     has_titles: bool,
     browse: &BrowseMenu,
     commands: &FileCommands,
+    text: Option<&text_menu::State>,
 ) -> Vec<MenuGroup> {
     let (browse_keys, put) = (browse.keys, &browse.put);
     let put_words = put_words(put);
@@ -2009,19 +2110,8 @@ pub fn menu_bar_spec(
                     s.recursive,
                 ),
                 // Windows has these in a View ▸ Show submenu; this menu has no submenus, so they
-                // keep their full names here.
-                check(
-                    MenuAction::ShowArchives,
-                    "Show Archives",
-                    true,
-                    s.show_archives,
-                ),
-                check(
-                    MenuAction::ShowAudio,
-                    "Show Audio Files",
-                    true,
-                    s.show_audio,
-                ),
+                // keep their full names here. All of them are put in this one's place below.
+                check(MenuAction::ShowArchives, "", true, false),
                 item(MenuAction::Refresh, &l("Refresh", Action::Refresh), true),
                 check(MenuAction::Slideshow, "Slideshow\tS", true, s.slideshow),
                 // Retitled in Export mode, where `[` / `]` step the quality (task #89).
@@ -2296,14 +2386,54 @@ pub fn menu_bar_spec(
             });
         }
     }
-    // Audio Files only while audio is switched on (task #179).
+    // The kinds of files, as in View ▸ Show on Windows (task #290).
+    for g in &mut groups {
+        let here = |r: &MenuRow| matches!(r, MenuRow::Item { action, .. } if *action == MenuAction::ShowArchives);
+        if let Some(at) = g.items.iter().position(here) {
+            let kinds = shown_kinds().map(|(kind, action)| {
+                let (words, on) = kind_state(kind, s);
+                let hint = match action {
+                    MenuAction::ShowKind(_) => String::new(),
+                    _ => l("", action.to_action()),
+                };
+                check(action, &format!("Show {words}{hint}"), true, on)
+            });
+            g.items.splice(at..=at, kinds);
+        }
+    }
+    // What Windows has in View > Text. A menu here has no flyouts, so it's one of its own, as long as there's a text (task #173).
+    if let Some(text) = text {
+        let one = |i: &text_menu::Item| match i.on {
+            Some(on) => check(MenuAction::Text(i.command), &i.label, i.enabled, on),
+            None => item(MenuAction::Text(i.command), &i.label, i.enabled),
+        };
+        let (mut items, mut encodings) = (Vec::new(), Vec::new());
+        for row in text.rows(true, &text_source_keys(keymap)) {
+            match row {
+                text_menu::Row::Item(i) => items.push(one(&i)),
+                text_menu::Row::Line => items.push(sep()),
+                text_menu::Row::Encodings(all) => encodings = all.iter().map(one).collect(),
+            }
+        }
+        if !encodings.is_empty() {
+            items.push(sep());
+            items.extend(encodings);
+        }
+        let view = groups.iter().position(|g| g.title == "View");
+        let text = MenuGroup {
+            title: "Text",
+            items,
+        };
+        groups.insert(view.map_or(0, |v| v + 1), text);
+    }
+    // Play Folder only while audio is switched on (task #179).
     if !blaze_app_core::audio::enabled() {
         for g in &mut groups {
             g.items.retain(|r| {
                 !matches!(
                     r,
                     MenuRow::Item {
-                        action: MenuAction::ShowAudio | MenuAction::PlayFolder,
+                        action: MenuAction::PlayFolder,
                         ..
                     }
                 )
@@ -2504,6 +2634,11 @@ pub fn menu_nav_key(nav: &mut MenuNav, groups: &[MenuGroup], key: MenuKey) -> Me
     Out::Consumed
 }
 
+/// Show Source's keys, as the menus say them.
+pub fn text_source_keys(keymap: &Keymap) -> String {
+    shortcut_hint(keymap, Action::ShowSource, false)
+}
+
 /// Build the right-click **photo context menu** (task #41): a fresh popup of the most
 /// common per-photo commands, shown over the image at the cursor. Reuses the menu-bar item
 /// ids, so a click dispatches through the same [`action_for`] → [`Action`] path as the bar
@@ -2515,10 +2650,26 @@ pub fn build_context_menu(
     state: &crate::contract::ContextMenuState,
     quick_sort_slots: &[blaze_app_core::quick_sort::QuickSortSlot],
     keymap: &Keymap,
+    text: Option<&text_menu::State>,
+    text_selected: bool,
 ) -> Menu {
     let menu = Menu::new();
     let sep = || PredefinedMenuItem::separator();
 
+    // What belongs to a text leads, as on the Mac (task #173).
+    let photo = text.is_none_or(|t| t.picture);
+    if let Some(text) = text {
+        if text_selected && !photo {
+            let _ = menu.append(&item(ids::COPY, "Copy\tCtrl+C"));
+        }
+        if !photo {
+            let all = item(Action::SelectAll.id(), "Select All\tCtrl+A");
+            let _ = menu.append_items(&[&all, &sep()]);
+        }
+        let keys = text_source_keys(keymap);
+        append_text(&text.rows(false, &keys), |row| _ = menu.append(row));
+        let _ = menu.append(&sep());
+    }
     // A PDF text selection leads (task #182, Mac parity).
     if state.has_text_selection {
         let _ = menu.append_items(&[&item(ids::COPY_PDF_TEXT, "Copy Text\tCtrl+C"), &sep()]);
@@ -2529,11 +2680,15 @@ pub fn build_context_menu(
         &item(ids::PREVIOUS, "Previous"),
         &item(ids::RANDOM, "Random"),
         &item(ids::RANDOM_PREV, "Previous Random"),
-        &sep(),
-        // Transforms.
-        &item(ids::ROTATE_LEFT, "Rotate Left"),
-        &item(ids::ROTATE_RIGHT, "Rotate Right"),
     ]);
+    // Transforms.
+    if photo {
+        let _ = menu.append_items(&[
+            &sep(),
+            &item(ids::ROTATE_LEFT, "Rotate Left"),
+            &item(ids::ROTATE_RIGHT, "Rotate Right"),
+        ]);
+    }
     // Compare (task #43): the pin item flips to its unpin reading on the pinned photo;
     // the flip appears only once a pin exists (matching the menu bar's enable gate).
     let pin_label = if state.compare_pinned_here {
@@ -2544,9 +2699,11 @@ pub fn build_context_menu(
     let _ = menu.append_items(&[
         &sep(),
         &item(Action::ToggleSelected.id(), select_label(state.selected)),
-        &item(ids::COMPARE_PIN, pin_label),
     ]);
-    if state.compare_pinned {
+    if photo {
+        let _ = menu.append(&item(ids::COMPARE_PIN, pin_label));
+    }
+    if state.compare_pinned && photo {
         let _ = menu.append(&item(ids::COMPARE_TOGGLE, "Compare with Pinned"));
     }
     // Play/Pause only for a photo with a motion component (animated / Live Photo).
@@ -2556,21 +2713,29 @@ pub fn build_context_menu(
     // Auto-advance slideshow (a toggle — one label covers start + stop).
     let _ = menu.append_items(&[&sep(), &item(ids::SLIDESHOW, "Start/Stop Slideshow")]);
     // Clipboard group.
-    let _ = menu.append_items(&[
-        &sep(),
+    let _ = menu.append(&sep());
+    if photo {
         // Always pixels, even with text selected (Ctrl+C prefers the selection).
-        &item(
-            ids::COPY_PAGE_IMAGE,
-            if state.pdf_page {
-                "Copy Page as Image"
-            } else {
-                "Copy Image"
-            },
-        ),
+        let words = match state.pdf_page {
+            true => "Copy Page as Image",
+            false => "Copy Image",
+        };
+        let _ = menu.append(&item(ids::COPY_PAGE_IMAGE, words));
+    } else if !text_selected {
+        // With nothing selected, Copy means the file.
+        let _ = menu.append(&item(ids::COPY, "Copy File"));
+    }
+    let details = match photo {
+        true => "Copy Image Details",
+        false => "Copy Details",
+    };
+    let _ = menu.append_items(&[
         &item(ids::COPY_PATH, "Copy File Path"),
-        &item(ids::COPY_IMAGE_DETAILS, "Copy Image Details"),
-        &item(ids::COPY_IMAGE_TEXT, "Copy Text from Image"),
+        &item(ids::COPY_IMAGE_DETAILS, details),
     ]);
+    if photo {
+        let _ = menu.append(&item(ids::COPY_IMAGE_TEXT, "Copy Text from Image"));
+    }
     // Quick Sort moves individual files only. A disc can be revealed but never moved.
     if state.can_modify_file {
         let sub = Submenu::new("Quick Sort", true);
@@ -2583,12 +2748,14 @@ pub fn build_context_menu(
     // for the images that have any. This menu is for commands that apply to any
     // photo. Both remain in the Edit menu and are bindable in Settings.
     // AI image description (task #44).
-    let _ = menu.append_items(&[
-        &sep(),
-        &item(ids::DESCRIBE, "Describe Image"),
-        &item(ids::ASK_IMAGE, "Ask About Image…"),
-        &item(ids::COPY_DESCRIPTION, "Copy AI Description"),
-    ]);
+    if photo {
+        let _ = menu.append_items(&[
+            &sep(),
+            &item(ids::DESCRIBE, "Describe Image"),
+            &item(ids::ASK_IMAGE, "Ask About Image…"),
+            &item(ids::COPY_DESCRIPTION, "Copy AI Description"),
+        ]);
+    }
     // File group: Export (task #89 — any still, archive entries included), then Reveal.
     // The separator only when the group has a row (macOS parity).
     if state.can_export || state.can_reveal {
@@ -3080,6 +3247,45 @@ mod tests {
             Some(MenuAction::SortSelected(3))
         );
         assert_eq!(action_for("sort_selected:x"), None);
+    }
+
+    /// View > Show: every kind that's switched on has an item, whose id leads back to it. What Blaze can't show has none.
+    #[test]
+    fn view_show_has_every_kind() {
+        blaze_app_core::text_file::switch(true);
+        let built = build_menu(&Keymap::defaults());
+        let mut kinds = Vec::new();
+        for (kind, action) in shown_kinds() {
+            let id = match action {
+                MenuAction::ShowKind(_) => format!("{}{}", ids::SHOW_KIND_PREFIX, kind as usize),
+                _ => action.to_action().id().to_string(),
+            };
+            assert_eq!(action_for(&id), Some(action), "{id}");
+            let words = find_text(&built.menu.items(), &id).expect(&id);
+            let words = words.split('\t').next().unwrap();
+            assert_eq!(words.replace("&&", "&"), kind.words());
+            kinds.push(kind);
+        }
+        assert!(kinds.contains(&Media::Photo) && kinds.contains(&Media::Code));
+        assert!(!kinds.contains(&Media::Other));
+        let past_the_last = format!("{}{}", ids::SHOW_KIND_PREFIX, Media::ALL.len());
+        assert_eq!(action_for(&past_the_last), None);
+    }
+
+    /// The item has no mark for something between on and off, so its words say it.
+    #[test]
+    fn code_that_goes_by_the_folder_says_so() {
+        let mut s = crate::contract::MenuState {
+            viewed: blaze_app_core::media::Types::default().with(Media::Code, true),
+            ..Default::default()
+        };
+        let state = |s: &_, kind| kind_state(kind, s);
+        assert_eq!(state(&s, Media::Code), ("Code & Data".into(), true));
+        assert!(!state(&s, Media::Photo).1);
+        s.code_by_folder = true;
+        let words = "Code & Data (Automatic)";
+        assert_eq!(state(&s, Media::Code), (words.into(), false));
+        assert_eq!(state(&s, Media::Photo).0, "Photos");
     }
 
     /// Configure Slots… opens Settings on its Quick Sort tab, from either flyout. It used to

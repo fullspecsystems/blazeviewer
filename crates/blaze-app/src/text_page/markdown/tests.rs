@@ -1,0 +1,340 @@
+use super::*;
+use blaze_app_core::text_file::markdown;
+use blaze_hud::text_lines::TextFont;
+use lay::Laid;
+use std::rc::Rc;
+
+const TEXT: &str = "# The Title\n\nFirst **bold words** and [a link](https://example.com).\n\n\
+    - one\n- two\n\n> A quote.\n\n| a | b |\n|---|--:|\n| left | right |\n\n```\nlet a = 1;\n\nlet b = 2;\n```\n\n\
+    ## The End\n\nSee [above](#the-title).";
+
+/// A page without a window, as large as this.
+struct Bench {
+    page: Markdown,
+    font: Opened,
+}
+
+/// `None` on a PC without a font.
+fn bench(text: &str, width: f32, height: f32) -> Option<Bench> {
+    let font = Opened {
+        font: TextFont::open_for_pages("")?,
+        number: 1,
+    };
+    let sheet = Sheet::of(&markdown::page(text).unwrap());
+    let area = Rect::from_min_max(pos2(0.0, 40.0), pos2(width, 40.0 + height));
+    let look = Look::new(area, 2.0, 15.0, 1);
+    let page = Markdown {
+        number: 1,
+        pictures: Pictures::new(sheet.all_pictures()),
+        roll: Roll::new(lay::guesses(&sheet, &look)),
+        look: Some(look),
+        sheet,
+        ..Markdown::default()
+    };
+    Some(Bench { page, font })
+}
+
+impl Bench {
+    fn seen(&mut self) -> Vec<(usize, f32, Rc<Laid>)> {
+        let (at, off) = (self.page.roll.at, self.page.roll.off);
+        let view = self.page.look.unwrap().page.height();
+        let see = |_: &mut Roll, set: &mut Set, _| set.in_sight(at, off, view);
+        self.page.with(&mut self.font, see).unwrap()
+    }
+
+    /// The middle of this word in the window.
+    fn at(&mut self, words: &str) -> Pos2 {
+        let look = self.page.look.unwrap();
+        for (n, y, laid) in self.seen() {
+            let Some(from) = self.page.sheet.pieces[n].text.find(words) else {
+                continue;
+            };
+            let (from, to) = (from as u32, (from + words.len()) as u32);
+            for cell in &laid.cells {
+                for row in &cell.flow.rows {
+                    if let Some((a, b)) = row.line.parts(from, to).first() {
+                        let x = look.page.left() + look.left + cell.x + (a + b) / 2.0;
+                        let y = look.page.top() + y + cell.y + row.top + row.height / 2.0;
+                        return pos2(x, y);
+                    }
+                }
+            }
+        }
+        panic!("{words} isn't in the window");
+    }
+
+    fn click(&mut self, words: &str, clicks: u32) -> Option<String> {
+        let at = self.at(words);
+        self.page.press(&mut self.font, at, clicks, false);
+        self.page.release(&mut self.font, at)
+    }
+}
+
+#[test]
+fn a_click_selects_a_word_or_a_paragraph() {
+    let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {
+        return;
+    };
+    b.click("words", 1);
+    assert_eq!(b.page.copied(), None);
+    b.click("words", 2);
+    assert_eq!(b.page.copied().unwrap(), "words");
+    b.click("words", 3);
+    assert_eq!(b.page.copied().unwrap(), "First bold words and a link.");
+    // With Shift it goes on from there, and the mouse goes on from a word by words.
+    let end = b.at("quote");
+    b.page.press(&mut b.font, end, 1, true);
+    let all = b.page.copied().unwrap();
+    assert!(all.starts_with("First bold"), "{all}");
+    assert!(all.contains("two\nA qu"), "{all}");
+    b.click("bold", 2);
+    let far = b.at("link");
+    b.page.drag(&mut b.font, far);
+    assert_eq!(b.page.copied().unwrap(), "bold words and a link");
+    let back = b.at("First");
+    b.page.drag(&mut b.font, back);
+    assert_eq!(b.page.copied().unwrap(), "First bold");
+}
+
+#[test]
+fn all_of_it_is_copied_as_text() {
+    let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {
+        return;
+    };
+    let end = b.page.sheet.pieces.len() - 1;
+    let last = b.page.sheet.pieces[end].text.len() as u32;
+    b.page.chosen = Some(((0, 0), (end, last)));
+    let all = "The Title\nFirst bold words and a link.\n\u{2022} one\n\u{2022} two\nA quote.\na\tb\nleft\tright\n\
+        let a = 1;\n\nlet b = 2;\nThe End\nSee above.";
+    assert_eq!(b.page.copied().unwrap(), all);
+}
+
+#[test]
+fn a_link_is_followed_when_the_button_comes_up_on_it() {
+    let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {
+        return;
+    };
+    assert_eq!(b.click("a link", 1).unwrap(), "https://example.com");
+    assert_eq!(b.click("bold", 1), None);
+    // Somebody selects, and ends on it or begins there.
+    let (from, to) = (b.at("words"), b.at("a link"));
+    b.page.press(&mut b.font, from, 1, false);
+    b.page.drag(&mut b.font, to);
+    assert_eq!(b.page.release(&mut b.font, to), None);
+    b.page.press(&mut b.font, to, 1, false);
+    b.page.drag(&mut b.font, from);
+    assert_eq!(b.page.release(&mut b.font, from), None);
+    assert!(b.page.copied().unwrap().contains(" and a "));
+}
+
+#[test]
+fn a_links_address_shows_after_a_moment() {
+    let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {
+        return;
+    };
+    let now = Instant::now();
+    let (link, word) = (b.at("a link"), b.at("bold"));
+    b.page.hovers(&mut b.font, word, now);
+    assert!(!b.page.is_on_link() && b.page.tick(now).is_none());
+    b.page.hovers(&mut b.font, link, now);
+    assert!(b.page.is_on_link());
+    b.page.dirty = false;
+    assert_eq!(b.page.tick(now), Some(now + WAIT));
+    assert!(!b.page.dirty);
+    assert_eq!(b.page.tick(now + WAIT), None);
+    assert!(b.page.dirty && b.page.hover.unwrap().says);
+    b.page.dirty = false;
+    b.page.hovers(&mut b.font, word, now + WAIT);
+    assert!(b.page.dirty && !b.page.is_on_link());
+}
+
+#[test]
+fn words_are_found_in_all_of_the_page() {
+    let long = format!(
+        "{TEXT}\n\n{}\n\nThe last BOLD one.",
+        "Some text.\n\n".repeat(300)
+    );
+    let Some(mut b) = bench(&long, 1600.0, 900.0) else {
+        return;
+    };
+    b.page.look_for(&mut b.font, "bold");
+    let found = b.page.search().unwrap();
+    assert_eq!((found.at, found.count, found.more), (1, 2, false));
+    b.page.find_next(&mut b.font, false);
+    assert_eq!(b.page.search().unwrap().at, 2);
+    b.at("BOLD");
+    b.page.find_next(&mut b.font, false);
+    b.at("bold");
+    b.page.find_next(&mut b.font, true);
+    b.at("BOLD");
+    b.page.look_for(&mut b.font, "nowhere");
+    assert_eq!(b.page.search().unwrap().count, 0);
+    b.page.look_for(&mut b.font, "");
+    assert_eq!(b.page.search(), None);
+    // Letters of more than one byte, large and small.
+    let places = places(
+        &Sheet::of(&markdown::page("Über den \u{1F600} ÜBERN").unwrap()),
+        "über",
+    );
+    assert_eq!(places, [((0, 0), 5), ((0, 15), 20)]);
+}
+
+#[test]
+fn a_link_leads_to_a_heading_of_the_page() {
+    let long = TEXT.replace(
+        "## The End",
+        &format!("{}## The End", "Some text.\n\n".repeat(300)),
+    );
+    let Some(mut b) = bench(&long, 1600.0, 900.0) else {
+        return;
+    };
+    b.page.go_to(&mut b.font, "the-end");
+    b.at("The End");
+    let heading = b.page.sheet.anchors["the-end"];
+    assert!(b.page.top.0 <= heading);
+    b.page.go_to(&mut b.font, "the-title");
+    assert_eq!(b.page.top, (0, 0));
+    b.page.go_to(&mut b.font, "nothing");
+    assert_eq!(b.page.top, (0, 0));
+}
+
+/// Another size or width of the window leaves the same words on top.
+#[test]
+fn the_same_words_stay_on_top() {
+    let long: String = (0..400)
+        .map(|n| format!("Paragraph {n} {}\n\n", "with words ".repeat(n % 40)))
+        .collect();
+    let (Some(mut wide), Some(mut narrow)) =
+        (bench(&long, 1600.0, 900.0), bench(&long, 700.0, 900.0))
+    else {
+        return;
+    };
+    wide.page.show(&mut wide.font, (200, 0), true);
+    assert_eq!(wide.page.top, (200, 0));
+    narrow.page.show(&mut narrow.font, wide.page.top, true);
+    assert_eq!(narrow.page.top, (200, 0));
+    narrow.page.by(&mut narrow.font, 300.0);
+    assert!(narrow.page.top > (200, 0));
+}
+
+/// A picture that arrives above the words on top doesn't move them.
+#[test]
+fn a_picture_that_comes_moves_nothing() {
+    let text = format!(
+        "# Title\n\n![A cat](cat.png)\n\n{}",
+        "Some text.\n\n".repeat(300)
+    );
+    let Some(mut b) = bench(&text, 1600.0, 900.0) else {
+        return;
+    };
+    let small = b.seen()[1].2.height;
+    b.page.show(&mut b.font, (1, 3), true);
+    b.page.by(&mut b.font, 200.0);
+    let (top, y) = (b.page.top, b.seen()[0].1);
+    b.page.pictures.all[0].size = Some((600, 500));
+    b.page.cache.forget(&b.page.sheet, 1);
+    b.page.by(&mut b.font, 0.0);
+    assert_eq!((b.page.top, b.seen()[0].1), (top, y));
+    b.page.show(&mut b.font, (0, 0), true);
+    let large = b.seen()[1].2.height;
+    assert!(large > small + 400.0, "{small} and {large}");
+}
+
+/// All of it in the page's texture: words, a link, the box of a program, and a picture.
+#[test]
+fn a_page_is_drawn_in_its_colours() {
+    use super::super::place::{Cell, Place, Set};
+    use super::super::tests::{read, screen, SIZE};
+    use blaze_app_core::text_file::view::Frame;
+
+    let text = "A [link](https://example.com) ![A cat](cat.png)\n\n```\nlet a = 1;\n```";
+    let (wide, high) = (SIZE.0 as f32, SIZE.1 as f32 - 40.0);
+    let (Some(mut b), Some(mut screen)) = (bench(text, wide, high), screen("")) else {
+        return;
+    };
+    b.page.pictures.all[0].state = pictures::State::Here(4);
+    b.page.pictures.all[0].size = Some((60, 60));
+    let red = Made {
+        size: (1, 1),
+        levels: vec![vec![255, 0, 0, 255]],
+    };
+    b.page.come.push((0, red));
+    screen.page.fonts.put_for_pages("", b.font.font);
+    screen.page.markdown = b.page;
+    let mut drawn = |dark: bool| {
+        let cell = Cell {
+            px: 30.0,
+            width: 18.0,
+            height: 45.0,
+            baseline: 30.0,
+            underline: 1.0,
+            plain: false,
+        };
+        let area = Rect::from_min_max(pos2(0.0, 40.0), pos2(wide, 40.0 + high));
+        let place = Place::new(area, 2.0, cell, Set::default(), 0.0, 0.0);
+        let frame = Frame {
+            thumb: (0.0, 1.0),
+            ..Frame::default()
+        };
+        let (device, queue) = (&screen.device, &screen.queue);
+        (screen.page).draw_page(device, queue, SIZE, dark, false, &frame, &place);
+        read(&screen)
+    };
+    for dark in [true, false] {
+        let pixels = drawn(dark);
+        let at = |x: u32, y: u32| pixels[(y * SIZE.0 + x) as usize];
+        let count = |test: &dyn Fn([u8; 4]) -> bool| pixels.iter().filter(|p| test(**p)).count();
+        assert_eq!(at(5, 5), [0; 4], "the toolbar's");
+        let paper = at(5, 45);
+        assert_eq!((paper[3], paper[0] < 80), (255, dark), "{paper:?}");
+        assert_eq!(count(&|p| p == [255, 0, 0, 255]), 60 * 60, "the picture");
+        let blue = count(&|p| p[2] > p[0].saturating_add(60) && p[3] == 255);
+        assert!(blue > 50, "{blue} blue pixels");
+        // The box is as wide as the page's column, and has another colour than the paper.
+        let box_ = at(SIZE.0 / 2, SIZE.1 - 1 - 200);
+        let boxes = count(&|p| p != paper && p[3] == 255);
+        assert!(boxes > 20_000, "{boxes} that aren't paper, {box_:?}");
+    }
+}
+
+/// What a page as long as they get costs the window's thread. Run by hand, with `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "it measures"]
+fn how_long_a_long_page_takes() {
+    let part = "## Part\n\nSome **bold words** and [a link](https://example.com), and as many more as a line has.\n\n\
+        - one\n- two\n\n| a | b |\n|---|--:|\n| left | right |\n\n```rust\nlet a = 1;\n```\n\n";
+    let clock = |what: &str, since: Instant| {
+        eprintln!("  {what}: {:.1} ms", since.elapsed().as_secs_f64() * 1000.0);
+        Instant::now()
+    };
+    for parts in [10, 1_000, 10_000] {
+        let text = part.repeat(parts);
+        let blocks = markdown::page(&text).unwrap();
+        let mut now = Instant::now();
+        let sheet = Sheet::of(&blocks);
+        eprintln!("{} KB, {} pieces", text.len() / 1024, sheet.pieces.len());
+        now = clock("into pieces", now);
+        let area = Rect::from_min_max(pos2(0.0, 40.0), pos2(1600.0, 1240.0));
+        let look = Look::new(area, 2.0, 15.0, 1);
+        let guesses = lay::guesses(&sheet, &look);
+        now = clock("heights", now);
+        drop((sheet, guesses));
+        now = clock("and gone", now);
+        let Some(mut b) = bench(&text, 1600.0, 1200.0) else {
+            return;
+        };
+        now = clock("all of it, with the file read and the font opened", now);
+        b.page.show(&mut b.font, (0, 0), true);
+        now = clock("the first screen", now);
+        b.page.by(&mut b.font, 90.0);
+        now = clock("a turn of the wheel", now);
+        b.page.go_to_part(&mut b.font, 0.5);
+        now = clock("to the middle", now);
+        b.page.look_for(&mut b.font, "bold");
+        now = clock("Find", now);
+        b.page.look_for(&mut b.font, "nowhere");
+        now = clock("Find without a match", now);
+        b.page.go_to_part(&mut b.font, 1.0);
+        clock("to the end", now);
+    }
+}

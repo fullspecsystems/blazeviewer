@@ -149,7 +149,7 @@ impl AppCore {
     }
 
     /// Only files of these types, and the folders. None of them lists everything.
-    pub fn browse_set_types(&mut self, types: crate::media::Types) {
+    pub(super) fn browse_set_types(&mut self, types: crate::media::Types) {
         if self.browse.types != types {
             self.browse.types = types;
             (self.browse.looks_soon, self.browse.opens_soon) = (false, false);

@@ -14,7 +14,6 @@ use std::path::PathBuf;
 
 use blaze_app_core::browse::{At, Layout, Named, Sort, SortBy};
 use blaze_app_core::browse_picks::Pick;
-use blaze_app_core::media::Types;
 use blaze_app_core::AppCore;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -258,8 +257,8 @@ pub enum Event {
     ShowCurrent,
     /// All files are listed, or only those that Blaze can show.
     AllFiles(bool),
-    /// Only these types of media, as bits of `Media`, or all of them for 0.
-    Types(u32),
+    /// In the menu of kinds: what Browse lists, and what the viewer stops on.
+    Kinds(crate::kinds_menu::Asked),
     Layout(Layout),
     /// Show what's in a folder below its row, or hide it.
     SetOpen {
@@ -546,7 +545,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
             core.browse_show_current();
         }
         Event::AllFiles(all) => core.browse_set_all_files(all),
-        Event::Types(bits) => core.browse_set_types(Types::from_bits(bits)),
+        Event::Kinds(asked) => asked.apply(core),
         Event::Layout(layout) => {
             core.browse_take_keys(true);
             core.browse_set_layout(layout);

@@ -423,6 +423,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
                     ..Default::default()
                 },
             ),
+            None,
         )
     };
     let raw = || egui::RawInput {

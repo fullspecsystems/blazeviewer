@@ -7,6 +7,7 @@
 pub mod atlas;
 pub mod find;
 mod fonts;
+mod markdown;
 mod place;
 mod window;
 
@@ -26,7 +27,9 @@ use egui::{pos2, vec2, Color32, Rect, TextureId};
 use egui_wgpu::wgpu;
 
 use atlas::Atlas;
+use find::Looker;
 use fonts::{Fonts, Opened};
+use markdown::Markdown;
 use place::{point, Cell, Place, Row, Set};
 
 /// The same as the panels' target: premultiplied, stored as sRGB.
@@ -42,6 +45,10 @@ const STEP: Duration = Duration::from_millis(33);
 const GLIDE: f32 = 0.325;
 /// Fingers that go apart by this much make the letters a point larger.
 const PINCH: f32 = 1.08;
+const NO_FONT: (&str, &str) = (
+    "There's no font for this text",
+    "Install a font with letters of equal width, such as DejaVu Sans Mono.",
+);
 
 /// What has to be the same for the page to stay as it's drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,6 +164,8 @@ pub struct TextPage {
     wake: Wake,
     fonts: Fonts,
     lines: Lines,
+    /// A Markdown file as a page, while that's on the screen.
+    markdown: Markdown,
     atlas: Atlas,
     renderer: egui_wgpu::Renderer,
     target: wgpu::Texture,
@@ -207,6 +216,7 @@ impl TextPage {
             wake,
             fonts: Fonts::default(),
             lines: Lines::default(),
+            markdown: Markdown::default(),
             atlas: Atlas::new(true),
             renderer: egui_wgpu::Renderer::new(device, FORMAT, None, 1, false),
             target,
@@ -247,6 +257,7 @@ impl TextPage {
             (self.drawn, self.said) = (None, None);
             (self.held, self.hot, self.sideways) = (None, false, 0.0);
             (self.glides, self.spread, self.of) = (None, 1.0, None);
+            self.markdown.leave(&mut self.renderer);
             return Followed {
                 changed: was,
                 ..Followed::default()
@@ -260,9 +271,6 @@ impl TextPage {
                 legible: self.legible,
             };
         };
-        let name = core.settings.text_font.clone();
-        let dos = core.text_is_dos();
-        self.fonts.follow(&name, dos, &self.wake);
         let page = Rect::from_min_max(
             pos2(window.insets.left as f32, window.insets.top as f32),
             pos2(
@@ -270,6 +278,13 @@ impl TextPage {
                 window.size.1 as f32 - window.insets.bottom as f32,
             ),
         );
+        if core.text_page().is_some() {
+            return self.follow_page(core, window, page, of);
+        }
+        self.markdown.leave(&mut self.renderer);
+        let name = core.settings.text_font.clone();
+        let dos = core.text_is_dos();
+        self.fonts.follow(&name, dos, &self.wake);
         let px = core.settings.text_size * window.scale;
         let ligatures = core.settings.text_ligatures;
         let letters = (self.fonts.number(), px.to_bits(), ligatures);
@@ -320,10 +335,7 @@ impl TextPage {
             ..Frame::default()
         });
         self.said = if self.fonts.is_missing() {
-            Some((
-                "There's no font for this text",
-                "Install a font with letters of equal width, such as DejaVu Sans Mono.",
-            ))
+            Some(NO_FONT)
         } else {
             core.text_trouble().filter(|_| frame.lines.is_empty())
         };
@@ -364,6 +376,103 @@ impl TextPage {
         }
     }
 
+    /// The same for a Markdown page.
+    fn follow_page(
+        &mut self,
+        core: &mut AppCore,
+        window: Window,
+        page: Rect,
+        of: TextOf,
+    ) -> Followed {
+        self.fonts
+            .follow_pages(&core.settings.text_font, &self.wake);
+        let mut changed = false;
+        if let Some(font) = self.fonts.pages().filter(|_| page.is_positive()) {
+            changed = (self.markdown).follow(core, font, (page, window.scale), &self.wake);
+        }
+        let (font, missing) = self.fonts.of_pages();
+        let seen = Seen {
+            seq: core.text_seq(),
+            page,
+            scale: window.scale,
+            dark: core.hud_dark,
+            sideways: 0.0,
+            hot: self.hot || matches!(self.held, Some(Held::Thumb(_))),
+            font: (font, missing),
+            size: window.size,
+            of,
+        };
+        if !changed && self.drawn.as_ref().is_some_and(|d| d.0 == seen) {
+            return Followed {
+                shown: true,
+                changed: false,
+                legible: self.legible,
+            };
+        }
+        self.said = missing.then_some(NO_FONT);
+        self.legible = font != 0 || missing;
+        let px = core.settings.text_size * window.scale;
+        let cell = Cell {
+            px,
+            width: px * 0.6,
+            height: (px * 1.7).round(),
+            baseline: px,
+            underline: 1.0,
+            plain: false,
+        };
+        let frame = Frame {
+            thumb: self.markdown.thumb(),
+            ..Frame::default()
+        };
+        self.sideways = 0.0;
+        let place = Place::new(page, window.scale, cell, Set::default(), 0.0, 0.0);
+        let Some(renderer) = core.renderer.as_ref() else {
+            return Followed::default();
+        };
+        let (device, queue) = (renderer.device(), renderer.queue());
+        self.draw_page(
+            device,
+            queue,
+            window.size,
+            seen.dark,
+            seen.hot,
+            &frame,
+            &place,
+        );
+        (self.drawn, self.of) = (Some((seen, frame, place)), Some(of));
+        Followed {
+            shown: true,
+            changed: true,
+            legible: self.legible,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_page(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        dark: bool,
+        hot: bool,
+        frame: &Frame,
+        place: &Place,
+    ) {
+        self.markdown.load(device, queue, &mut self.renderer);
+        let theme = theme::page(dark);
+        self.render(device, queue, size, dark, |this| {
+            let ink = Ink::new(&theme);
+            let mut paper = Mesh::with_texture(ATLAS);
+            paper.add_colored_rect(place.page, ink.background);
+            let mut jobs = vec![job(place.page, paper)];
+            if let Some(font) = this.fonts.pages() {
+                jobs.extend((this.markdown).paint(font, &mut this.atlas, &theme, dark));
+            }
+            jobs.push(job(place.page, this.bar(frame, place, hot, &ink)));
+            jobs
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw(
         &mut self,
@@ -375,6 +484,22 @@ impl TextPage {
         frame: &Frame,
         place: &Place,
     ) {
+        let theme = theme::page(dark);
+        self.render(device, queue, size, dark, |this| {
+            this.paint(frame, place, &theme, hot)
+        });
+        self.lines.tidy();
+    }
+
+    /// Draw what `paint` gives into the page's texture.
+    fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        dark: bool,
+        paint: impl Fn(&mut Self) -> Vec<ClippedPrimitive>,
+    ) {
         if size != self.size {
             (self.target, self.view) = make_target(device, size);
             self.size = size;
@@ -382,13 +507,14 @@ impl TextPage {
         if self.atlas.is_dark() != dark {
             self.atlas = Atlas::new(dark);
         }
-        let mut jobs = self.paint(frame, place, &theme::page(dark), hot);
+        let mut jobs = paint(self);
         if self.atlas.is_full() {
             // Letters of other sizes and files have filled it. Those of this page alone have room.
             self.atlas = Atlas::new(dark);
-            jobs = self.paint(frame, place, &theme::page(dark), hot);
+            jobs = paint(self);
         }
-        self.lines.tidy();
+        // egui stops the program when there's nothing in a mesh.
+        jobs.retain(|j| matches!(&j.primitive, Primitive::Mesh(m) if !m.is_empty()));
         for picture in self.atlas.take_new() {
             self.renderer.update_texture(device, queue, ATLAS, &picture);
         }
@@ -434,7 +560,7 @@ impl TextPage {
     ) -> Vec<ClippedPrimitive> {
         let ink = Ink::new(page);
         let mesh = || Mesh::with_texture(ATLAS);
-        let (mut paper, mut text, mut bar) = (mesh(), mesh(), mesh());
+        let (mut paper, mut text) = (mesh(), mesh());
         paper.add_colored_rect(place.page, ink.background);
         let mut clip = place.page;
         if place.sideways > 0.0 {
@@ -455,6 +581,16 @@ impl TextPage {
                 draws.line(&mut text, n, line);
             }
         }
+        let bar = self.bar(frame, place, hot, &ink);
+        vec![
+            job(place.page, paper),
+            job(clip, text),
+            job(place.page, bar),
+        ]
+    }
+
+    fn bar(&mut self, frame: &Frame, place: &Place, hot: bool, ink: &Ink) -> Mesh {
+        let mut bar = Mesh::with_texture(ATLAS);
         if let Some(thumb) = place.thumb(frame, hot) {
             // Two round ends and what's between them.
             let round = self.atlas.disc(thumb.width() as u32);
@@ -471,16 +607,7 @@ impl TextPage {
                 bar.add_rect_with_uv(Rect::from_min_size(low, end), down, ink.thumb);
             }
         }
-        let job = |clip_rect, mesh| ClippedPrimitive {
-            clip_rect,
-            primitive: Primitive::Mesh(mesh),
-        };
-        // egui stops the program when there's nothing in a mesh.
-        [(place.page, paper), (clip, text), (place.page, bar)]
-            .into_iter()
-            .filter(|(_, mesh)| !mesh.is_empty())
-            .map(|(clip, mesh)| job(clip, mesh))
-            .collect()
+        bar
     }
 
     // --- the mouse ---------------------------------------------------------------------------------------------------
@@ -506,6 +633,11 @@ impl TextPage {
     pub fn is_text_at(&self, x: f64, y: f64) -> bool {
         let selects = matches!(self.held, Some(Held::Selects(..)));
         selects || self.held.is_none() && self.has(x, y) && !self.is_bar_at(x, y)
+    }
+
+    /// The mouse is on a link, which a click follows.
+    pub fn is_on_link(&self) -> bool {
+        self.held.is_none() && self.markdown.is_on_link()
     }
 
     fn is_bar_at(&self, x: f64, y: f64) -> bool {
@@ -548,8 +680,9 @@ impl TextPage {
             };
             if at.1 < thumb.top() || at.1 > thumb.bottom() {
                 // Beside the thumb: a page on, as anywhere.
-                let lines = (frame.lines.len() as f32 - 3.0).max(1.0);
-                core.text_scroll(if at.1 < thumb.top() { -lines } else { lines });
+                let lines = page_of(frame, place);
+                let up = at.1 < thumb.top();
+                self.by(core, if up { -lines } else { lines });
             } else {
                 self.held = Some(Held::Thumb(at.1 - thumb.top()));
             }
@@ -567,7 +700,12 @@ impl TextPage {
             _ => 1,
         };
         self.clicked = Some((now, at, clicks));
-        if let Some((line, byte)) = self.letter_at(at.0, at.1) {
+        if self.markdown.is_on() {
+            if let Some(font) = self.fonts.pages() {
+                self.markdown.press(font, at.into(), clicks, shift);
+                self.held = Some(Held::Selects(at, None));
+            }
+        } else if let Some((line, byte)) = self.letter_at(at.0, at.1) {
             core.text_press(&line, byte, clicks, shift);
             self.held = Some(Held::Selects(at, None));
         }
@@ -579,11 +717,22 @@ impl TextPage {
         let at = (x as f32, y as f32);
         self.hot = self.held.is_none() && self.is_bar_at(x, y);
         match &self.held {
-            None => false,
+            None => {
+                let here = self.has(x, y) && !self.hot;
+                match self.fonts.pages().filter(|_| here) {
+                    Some(font) => self.markdown.hovers(font, at.into(), now),
+                    None => self.markdown.left(),
+                }
+                false
+            }
             Some(Held::Thumb(below)) => {
                 let below = *below;
                 if let Some((_, frame, place)) = &self.drawn {
-                    core.text_scroll_to(place.part_at(frame, at.1 - below));
+                    let part = place.part_at(frame, at.1 - below);
+                    match self.fonts.pages().filter(|_| self.markdown.is_on()) {
+                        Some(font) => self.markdown.go_to_part(font, part),
+                        None => core.text_scroll_to(part),
+                    }
                 }
                 true
             }
@@ -601,8 +750,41 @@ impl TextPage {
     }
 
     fn select_to(&mut self, core: &mut AppCore, at: (f32, f32)) {
-        if let Some((line, byte)) = self.letter_at(at.0, at.1) {
+        if self.markdown.is_on() {
+            if let Some(font) = self.fonts.pages() {
+                self.markdown.drag(font, at.into());
+            }
+        } else if let Some((line, byte)) = self.letter_at(at.0, at.1) {
             core.text_drag(&line, byte);
+        }
+    }
+
+    /// By so many lines, down or up.
+    fn by(&mut self, core: &mut AppCore, lines: f32) {
+        let height = self.drawn.as_ref().map_or(0.0, |d| d.2.cell.height);
+        match self.fonts.pages().filter(|_| self.markdown.is_on()) {
+            Some(font) => self.markdown.by(font, lines * height),
+            None => core.text_scroll(lines),
+        }
+    }
+
+    /// The button is up here. Returns the link that was clicked.
+    pub fn clicked(&mut self, x: f64, y: f64) -> Option<String> {
+        self.markdown.release(self.fonts.pages()?, point(x, y))
+    }
+
+    /// Go to a heading of the page.
+    pub fn go_to(&mut self, heading: &str) {
+        if let Some(font) = self.fonts.pages() {
+            self.markdown.go_to(font, heading);
+        }
+    }
+
+    /// Where the field in the corner looks for its words.
+    pub fn looker<'a>(&'a mut self, core: &'a mut AppCore) -> Looker<'a> {
+        match self.fonts.pages().filter(|_| self.markdown.is_on()) {
+            Some(font) => Looker::Page(&mut self.markdown, font),
+            None => Looker::Text(core),
         }
     }
 
@@ -614,6 +796,7 @@ impl TextPage {
     /// The mouse has left the window.
     pub fn left(&mut self) {
         self.hot = false;
+        self.markdown.left();
     }
 
     /// What goes on by itself: a text that somebody has thrown with a finger, and selecting above or below it, which is faster the
@@ -629,13 +812,13 @@ impl TextPage {
             return self.glides.map(|_| now + core.frame_interval);
         }
         let Some(Held::Selects(at, Some(next))) = self.held else {
-            return None;
+            return self.markdown.tick(now);
         };
         if now < next {
             return Some(next);
         }
         let lines = self.drawn.as_ref().and_then(|d| d.2.goes_on(at.1))?;
-        core.text_scroll(lines);
+        self.by(core, lines);
         self.select_to(core, at);
         let next = now + STEP;
         self.held = Some(Held::Selects(at, Some(next)));
@@ -693,7 +876,8 @@ impl TextPage {
         if x.abs() > y.abs() {
             self.sideways = (self.sideways - x).clamp(0.0, place.most_sideways).round();
         } else if y != 0.0 {
-            core.text_scroll(-y / place.cell.height);
+            let lines = -y / place.cell.height;
+            self.by(core, lines);
         }
     }
 
@@ -702,9 +886,26 @@ impl TextPage {
         let Some((_, frame, place)) = &self.drawn else {
             return;
         };
-        let lines = wheel_lines().unwrap_or((frame.lines.len() as f32 - 3.0).max(1.0));
+        let lines = wheel_lines().unwrap_or(page_of(frame, place));
         let (width, height) = (3.0 * place.cell.width, lines * place.cell.height);
         self.pan(core, x * width, y * height);
+    }
+}
+
+/// How many lines there are in the window, apart from a few that stay when somebody goes on by a page.
+fn page_of(frame: &Frame, place: &Place) -> f32 {
+    let lines = match frame.lines.len() {
+        // A Markdown page.
+        0 => place.page.height() / place.cell.height,
+        lines => lines as f32,
+    };
+    (lines - 3.0).max(1.0)
+}
+
+fn job(clip_rect: Rect, mesh: Mesh) -> ClippedPrimitive {
+    ClippedPrimitive {
+        clip_rect,
+        primitive: Primitive::Mesh(mesh),
     }
 }
 

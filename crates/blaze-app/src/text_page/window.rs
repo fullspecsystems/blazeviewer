@@ -4,10 +4,21 @@ use std::time::Instant;
 
 use winit::keyboard::KeyCode;
 
-use super::find::Press;
+use super::find::{Looker, Press};
 use super::{TextPage, Window};
 use crate::panels_ui::text_over::FindField;
+use crate::text_menu;
 use crate::App;
+use blaze_app_core::text_file::markdown::Leads;
+use blaze_app_core::AppCore;
+
+/// Where the field in the corner looks for its words.
+fn looker<'a>(page: &'a mut Option<TextPage>, core: &'a mut AppCore) -> Looker<'a> {
+    match page {
+        Some(page) => page.looker(core),
+        None => Looker::Text(core),
+    }
+}
 
 impl App {
     /// The text on the screen now has its page here.
@@ -41,12 +52,16 @@ impl App {
             insets: self.content_insets_px(),
         };
         let page = self.text_page.as_mut()?;
+        if self.pointer_over_panel {
+            page.left();
+        }
         let again = page.tick(&mut self.core, now);
         let said = page.said();
         let done = page.follow(&mut self.core, window_now);
         self.overlay_dirty |= said != page.said();
         if done.shown {
-            self.overlay_dirty |= done.changed && self.text_find.follow(&mut self.core);
+            self.overlay_dirty |=
+                done.changed && self.text_find.follow(page.looker(&mut self.core));
         }
         if done.shown && (done.changed || !self.core.text_page_lies()) {
             if let Some(of) = page.of() {
@@ -71,12 +86,50 @@ impl App {
             return false;
         };
         if !pressed {
-            return page.release();
+            let link = self.last_pointer.and_then(|(x, y)| page.clicked(x, y));
+            let had = page.release();
+            if let Some(link) = link {
+                self.follow_text_link(&link);
+            }
+            return had;
         }
         let Some((x, y)) = self.last_pointer else {
             return false;
         };
         page.press(&mut self.core, x, y, shift, Instant::now())
+    }
+
+    /// The window has lost the mouse.
+    pub(crate) fn text_lets_go(&mut self) {
+        if let Some(page) = self.text_page.as_mut() {
+            page.release();
+        }
+    }
+
+    /// A link in a Markdown page leads to the browser or the mail program, to a heading, or to a file, which the core opens.
+    fn follow_text_link(&mut self, link: &str) {
+        match self.core.follow_link(link) {
+            Leads::Out(to) => {
+                #[cfg(windows)]
+                crate::reveal::open_uri(&to);
+                #[cfg(not(windows))]
+                let _ = webbrowser::open(&to);
+            }
+            Leads::Here(heading) => {
+                if let Some(page) = self.text_page.as_mut() {
+                    page.go_to(&heading);
+                }
+            }
+            Leads::File(_) | Leads::Nowhere => {}
+        }
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    /// The mouse is on a link in the page.
+    pub(crate) fn text_has_a_link_there(&self) -> bool {
+        self.text_page.as_ref().is_some_and(|p| p.is_on_link())
     }
 
     /// The mouse is somewhere else. Returns whether the page holds it.
@@ -125,8 +178,66 @@ impl App {
         }
     }
 
+    fn open_finder(&mut self) {
+        self.text_find
+            .open(looker(&mut self.text_page, &mut self.core));
+        self.focus_finder(true);
+    }
+
+    /// What View > Text says now. `None`: no text is on the screen, and no picture of one.
+    pub(crate) fn text_menu_state(&self) -> Option<text_menu::State> {
+        text_menu::State::of(&self.core, self.text_find.finds())
+    }
+
+    /// Windows' menus are filled once and not when they open, so this looks whether the flyout still says what's true.
+    pub(crate) fn refresh_text_menu(&mut self) {
+        let Some(sub) = self.text_menu.as_ref() else {
+            return;
+        };
+        let now = self.text_menu_state();
+        let keys = match now {
+            Some(_) => crate::menu::text_source_keys(&self.core.keymap),
+            None => String::new(),
+        };
+        let now = Some((now, keys));
+        if self.text_menu_shows == now {
+            return;
+        }
+        if let Some((state, keys)) = &now {
+            crate::menu::fill_text(sub, state.as_ref(), keys);
+        }
+        self.text_menu_shows = now;
+    }
+
+    pub(crate) fn run_text_command(&mut self, command: text_menu::Command) {
+        // The menu may have been opened over another file. The picture of a text has Show Source, and the core knows about that one.
+        if !self.text_is_shown() && command != text_menu::Command::Source {
+            return;
+        }
+        match command {
+            text_menu::Command::Find => self.open_finder(),
+            text_menu::Command::FindNext => self.find_next(false),
+            text_menu::Command::FindPrevious => self.find_next(true),
+            _ => text_menu::run(&mut self.core, command),
+        }
+        self.overlay_dirty = true;
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn find_next(&mut self, back: bool) {
+        looker(&mut self.text_page, &mut self.core).next(back);
+    }
+
+    pub(crate) fn find_typed(&mut self, words: String) {
+        let text = looker(&mut self.text_page, &mut self.core);
+        self.text_find.typed(text, words);
+    }
+
     pub(crate) fn close_finder(&mut self) {
-        self.text_find.close(&mut self.core);
+        self.text_find
+            .close(looker(&mut self.text_page, &mut self.core));
         self.focus_finder(false);
     }
 
@@ -145,15 +256,14 @@ impl App {
             && !(mods.alt || mods.shift || mods.logo)
             && !browse_has_keys
         {
-            self.text_find.open(&mut self.core);
-            self.focus_finder(true);
+            self.open_finder();
             return Some(true);
         }
         match self.text_find.press(code, mods, alt_gr) {
             Press::App => return self.text_find.focused.then_some(false),
             Press::Field => {}
-            Press::Next => self.core.text_find_next(false),
-            Press::Previous => self.core.text_find_next(true),
+            Press::Next => self.find_next(false),
+            Press::Previous => self.find_next(true),
             Press::Close => self.close_finder(),
         }
         self.overlay_dirty = true;

@@ -79,6 +79,8 @@ mod foreground;
 mod hud_gallery;
 #[cfg(windows)]
 mod keyboard_layout;
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+mod kinds_menu;
 mod live_audio;
 mod md;
 mod menu;
@@ -116,6 +118,7 @@ mod speech;
 mod stall_watch;
 #[cfg(windows)]
 mod system_dialog;
+mod text_menu;
 mod text_page;
 mod text_tab;
 mod toolbar;
@@ -944,6 +947,9 @@ struct App {
     /// The Playback ▸ Audio Track flyout (task #99) — same rebuilt-rows shape as
     /// `subtitle_tracks_menu`, same reasons.
     audio_tracks_menu: Option<muda::Submenu>,
+    /// View > Text, and what it's filled for: the text, if there's one, and Show Source's keys.
+    text_menu: Option<muda::Submenu>,
+    text_menu_shows: Option<(Option<text_menu::State>, String)>,
     /// Playback > Speed (task #201): its rows, and what they show (`None` inside: nothing plays).
     #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     speed_menu: Option<menu::SpeedMenu>,
@@ -1643,6 +1649,8 @@ impl App {
             subtitle_tracks_menu: None,
             subtitle_menu_sig: None,
             audio_tracks_menu: None,
+            text_menu: None,
+            text_menu_shows: None,
             speed_menu: None,
             speed_menu_shows: None,
             audio_menu_sig: None,
@@ -2729,6 +2737,7 @@ impl App {
                     self.core.disc_menu_id() != 0,
                     &self.browse_menu(),
                     &self.file_commands(),
+                    self.text_menu_state().as_ref(),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
@@ -3164,6 +3173,7 @@ impl App {
                 self.core.disc_menu_id() != 0,
                 &self.browse_menu(),
                 &self.file_commands(),
+                self.text_menu_state().as_ref(),
             )
         });
         // The highlight this render shows, reported to the core once the texture is handed over.
@@ -3342,6 +3352,8 @@ impl App {
                 .as_ref()
                 .map(|o| egui_cursor_to_winit(o.desired_cursor()))
                 .unwrap_or(CursorIcon::Default)
+        } else if self.text_has_a_link_there() {
+            CursorIcon::Pointer
         } else if self.last_pointer.is_some_and(|at| self.text_is_under(at)) {
             CursorIcon::Text
         } else {
@@ -3427,9 +3439,9 @@ impl App {
                 self.find_in_transcript();
             }
             A::TranscriptSearchFocus(on) => self.focus_search(on),
-            A::TextFind(words) => self.text_find.typed(&mut self.core, words),
+            A::TextFind(words) => self.find_typed(words),
             A::TextFindFocus(on) => self.focus_finder(on),
-            A::TextFindNext { back } => self.core.text_find_next(back),
+            A::TextFindNext { back } => self.find_next(back),
             A::TextFindClose => self.close_finder(),
             A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),
@@ -3909,6 +3921,8 @@ impl App {
             self.subtitle_tracks_menu = Some(built.subtitle_tracks);
             self.quick_sort_menu = Some(built.quick_sort);
             self.audio_tracks_menu = Some(built.audio_tracks);
+            self.text_menu = Some(built.text);
+            self.text_menu_shows = None;
             self.speed_menu = Some(built.speeds);
             self.speed_menu_shows = None;
             self.titles_menu = Some(built.titles);
@@ -4328,6 +4342,7 @@ impl App {
         // tracks it through the same per-tick MenuState diff.
         state.show_archives = self.core.settings.show_archives;
         state.show_audio = self.core.settings.show_audio;
+        (state.viewed, state.code_by_folder) = self.core.viewed_kinds();
         state.play_folder = self.core.settings.play_folder;
         state.go_to_page_enabled = self.core.pdf_page_count() > 1;
         // A live video owns Space (task #94), so the menu's Next / Play/Pause hints swap
@@ -4357,9 +4372,13 @@ impl App {
             c.fullscreen.set_checked(state.fullscreen);
             c.slideshow.set_checked(state.slideshow);
             c.toolbar.set_checked(state.show_toolbar);
-            c.show_archives.set_checked(state.show_archives);
-            if let Some(a) = &c.show_audio {
-                a.set_checked(state.show_audio);
+            for (kind, item) in &c.shown {
+                let (words, on) = menu::kind_state(*kind, state);
+                item.set_checked(on);
+                // Only these words ever change.
+                if *kind == blaze_app_core::media::Media::Code {
+                    item.set_text(menu::mnemonic_safe(&words));
+                }
             }
             if let Some(p) = &c.play_folder {
                 p.set_checked(state.play_folder);
@@ -4434,8 +4453,13 @@ impl App {
     /// `dispatch_action`), and the local menu only needs to outlive this call. `None` position
     /// = the current cursor location. The seam an AppKit host re-implements with an `NSMenu`.
     fn show_context_menu_native(&mut self, state: &contract::ContextMenuState) {
-        let menu =
-            menu::build_context_menu(state, &self.core.settings.quick_sort, &self.core.keymap);
+        let menu = menu::build_context_menu(
+            state,
+            &self.core.settings.quick_sort,
+            &self.core.keymap,
+            self.text_menu_state().as_ref(),
+            self.core.text_has_selection(),
+        );
         let Some(window) = self.window.as_ref() else {
             return;
         };
@@ -4634,6 +4658,12 @@ impl App {
             }
             MenuAction::Browse => {
                 self.core.toggle_browse();
+                self.sync_browse();
+            }
+            MenuAction::Text(command) => self.run_text_command(command),
+            MenuAction::ShowKind(kind) => {
+                let on = self.core.viewed_kinds().0.has(kind);
+                self.core.view_kind(kind, !on);
                 self.sync_browse();
             }
             // muda flips a check item by itself when it's chosen: Browse as List chosen while it's a list would be
@@ -7066,7 +7096,7 @@ impl ApplicationHandler for App {
                 self.focus_search(false);
                 // Their releases go elsewhere: a key pressed next starts afresh.
                 self.pressed_keys.clear();
-                self.text_button(false);
+                self.text_lets_go();
                 // The core clears the held set + gesture accumulators + any stuck drag (the
                 // focus-loss release net) — same entry point the Swift host uses (NS0 Phase C2).
                 self.core.handle(contract::CoreEvent::FocusLost);
@@ -7652,6 +7682,7 @@ impl ApplicationHandler for App {
         #[cfg(any(windows, target_os = "macos"))]
         self.refresh_audio_track_menu();
         self.refresh_speed_menu();
+        self.refresh_text_menu();
         self.refresh_title_menu();
         self.refresh_chapter_menu();
         // 0b. Apply any files dropped on the window this burst (coalesced — winit
@@ -8657,6 +8688,7 @@ fn main() {
     app.core.rename_many.has_window = true;
     // And it draws text files as a layer over the photo (task #173).
     app.core.lays_text_pages();
+    app.core.draws_text_pages();
     // New files show up in Browse by themselves (task #362): the watch thread wakes the loop, which takes them.
     let proxy = event_loop.create_proxy();
     app.browse_watch = browse_watch::Watcher::start(move || {
@@ -8763,7 +8795,7 @@ mod tests {
     fn resolve_explicit_filters_unsupported_and_keeps_order() {
         let src = Source::Explicit(vec![
             PathBuf::from("/p/a.jpg"),
-            PathBuf::from("/p/notes.txt"),
+            PathBuf::from("/p/notes.xyz"),
             PathBuf::from("/p/b.png"),
         ]);
         let (paths, root, scan_root, recursive) =
@@ -8790,7 +8822,7 @@ mod tests {
             "a/one.png",
             "a/b/two.webp",
             "a/b/c/three.gif",
-            "a/notes.txt",
+            "a/notes.xyz",
         ] {
             fs::write(dir.join(rel), b"x").expect("seed");
         }
@@ -8811,7 +8843,7 @@ mod tests {
                 dir.join("a/one.png"),
                 dir.join("top.jpg"),
             ],
-            "a recursive scan finds every image (sorted), ignoring the .txt"
+            "a recursive scan finds every image (sorted), ignoring the .xyz"
         );
 
         let _ = fs::remove_dir_all(&dir);
@@ -8838,7 +8870,7 @@ mod tests {
         for rel in images {
             fs::write(dir.join(rel), b"x").expect("seed");
         }
-        fs::write(dir.join("notes.txt"), b"x").expect("seed"); // non-image, must be skipped
+        fs::write(dir.join("notes.xyz"), b"x").expect("seed"); // non-image, must be skipped
 
         let got = sorted_image_walk(&dir, true);
 
@@ -8848,7 +8880,7 @@ mod tests {
         expected.sort_by(|a, b| scan::path_cmp(a, b));
         assert_eq!(
             got, expected,
-            "streaming walk order must equal the deck sort (path_cmp), skipping the .txt"
+            "streaming walk order must equal the deck sort (path_cmp), skipping the .xyz"
         );
         // Spell out the load-bearing boundary: a folder's own photos come before anything in
         // its subfolders — so the root files `a.jpg` / `z.jpg` precede the subfolder photos.
@@ -8921,7 +8953,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("blaze_scan_progress_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sub")).expect("mkdir");
-        for rel in ["a.jpg", "b.png", "sub/c.webp", "notes.txt"] {
+        for rel in ["a.jpg", "b.png", "sub/c.webp", "notes.xyz"] {
             fs::write(dir.join(rel), b"x").expect("seed");
         }
 
@@ -8929,7 +8961,7 @@ mod tests {
         let mut out = Vec::new();
         scan::collect_images(&dir, true, scan::Shown::ALL, Some(&progress), &mut out);
 
-        assert_eq!(out.len(), 3, "three supported images (the .txt is skipped)");
+        assert_eq!(out.len(), 3, "three supported images (the .xyz is skipped)");
         assert_eq!(
             progress.found(),
             out.len(),

@@ -1180,6 +1180,7 @@ fn menu_group(
                 enabled,
                 checked,
             } => {
+                let top = ui.cursor().min;
                 let (clicked, hovered) = menu_item(
                     ui,
                     p,
@@ -1193,6 +1194,14 @@ fn menu_group(
                 );
                 if hovered && mouse_moving {
                     *sel = Some(idx);
+                } else if *sel == Some(idx) && ui.input(|i| !i.pointer.is_moving()) {
+                    // The arrow keys may have gone to a row that isn't in view. Nothing moves for one that is.
+                    let row = egui::Rect::from_min_size(top, egui::vec2(want_w, MENU_ROW_H));
+                    if !ui.clip_rect().contains_rect(row)
+                        && ui.input(|i| i.raw_scroll_delta.y == 0.0)
+                    {
+                        ui.scroll_to_rect(row, None);
+                    }
                 }
                 if clicked {
                     *fired = Some(*action);
@@ -1363,7 +1372,9 @@ fn menu_dropdown(
                 .filter(|r| matches!(r, MenuRow::Item { .. }))
                 .count() as f32;
             let n_sep = group.items.len() as f32 - n_item;
-            let h = n_item * MENU_ROW_H + n_sep * MENU_SEP_H + 8.0;
+            let all = n_item * MENU_ROW_H + n_sep * MENU_SEP_H + 8.0;
+            // A long one scrolls in a low window.
+            let h = all.min((ctx.screen_rect().bottom() - top.y - 8.0).max(MENU_ROW_H * 3.0));
             ui.set_min_size(egui::vec2(w, h));
             rect = egui::Rect::from_min_size(top, egui::vec2(w, h));
             ui.painter().rect(
@@ -1373,7 +1384,13 @@ fn menu_dropdown(
                 egui::Stroke::new(1.0_f32, p.text_secondary.gamma_multiply(0.3)),
             );
             ui.add_space(4.0);
-            menu_group(ui, &p, group, sel, fired);
+            egui::ScrollArea::vertical()
+                .max_height(h - 8.0)
+                .scroll_bar_visibility(match all > h {
+                    true => egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                    false => egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                })
+                .show(ui, |ui| menu_group(ui, &p, group, sel, fired));
         });
     rect
 }

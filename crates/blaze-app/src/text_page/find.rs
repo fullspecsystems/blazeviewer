@@ -6,7 +6,38 @@ use blaze_app_core::contract::Modifiers;
 use blaze_app_core::AppCore;
 use winit::keyboard::KeyCode;
 
+use super::fonts::Opened;
+use super::markdown::Markdown;
 use crate::search_keys::{self, SearchKey};
+
+/// Where the words are looked for: in the lines of a text, which the core does, or in a Markdown page.
+pub enum Looker<'a> {
+    Text(&'a mut AppCore),
+    Page(&'a mut Markdown, &'a mut Opened),
+}
+
+impl Looker<'_> {
+    fn look_for(&mut self, words: &str) {
+        match self {
+            Looker::Text(core) => core.text_find(words),
+            Looker::Page(page, font) => page.look_for(font, words),
+        }
+    }
+
+    pub fn next(&mut self, back: bool) {
+        match self {
+            Looker::Text(core) => core.text_find_next(back),
+            Looker::Page(page, font) => page.find_next(font, back),
+        }
+    }
+
+    fn search(&self) -> Option<TextSearch> {
+        match self {
+            Looker::Text(core) => core.text_search(),
+            Looker::Page(page, _) => page.search(),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Finder {
@@ -33,32 +64,32 @@ pub enum Press {
 }
 
 impl Finder {
-    pub fn open(&mut self, core: &mut AppCore) {
+    pub fn open(&mut self, mut text: Looker) {
         (self.shown, self.focused, self.anew) = (true, true, true);
         if !self.words.is_empty() {
-            core.text_find(&self.words);
+            text.look_for(&self.words);
         }
     }
 
-    pub fn close(&mut self, core: &mut AppCore) {
+    pub fn close(&mut self, mut text: Looker) {
         (self.shown, self.focused, self.search) = (false, false, None);
-        core.text_find("");
+        text.look_for("");
     }
 
-    pub fn typed(&mut self, core: &mut AppCore, words: String) {
+    pub fn typed(&mut self, mut text: Looker, words: String) {
         self.words = words;
-        core.text_find(&self.words);
+        text.look_for(&self.words);
     }
 
     /// The text has changed: the search may have come further, or this is another file. Returns whether the field looks different now.
-    pub fn follow(&mut self, core: &mut AppCore) -> bool {
+    pub fn follow(&mut self, mut text: Looker) -> bool {
         if !self.shown {
             return false;
         }
-        if core.text_search().is_none() && !self.words.is_empty() {
-            core.text_find(&self.words);
+        if text.search().is_none() && !self.words.is_empty() {
+            text.look_for(&self.words);
         }
-        let now = core.text_search();
+        let now = text.search();
         std::mem::replace(&mut self.search, now) != now
     }
 

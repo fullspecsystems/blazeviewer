@@ -2,7 +2,7 @@
 //! made of AppKit's tables.
 //!
 //! A child window at the left of the main one holds a bar (Back, Forward, Up, the folder, View folder, the filter, the
-//! types and the two views), the folder tree ([`tree`]), a `SysListView32` that's either a list in its Details view or a
+//! kinds of files ([`kinds`]) and the two views), the folder tree ([`tree`]), a `SysListView32` that's either a list in its Details view or a
 //! grid of pictures in its icon view ([`grid`]), and a line with the count at the bottom. Rows and folders can be dragged
 //! out as files ([`drag`]). The pane's right edge and the line between tree and list can be dragged.
 //!
@@ -24,6 +24,7 @@ mod beside;
 pub(crate) mod drag;
 pub(crate) mod drop;
 mod grid;
+mod kinds;
 mod tree;
 mod win;
 
@@ -33,7 +34,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use blaze_app_core::browse::{At, Layout, Named, Sort, SortBy};
-use blaze_app_core::media::Media;
 use blaze_app_core::AppCore;
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
@@ -86,7 +86,7 @@ const ID_FILTER: usize = 4;
 const ID_LIST: usize = 5;
 const ID_TREE: usize = 6;
 const ID_VIEW_FOLDER: usize = 7;
-const ID_TYPES: usize = 8;
+const ID_KINDS: usize = 8;
 const ID_AS_LIST: usize = 9;
 const ID_AS_GRID: usize = 10;
 const ID_SHOW_CURRENT: usize = 11;
@@ -528,6 +528,8 @@ struct Shared {
     checked_bar: Option<blaze_app_core::app_core_impl::browse_checked::CheckedBar>,
     /// Back, Forward and Up, by their windows, with their tooltips (the same words as the egui pane's).
     nav_tips: Vec<(isize, &'static str)>,
+    /// The button of the menu of kinds, whose tooltip says what isn't listed.
+    kinds_button: usize,
     /// Browse's own keys from the keymap, for the filter, which has the keyboard then.
     browse_chords: Vec<blaze_app_core::KeyChord>,
     /// Quit's keys that need Ctrl, Alt or the Windows key (Ctrl+Q), which quit from a field too. Not Esc: that's the field's.
@@ -615,11 +617,9 @@ struct Shared {
     empty: Vec<u16>,
     title: Vec<u16>,
     foot: Vec<u16>,
-    /// The types for the menu: name, how many, whether only those are listed.
-    types: Vec<(&'static str, usize, bool)>,
-    types_label: String,
-    /// Whether all files are listed, also those Blaze can't show. `None`: there's no choosing, as in an archive (#411).
-    all_files: Option<bool>,
+    /// The kinds of files the folder has, for their menu ([`kinds`]), and what its button says.
+    kinds: Vec<crate::kinds_menu::Row>,
+    kinds_says: crate::kinds_menu::Button,
     /// The empty list offers to list all files, with Show all files under its words.
     offers_all: bool,
     resize: Option<Resize>,
@@ -1280,7 +1280,7 @@ fn copy_path(owner: HWND, path: &Path) {
     }
 }
 
-/// What the pane was last laid out for: its rectangle, the tree's width, the types, Go to Viewed and the sidebar.
+/// What the pane was last laid out for: its rectangle, the tree's width, whether a kind is named, Go to Viewed and the sidebar.
 type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, (bool, bool, u8, bool));
 
 /// The pane and its controls.
@@ -1403,7 +1403,7 @@ impl NativePane {
                 ID_FORWARD,
                 ID_UP,
                 ID_VIEW_FOLDER,
-                ID_TYPES,
+                ID_KINDS,
                 ID_AS_LIST,
                 ID_AS_GRID,
                 ID_SHOW_CURRENT,
@@ -1609,6 +1609,8 @@ impl NativePane {
             for (button, _) in &nav {
                 add(TTF_IDISHWND | TTF_SUBCLASS, *button as usize);
             }
+            let kinds = self.button(ID_KINDS).0 as usize;
+            add(TTF_IDISHWND | TTF_SUBCLASS, kinds);
             add(TTF_SUBCLASS, TIP_CLOSE_VIEWING);
             for id in TIP_CHECKED {
                 add(TTF_SUBCLASS, id);
@@ -1618,6 +1620,7 @@ impl NativePane {
                 s.tip = tip.0 as isize;
                 s.viewed_button = viewed.0 as isize;
                 s.nav_tips = nav;
+                s.kinds_button = kinds;
             });
         }
     }
@@ -1787,7 +1790,13 @@ impl NativePane {
     }
 
     /// `current`: whether there's Go to Viewed, which leads to what's in the viewer.
-    fn layout(&mut self, rect: (i32, i32, i32, i32), types_on: bool, current: bool, sidebar: bool) {
+    fn layout(
+        &mut self,
+        rect: (i32, i32, i32, i32),
+        kind_named: bool,
+        current: bool,
+        sidebar: bool,
+    ) {
         let viewing = SHARED.with(|s| s.borrow().viewing_row.is_some());
         let checked_row = SHARED.with(|s| s.borrow().checked_pinned.is_some());
         // The bar for checked files: 0 none, 1 with Move and Copy, 2 without (no folder is listed).
@@ -1802,7 +1811,7 @@ impl NativePane {
             rect.2,
             rect.3,
             self.tree_width,
-            types_on,
+            kind_named,
             i32::from(current),
             (sidebar, viewing, bar, checked_row),
         );
@@ -1835,7 +1844,7 @@ impl NativePane {
             right,
             bottom: pad + button,
         };
-        // Its second line: the filter, the button with the eye, View folder, the types and the two views. The eye and View
+        // Its second line: the filter, the button with the eye, View folder, the kinds of files and the two views. The eye and View
         // folder get a line of their own when the filter would be too narrow beside them, as far as the pane's width says:
         // what the eye names changes with each photo, and the bar's height mustn't.
         let line = pad + button + self.px(6.0);
@@ -1844,9 +1853,9 @@ impl NativePane {
         let as_list_x = as_grid_x - button - gap;
         Self::place(self.button(ID_AS_GRID), as_grid_x, line, button, field_h);
         Self::place(self.button(ID_AS_LIST), as_list_x, line, button, field_h);
-        let types_w = if types_on { self.px(112.0) } else { button };
-        let types_x = as_list_x - self.px(8.0) - types_w;
-        Self::place(self.button(ID_TYPES), types_x, line, types_w, field_h);
+        let kinds_w = if kind_named { self.px(112.0) } else { button };
+        let kinds_x = as_list_x - self.px(8.0) - kinds_w;
+        Self::place(self.button(ID_KINDS), kinds_x, line, kinds_w, field_h);
         let view_w = self.view_w.max(self.px(108.0));
         // Whether the two have a line of their own goes by the width alone, never by what View says: "View 2 Folders" put
         // them on their own line and the list two rows down, under the next click (Armin). As on the Mac, by how wide
@@ -1856,7 +1865,7 @@ impl NativePane {
         let words_w = self.text_width(AppCore::GO_TO_VIEWED) + self.px(40.0);
         let least_filter = self.px(140.0);
         let own_line =
-            types_x - self.px(8.0) - pad - usual_w - words_w - self.px(12.0) < least_filter;
+            kinds_x - self.px(8.0) - pad - usual_w - words_w - self.px(12.0) < least_filter;
         // Only where the two can't stand side by side on their line is it the eye alone, with the name in its tooltip (the
         // owner, 2026-12-30: "it could just become the eye in a narrow pane").
         let eye_alone = own_line && right - pad < words_w + self.px(6.0) + usual_w;
@@ -1879,7 +1888,7 @@ impl NativePane {
         let (view_y, view_right) = if own_line {
             (line + field_h + self.px(6.0), right)
         } else {
-            (line, types_x - self.px(8.0))
+            (line, kinds_x - self.px(8.0))
         };
         let view_x = view_right - view_w;
         Self::place(self.button(ID_VIEW_FOLDER), view_x, view_y, view_w, field_h);
@@ -1899,7 +1908,7 @@ impl NativePane {
             );
         }
         let field_right = match (own_line, current_w > 0) {
-            (true, _) => types_x,
+            (true, _) => kinds_x,
             (false, true) => current_x,
             (false, false) => view_x,
         } - self.px(8.0);
@@ -2296,6 +2305,7 @@ impl NativePane {
             }
         }
         if !on {
+            kinds::close();
             return;
         }
         // While a key is held the core tells the rest nothing new: only the mark and the selection move, cheaply, every
@@ -2309,7 +2319,7 @@ impl NativePane {
             self.tree_width = w;
         }
         let view = core.browse_view();
-        let types_on = self.types(&view);
+        let kind_named = self.kinds(core, &view);
         let viewing = core.browse_viewing();
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
@@ -2406,7 +2416,7 @@ impl NativePane {
         if !SHARED.with(|s| matches!(s.borrow().renaming, Some(Renaming::Tree { .. }))) {
             self.layout(
                 (0, top as i32, (width as i32).min(size.0 as i32), height),
-                types_on,
+                kind_named,
                 current,
                 core.browse_sidebar(),
             );
@@ -3282,32 +3292,27 @@ impl NativePane {
         }
     }
 
-    /// The types for the menu, and whether only some are listed.
-    fn types(&mut self, view: &blaze_app_core::browse::View) -> bool {
-        let types: Vec<_> = Media::ALL
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.words(), view.counts[i], view.types.has(*m)))
-            .collect();
-        let on: Vec<&'static str> = types.iter().filter(|t| t.2).map(|t| t.0).collect();
-        let label = match on.as_slice() {
-            [] => String::new(),
-            [one] => one.to_string(),
-            more => format!("{} types", more.len()),
-        };
-        SHARED.with(|s| {
+    /// The kinds of files for their menu and its button. Whether the button names one.
+    fn kinds(&mut self, core: &AppCore, view: &blaze_app_core::browse::View) -> bool {
+        let rows = crate::kinds_menu::rows(core, view.all_files);
+        let says = crate::kinds_menu::Button::of(core);
+        kinds::follow(&rows, core.hud_dark);
+        let was = SHARED.with(|s| {
             let mut s = s.borrow_mut();
-            if s.types_label != label {
-                s.types_label = label;
-                // SAFETY: repaint our own button.
-                unsafe {
-                    let _ = InvalidateRect(Some(self.button(ID_TYPES)), None, true);
-                }
-            }
-            s.types = types;
-            s.all_files = view.all_files;
+            s.kinds = rows;
+            std::mem::replace(&mut s.kinds_says, says)
         });
-        !on.is_empty()
+        let button = self.button(ID_KINDS);
+        if was != says || self.version.is_none() {
+            // Nobody sees these words, but Narrator says them.
+            let words = wide(&says.spoken());
+            // SAFETY: our own button.
+            unsafe {
+                let _ = set_window_text(button, PCWSTR(words.as_ptr()));
+                let _ = InvalidateRect(Some(button), None, true);
+            }
+        }
+        says.only.is_some()
     }
 
     /// What's said instead of rows, and the count below them.
@@ -4381,6 +4386,9 @@ fn tip_text(id: usize) -> String {
         if let Some((_, words)) = s.nav_tips.iter().find(|(b, _)| *b == id as isize) {
             return words.to_string();
         }
+        if id == s.kinds_button && id != 0 {
+            return s.kinds_says.tip().to_string();
+        }
         if id as isize == s.viewed_button && s.viewed_button != 0 {
             return s.viewed_tip.clone().unwrap_or_default();
         }
@@ -4612,7 +4620,13 @@ fn button_clicked(h: HWND, id: usize) {
         ID_AS_LIST => push(Event::Layout(Layout::List)),
         ID_AS_GRID => push(Event::Layout(Layout::Grid)),
         ID_SHOW_CURRENT => push(Event::ShowCurrent),
-        ID_TYPES => types_menu(h),
+        // It has the keyboard from now on.
+        // SAFETY: the pane's own button.
+        ID_KINDS => unsafe {
+            let button =
+                windows::Win32::UI::WindowsAndMessaging::GetDlgItem(Some(h), ID_KINDS as i32);
+            return kinds::open(button.unwrap_or_default());
+        },
         ID_SHOW_ALL => push(Event::AllFiles(true)),
         _ => {}
     }
@@ -4621,68 +4635,6 @@ fn button_clicked(h: HWND, id: usize) {
     // SAFETY: the keyboard back to the main window.
     unsafe {
         set_focus(hwnd(root));
-    }
-}
-
-thread_local! {
-    /// When the menu of types last closed: a click on its button that closed it can reach the button too, and opened it
-    /// again (JD, "not every time").
-    static TYPES_MENU_CLOSED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
-}
-
-/// Which types of files are listed. Only those the folder has are offered, and a new type is in it by itself.
-fn types_menu(pane: HWND) {
-    // The click that closed the menu, just now: it stays closed.
-    let just = TYPES_MENU_CLOSED
-        .with(|c| c.take())
-        .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500));
-    if just {
-        return;
-    }
-    let (types, all_files) = SHARED.with(|s| (s.borrow().types.clone(), s.borrow().all_files));
-    let none = types.iter().all(|t| !t.2);
-    let labels: Vec<String> = types
-        .iter()
-        .map(|(name, count, _)| format!("{name}\t{}", group(*count)))
-        .collect();
-    let mut items = Vec::new();
-    // Only what Blaze can show, or every file (#411), where there's a choice: not in an archive or an album.
-    if let Some(all) = all_files {
-        let mark = |on: bool| if on { MF_CHECKED } else { 0 };
-        items.push((998, "Viewable Files", mark(!all)));
-        items.push((999, "All Files", mark(all)));
-        items.push((0, "", 0));
-    }
-    items.push((1000, "All Types", if none { MF_CHECKED } else { 0 }));
-    items.push((0, "", 0));
-    for (i, (_, count, on)) in types.iter().enumerate() {
-        if *count > 0 || *on {
-            items.push((
-                1001 + i,
-                labels[i].as_str(),
-                if *on { MF_CHECKED } else { 0 },
-            ));
-        }
-    }
-    let button = SHARED.with(|s| s.borrow().geometry.field);
-    let chosen = popup(pane, button.right, button.bottom, &items);
-    TYPES_MENU_CLOSED.with(|c| c.set(Some(std::time::Instant::now())));
-    let bits = |on: &dyn Fn(usize) -> bool| {
-        Media::ALL
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| on(*i))
-            .fold(0u32, |b, (_, m)| b | 1 << *m as u32)
-    };
-    match chosen {
-        998 => push(Event::AllFiles(false)),
-        999 => push(Event::AllFiles(true)),
-        1000 => push(Event::Types(0)),
-        n if n > 1000 => {
-            let picked = n - 1001;
-            push(Event::Types(bits(&|i| types[i].2 != (i == picked))));
-        }
-        _ => {}
     }
 }
 
@@ -6842,14 +6794,14 @@ unsafe fn button_proc_body(
 
 /// The bar's buttons, flat as in Explorer: a glyph, words, or both.
 unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
-    let (dark, hover, font, icon_font, label, grid, view_label, current_label) = SHARED.with(|s| {
+    let (dark, hover, font, icon_font, kinds, grid, view_label, current_label) = SHARED.with(|s| {
         let s = s.borrow();
         (
             s.dark,
             s.hover,
             s.font,
             s.icon_font,
-            s.types_label.clone(),
+            s.kinds_says,
             s.grid,
             s.view_label.clone(),
             s.current_label.clone(),
@@ -6864,7 +6816,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
         ID_AS_GRID => grid,
         _ => false,
     };
-    let filtering = id == ID_TYPES && !label.is_empty();
+    let filtering = id == ID_KINDS && kinds.marked;
     let fill = if filtering {
         accent()
     } else if id == ID_SHOW_ALL {
@@ -6893,7 +6845,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
         ID_FORWARD => ("\u{E72A}", String::new()),
         ID_UP => ("\u{E74A}", String::new()),
         ID_VIEW_FOLDER => ("\u{E91B}", view_label),
-        ID_TYPES => ("\u{E71C}", label),
+        ID_KINDS => ("\u{E71C}", kinds.only.unwrap_or_default().to_string()),
         ID_AS_LIST => ("\u{E8FD}", String::new()),
         ID_AS_GRID => ("\u{F0E2}", String::new()),
         // Its eye is the solid one, painted in the glyph's place below.
