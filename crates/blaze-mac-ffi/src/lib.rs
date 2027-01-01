@@ -3913,17 +3913,41 @@ impl AppCoreHandle {
         match self.core.door_card() {
             Some(c) => ffi::DoorCardFfi {
                 visible: true,
+                diz: diz_id(&c.contents),
                 name: c.name,
                 format: c.format,
                 shortcut: c.shortcut,
             },
             None => ffi::DoorCardFfi {
                 visible: false,
+                diz: 0,
                 name: String::new(),
                 format: String::new(),
                 shortcut: String::new(),
             },
         }
+    }
+
+    /// The `FILE_ID.DIZ` of the ZIP on screen as a small picture (task #173): its width in
+    /// pixels, one for each of the DOS font's. `0` without one. The host fetches these four
+    /// once for each [`DoorCardFfi::diz`], never every pump.
+    fn door_diz_width(&self) -> u32 {
+        self.core.door_diz().map_or(0, |diz| diz.width)
+    }
+
+    fn door_diz_height(&self) -> u32 {
+        self.core.door_diz().map_or(0, |diz| diz.height)
+    }
+
+    /// Its pixels, RGBA8 and opaque. Empty without one.
+    fn door_diz_rgba(&self) -> Vec<u8> {
+        let diz = self.core.door_diz();
+        diz.map_or(Vec::new(), |diz| diz.rgba.as_ref().clone())
+    }
+
+    /// Its words, a line for each row, for whoever has the card read aloud.
+    fn door_diz_text(&self) -> String {
+        self.core.door_diz().map_or(String::new(), |diz| diz.text)
     }
 
     /// What's in the archive on screen (task #419): "coming", "known", "nothing" (known as well, and there's nothing to open) or "note", the size of the file, what's in it in words, how
@@ -5283,6 +5307,82 @@ impl AppCoreHandle {
 // over ~2.5 MiB of straight-alpha RGBA8, which the host turns into one cached `NSImage`
 // for the process. It is a static asset — there is no generation to watch, nothing to
 // invalidate, and no reason for it to ride the frame path.
+
+/// A number for the `FILE_ID.DIZ` on an archive's card that's another for another picture,
+/// and `0` without one: where its pixels are, which a look into the archive shares with
+/// everybody who asks. So the card says it every pump for nothing, and the host fetches the
+/// pixels only when it changes.
+fn diz_id(contents: &blaze_app_core::app_core_impl::archive_look::Contents) -> u64 {
+    use blaze_app_core::app_core_impl::archive_look::Contents;
+    match contents {
+        Contents::Known(inside) => inside
+            .diz
+            .as_ref()
+            .map_or(0, |diz| std::sync::Arc::as_ptr(&diz.rgba) as usize as u64),
+        _ => 0,
+    }
+}
+
+/// A made-up `FILE_ID.DIZ` for `--pb-door-shot`, which shoots the card without a core: a
+/// short one, or a tall one of 16 rows, drawn by the same code as a real one.
+fn diz_sample(tall: bool) -> Option<blaze_app_core::scene_art::Diz> {
+    let mut file = Vec::new();
+    let mut row = |colour: &str, text: &str| {
+        file.extend(format!("\x1b[{colour}m{text:^44}\x1b[0m\r\n").bytes());
+    };
+    if tall {
+        // Seven rows of shades and blocks in the six colours, as a pack's logo would be.
+        for y in 0..7usize {
+            let mut line = Vec::new();
+            for x in 0..44usize {
+                let colour = [34, 36, 32, 33, 31, 35][(x / 5 + y) % 6];
+                let sign = [0xB0u8, 0xB1, 0xB2, 0xDB][(x + 2 * y) % 4];
+                line.extend(format!("\x1b[0;{colour}m").bytes());
+                line.push(sign);
+            }
+            line.extend(b"\x1b[0m\r\n");
+            file.extend(line);
+        }
+        let mut row = |colour: &str, text: &str| {
+            file.extend(format!("\x1b[{colour}m{text:^44}\x1b[0m\r\n").bytes());
+        };
+        row("0", "");
+        row("1;33", "I C E L A N D   2 0 2 4");
+        row("0", "");
+        row("0;37", "Three days on the ring road, with the");
+        row("0;37", "drone over the glacier on the last one.");
+        row("0", "");
+        row("1;36", "214 photos - 6 videos - 1.8 GB");
+        row("0", "");
+        row("1;30", "a made-up pack for a picture of the card");
+    } else {
+        row("1;36", "+----------------------------------------+");
+        row("1;33", "I C E L A N D   2 0 2 4");
+        row("0;37", "three days on the ring road");
+        row("1;36", "+----------------------------------------+");
+        row("0;32", "214 photos - 6 videos - 1.8 GB");
+        row("1;30", "a made-up pack for a picture of the card");
+        row("1;36", "+----------------------------------------+");
+    }
+    blaze_app_core::scene_art::diz_from(&file)
+}
+
+/// The sample's width in pixels (see [`diz_sample`]).
+fn diz_sample_width(tall: bool) -> u32 {
+    diz_sample(tall).map_or(0, |diz| diz.width)
+}
+
+fn diz_sample_height(tall: bool) -> u32 {
+    diz_sample(tall).map_or(0, |diz| diz.height)
+}
+
+fn diz_sample_rgba(tall: bool) -> Vec<u8> {
+    diz_sample(tall).map_or(Vec::new(), |diz| diz.rgba.as_ref().clone())
+}
+
+fn diz_sample_text(tall: bool) -> String {
+    diz_sample(tall).map_or(String::new(), |diz| diz.text)
+}
 
 /// The door artwork's width in pixels, or `0` if the asset can't be decoded — in which
 /// case the host draws a card of text and a button rather than hiding the door.
@@ -7319,6 +7419,10 @@ mod ffi {
     struct DoorCardFfi {
         // False on anything but a door — the other fields are then empty.
         visible: bool,
+        // The ZIP's FILE_ID.DIZ as a picture (task #173): a number that's another for
+        // another picture, and 0 without one. The pixels are fetched with `door_diz_*`
+        // only when it changes.
+        diz: u64,
         // The full file name, e.g. `wedding-photos.zip`; the host middle-elides to fit and
         // keeps the whole of it for the tooltip.
         name: String,
@@ -8616,6 +8720,14 @@ mod ffi {
         fn door_card(&self) -> DoorCardFfi;
         fn door_contents(&self) -> Vec<String>;
         fn door_locked(&self) -> bool;
+        fn door_diz_width(&self) -> u32;
+        fn door_diz_height(&self) -> u32;
+        fn door_diz_rgba(&self) -> Vec<u8>;
+        fn door_diz_text(&self) -> String;
+        fn diz_sample_width(tall: bool) -> u32;
+        fn diz_sample_height(tall: bool) -> u32;
+        fn diz_sample_rgba(tall: bool) -> Vec<u8>;
+        fn diz_sample_text(tall: bool) -> String;
         fn door_art_width() -> u32;
         fn door_art_height() -> u32;
         fn door_art_rgba() -> Vec<u8>;
@@ -9121,6 +9233,121 @@ mod tests {
         let card = h.door_card();
         assert!(!card.visible);
         assert!(card.name.is_empty() && card.format.is_empty());
+    }
+
+    /// A ZIP with these files in it, stored as they are: enough of the format for a reader
+    /// that checks each file's sum.
+    fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let sum = |bytes: &[u8]| {
+            let mut crc = !0u32;
+            for byte in bytes {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & (!(crc & 1)).wrapping_add(1));
+                }
+            }
+            !crc
+        };
+        let (mut zip, mut directory) = (Vec::new(), Vec::new());
+        for (name, bytes) in files {
+            let (at, size) = (zip.len() as u32, bytes.len() as u32);
+            // Version, flags, stored, time and date, then the sum, both sizes and the name's length.
+            let mut about = vec![20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0];
+            about.extend(sum(bytes).to_le_bytes());
+            about.extend([size.to_le_bytes(), size.to_le_bytes()].concat());
+            about.extend((name.len() as u16).to_le_bytes());
+            about.extend([0, 0]);
+            zip.extend(b"PK\x03\x04");
+            zip.extend(&about);
+            zip.extend(name.bytes().chain(bytes.iter().copied()));
+            directory.extend(b"PK\x01\x02\x14\x00");
+            directory.extend(&about);
+            // No comment, the first disk, no attributes.
+            directory.extend([0u8; 10]);
+            directory.extend(at.to_le_bytes());
+            directory.extend(name.bytes());
+        }
+        let (at, count) = (zip.len() as u32, files.len() as u16);
+        let size = directory.len() as u32;
+        zip.extend(directory);
+        zip.extend(b"PK\x05\x06\x00\x00\x00\x00");
+        zip.extend([count.to_le_bytes(), count.to_le_bytes()].concat());
+        zip.extend([size.to_le_bytes(), at.to_le_bytes()].concat());
+        zip.extend([0, 0]);
+        zip
+    }
+
+    /// A ZIP's `FILE_ID.DIZ` crosses as a picture for its card (task #173). The card says a
+    /// number for it every pump, which costs nothing, and the pixels are asked for once:
+    /// the number stays the same for as long as it's the same picture. A ZIP without one,
+    /// and a photo, have 0 and no pixels.
+    #[test]
+    fn a_zips_diz_crosses_once_for_its_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let diz: &[u8] = b"Blaze Art Pack\r\ntwelve pieces";
+        let pack = stored_zip(&[("piece.ans", b"art"), ("FILE_ID.DIZ", diz)]);
+        std::fs::write(dir.path().join("pack.zip"), pack).unwrap();
+        std::fs::write(dir.path().join("plain.zip"), stored_zip(&[("a.jpg", b"a")])).unwrap();
+        let mut h = test_handle(1920, 1080, 2.0);
+        let files = ["pack.zip", "plain.zip", "photo.jpg"].map(|name| dir.path().join(name));
+        let src: std::sync::Arc<dyn blaze_source::ItemSource> =
+            std::sync::Arc::new(blaze_source::FsSource::new(files.to_vec()));
+        let root = dir.path().to_path_buf();
+        h.core
+            .rebuild_playlist(src, root.clone(), Some(root), false, 0);
+        let show = |h: &mut AppCoreHandle, item: usize| {
+            h.core.displayed_item = Some(item);
+            h.core.presented_epoch = Some(h.core.epoch);
+        };
+        show(&mut h, 0);
+        // At once: the card, and no picture yet.
+        let card = h.door_card();
+        assert!(card.visible && card.diz == 0);
+        assert_eq!((h.door_diz_width(), h.door_diz_rgba().len()), (0, 0));
+        // Once a worker has looked, it's there.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while h.door_card().diz == 0 {
+            assert!(std::time::Instant::now() < end, "no DIZ came");
+            h.core.look_into_the_archive_on_screen();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let id = h.door_card().diz;
+        assert_eq!(
+            h.door_card().diz,
+            id,
+            "the same number for the same picture"
+        );
+        let (width, height) = (h.door_diz_width(), h.door_diz_height());
+        assert_eq!(
+            (width, height),
+            (14 * 8, 2 * 16),
+            "14 letters wide, two rows"
+        );
+        assert_eq!(h.door_diz_rgba().len(), (width * height * 4) as usize);
+        assert_eq!(h.door_diz_text(), "Blaze Art Pack\ntwelve pieces");
+        // A ZIP without one, and a photo.
+        show(&mut h, 1);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while h.door_contents().first().map(String::as_str) != Some("known") {
+            assert!(std::time::Instant::now() < end, "nothing is known");
+            h.core.look_into_the_archive_on_screen();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!((h.door_card().diz, h.door_diz_width()), (0, 0));
+        assert!(h.door_diz_rgba().is_empty() && h.door_diz_text().is_empty());
+        show(&mut h, 2);
+        assert_eq!(h.door_card().diz, 0);
+        // The samples for the card's pictures are drawn by the same code.
+        assert_eq!(
+            (diz_sample_width(false), diz_sample_height(false)),
+            (44 * 8, 7 * 16)
+        );
+        assert_eq!(
+            (diz_sample_width(true), diz_sample_height(true)),
+            (44 * 8, 16 * 16)
+        );
+        assert_eq!(diz_sample_rgba(true).len(), 44 * 8 * 16 * 16 * 4);
+        assert!(diz_sample_text(true).contains("I C E L A N D"));
     }
 
     #[test]
