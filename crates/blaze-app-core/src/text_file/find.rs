@@ -81,7 +81,7 @@ impl Needle {
                 return;
             }
             // In UTF-16, half of one letter with half of the next can look like another one.
-            if (place - first) % self.width != 0 {
+            if !(place - first).is_multiple_of(self.width) {
                 from = m.start() + 1;
                 continue;
             }

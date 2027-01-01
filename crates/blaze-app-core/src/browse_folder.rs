@@ -16,7 +16,7 @@ use blaze_source::{FsSource, ItemSource};
 
 use crate::app_core_impl::compare::{has_id, has_path_id, item_id, path_id};
 use crate::browse_tiles::Facts;
-use crate::media::Media;
+use crate::media::{Counts, Media};
 use crate::scan::Shown;
 use crate::text_file::beside::Here;
 
@@ -86,6 +86,10 @@ pub(crate) struct Listing {
     /// How many files are in there that aren't listed, because Blaze can't show them, or because somebody has hidden songs or archives. What the system hides doesn't
     /// count.
     pub left_out: usize,
+    /// How many files of each kind are in there, whether or not they're listed. What the system hides doesn't count.
+    pub here: Counts,
+    /// It's mostly text, so code and data are listed by themselves.
+    pub code_fits: bool,
     /// Whether that's all there is. Not for a folder that couldn't be read: nobody knows what's in there then.
     pub whole: bool,
     /// `files` once more, for a folder in the archive that's open (task #422).
@@ -130,6 +134,8 @@ impl Listing {
             above: None,
             others: false,
             left_out: 0,
+            here: Counts::default(),
+            code_fits: false,
             whole: false,
             packed: None,
         }
@@ -143,6 +149,8 @@ impl Listing {
             above: None,
             others: false,
             left_out: 0,
+            here: Counts::default(),
+            code_fits: false,
             whole: true,
             packed: None,
         }
@@ -164,6 +172,8 @@ impl Listing {
             above: None,
             others,
             left_out,
+            here: Counts::default(),
+            code_fits: false,
             whole: true,
             packed: Some(view),
         }
@@ -429,6 +439,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
     crate::walk::place_texts(&mut entries, |(entry, _)| entry);
     let (mut folders, mut files, mut songs) = (Vec::new(), Vec::new(), Vec::new());
     let mut left_out = 0;
+    let (mut here, mut code_fits) = (Counts::default(), false);
     for (entry, facts) in entries {
         if entry.is_folder() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -437,6 +448,10 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
                 folders.push((Folder::on_a_disk(path, name), facts));
             }
         } else if entry.is_item() {
+            if !entry.is_hidden() {
+                here[crate::scan::media_here(&entry) as usize] += 1;
+            }
+            code_fits |= entry.here() == Here::Fits;
             if crate::scan::lets_in_here(&entry, shown) {
                 files.push((entry.into_path(), facts));
             } else if entry.here() != Here::Sidecar
@@ -484,6 +499,8 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
         above: None,
         others: shown.others,
         left_out,
+        here,
+        code_fits,
         whole: true,
         packed: None,
     })
@@ -543,6 +560,8 @@ pub(crate) fn read_together(together: &[PathBuf]) -> Read {
         above: None,
         others: false,
         left_out: 0,
+        here: Counts::default(),
+        code_fits: false,
         whole: true,
         packed: None,
     })
@@ -628,6 +647,9 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
         above: Some(above.into()),
         others: parts.iter().any(|p| p.others),
         left_out: parts.first().map_or(0, |p| p.left_out),
+        // Each open folder has its own, and the menu is about the one that's listed.
+        here: parts.first().map_or_else(Default::default, |p| p.here),
+        code_fits: parts.first().is_some_and(|p| p.code_fits),
         whole: true,
         packed,
     }

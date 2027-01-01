@@ -14,7 +14,7 @@ const TRIP: [&str; 7] = [
     "Fonts/x.ttf",
     "Zoo/d.jpg",
     "cover.jpg",
-    "read me.txt",
+    "read me.docx",
 ];
 
 struct Open {
@@ -153,12 +153,12 @@ fn the_rest_of_the_names_come_by_themselves() {
         std::thread::sleep(wake.saturating_duration_since(std::time::Instant::now()));
         o.core.now = std::time::Instant::now();
     }
-    let all = ["Fonts", "Trip", "Zoo", "cover.jpg", "read me.txt"];
+    let all = ["Fonts", "Trip", "Zoo", "cover.jpg", "read me.docx"];
     assert_eq!(rows(&o.core), all);
-    let other = o.core.browse_row(o.row("read me.txt").row).unwrap();
+    let other = o.core.browse_row(o.row("read me.docx").row).unwrap();
     assert!(other.is_other && !other.here && !other.checked);
     // Opening it says that Blaze can't, and doesn't look for a file on the disk.
-    let at = o.row("read me.txt");
+    let at = o.row("read me.docx");
     assert!(o.core.browse_open(at));
     assert!(!o.core.dialog_open && o.core.source.len() == 5);
 }
@@ -593,7 +593,7 @@ fn until(core: &mut AppCore, what: &str, done: impl Fn(&AppCore) -> bool) {
 
 /// Another program puts an archive with other files in its place.
 fn replaced(o: &Open) {
-    let new = ["Other/r.jpg", "cover.jpg", "new.txt"];
+    let new = ["Other/r.jpg", "cover.jpg", "new.docx"];
     let files: Vec<(&str, &[u8])> = new.iter().map(|n| (*n, &b"another picture"[..])).collect();
     std::fs::remove_file(&o.at).unwrap();
     zip(&o.at, &files);

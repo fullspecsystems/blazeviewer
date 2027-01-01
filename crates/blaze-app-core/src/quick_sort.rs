@@ -3343,6 +3343,7 @@ mod tests {
     /// these lists. Two are left out of the list beside what they belong to: a Live Photo's movie, and a song's karaoke graphics.
     #[test]
     fn what_goes_along_has_no_row_of_its_own() {
+        use std::ffi::OsStr;
         let _on = crate::audio::force(true);
         for ending in SIDECAR_EXTS.iter().chain(SONG_EXTS) {
             let of = |name: String| Path::new("/music").join(name);
@@ -3352,7 +3353,21 @@ mod tests {
                 assert_eq!(listed, [of("a.mp3".into())], ".{ending}");
                 continue;
             }
-            let shown = crate::video::classify_library_file(Path::new(&format!("a.{ending}")));
+            // A text with the name of a picture or a song beside it isn't listed (`text_file::beside`).
+            let owner = if SONG_EXTS.contains(ending) {
+                "a.mp3"
+            } else {
+                "a.jpg"
+            };
+            let name = format!("a.{ending}");
+            let beside =
+                crate::text_file::beside::Beside::of([owner, &name].iter().map(OsStr::new));
+            if beside
+                .is_some_and(|b| b.is(OsStr::new(&name)) == crate::text_file::beside::Here::Sidecar)
+            {
+                continue;
+            }
+            let shown = crate::video::classify_library_file(Path::new(&name));
             assert!(
                 shown.is_none(),
                 ".{ending} is shown, so nothing may take it along"

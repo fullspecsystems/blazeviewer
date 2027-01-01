@@ -223,7 +223,7 @@ fn a_list_from_another_drive_wins_over_a_folder_opened_before() {
     let mut core = test_core();
     let (still_walking, walk) = channel();
     core.arm_dir_scan(1, walk, crate::scan::ScanProgress::new(), "Photos".into());
-    let (_drive, list) = drive_with(&["a.jpg", "notes.txt", "b.zip"]);
+    let (_drive, list) = drive_with(&["a.jpg", "notes.docx", "b.zip"]);
     core.open_paths(list, None);
     assert!(
         core.dir_scan.is_some(),

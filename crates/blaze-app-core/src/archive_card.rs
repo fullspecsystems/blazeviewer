@@ -320,6 +320,6 @@ mod tests {
         assert_eq!(fit(9, 1), (0, "9 items".into()));
         assert_eq!(fit(1300, 99), (8, "and 1,292 more".into()));
         assert_eq!(inside(&[]).what, "Nothing Blaze can show");
-        assert_eq!(inside(&[("a.txt", 1)]).what, "Nothing Blaze can show");
+        assert_eq!(inside(&[("a.docx", 1)]).what, "Nothing Blaze can show");
     }
 }

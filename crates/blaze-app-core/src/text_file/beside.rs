@@ -5,6 +5,7 @@
 //!   screenshot in it shows everything, and a photo folder skips its metadata.
 //! - **A sidecar** never does: a text file that has the name of a picture, film or song beside it is about that one. A folder for
 //!   training an image model has thousands of pairs like `0001.png` and `0001.txt`.
+//! - **Subtitles** without their film don't make a folder one of text, unless there's nothing else in it.
 //!
 //! All of it goes by names alone. Listing a folder must not open what's in it.
 
@@ -33,8 +34,10 @@ pub enum Here {
 /// The names in a folder that a text file could be about, and what most of them are.
 #[derive(Default)]
 pub struct Beside {
-    /// In small letters: the whole name of each picture, film, song, PDF and model, and the name without the ending of the first three.
-    owners: HashSet<String>,
+    /// In small letters: the whole name of each picture, film, song, PDF and model.
+    names: HashSet<String>,
+    /// The names of pictures, films and songs without their endings.
+    stems: HashSet<String>,
     texts: usize,
     others: usize,
 }
@@ -61,24 +64,39 @@ impl Beside {
                     let shares_its_stem = shares_its_stem(name, kind);
                     let name = name.to_ascii_lowercase();
                     if let Some((stem, _)) = name.rsplit_once('.').filter(|_| shares_its_stem) {
-                        here.owners.insert(stem.to_string());
+                        here.stems.insert(stem.to_string());
                     }
-                    here.owners.insert(name);
+                    here.names.insert(name);
                 }
             }
         }
-        here.texts = texts.iter().filter(|t| !here.is_sidecar(t)).count();
+        let alone = here.others == 0;
+        let counts = |t: &&&str| alone || !is_subtitle(t);
+        here.texts = texts
+            .iter()
+            .filter(|t| !here.is_sidecar(t))
+            .filter(counts)
+            .count();
         Some(here)
     }
 
     /// A text file with this name is about something beside it.
     fn is_sidecar(&self, name: &str) -> bool {
-        if self.owners.is_empty() || !may_be_one(name) {
+        if self.names.is_empty() || !may_be_one(name) {
             return false;
         }
         let name = name.to_ascii_lowercase();
-        name.rsplit_once('.')
-            .is_some_and(|(stem, _)| self.owners.contains(stem))
+        let Some((mut stem, _)) = name.rsplit_once('.') else {
+            return false;
+        };
+        // `film.en.forced.srt` belongs to `film.mkv`. Any other file has exactly the name.
+        while is_subtitle(&name) && !self.stems.contains(stem) {
+            match stem.rsplit_once('.') {
+                Some((shorter, _)) => stem = shorter,
+                None => return false,
+            }
+        }
+        self.stems.contains(stem) || self.names.contains(stem)
     }
 
     pub fn is(&self, name: &OsStr) -> Here {
@@ -93,6 +111,11 @@ impl Beside {
             Here::Aside
         }
     }
+}
+
+fn is_subtitle(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
+    crate::sidecar::sidecar_codec(ending).is_some()
 }
 
 /// Endings that say something about a file with the same name: notes of a camera's or an editor's, captions for training, subtitles
@@ -198,6 +221,22 @@ mod tests {
     }
 
     #[test]
+    fn subtitles_belong_to_their_film_or_say_nothing() {
+        let all = here(&["Film.mkv", "film.en.srt", "film.de.forced.srt", "film2.srt"]);
+        assert_eq!(of(&all, "film.en.srt"), Here::Sidecar);
+        assert_eq!(of(&all, "film.de.forced.srt"), Here::Sidecar);
+        assert_eq!(of(&all, "film2.srt"), Here::Aside);
+        // Without their film they don't make a folder one of text.
+        let all = here(&["cover.jpg", "00011.eng.srt", "00011.fra.srt"]);
+        assert!(all.iter().all(|(_, h)| *h == Here::Aside), "{all:?}");
+        let all = here(&["a.srt", "b.srt"]);
+        assert!(
+            all.iter().all(|(_, h)| *h == Here::Fits),
+            "there's nothing else to see"
+        );
+    }
+
+    #[test]
     fn two_documents_with_one_name_are_two_documents() {
         let all = here(&["report.pdf", "report.txt", "a.jpg", "a.html", "readme.md"]);
         assert!(all.iter().all(|(_, h)| *h != Here::Sidecar), "{all:?}");
@@ -217,7 +256,16 @@ mod tests {
             "part.stl",
         ] {
             let stem = picture.rsplit_once('.').unwrap().0;
-            for ending in ["txt", "json", "yaml", "yml", "TXT"] {
+            for ending in [
+                "txt",
+                "json",
+                "yaml",
+                "yml",
+                "TXT",
+                "srt",
+                "en.srt",
+                "fr.forced.ass",
+            ] {
                 for name in [format!("{stem}.{ending}"), format!("{picture}.{ending}")] {
                     let siblings = [picture.to_string(), name.clone()];
                     let goes = crate::quick_sort::companions_in(picture, &siblings)

@@ -311,7 +311,19 @@ pub(crate) fn lets_in(p: &Path, shown: Shown) -> bool {
 /// The same for one that was found in its folder, where a text file's neighbours count.
 pub(crate) fn lets_in_here(entry: &Entry, shown: Shown) -> bool {
     crate::karaoke::look_into_bin(entry.path());
+    // `.zshrc` and the like are hidden everywhere else, too. Whoever opens one sees it.
+    if entry.is_hidden() && entry.here() != Here::Else {
+        return false;
+    }
     admits_here(entry.path(), shown, entry.here())
+}
+
+/// What a person calls a file that was found in its folder. What Blaze can't show is another file, and so is a text that's only about a picture.
+pub(crate) fn media_here(entry: &Entry) -> Media {
+    match media_of(entry.path()) {
+        Some(media) if entry.here() != Here::Sidecar => media,
+        _ => Media::Other,
+    }
 }
 
 /// The scanner's admission test: images and videos always pass, an archive "door" or a song only
@@ -1087,6 +1099,9 @@ pub fn stream_scan(
                     }
                 }
             } else if entry.is_item()
+                // A disc's own lists and notes aren't for anybody to read, and the subtitles beside it belong to its film.
+                && !(assets && entry.here() != Here::Else)
+                && (features.is_empty() || media_here(&entry) != Media::Code)
                 && (lets_in_here(&entry, shown)
                     // The file that somebody opened is there, also one that's only about the picture beside it.
                     || target.as_deref() == Some(entry.path()) && lets_in(entry.path(), shown))
@@ -1557,7 +1572,7 @@ pub(crate) mod archive_video_tests {
     #[test]
     fn load_archive_with_cache_on_an_image_less_encrypted_zip_needs_no_password() {
         use crate::SecretString;
-        let zip = write_encrypted_zip("emptyenc", "pw123", &[("notes.txt", b"no images here")]);
+        let zip = write_encrypted_zip("emptyenc", "pw123", &[("notes.docx", b"no images here")]);
         let cached = [SecretString::new("pw123")];
         let prog = blaze_source::OpenProgress::new();
         let (res, winner) = load_archive_with_cache(&zip, ArchiveKind::Zip, &cached, &prog);
@@ -1597,7 +1612,7 @@ pub(crate) mod archive_video_tests {
             is_supported_archive_entry("PDF"),
             blaze_decode::pdf::AVAILABLE
         );
-        for ext in ["txt", "exe", ""] {
+        for ext in ["docx", "exe", ""] {
             assert!(!is_supported_archive_entry(ext), "{ext} must be excluded");
         }
     }
@@ -1699,7 +1714,7 @@ pub(crate) mod archive_video_tests {
         let mp4 = Path::new("/p/clip.mp4");
         let zip = Path::new("/p/pack.zip");
         let tgz = Path::new("/p/backup.tar.gz");
-        let txt = Path::new("/p/notes.txt");
+        let txt = Path::new("/p/notes.docx");
 
         // Images/videos: admitted regardless of the flag.
         for p in [jpg, mp4] {
@@ -1877,7 +1892,7 @@ pub(crate) mod archive_video_tests {
             &[
                 ("photo.jpg", b"J".as_slice()),
                 ("clip.mp4", b"fake mp4"),
-                ("notes.txt", b"never indexed"),
+                ("notes.docx", b"never indexed"),
             ],
         );
         let r = open_archive(&zip, None).expect("open");
@@ -1897,7 +1912,7 @@ pub(crate) mod archive_video_tests {
     /// A truly empty archive (nothing indexable at all) still refuses with `Empty`.
     #[test]
     fn a_zip_with_no_indexable_entries_still_reports_empty() {
-        let zip = write_zip("empty", &[("readme.txt", b"nope".as_slice())]);
+        let zip = write_zip("empty", &[("readme.docx", b"nope".as_slice())]);
         match open_archive(&zip, None) {
             Err(crate::archive::ArchiveOpenError::Empty) => {}
             other => panic!("expected Empty, got {other:?}"),
@@ -1930,7 +1945,7 @@ pub(crate) mod archive_video_tests {
             &[
                 ("photo.jpg", b"J".as_slice()),
                 ("clip.mp4", b"fake mp4"),
-                ("notes.txt", b"never indexed"),
+                ("notes.docx", b"never indexed"),
             ],
         );
         let r = open_archive(&tar, None).expect("a tar must open through the dispatch");
@@ -1974,7 +1989,7 @@ pub(crate) mod archive_video_tests {
         assert_eq!(archive_kind(&path), Some(ArchiveKind::Rar));
         let r = open_archive(&path, None).expect("a cbr must open");
         let names: Vec<&str> = (0..r.source.len()).map(|i| r.source.name(i)).collect();
-        assert_eq!(names, vec!["a.jpg", "b.png", "sub/c.webp"]);
+        assert_eq!(names, vec!["a.jpg", "b.png", "notes.txt", "sub/c.webp"]);
         assert!(r.source.bytes(0).is_ok(), "entries decode");
         let _ = std::fs::remove_file(&path);
     }
@@ -2443,7 +2458,11 @@ mod stream_video_tests {
             stream_scan(
                 vec![dir.to_owned()],
                 recursive,
-                Shown::ALL,
+                // As people have it. A caption without its film isn't listed by itself.
+                Shown {
+                    code: AsFits::Automatic,
+                    ..Shown::ALL
+                },
                 cursor,
                 dir.to_owned(),
                 Some(dir.to_owned()),

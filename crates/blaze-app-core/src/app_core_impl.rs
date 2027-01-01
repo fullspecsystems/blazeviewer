@@ -60,6 +60,7 @@ mod frame_capture;
 mod image_text;
 mod item_kind;
 mod karaoke;
+pub mod kinds;
 mod library_change;
 mod library_describe;
 mod library_fetch;

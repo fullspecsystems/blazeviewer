@@ -1205,7 +1205,7 @@ mod tests {
         std::fs::create_dir_all(base.join("alpha/deep")).unwrap();
         std::fs::write(base.join("alpha/deep/a.jpg"), b"x").unwrap();
         std::fs::create_dir_all(base.join("beta/nested/empty")).unwrap();
-        std::fs::write(base.join("beta/nested/notes.txt"), b"x").unwrap();
+        std::fs::write(base.join("beta/nested/notes.docx"), b"x").unwrap();
         std::fs::create_dir_all(base.join("gamma")).unwrap();
         std::fs::write(base.join("gamma/g.png"), b"x").unwrap();
         std::fs::create_dir_all(base.join("delta")).unwrap();

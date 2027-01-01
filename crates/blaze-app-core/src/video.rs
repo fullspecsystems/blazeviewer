@@ -667,7 +667,7 @@ mod tests {
             Some(VideoContainer::ThreeGp)
         );
         // Images, junk, and empty never classify as video.
-        for not_video in ["jpg", "heic", "avif", "gif", "txt", "", "mp3", "wav"] {
+        for not_video in ["jpg", "heic", "avif", "gif", "docx", "", "mp3", "wav"] {
             assert_eq!(
                 VideoContainer::from_extension(not_video),
                 None,
@@ -765,7 +765,7 @@ mod tests {
             Some(LibraryItemKind::Video(VideoContainer::Mkv))
         );
         assert_eq!(
-            classify_library_file(&PathBuf::from(r"C:\pics\note.txt")),
+            classify_library_file(&PathBuf::from(r"C:\pics\note.docx")),
             None
         );
         assert_eq!(
@@ -1173,7 +1173,7 @@ mod tests {
             classify_library_file(Path::new("/p/a.mp4")),
             Some(LibraryItemKind::Video(VideoContainer::Mp4))
         );
-        assert_eq!(classify_library_file(Path::new("/p/a.txt")), None);
+        assert_eq!(classify_library_file(Path::new("/p/a.docx")), None);
     }
 
     /// The scanner's gate and the decode dispatch must agree, or an item is

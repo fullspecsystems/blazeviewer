@@ -36,10 +36,10 @@ pub fn size_near(size: f32) -> f32 {
 /// Whether text files are part of the library. Until the text view is finished, only with `BLAZE_TEXT=1`. Read once per process. Tests
 /// set it per thread with [`force`].
 pub fn enabled() -> bool {
+    // Every test runs with text files, as people will.
     #[cfg(test)]
-    if let Some(on) = FORCED.with(|f| f.get()) {
-        return on;
-    }
+    return FORCED.with(|f| f.get()).unwrap_or(true);
+    #[cfg(not(test))]
     match SWITCHED.load(Ordering::Relaxed) {
         0 => {
             let on = std::env::var("BLAZE_TEXT").is_ok_and(|v| v == "1");

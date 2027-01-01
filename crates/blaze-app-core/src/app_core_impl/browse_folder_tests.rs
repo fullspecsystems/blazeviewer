@@ -22,7 +22,7 @@ pub(in crate::app_core_impl) fn tree(files: &[&str]) -> (tempfile::TempDir, Path
 const FILES: [&str; 11] = [
     "trip/a.jpg",
     "trip/b.mp4",
-    "trip/notes.txt",
+    "trip/notes.docx",
     "trip/.hidden/x.jpg",
     "trip/day 2/lake.jpg",
     "trip/day 10/zoo.jpg",
@@ -30,7 +30,7 @@ const FILES: [&str; 11] = [
     "trip/day 10/deep/er/film.mp4",
     "other/one.jpg",
     "other/two.jpg",
-    "empty/readme.txt",
+    "empty/readme.docx",
 ];
 
 /// The viewer has `folder` open, with `on` on screen, and Browse is open there.
