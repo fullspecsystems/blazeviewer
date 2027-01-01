@@ -76,7 +76,12 @@ impl AppCore {
             // It's centred on the picture's part of the window, and what's wider would be under Browse there.
             let room = self.content_insets.content(self.viewport.width, 1).0;
             let most = room.saturating_sub(4 * pad).max(8 * pad);
-            let pill = hud.render_message(msg, px, pad, fa, hud.theme().bg, most);
+            // Over a photo something shines through, and between the letters of a text that can't be read.
+            let bg = match self.text_presented() {
+                true => hud.theme().bg_for_opacity(95),
+                false => hud.theme().bg,
+            };
+            let pill = hud.render_message(msg, px, pad, fa, bg, most);
             if let Some((rgba, w, h)) = pill {
                 self.toast = Some(Toast {
                     rgba,
@@ -349,6 +354,31 @@ mod tests {
         std::mem::take(&mut core.effects)
             .iter()
             .any(|e| matches!(e, contract::CoreEffect::PanelsChanged))
+    }
+
+    /// Letters would show between a message's own, as they don't through the one over a photo.
+    #[test]
+    fn a_message_over_a_text_covers_it() {
+        let strength = |core: &mut AppCore| {
+            (core.hud, core.native_toast) = (hud::Hud::load(), false);
+            core.hud.as_ref()?;
+            core.show_toast("Text size 15");
+            let toast = core.toast.as_ref().unwrap();
+            // Left of the words, half way down.
+            let at = (toast.h / 2 * toast.w + 3) * 4 + 3;
+            Some(toast.rgba[at as usize])
+        };
+        let mut text = crate::app_core_impl::text_file::tests::files(&[("a.txt", "some words")]);
+        text.settle();
+        assert!(text.core.text_presented());
+        let Some(over_text) = strength(&mut text.core) else {
+            return; // no font on this PC
+        };
+        let over_photo = strength(&mut test_core()).unwrap();
+        assert!(
+            over_photo < 200 && over_text > 235,
+            "{over_photo}, {over_text}"
+        );
     }
 
     /// A message rides above a movie's bar when the two would overlap, and in its usual place otherwise (the bar is
