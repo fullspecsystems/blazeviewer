@@ -61,6 +61,8 @@ impl AppCore {
             // it off here and let each shell override it from `settings.show_archives`.
             show_archives: false,
             show_audio: false,
+            viewed: Default::default(),
+            code_by_folder: false,
             play_folder: false,
             mute_live_audio,
             subtitles,

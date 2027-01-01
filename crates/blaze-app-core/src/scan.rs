@@ -135,34 +135,26 @@ fn without_songs_graphics(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
 
 /// The texts in an archive, too, show as they do in a folder: none that's only about a picture beside it, and no code among photos.
 fn without_asides(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
-    let name = |i: usize| source.name(i).rsplit('/').next().unwrap_or_default();
-    if !text_file::enabled() || !(0..source.len()).any(|i| text_file::kind_of(name(i)).is_some()) {
+    use text_file::beside::{in_their_folders, shows};
+    let folder = |name: &'_ str| {
+        name.rsplit_once('/')
+            .map_or(String::new(), |(f, _)| f.into())
+    };
+    let here = (0..source.len()).map(|i| (i, source.name(i)));
+    let here = in_their_folders(here.map(|(i, name)| (i, folder(name), name)));
+    let aside = |i: usize| {
+        let kind = text_file::kind_of(crate::browse::file_name(source.name(i)));
+        let here = here.get(&i).copied().unwrap_or_default();
+        kind.is_some_and(|k| !shows(k, here, true, AsFits::Automatic))
+    };
+    let aside: std::collections::HashSet<usize> =
+        here.keys().copied().filter(|i| aside(*i)).collect();
+    if aside.is_empty() {
         return source;
     }
-    let mut folders: std::collections::HashMap<&str, Vec<usize>> = Default::default();
-    for i in 0..source.len() {
-        let folder = source.name(i).rsplit_once('/').map_or("", |(f, _)| f);
-        folders.entry(folder).or_default().push(i);
-    }
-    let mut aside = std::collections::HashSet::new();
-    for items in folders.values() {
-        let names = items.iter().map(|i| std::ffi::OsStr::new(name(*i)));
-        let Some(beside) = text_file::beside::Beside::of(names) else {
-            continue;
-        };
-        aside.extend(items.iter().copied().filter(|i| {
-            let kind = text_file::kind_of(name(*i));
-            let here = beside.is(name(*i).as_ref());
-            kind.is_some_and(|k| !text_file::beside::shows(k, here, true, AsFits::Automatic))
-        }));
-    }
-    let whole = Arc::clone(&source);
-    match aside.len() {
-        0 => whole,
-        _ => Arc::new(blaze_source::ScopedSource::without(whole, |i| {
-            aside.contains(&i)
-        })),
-    }
+    Arc::new(blaze_source::ScopedSource::without(source, |i| {
+        aside.contains(&i)
+    }))
 }
 
 /// A message from the streaming scan worker (`stream_scan`). The walk runs off the event loop and

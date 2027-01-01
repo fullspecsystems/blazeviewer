@@ -459,6 +459,12 @@ final class CoreModel {
     @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
     @ObservationIgnored private(set) lazy var textFinder = TextFinder(text: text)
 
+    /// View > Show: let the viewer stop on this kind of files, or pass over them.
+    func viewKind(_ kind: Int, _ on: Bool) {
+        core.view_kind(UInt8(kind), on)
+        kick()
+    }
+
     func closeTextFinder() {
         textFinder.close()
         focusPhoto()

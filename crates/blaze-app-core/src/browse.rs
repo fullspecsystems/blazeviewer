@@ -30,6 +30,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::browse_folder::{Listing, Parts, Reading, Trouble};
 use crate::browse_picks::{carry, Many};
 use crate::media::{Counts, Media, Types};
+use crate::text_file::beside::{in_their_folders, Here};
 
 /// How the rows are ordered. By size and by date need to know about every file, which macOS and Windows say together with
 /// the names. Elsewhere the rows stay as they were until all of them have been asked about.
@@ -1147,9 +1148,19 @@ impl Names {
         self.by_name.clear();
         self.media.clear();
         self.counts = Counts::default();
+        // A caption in the list is there as one of the other files, whatever its ending.
+        let files = || (0..listing.len()).filter(|&e| listing.item(e).is_some());
+        let texts = match listing.others {
+            true => {
+                let folder = |e: usize| listing.above.as_ref().and_then(|above| above[e]);
+                in_their_folders(files().map(|e| (e, folder(e), listing.name(e))))
+            }
+            false => HashMap::new(),
+        };
         for entry in 0..listing.len() {
             let item = listing.item(entry);
-            let media = item.map(|i| match listing.is_other(entry) {
+            let aside = texts.get(&entry) == Some(&Here::Sidecar);
+            let media = item.map(|i| match aside || listing.is_other(entry) {
                 true => Media::Other,
                 false => Media::of(listing.files.as_ref(), i),
             });

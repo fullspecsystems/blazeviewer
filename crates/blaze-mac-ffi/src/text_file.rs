@@ -37,11 +37,11 @@ pub(crate) fn text_enabled() -> bool {
 /// By their number on the bridge.
 const AS_FITS: [AsFits; 3] = [AsFits::Automatic, AsFits::Always, AsFits::Never];
 
-fn number(of: AsFits) -> u8 {
+pub(crate) fn number(of: AsFits) -> u8 {
     AS_FITS.iter().position(|a| *a == of).unwrap_or(0) as u8
 }
 
-fn as_fits(number: u8) -> AsFits {
+pub(crate) fn as_fits(number: u8) -> AsFits {
     AS_FITS
         .get(usize::from(number))
         .copied()

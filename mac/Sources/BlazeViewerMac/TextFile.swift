@@ -667,7 +667,8 @@ final class TextTroubleView: NSView {
         get {
             let it = core.text_settings()
             return TextLook(
-                font: textFont, size: Double(it.size), lineNumbers: Int(it.line_numbers), wrap: Int(it.wrap), ligatures: it.ligatures)
+                font: textFont, size: Double(it.size), lineNumbers: Int(it.line_numbers), wrap: Int(it.wrap), ligatures: it.ligatures,
+                code: Int(core.code_shown()))
         }
         set {
             core.set_text_settings(
@@ -675,6 +676,7 @@ final class TextTroubleView: NSView {
                 TextSettingsFfi(
                     size: Float(newValue.size), line_numbers: UInt8(newValue.lineNumbers), wrap: UInt8(newValue.wrap),
                     ligatures: newValue.ligatures))
+            if newValue.code != Int(core.code_shown()) { core.set_code_shown(UInt8(newValue.code)) }
             moved()
         }
     }

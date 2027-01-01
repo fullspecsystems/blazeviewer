@@ -299,7 +299,7 @@ struct BrowseBar: View {
             HStack(spacing: 8) {
                 // The one field in every width, or it would lose what's typed and the keys while somebody makes the pane wider.
                 BrowseFilterField(browse: browse, asked: browse.filterAsked).frame(minWidth: 50)
-                BrowseTypes(browse: browse)
+                BrowseKindsButton(browse: browse)
                 if width >= Self.inLine {
                     HStack(spacing: 6) {
                         if !viewedTip.isEmpty { toViewed(eyeAlone: false) }
@@ -334,7 +334,8 @@ struct BrowseBar: View {
     func toViewed(eyeAlone: Bool) -> some View {
         Button { browse.showCurrent() } label: {
             HStack(spacing: 5) {
-                Image(systemName: "eye")
+                // Filled, as in the list: the file that's viewed. The outlined eyes are about kinds of files.
+                Image(systemName: "eye.fill")
                 if !eyeAlone { Text(browse.goToViewed).lineLimit(1).fixedSize() }
             }
             .padding(.horizontal, eyeAlone ? 0 : Self.edge)
@@ -409,7 +410,7 @@ extension View {
     /// The glass that macOS puts the buttons of its own toolbars on, so these look like Finder's. Before macOS 26 there is
     /// none, and buttons had a plain grey behind them.
     @ViewBuilder
-    fileprivate func browseGlass(_ shape: some Shape) -> some View {
+    func browseGlass(_ shape: some Shape) -> some View {
         if #available(macOS 26, *), BrowseGlass.isDrawn {
             glassEffect(.regular.interactive(), in: shape)
         } else {
@@ -420,67 +421,6 @@ extension View {
 
 /// Glass is only drawn on a screen. A test that looks at a picture has the buttons as they are before macOS 26.
 @MainActor enum BrowseGlass { static var isDrawn = true }
-
-/// Which types of files are listed. The core knows the types and how many there are of each, so a new one is in this menu
-/// without anything done to it. Only what the folder has is offered.
-private struct BrowseTypes: View {
-    let browse: BrowseModel
-
-    var body: some View {
-        let types = browse.types
-        let on = types.filter(\.on)
-        Menu {
-            if let all = browse.state.allFiles {
-                Toggle("Viewable Files", isOn: Binding(get: { !all }, set: { _ in browse.setAllFiles(false) }))
-                Toggle("All Files", isOn: Binding(get: { all }, set: { _ in browse.setAllFiles(true) }))
-                Divider()
-            }
-            Toggle("All Types", isOn: Binding(get: { on.isEmpty }, set: { _ in browse.setTypes([]) }))
-            ForEach(types.filter { $0.count > 0 || $0.on }) { type in
-                Toggle(
-                    isOn: Binding(
-                        get: { type.on },
-                        set: { now in browse.setTypes(on.filter { $0 != type } + (now ? [type] : [])) })
-                ) { Text(type.name) }
-                .badge(type.count)
-            }
-        } label: {
-            Label(Self.words(on), systemImage: "line.3.horizontal.decrease")
-                .labelStyle(TypesLabel(says: !on.isEmpty))
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .fixedSize()
-        .help(on.isEmpty ? "Choose which files are listed" : "Only \(on.map(\.name).joined(separator: ", ")) are listed")
-        .accessibilityLabel("Types of files")
-        .accessibilityValue(on.isEmpty ? "All Types" : on.map(\.name).joined(separator: ", "))
-    }
-
-    /// "Videos", or "2 Types" when there'd be no room for all of them.
-    static func words(_ on: [BrowseType]) -> String {
-        on.count > 1 ? "\(on.count) Types" : on.first?.name ?? ""
-    }
-}
-
-/// A plain sign, or while it filters, in colour and with words, so that nobody wonders where the other files are.
-private struct TypesLabel: LabelStyle {
-    let says: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            configuration.icon
-            if says { configuration.title.lineLimit(1) }
-        }
-        .font(.callout)
-        .foregroundStyle(says ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-        .padding(.horizontal, says ? 11 : 9)
-        .frame(height: BrowsePane.bar)
-        .background { if says { Capsule().fill(Color.accentColor) } }
-        .browseGlass(Capsule())
-        .contentShape(Capsule())
-    }
-}
 
 /// The filter. A field of AppKit's own, because it has to say when it's left with the arrows or Return, and an input
 /// method's keys must stay its own meanwhile.

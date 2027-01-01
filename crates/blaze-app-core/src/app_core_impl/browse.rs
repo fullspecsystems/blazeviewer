@@ -151,6 +151,8 @@ impl AppCore {
         if self.browse.types != types {
             self.browse.types = types;
             (self.browse.looks_soon, self.browse.opens_soon) = (false, false);
+            // One that isn't checked has to be read first.
+            self.read_for_browse();
             self.ask_browse();
         }
     }
@@ -176,8 +178,9 @@ impl AppCore {
     /// in the list, such as its `.xmp` or a Live Photo's movie. **The rule: nothing goes along that has a row of its own.** So a type that Blaze learns to show has to
     /// stop being a companion.
     pub(super) fn sees_all_files(&self) -> bool {
-        let others = self.settings.browse_others && self.all_files().is_some();
-        self.browse_visible() && (self.all_files() == Some(true) || others)
+        self.browse_visible()
+            && (self.all_files() == Some(true)
+                || self.all_files().is_some() && self.browse_lists().others)
     }
 
     /// What's said when there are no rows, and whether there are files to list that Blaze can't show.
@@ -199,9 +202,21 @@ impl AppCore {
             (Some(_), Some(_)) => return ("Nothing of these types here".into(), false),
             (None, _) => {}
         }
-        match b.listing.as_ref().map_or(0, |l| l.left_out) {
+        let left_out = b.listing.as_ref().map_or(0, |l| l.left_out);
+        let viewable = |l: &crate::browse_folder::Listing| {
+            l.here.iter().sum::<usize>() > l.here[crate::media::Media::Other as usize]
+        };
+        match left_out {
             _ if b.place == Place::Deck => ("Nothing here".into(), false),
             0 => ("This folder is empty".into(), false),
+            // Blaze can show them, but their kinds aren't checked.
+            n if b.listing.as_ref().is_some_and(viewable) => {
+                let files = match n {
+                    1 => "one file that isn’t".to_string(),
+                    n => format!("{} files that aren’t", crate::words::number(n)),
+                };
+                (format!("This folder has {files} listed."), true)
+            }
             1 => (
                 "No viewable files. There’s one other file in here.".into(),
                 true,
@@ -931,7 +946,8 @@ impl AppCore {
             b.names = archive.map(|a| crate::packed_folder::Names::read(a, readers, now));
         }
         let together = b.is_nested().then(|| b.together.clone());
-        let shown = self.settings.browse_shown();
+        let shown = self.browse_lists();
+        let b = &mut self.browse;
         let anew = b.stale || b.shown != Some(shown);
         let old = anew || b.opened;
         // While the viewer reads a folder, only what isn't there at all is worth asking for.
