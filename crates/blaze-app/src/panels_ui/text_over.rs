@@ -182,6 +182,10 @@ pub(super) fn find(
                 if field.focused && pressed_here && !r.has_focus() {
                     r.request_focus();
                 }
+                if field.anew {
+                    // Whatever came before doesn't count any more.
+                    r.request_focus();
+                }
                 if let Some(has) = field_keys(ui, &r, field.focused) {
                     actions.push(PanelAction::TextFindFocus(has));
                 }
@@ -346,8 +350,16 @@ mod tests {
                 modifiers: Default::default(),
             }]
         };
-        let (_, heard) = run_find(&field, 1000., vec![vec![], vec![], beside(true)]);
-        assert!(matches!(heard[..], [PanelAction::TextFindFocus(false)]));
+        // Unless they're the field's again by now, as Ctrl+F came before the click was drawn. Esc would have closed Blaze otherwise.
+        for (anew, leaves) in [(false, true), (true, false)] {
+            let field = FindField {
+                anew,
+                ..field.clone()
+            };
+            let (_, heard) = run_find(&field, 1000., vec![vec![], vec![], beside(true)]);
+            let left = matches!(heard[..], [PanelAction::TextFindFocus(false)]);
+            assert_eq!((left, heard.is_empty()), (leaves, !leaves), "{anew}");
+        }
         // In a narrow window it's still all there.
         let (ctx, _) = run_find(&field, 360., vec![vec![], vec![]]);
         assert!(area(&ctx).left() > 0.0, "{:?}", area(&ctx));

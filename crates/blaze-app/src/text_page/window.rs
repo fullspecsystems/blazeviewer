@@ -211,6 +211,7 @@ impl App {
     pub(crate) fn focus_finder(&mut self, on: bool) {
         if on {
             self.focus_search(false);
+            self.browse_lets_go();
         }
         self.text_find.focused = on;
         self.allow_ime();

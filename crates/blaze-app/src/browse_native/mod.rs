@@ -694,6 +694,17 @@ pub fn click_beside() {
     give_back_keyboard();
 }
 
+/// One of the pane's own fields has the keyboard: the filter, the address or a name.
+pub fn has_the_keyboard() -> bool {
+    let pane = SHARED.with(|s| s.borrow().pane);
+    // SAFETY: which of our own windows has the keyboard.
+    unsafe {
+        let focus = GetFocus();
+        !focus.is_invalid()
+            && windows::Win32::UI::WindowsAndMessaging::IsChild(hwnd(pane), focus).as_bool()
+    }
+}
+
 /// The layout in view takes this size, in points, at once: the slider is drawn there before the app's next turn, and the
 /// next notch of the wheel goes on from it.
 fn set_size(points: f32) {

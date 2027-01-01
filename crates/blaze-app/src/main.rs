@@ -2180,6 +2180,28 @@ impl App {
         }
     }
 
+    /// A field that the overlay draws gets the keys, so neither Browse's rows nor a field of its pane has them any longer.
+    fn browse_lets_go(&mut self) {
+        self.core.browse_take_keys(false);
+        #[cfg(windows)]
+        if self.browse_native.is_some() {
+            browse_native::click_beside();
+        }
+    }
+
+    /// Browse's rows or a field of its pane have got the keys, so the field that the overlay draws hasn't any longer. Its pane on Windows
+    /// has windows of its own, whose clicks don't come by here.
+    fn fields_let_go(&mut self) {
+        #[cfg(windows)]
+        let typing = self.browse_native.is_some() && browse_native::has_the_keyboard();
+        #[cfg(not(windows))]
+        let typing = false;
+        if self.types_in_a_field() && (typing || self.browse_keys()) {
+            self.focus_search(false);
+            self.focus_finder(false);
+        }
+    }
+
     /// What somebody did in Browse's pane since the last turn, for the core.
     fn browse_events(&mut self) {
         #[cfg_attr(not(windows), allow(unused_mut))] // the native pane has more
@@ -2274,6 +2296,7 @@ impl App {
                 event => browse_pane::apply(&mut self.core, event),
             }
         }
+        self.fields_let_go();
     }
 
     /// Browse's pane and the room the picture leaves for it, after the core's turn.
@@ -2644,6 +2667,7 @@ impl App {
         self.search.focused = on;
         if on {
             self.text_find.focused = false;
+            self.browse_lets_go();
         }
         self.allow_ime();
         self.overlay_dirty = true;
