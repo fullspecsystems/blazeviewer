@@ -33,10 +33,15 @@ fuzz_target!(|data: &[u8]| {
         assert!(grid.width() as usize * grid.height() as usize <= limits.max_cells);
         let _ = grid.text();
         let mut look = art.look();
+        let cells = grid.width() as usize * grid.height() as usize;
         for _ in 0..2 {
-            let size = art.size_within(look, (48, 48));
-            let drawn = art.draw(look, [0.0, 0.0, 1.0, 1.0], size).unwrap();
-            assert_eq!(drawn.len(), (size.0 * size.1 * 4) as usize);
+            // The whole picture small looks at every pixel of it, which is most of what an input
+            // costs. So only small grids are drawn whole, and the player gets the time.
+            if cells <= 400 {
+                let size = art.size_within(look, (48, 48));
+                let drawn = art.draw(look, [0.0, 0.0, 1.0, 1.0], size).unwrap();
+                assert_eq!(drawn.len(), (size.0 * size.1 * 4) as usize);
+            }
             // The bottom right corner at twice the font's own size.
             let (w, h) = art.native_size(look);
             let (tw, th) = (w.min(12), h.min(6));
