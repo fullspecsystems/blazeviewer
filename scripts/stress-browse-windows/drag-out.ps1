@@ -5,13 +5,15 @@
 #   taken: Explorer asks about a name that's taken. Blaze has to answer meanwhile    leave: Blaze is closed while it asks    others: Paint, a program that says it has moved them and hasn't, a ZIP in Explorer, and the Recycle Bin (brought back by Ctrl+Z)
 #   look: only pictures of what's at the pointer, each drag called off with Esc
 #   inside: within Browse, onto a folder of the list and of the sidebar, with pictures of the words at the pointer    sidebar: a folder out of the sidebar is only copied    archive: files that are in a ZIP
-param([ValidateSet('same','keys','seen','off','taken','leave','others','inside','sidebar','archive','look')][string]$Case='same',[string]$Film='')
+#   library: out of a folder in an Apple photo library everything is only copied, with Shift Explorer takes nothing (no move is offered), and Cut is refused. A folder beside it behaves as always
+param([ValidateSet('same','keys','seen','off','taken','leave','others','inside','sidebar','archive','library','look')][string]$Case='same',[string]$Film='')
 . "$PSScriptRoot\common.ps1"
 . "$PSScriptRoot\real.ps1"; Add-Type -AssemblyName System.IO.Compression.FileSystem
 $name="dragout-$Case-$PID"; $c="$BF\c-$name"; $here="$c\here"; $there="$c\there"; $o=@("== drag-out $Case")
 . "$PSScriptRoot\dragging.ps1"
 if(Test-Path $c){ throw "$c is there already" }; $null=New-Item -ItemType Directory "$here\box\in","$here\box\empty","$here\keep",$there
 $b=New-Object Drawing.Bitmap 1200,800; $i=0; foreach($f in 'here\1.png','here\2.png','here\3.png','here\4.png','here\5.png','here\6.png','here\box\a.png','here\box\in\b.png','here\keep\k.png','there\t.png'){ $i++; $g=[Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::FromArgb(22*$i,200-18*$i,90)); $q=New-Object Drawing.Font 'Segoe UI',200; $g.DrawString((Split-Path $f -Leaf).Replace('.png',''),$q,[Drawing.Brushes]::White,300,200); $q.Dispose(); $g.Dispose(); $b.Save("$c\$f") }; $b.Dispose()
+if($Case -eq 'library'){ foreach($d in 'Old.photolibrary\Masters\roll','New.photoslibrary\originals'){ $null=New-Item -ItemType Directory "$here\$d" }; Copy-Item "$here\1.png" "$here\Old.photolibrary\Masters\p.png"; Copy-Item "$here\2.png" "$here\Old.photolibrary\Masters\q.png"; Copy-Item "$here\3.png" "$here\Old.photolibrary\Masters\roll\r.png"; Copy-Item "$here\4.png" "$here\New.photoslibrary\originals\n.png" }
 Mark-Files $c; $net="\\127.0.0.1\$($c[0])$"+$c.Substring(2); $start=Snap $c
 $form=$null; $letter=$null; $paint=$null; $helper=$null; $pointer=[B]::Mouse().Split(','); $ops0=@(Ops|ForEach-Object{"$_"})
 try{ $shell=New-Object -ComObject Shell.Application; $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $half=[int]($area.Width/2)
@@ -80,6 +82,27 @@ try{ $shell=New-Object -ComObject Shell.Application; $area=[Windows.Forms.Screen
    Inside 'onto the folder it is in' '3.png' 'tree:here' $none
    $x,$y=RowPt ([array]::IndexOf(@(Get-Rows),'6.png')); $s=Snap $c; Pick '4.png'; Drag-It (Row-At '4.png') @(($l.R-40),($l.B-30)) $Main 0 'drop' 'beside the rows of its own folder'; Pump 1200; $null=Files-Are 'beside the rows of its own folder' $s $none }
   'sidebar'{ $s=Snap $c; foreach($way in @(0,'plain'),@(0x10,'with Shift'),@(0x11,'with Ctrl')){ $s=Snap $c; Drag-It (Tree-At 'box') (Empty-Place) $ex $way[0] 'drop' "a folder of the sidebar, $($way[1])"; Pump 2500; $now=Changed $s (Snap $c); $o+="   $($way[1]): $now"; Expect "$($way[1]): only copied, or nothing" ($now -in $none,'gone: [] new: [there\box\a.png, there\box\in\b.png] other content: []') $now; if($way[0] -eq 0){ Expect 'plain: copied' ($now -ne $none) $now }; Nothing-Lost $way[1]; foreach($q in Asks){ Look-At $q 'what Explorer says'; [B]::Post($q,0x10,0,0) }; Remove-Item "$there\box" -Recurse -EA SilentlyContinue; Pump 600 } }
+  'library'{ $s0=Snap $c; $masters="$here\Old.photolibrary\Masters"; $new="$here\New.photoslibrary\originals"
+   function Only-Copied($what,$dir,$rows,$want,[int]$hold=0){ $s=Snap $c; Out $rows $hold 'drop' $what; $null=Files-Are $what $s "gone: [] new: [$want] other content: []"; List-Is $what $dir; foreach($q in Asks){ Look-At $q 'what Explorer says'; [B]::Post($q,0x10,0,0) }; Get-ChildItem $there|Where-Object Name -ne 't.png'|Remove-Item -Recurse; Pump 500 }
+   function Show-In($dir,$row){ Go $dir; $script:row=$row; if(-not (Until {$script:row -in @(Get-Rows)} 6000)){ throw "$dir isn't listed: $(@(Get-Rows) -join ' ')" }; Pump 600; $script:o+="   in $($dir.Substring($here.Length)): $(@(Get-Rows) -join ' ')" }
+   function Cut-Copy($what,$rows,[scriptblock]$do){ Pick $rows; $n=[B]::GetClipboardSequenceNumber(); $script:o+="      ${what}: $(& $do)"; Pump 500; Look-At $Main "right after $what"; if([B]::GetClipboardSequenceNumber() -eq $n){ return 'nothing' }; $e=Clip {[Windows.Forms.Clipboard]::GetData('Preferred DropEffect')}; $how=if($e -is [IO.Stream]){ $e.Position=0; $e.ReadByte() }else{ 'unsaid' }; $f=@(Clip {[Windows.Forms.Clipboard]::GetFileDropList()}|ForEach-Object{ Split-Path $_ -Leaf }) -join ' '; "$f, effect $how" }
+   Back-And-Forth 'an ordinary folder still moves' '1.png' 'gone: [here\1.png] new: [there\1.png] other content: []'
+   Show-In $masters 'p.png'
+   Only-Copied 'a photo in a library' $masters 'p.png' 'there\p.png'
+   Only-Copied 'the same with Shift' $masters 'p.png' '' 0x10
+   Only-Copied 'the same with Ctrl' $masters 'p.png' 'there\p.png' 0x11
+   Only-Copied 'two photos in it, Shift' $masters @('p.png','q.png') '' 0x10; Only-Copied 'two photos in it' $masters @('p.png','q.png') 'there\p.png, there\q.png'
+   Only-Copied 'a folder in it' $masters 'roll' 'there\roll\r.png'
+   $kept=Keep-Clipboard; try{
+    $got=Cut-Copy 'Cut from the right-click menu' 'p.png' { $x,$y=RowPt ([array]::IndexOf(@(Get-Rows),'p.png')); [B]::Post($List,0x204,2,[B]::XY($x,$y)); [B]::Post($List,0x205,0,[B]::XY($x,$y)); Menu-Pick 'Cu*' }; Expect 'Cut in a library puts nothing on the clipboard' ($got -eq 'nothing') $got
+    $got=Cut-Copy 'Ctrl+X' @('p.png','q.png') {[B]::Chord($Main,$Main,'C',0x58)}; Expect 'Ctrl+X there neither' ($got -eq 'nothing') $got
+    $got=Cut-Copy 'Ctrl+C' @('p.png','q.png') {[B]::Chord($Main,$Main,'C',0x43)}; Expect 'Ctrl+C there copies both' ($got -match '^p\.png q\.png, effect [15]$') $got
+    Show-In $new 'n.png'; Only-Copied 'a photo in a newer library, Shift' $new 'n.png' '' 0x10; Only-Copied 'a photo in a newer library' $new 'n.png' 'there\n.png'; $got=Cut-Copy 'Ctrl+X in a newer library' 'n.png' {[B]::Chord($Main,$Main,'C',0x58)}; Expect 'Ctrl+X in a newer library: nothing' ($got -eq 'nothing') $got
+    Show-In $here '1.png'; $got=Cut-Copy 'Ctrl+X beside the library' '1.png' {[B]::Chord($Main,$Main,'C',0x58)}; Expect 'beside the library Cut still cuts' ($got -eq '1.png, effect 2') $got
+   }finally{ Put-Back $kept }
+   Only-Copied 'the library itself, Shift' $here 'Old.photolibrary' '' 0x10; Only-Copied 'the library itself' $here 'Old.photolibrary' 'there\Old.photolibrary\Masters\p.png, there\Old.photolibrary\Masters\q.png, there\Old.photolibrary\Masters\roll\r.png'
+   Only-Copied 'the library and a photo beside it' $here @('1.png','New.photoslibrary') 'there\1.png, there\New.photoslibrary\originals\n.png'
+   $null=Files-Are 'after all of it' $s0 $none; Nothing-Lost 'after all of it' }
   'archive'{ $s=Snap $c; Go "$here\pack.zip"; if(-not (Until {'1.png' -in @(Get-Rows) -and 'pack.zip' -notin @(Get-Rows)} 6000)){ throw "the archive isn't listed: $(@(Get-Rows) -join ' ')" }; $o+="   in the archive: $(@(Get-Rows) -join ' ')"; Pump 600; Out '1.png' 0 'drop' 'a photo in a ZIP'; Pump 2500; $now=Changed $s (Snap $c); $o+="   a photo out of the ZIP: $now"; Expect 'nothing is gone, and the ZIP is where it was' ($now -like 'gone: `[`]*' -and (Test-Path "$here\pack.zip")) $now; Out 'box' 0 'drop' 'a folder in a ZIP'; Pump 2500; $now=Changed $s (Snap $c); $o+="   a folder out of the ZIP: $now"; Expect 'nothing is gone with the folder either' ($now -like 'gone: `[`]*' -and (Test-Path "$here\pack.zip")) $now; foreach($q in Asks){ Look-At $q 'what Explorer says'; [B]::Post($q,0x10,0,0) }
    Go $here; if(-not (Until {'pack.zip' -in @(Get-Rows)} 5000)){ throw 'the folder is not listed again' }; Pump 500; Back-And-Forth 'the ZIP itself' 'pack.zip' 'gone: [here\pack.zip] new: [there\pack.zip] other content: []' } }
 }catch{ $bad++; $o+="STOPPED: $($_.Exception.Message) ($(($_.ScriptStackTrace -split "`n")[0..2] -join ' < '))"; if($P -and -not $P.HasExited){ Pic $Main "$name-stopped" } }
