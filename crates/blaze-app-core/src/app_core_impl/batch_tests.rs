@@ -973,7 +973,7 @@ fn what_took_a_files_place_stays() {
     let run = |permanent, seen: Option<Option<FileStamp>>| {
         let mut queue = crate::quick_sort::SortQueue::new();
         assert!(queue.submit(SortWork::Trash(TrashJob {
-            alone: false,
+            along: Default::default(),
             index: Some(0),
             path: path.clone(),
             permanent,
@@ -2143,55 +2143,321 @@ fn esc_stops_a_long_command() {
     }
 }
 
-/// Checked files can be in several folders. 0.12.0 split them: with All Files on, an `.xmp` and a Live Photo's movie stayed behind whatever
-/// was listed, and nothing said so (Giz, 2027-01-01).
+/// What goes along with checked photos. With All Files on, 0.12.0 left an `.xmp` and a Live Photo's film behind whatever was listed, and nothing said so (Codex,
+/// Giz and Fabio, 2027-01-01). Now only what somebody sees in a row of its own stays, if it isn't checked as well.
 #[test]
-fn what_browse_lists_elsewhere_splits_no_checked_photo() {
+fn what_nobody_sees_goes_along() {
+    use crate::app_core_impl::browse::tests::{at, rows, settle as listed};
+    use crate::browse::Layout;
+    use crate::media::{Media, Types};
+    let set = |tag: &str, place: &str| {
+        let mut r = rig(tag, &["a.jpg", "b.jpg", "c.jpg"]);
+        live(&r, "b.jpg", "b.mov");
+        std::fs::write(r.dir.0.join("photos/a.xmp"), "edits").unwrap();
+        std::fs::create_dir_all(r.dir.0.join("other")).unwrap();
+        std::fs::write(r.dir.0.join("other/z.jpg"), "z").unwrap();
+        std::fs::write(r.dir.0.join("other/z.xmp"), "z edits").unwrap();
+        r.core.toggle_browse();
+        r.core.browse_to(r.dir.0.join(place));
+        r.core.browse_set_all_files(true);
+        listed(&mut r.core);
+        r
+    };
+    let has = |r: &Rig, file: &str| r.dir.0.join(file).exists();
+    // Where somebody is when they give the command, and whether what belongs to the photos goes along.
     for moves in [true, false] {
         for (n, (how, goes)) in [
+            ("their folder", false), // all of it is in sight, and exactly these are checked
             ("another folder", true),
             ("behind Tab", true),
-            ("the checked ones", true),
             ("closed", true),
-            ("their own folder", false), // somebody sees all of them there, and has checked these
+            ("the checked ones", true),
+            ("a filter", true),
+            ("only photos", true),
+            ("the grid above", true),
+            ("the list above", false),
+            ("a closed folder above", true),
+            ("a moment before they're listed", true),
         ]
         .into_iter()
         .enumerate()
         {
-            let mut r = rig(&format!("split{moves}{n}"), &["a.jpg", "b.jpg", "c.jpg"]);
+            let place = match how {
+                "another folder" | "a moment before they're listed" => "other",
+                h if h.ends_with("above") => "",
+                _ => "photos",
+            };
+            let mut r = set(&format!("along{moves}{n}"), place);
+            if place.is_empty() {
+                let row = at(&r.core, "photos", 0);
+                assert!(r.core.browse_set_open(row, true));
+                listed(&mut r.core);
+                assert!(rows(&r.core).contains(&"b.mov".to_string()));
+            }
+            r.select(&["a.jpg", "b.jpg"]);
+            match how {
+                "behind Tab" => r.core.toggle_panels(),
+                "closed" => r.core.toggle_browse(),
+                "the checked ones" => r.core.browse_to_checked(),
+                "a filter" => r.core.browse_set_filter("jpg"),
+                "only photos" => {
+                    let only = Types::default().with(Media::Photo, true);
+                    r.core.browse_set_types(only);
+                }
+                "the grid above" => r.core.browse_set_layout(Layout::Grid),
+                "a closed folder above" => {
+                    let row = at(&r.core, "photos", 0);
+                    assert!(r.core.browse_set_open(row, false));
+                }
+                "a moment before they're listed" => r.core.browse_to(r.dir.0.join("photos")),
+                _ => {}
+            }
+            if how != "a moment before they're listed" {
+                listed(&mut r.core);
+            }
+            if moves {
+                r.core.sort_selected(0);
+                r.finish_sorting();
+                r.settle();
+                let there = ["a.jpg", "b.jpg", "a.xmp", "b.mov"];
+                let there = there.map(|f| has(&r, &format!("keepers/{f}")));
+                assert_eq!(there, [true, true, goes, goes], "{how}");
+                // And all of it comes back.
+                r.core.undo();
+                r.finish_sorting();
+                r.settle();
+                let back = ["a.jpg", "b.jpg", "a.xmp", "b.mov"];
+                assert!(
+                    back.iter().all(|f| has(&r, &format!("photos/{f}"))),
+                    "{how}"
+                );
+            } else {
+                r.trash_checked();
+                r.settle();
+                let gone = ["a.jpg", "b.jpg", "b.mov"].map(|f| !has(&r, &format!("photos/{f}")));
+                assert_eq!(gone, [true, true, goes], "the Trash, {how}");
+            }
+        }
+    }
+    // One checked photo is in the folder that's listed, and one isn't: each is asked by itself.
+    for moves in [true, false] {
+        let mut r = set(&format!("both{moves}"), "photos");
+        r.select(&["a.jpg", "b.jpg"]);
+        r.core.check_file(&r.dir.0.join("other/z.jpg"), true);
+        if moves {
+            r.core.sort_selected(0);
+            r.finish_sorting();
+            r.settle();
+            let there = ["a.xmp", "b.mov", "z.xmp"].map(|f| has(&r, &format!("keepers/{f}")));
+            assert_eq!(there, [false, false, true]);
+        } else {
+            r.trash_checked();
+            r.settle();
+            assert!(!has(&r, "photos/b.jpg") && has(&r, "photos/b.mov"));
+        }
+    }
+    // What belongs to a photo is checked as well: they arrive once, and with one name.
+    for (copy, place) in [
+        (false, "photos"),
+        (false, "other"),
+        (true, "photos"),
+        (true, "other"),
+    ] {
+        let mut r = set(&format!("as well{copy}{place}"), place);
+        r.select(&["a.jpg"]);
+        r.core.check_file(&r.dir.0.join("photos/a.xmp"), true);
+        let to = if copy { "prints" } else { "keepers" };
+        std::fs::create_dir_all(r.dir.0.join(to)).unwrap();
+        std::fs::write(r.dir.0.join(to).join("a.jpg"), "another a").unwrap();
+        r.core.sort_selected(copy as u8);
+        r.finish_sorting();
+        r.settle();
+        assert_eq!(
+            r.files(to),
+            ["a-1.jpg", "a-1.xmp", "a.jpg"],
+            "{copy} {place}"
+        );
+    }
+    // Among the checked files both have a row, and Delete is for one of them.
+    let mut r = set("one of both", "photos");
+    r.select(&["b.jpg"]);
+    r.core.check_file(&r.dir.0.join("photos/b.mov"), true);
+    r.core.browse_to_checked();
+    listed(&mut r.core);
+    r.core.trash_files(vec![r.dir.0.join("photos/b.jpg")]);
+    r.settle();
+    assert!(!has(&r, "photos/b.jpg") && has(&r, "photos/b.mov"));
+}
+
+/// The same for rows that are selected, for Copy and Paste, and for new names: under a filter somebody sees the photos only.
+#[test]
+fn what_a_filter_hides_goes_along_with_a_row() {
+    use crate::app_core_impl::browse::tests::settle as listed;
+    for filter in ["", "jpg"] {
+        let goes = !filter.is_empty();
+        let set = |tag: &str| {
+            let mut r = rig(&format!("row{tag}{goes}"), &["a.jpg", "b.jpg"]);
             live(&r, "b.jpg", "b.mov");
             std::fs::write(r.dir.0.join("photos/a.xmp"), "edits").unwrap();
             std::fs::create_dir_all(r.dir.0.join("other")).unwrap();
             r.core.toggle_browse();
-            let folder = if how == "another folder" {
-                "other"
-            } else {
-                "photos"
-            };
-            r.core.browse_to(r.dir.0.join(folder));
+            r.core.browse_to(r.dir.0.join("photos"));
             r.core.browse_set_all_files(true);
-            r.settle();
-            r.select(&["a.jpg", "b.jpg"]);
+            r.core.browse_set_filter(filter);
+            listed(&mut r.core);
+            r
+        };
+        let has = |r: &Rig, file: &str| r.dir.0.join(file).exists();
+        let mut r = set("trash");
+        r.core.trash_files(vec![r.dir.0.join("photos/b.jpg")]);
+        r.settle();
+        assert_eq!(
+            !has(&r, "photos/b.mov"),
+            goes,
+            "the Trash, filter {filter:?}"
+        );
+        let mut r = set("name");
+        r.core
+            .rename_many(vec![r.dir.0.join("photos/a.jpg")], Vec::new());
+        let edits = r.dir.0.join("photos/a.xmp");
+        assert_eq!(r.core.rename_many.along.takes(&edits), goes, "a new name");
+    }
+}
+
+/// A photo and what belongs to it, both checked, and the destination has another photo of that name. They get a new name together, whatever the list shows: an
+/// iPhone's edits would sit beside a stranger's photo otherwise (Fabio, 2027-01-01).
+#[test]
+fn both_get_one_new_name_wherever_somebody_is() {
+    use crate::app_core_impl::browse::tests::settle as listed;
+    for (photo, its, new) in [
+        (
+            "IMG_1.png",
+            "IMG_1.json",
+            ["IMG_1-1.json", "IMG_1-1.png", "IMG_1.png"],
+        ),
+        (
+            "IMG_1.jpg",
+            "IMG_1.aae",
+            ["IMG_1-1.aae", "IMG_1-1.jpg", "IMG_1.jpg"],
+        ),
+        (
+            "IMG_1.jpg",
+            "IMG_1.xmp",
+            ["IMG_1-1.jpg", "IMG_1-1.xmp", "IMG_1.jpg"],
+        ),
+    ] {
+        for how in ["their folder", "closed", "the checked ones"] {
+            let mut r = rig(&format!("one name{its}{how}"), &["a.jpg", "b.jpg"]);
+            let other = r.dir.0.join("other");
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::write(other.join(photo), "the photo").unwrap();
+            std::fs::write(other.join(its), "its edits").unwrap();
+            std::fs::create_dir_all(r.dir.0.join("keepers")).unwrap();
+            std::fs::write(r.dir.0.join("keepers").join(photo), "a stranger").unwrap();
+            r.core.toggle_browse();
+            r.core.browse_to(other.clone());
+            r.core.browse_set_all_files(true);
+            listed(&mut r.core);
+            r.core.check_file(&other.join(its), true);
+            r.core.check_file(&other.join(photo), true);
             match how {
-                "behind Tab" => r.core.toggle_panels(),
-                "the checked ones" => r.core.browse_to_checked(),
                 "closed" => r.core.toggle_browse(),
+                "the checked ones" => r.core.browse_to_checked(),
                 _ => {}
             }
+            listed(&mut r.core);
+            r.core.sort_selected(0);
+            r.finish_sorting();
             r.settle();
-            if moves {
-                r.core.sort_selected(0);
-                r.finish_sorting();
-                let there = ["a.jpg", "b.jpg", "a.xmp", "b.mov"]
-                    .map(|f| r.dir.0.join("keepers").join(f).exists());
-                assert_eq!(there, [true, true, goes, goes], "{how}");
-            } else {
-                r.trash_checked();
-                r.settle();
-                let gone =
-                    ["a.jpg", "b.jpg", "b.mov"].map(|f| !r.dir.0.join("photos").join(f).exists());
-                assert_eq!(gone, [true, true, goes], "the Trash, {how}");
-            }
+            assert_eq!(r.files("keepers"), new, "{how}");
         }
+    }
+}
+
+/// The names that only some know: subtitles with a language, and both ways to name an `.xmp`. What's listed stays, and under a filter all of it goes along.
+#[test]
+fn whatever_belongs_to_a_file_goes_by_one_rule() {
+    use crate::app_core_impl::browse::tests::settle as listed;
+    let names = [
+        "film.mp4",
+        "film.en.forced.srt",
+        "photo.jpg",
+        "photo.jpg.xmp",
+    ];
+    for (filter, goes) in [("", false), ("film.mp4", true)] {
+        let mut r = rig(&format!("one rule{goes}"), &["a.jpg"]);
+        let other = r.dir.0.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        names
+            .iter()
+            .for_each(|n| std::fs::write(other.join(n), "x").unwrap());
+        r.core.toggle_browse();
+        r.core.browse_to(other.clone());
+        r.core.browse_set_all_files(true);
+        r.core.browse_set_filter(filter);
+        listed(&mut r.core);
+        for name in ["film.mp4", "photo.jpg"] {
+            r.core.check_file(&other.join(name), true);
+        }
+        r.core.sort_selected(0);
+        r.finish_sorting();
+        r.settle();
+        let there = names.map(|n| r.dir.0.join("keepers").join(n).exists());
+        assert_eq!(there, [true, goes, true, goes], "filter {filter:?}");
+    }
+}
+
+/// Cut under a filter, then Paste somewhere else: what was hidden at the Cut comes along, and what was in sight and not chosen stays.
+#[test]
+fn a_cut_remembers_what_was_in_sight() {
+    use crate::app_core_impl::browse::tests::{at, settle as listed};
+    for (filter, goes) in [("", false), ("jpg", true)] {
+        let mut r = rig(&format!("cut{goes}"), &["a.jpg", "b.jpg"]);
+        live(&r, "b.jpg", "b.mov");
+        std::fs::create_dir_all(r.dir.0.join("other")).unwrap();
+        r.core.toggle_browse();
+        r.core.browse_to(r.dir.0.join("photos"));
+        r.core.browse_set_all_files(true);
+        r.core.browse_set_filter(filter);
+        listed(&mut r.core);
+        r.core.browse_take_keys(true);
+        let row = at(&r.core, "b.jpg", 0);
+        r.core.browse_click(row);
+        r.core.browse_copy_picked(true);
+        r.core.browse_set_filter("");
+        r.core.browse_to(r.dir.0.join("other"));
+        listed(&mut r.core);
+        let cut = vec![r.dir.0.join("photos/b.jpg")];
+        assert!(r.core.browse_paste(cut, true));
+        r.finish_sorting();
+        r.settle();
+        let there = ["b.jpg", "b.mov"].map(|n| r.dir.0.join("other").join(n).exists());
+        assert_eq!(there, [true, goes], "filter {filter:?}");
+    }
+}
+
+/// "Move 2 Checked Files Here" and the same for Copy: the list shows where they go, and not where they are (Fabio, 2027-01-01). And from the list of their own
+/// folder to another one, as with a drag.
+#[test]
+fn what_belongs_to_checked_files_comes_here_as_well() {
+    use crate::app_core_impl::browse::tests::settle as listed;
+    for moves in [true, false] {
+        let mut r = rig(&format!("here{moves}"), &["a.jpg", "b.jpg", "c.jpg"]);
+        live(&r, "b.jpg", "b.mov");
+        std::fs::write(r.dir.0.join("photos/a.xmp"), "edits").unwrap();
+        std::fs::create_dir_all(r.dir.0.join("other")).unwrap();
+        r.core.toggle_browse();
+        r.core.browse_to(r.dir.0.join("photos"));
+        r.core.browse_set_all_files(true);
+        listed(&mut r.core);
+        r.select(&["a.jpg", "b.jpg"]);
+        r.core.browse_to(r.dir.0.join("other"));
+        listed(&mut r.core);
+        r.core.browse_put_checked(None, moves);
+        r.finish_sorting();
+        r.settle();
+        assert_eq!(r.files("other"), ["a.jpg", "a.xmp", "b.jpg", "b.mov"]);
+        let stays = ["a.xmp", "b.mov"].map(|f| r.dir.0.join("photos").join(f).exists());
+        assert_eq!(stays, [!moves; 2], "moves: {moves}");
     }
 }

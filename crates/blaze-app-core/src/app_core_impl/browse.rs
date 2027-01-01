@@ -172,21 +172,20 @@ impl AppCore {
         (self.browse.place != Place::Deck).then_some(self.settings.browse_all_files)
     }
 
-    /// Somebody sees every file there is, so a command takes exactly what's selected (the owner, 2026-12-31). Otherwise a photo takes along what belongs to it and isn't
-    /// in the list, such as its `.xmp` or a Live Photo's movie. **The rule: nothing goes along that has a row of its own.** So a type that Blaze learns to show has to
-    /// stop being a companion.
-    pub(super) fn sees_all_files(&self) -> bool {
-        // Among the checked files only those are listed, and nothing that's beside them.
-        let checked = self.browse.place == Place::Checked;
-        self.browse_visible() && !checked && self.all_files() == Some(true)
-    }
-
-    /// Whether the list shows every file beside this one. What Browse lists somewhere else, or behind Tab, says nothing about it.
-    pub(super) fn sees_all_beside(&self, file: &Path) -> bool {
-        let folder = file.parent();
-        let listed = matches!(&self.browse.place, Place::Folder(f) if Some(f.as_path()) == folder)
-            || self.browse.open.iter().any(|f| Some(f.as_path()) == folder);
-        listed && self.browse_on_screen() && self.sees_all_files()
+    /// What goes along with these files, for a command that's given now. **The rule: nothing does that has a row of its own** on the screen and isn't one of them (the
+    /// owner, 2026-12-31). So a type that Blaze learns to show has to stop being a companion. Whether all files are listed says too little: with a filter, for only one
+    /// kind, in the grid or for another folder nobody sees the `.xmp` or the Live Photo's movie that stayed behind (Codex, Giz and Fabio, 2027-01-01).
+    pub(super) fn along(&self, files: &[PathBuf]) -> crate::quick_sort::Along {
+        let rows = self.browse_rows().filter(|_| self.browse_on_screen());
+        let rows = rows.into_iter().flat_map(|rows| {
+            let listing = rows.listing();
+            let file = move |&entry: &usize| {
+                let listing = listing?;
+                listing.item(entry).and_then(|_| listing.path(entry))
+            };
+            rows.entries.iter().filter_map(file)
+        });
+        crate::quick_sort::Along::beside(files, rows)
     }
 
     /// What's said when there are no rows, and whether there are files to list that Blaze can't show.

@@ -151,9 +151,7 @@ impl AppCore {
         if files.is_empty() {
             return self.no_checked_files("Only files can be renamed");
         }
-        // They can be in several folders, and the list may show another one.
-        let exactly = files.iter().all(|f| self.sees_all_beside(f));
-        self.rename_these(files, Vec::new(), exactly);
+        self.rename_many(files, Vec::new());
     }
 
     /// Every checked file goes to the Trash: from the menu, the Thumbnails panel, or a key that somebody has given it.

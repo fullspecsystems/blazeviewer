@@ -26,7 +26,7 @@ impl Folder {
         Desk::open(
             at(files),
             at(folders),
-            false,
+            Along::default(),
             Arc::new(|_| 0),
             Arc::new(|| {}),
         )
@@ -169,7 +169,14 @@ fn what_the_paths_say_is_known_at_once() {
             .collect()
     };
     let (files, folders) = (at(&["a.jpg", "b.txt"]), at(&["c"]));
-    let desk = Desk::open(files, folders, false, Arc::new(|_| 0), Arc::new(|| {})).unwrap();
+    let desk = Desk::open(
+        files,
+        folders,
+        Along::default(),
+        Arc::new(|_| 0),
+        Arc::new(|| {}),
+    )
+    .unwrap();
     let (version, plan) = desk.plan();
     assert!(version > 0 && plan.kinds.photos && !plan.kinds.songs && plan.folders);
     assert_eq!(

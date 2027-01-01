@@ -20,10 +20,11 @@ runtime, or admin rights to install it.
 
 ### Fixed
 
-- With All Files on in the file browser, checked photos that were moved, copied or renamed could lose what belongs to them: a Live
-  Photo's video or an `.xmp` file stayed behind, without a message, when the browser showed another folder or was hidden. When they
-  were deleted, the video stayed. Nothing was lost: the files are still in the photos' old folder. When you see all files of the
-  photos' own folder, exactly the ones you checked go, as before.
+- With All Files on in the file browser, photos that were moved, copied or renamed could lose what belongs to them: a Live Photo's
+  video or an `.xmp` file stayed behind, without a message, even when you couldn't see it. That happened with a filter, for
+  example, or when you moved checked photos to another folder. When photos were deleted, the video stayed. Nothing was lost: the
+  files are still in the photos' old folder. Now what you can't see goes along. Files that you see and haven't chosen stay, as
+  before.
 - Windows: Blaze no longer needs Microsoft's Visual C++ runtime on the PC. Where it was missing, Setup stopped to download it and
   asked for admin rights, and the portable version didn't start.
 - Windows: a click into the file browser's filter field works right after a click on the photo, too. What you typed there went

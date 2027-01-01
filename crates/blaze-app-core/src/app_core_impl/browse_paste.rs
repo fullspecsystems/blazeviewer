@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::browse::Place;
-use crate::quick_sort::SortMode;
+use crate::quick_sort::{Along, SortMode};
 
 impl AppCore {
     /// The selected files and folders, for Paste. `cut`: Explorer's Cut, so that Paste moves them. Until then nothing happens to them.
@@ -40,7 +40,7 @@ impl AppCore {
         };
         let files: Vec<PathBuf> = files.into_iter().map(marked).collect();
         self.browse.copied = files.clone();
-        self.browse.copied_exactly = self.sees_all_files();
+        self.browse.copied_along = self.along(&files);
         let toast = format!("{} {what}", if cut { "Cut" } else { "Copied" });
         self.effects.push(contract::CoreEffect::WriteClipboard(
             contract::ClipboardPayload::Files { files, cut, toast },
@@ -117,9 +117,12 @@ impl AppCore {
         };
         let before = self.selection.batches.len();
         self.selection.twins = true;
-        self.selection.exact = Some(!ours || self.browse.copied_exactly);
+        self.selection.along = Some(match ours {
+            true => self.browse.copied_along.clone(),
+            false => Along::only(&files),
+        });
         self.sort_all(files, folders, folder, mode);
-        (self.selection.twins, self.selection.exact) = (false, None);
+        (self.selection.twins, self.selection.along) = (false, None);
         self.selection.batches.len() > before
     }
 }

@@ -127,7 +127,7 @@ pub(crate) struct Batch {
     /// Where its undo goes ([`crate::undo::UndoStack::reserve`]).
     pub undo_place: u64,
     /// Nothing goes along with its files. For the second question, when some of them have no Trash.
-    pub exactly: bool,
+    pub along: crate::quick_sort::Along,
     /// Its files come back from the Trash.
     pub from_trash: bool,
     /// Someone has gone to another folder since.
@@ -730,7 +730,7 @@ mod tests {
             companions_left: 0,
             kept: Vec::new(),
             undo_place: 0,
-            exactly: false,
+            along: Default::default(),
             from_trash: false,
             failed: failed
                 .iter()
