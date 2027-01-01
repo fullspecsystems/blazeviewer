@@ -6,7 +6,7 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
-**Unreleased · Rowan · Karaoke, disc images and the archive card (all platforms)**
+**0.12.0 · Rowan · Karaoke, disc images and the archive card (all platforms)**
 
 - **Karaoke (CD+G):** a song with a .cdg or .mcg file (CAVS's packed CD+G) of the same name beside it, in a folder or in an archive. The title is shown before it plays. While it plays, the graphics fill the
   photo's part of the window, with no waveform, and the controls come and go as with a film. Works with any audio format that Blaze plays.
@@ -32,7 +32,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - **Guides affected:** audio, archives, supported formats, PDFs. **Pictures:** every picture with the card of an archive or of a locked PDF. JD's own song "Copilot" (graphics in the public blaze-cdg repo) may be used for a karaoke picture.
 - **Checks still owed:** by ear on a real computer, and a real old disc image.
 
-**Unreleased · Ember · The toolbar on Windows (Windows only)**
+**0.12.0 · Ember · The toolbar on Windows (Windows only)**
 
 - **What changed:** the toolbar is a window of Windows' own now, in the style of Explorer's command bar: Windows 11's icons (Segoe Fluent
   Icons), 48 points from one button to the next, thin lines between the groups, Windows' tooltips. The same buttons in the same order as
@@ -44,7 +44,7 @@ the published manual. Use the Git history of this file for earlier releases.
   Worth a line in the accessibility part of the manual.
 - **The old toolbar:** `BLAZE_TOOLBAR=egui` brings it back for a comparison until 0.13. Not for the manual.
 
-**Unreleased · Rowan, Ember · Renaming many files at once (all platforms)**
+**0.12.0 · Rowan, Ember · Renaming many files at once (all platforms)**
 
 - **Opening it:** in Browse select several files and choose Rename 12 Files… (right-click, the File menu, F2, or Shift-Return on the Mac). For one file it's
   Advanced Rename… in the same menus. Plain Rename for one file is still the field in the list.
@@ -69,7 +69,7 @@ the published manual. Use the Git history of this file for earlier releases.
   deleted when the renaming is done.
 - The reference of the pattern language is Dom's (`rename-patterns`). Only selected files are renamed. Subfolders come later.
 
-**Unreleased · Rowan, Fabio, Ember · Browse, a file browser beside the picture (all platforms)**
+**0.12.0 · Rowan, Fabio, Ember · Browse, a file browser beside the picture (all platforms)**
 
 This is the big one of 0.12.0. It needs a guide of its own, new pictures, and a look at every guide that mentions the Folders panel, Open
 Folder, Undo, deleting or moving files.
@@ -162,7 +162,7 @@ Folder, Undo, deleting or moving files.
 - **Rename, one file:** the small dialog has the name selected and not its ending. Without an ending the file keeps its old one; typing another one that Blaze knows
   changes it (`.jpeg` to `.jpg`).
 
-**Unreleased · Rowan, Ember, Rafael · Which files a command is about (task #414)**
+**0.12.0 · Rowan, Ember, Rafael · Which files a command is about (task #414)**
 
 - **Three words, three things:** the photo you're **viewing**, the rows you've **selected** (blue, in one list), and the files you've **checked** (a checkmark, across folders).
 - **Ordinary commands follow the keys.** Rename (F2), Advanced Rename and Delete are about the photo while you view it, and about the blue rows while you're in the list. Checking
@@ -178,20 +178,20 @@ Folder, Undo, deleting or moving files.
   8, and Command-K (Ctrl+K) then checks those. To view only the 8, choose View, and then Command-A by the photo checks those 8.
 - **Correct every guide that says Rename, Move or Delete by the photo act on the checked files.** Pictures of the File menu are out of date, too.
 
-**Unreleased · Rowan · What goes along with a file (task #411)**
+**0.12.0 · Rowan · What goes along with a file (task #411)**
 
 - The rule in one sentence: **Blaze only takes along what you can't see.** In the usual list, moving a photo also moves its `.xmp` file or a Live Photo's video, because those aren't
   listed. With All Files on, everything has its own row, so only what's selected is moved, copied, renamed or deleted.
 - Worth a tip in the guide: for a RAW file with edits in an `.xmp`, or for a Live Photo, use the usual list, or select both.
 
-**Unreleased · Rowan, Ember · Opening other files from the browser (task #411)**
+**0.12.0 · Rowan, Ember · Opening other files from the browser (task #411)**
 
 - With All Files on, a double-click or Return on a file that Blaze can't show asks first: "Open “plan.docx” in Pages?", with Open in Pages, Show in Finder and Cancel. It asks because
   the other app may remember what it opened, which Blaze never does.
 - Programs, scripts and links are never opened from Blaze. For those there's only Show in Finder.
 - Windows has the same question, with Show in File Explorer. Linux names no app and offers Show in File Manager.
 
-**Unreleased · Rowan · Permanently delete what was trashed in this session (task #412)**
+**0.12.0 · Rowan · Permanently delete what was trashed in this session (task #412)**
 
 - **File > Permanently Delete 37 Trashed Items… (Shift-Command-Backspace).** Deletes for good what somebody has moved to the Trash in Blaze since it was started. Everything
   else in the Trash stays, whichever program put it there. It's gray while there's nothing.
@@ -204,20 +204,20 @@ Folder, Undo, deleting or moving files.
   it says so.
 - There's no command for the whole Trash. If a draft mentions Empty Trash in Blaze, it never shipped.
 
-**Unreleased · Rowan · A sound for the Trash (Mac)**
+**0.12.0 · Rowan · A sound for the Trash (Mac)**
 
 - Moving something to the Trash makes the Mac's own sound for that, and undoing it makes another one, as in Finder: once for a command, however many files.
   Delete Immediately has none.
 - It follows System Settings > Sound > Play user interface sound effects, and it's off while Blaze is muted. There's no setting of its own. Windows and Linux have no such
   sound.
 
-**Unreleased · Rowan · A photo library in a folder has a button (Mac)**
+**0.12.0 · Rowan · A photo library in a folder has a button (Mac)**
 
 - An Apple photo library that's come across as a file (Pictures has one) shows a card. It now has the button Open Photos Library, which opens the
   library that the Photos app uses. The card says that Blaze can't open other photo libraries yet. Before, it named the menu instead.
 - Windows and Linux: the card is as it was.
 
-**Unreleased · Rowan · Undo reaches back into other folders (all platforms)**
+**0.12.0 · Rowan · Undo reaches back into other folders (all platforms)**
 
 - Opening another folder no longer empties the Undo history. Undo takes back the last command wherever it was: deleting, Quick Sort,
   moving or copying selected photos, a saved rotation, and changes in Apple Photos. The open folder and the photo on screen stay, and a
@@ -226,7 +226,7 @@ Folder, Undo, deleting or moving files.
 - The history still ends when Blaze is closed.
 - Guides: Delete and Undo, Quick Sort (an entry for 0.8.1 below says that changing folders ends the history; that's over).
 
-**Unreleased · Fabio, Ember · Keys by what they print (all platforms)**
+**0.12.0 · Fabio, Ember · Keys by what they print (all platforms)**
 
 - Every shortcut is the key that prints its letter or sign, on every keyboard, with or without Ctrl or Command: on a French keyboard M
   mutes from the key marked M. Before, a key without Ctrl or Command went by its place on a US keyboard.

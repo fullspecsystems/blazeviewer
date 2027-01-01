@@ -224,6 +224,14 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
   commands short and comes back before the output is written, so send scripts as files over `\\Mac\Home` and wait for a marker file. The 0.11.0
   scripts are in `.taskmaster/local/release-0.11.0`. The GitHub job for ARM64 is red for lack of codecs (#336): run blaze-decode in the
   owner's account.
+- **Compare the registry after an update with the one after a fresh install,** on Windows, line by line. Registering only writes, so what an older version
+  registered and the new one doesn't stays behind for everybody who updates. Unit tests and a fresh install looked right, and every package had to be built again. (0.12.0)
+- **Two working copies with one Cargo target folder share the commit in the program.** `release-windows.ps1` refuses such a package before it signs. Build from one
+  checkout, or clean our own crates first. (0.12.0)
+- **Rehearse on the candidate.** Each machine builds, signs and tries the release commit once while the Windows check runs or before the last fixes are in. Whatever is found goes into
+  the final commit, and the second round is short. From the owner's "ready" to live: two hours, with a new picture, five fixes and two rounds. (0.12.0)
+- **Check the native libraries against their own repositories, not only against advisories.** dav1d 1.6.0's fix for a write past its memory had no CVE. A pin in `decode-libs-windows.psd1`
+  can have a `Patch` and a `PortVersion` now, for a single fix without a whole new version. (0.12.0)
 - **Platforms can go live one after another.** Each has its own feed. Publish what has passed, and the site when the downloads are there.
 - **Try the first start on a new Mac, before publishing:** switch the macOS VM to its clean snapshot, start it up, install the package and open
   it. Do that at least three times with the Mac on for two minutes before, three times right after its startup, and three times with
