@@ -292,6 +292,14 @@ pub trait ItemSource: Send + Sync {
         None
     }
 
+    /// The same files with the one called `name`, which was left out and which somebody has asked for. Data that was left aside for now brings the other
+    /// data with it. A file that's part of another one, such as a photo's caption, comes alone: the other photos' captions stay theirs. `None`: it wasn't
+    /// left out, or nothing here can be asked for.
+    fn with_the_one_asked_for(&self, name: &str) -> Option<Arc<dyn ItemSource>> {
+        let _ = name;
+        None
+    }
+
     /// Names of the files sitting **beside** item `i` — including the ones that are not
     /// library items (task #90.1).
     ///
@@ -1625,6 +1633,8 @@ pub struct ScopedSource {
     index: Vec<usize>,
     /// Items that are left out because they belong to others. They're found beside those, also in an archive that has no way of its own to say what's beside a file.
     beside: Vec<usize>,
+    /// Those of them that are only left aside for now, and come back together.
+    later: Vec<usize>,
     /// Those that were left out can be asked for.
     aside: bool,
 }
@@ -1636,6 +1646,7 @@ impl ScopedSource {
             inner,
             index,
             beside: Vec::new(),
+            later: Vec::new(),
             aside: false,
         }
     }
@@ -1647,15 +1658,29 @@ impl ScopedSource {
             inner,
             index,
             beside,
+            later: Vec::new(),
             aside: false,
         }
     }
 
     /// The same for items that somebody may still ask for ([`ItemSource::with_those_aside`]).
     pub fn without_for_now(inner: Arc<dyn ItemSource>, aside: impl Fn(usize) -> bool) -> Self {
+        Self::without_both(inner, |_| false, aside)
+    }
+
+    /// Without the items that are part of another one (`belongs`) and without those that are only left aside `for_now`. Both can be asked for
+    /// ([`ItemSource::with_the_one_asked_for`]): the first come one at a time, the second all together.
+    pub fn without_both(
+        inner: Arc<dyn ItemSource>,
+        belongs: impl Fn(usize) -> bool,
+        for_now: impl Fn(usize) -> bool,
+    ) -> Self {
+        let later: Vec<usize> = (0..inner.len()).filter(|&i| for_now(i)).collect();
+        let out = |i: usize| belongs(i) || later.binary_search(&i).is_ok();
         ScopedSource {
             aside: true,
-            ..Self::without(inner, aside)
+            later: later.clone(),
+            ..Self::without(inner, out)
         }
     }
 
@@ -1679,6 +1704,7 @@ impl ScopedSource {
             inner,
             index,
             beside: Vec::new(),
+            later: Vec::new(),
             aside: false,
         }
     }
@@ -1687,6 +1713,31 @@ impl ScopedSource {
 impl ItemSource for ScopedSource {
     fn with_those_aside(&self) -> Option<Arc<dyn ItemSource>> {
         self.aside.then(|| Arc::clone(&self.inner))
+    }
+
+    fn with_the_one_asked_for(&self, name: &str) -> Option<Arc<dyn ItemSource>> {
+        if !self.aside {
+            return None;
+        }
+        let ours = |&&j: &&usize| self.inner.name(j) == name;
+        let asked = *self.beside.iter().find(ours)?;
+        let later: std::collections::HashSet<usize> = self.later.iter().copied().collect();
+        // Data brings the other data. What's part of another file comes alone.
+        let comes = |j: usize| match later.contains(&asked) {
+            true => later.contains(&j),
+            false => j == asked,
+        };
+        let stays: Vec<usize> = (self.beside.iter().copied().filter(|&j| !comes(j))).collect();
+        let out: std::collections::HashSet<usize> = stays.iter().copied().collect();
+        let shown: std::collections::HashSet<usize> = self.index.iter().copied().collect();
+        let here = |j: &usize| shown.contains(j) || (!out.contains(j) && comes(*j));
+        Some(Arc::new(ScopedSource {
+            inner: Arc::clone(&self.inner),
+            index: (0..self.inner.len()).filter(here).collect(),
+            later: (self.later.iter().copied().filter(|j| out.contains(j))).collect(),
+            beside: stays,
+            aside: true,
+        }))
     }
 
     fn song_inside(&self, i: usize) -> Option<&dyn ItemSource> {

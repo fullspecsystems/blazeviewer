@@ -134,18 +134,25 @@ fn without_songs_graphics(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
 }
 
 /// The texts in an archive, too, show as they do in a folder: none that's only about a picture beside it, and no code among photos.
+///
+/// They're of two kinds, which come back differently when somebody asks for one: a photo's notes are the photo's, and data among photos is only left
+/// aside for now (`ScopedSource::without_both`).
 fn without_asides(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
     let aside = asides(source.as_ref());
     if aside.is_empty() {
         return source;
     }
-    Arc::new(blaze_source::ScopedSource::without_for_now(source, |i| {
-        aside.contains(&i)
-    }))
+    let (belongs, for_now) = (
+        |i: usize| aside.get(&i) == Some(&Here::Sidecar),
+        |i: usize| aside.get(&i).is_some_and(|here| *here != Here::Sidecar),
+    );
+    Arc::new(blaze_source::ScopedSource::without_both(
+        source, belongs, for_now,
+    ))
 }
 
-/// The texts in an archive that don't show. By their names alone: nothing is read.
-fn asides(source: &dyn ItemSource) -> std::collections::HashSet<usize> {
+/// The texts in an archive that don't show, and what each is where it is. By their names alone: nothing is read.
+fn asides(source: &dyn ItemSource) -> std::collections::HashMap<usize, Here> {
     use text_file::beside::{in_their_folders, shows};
     let folder = |name: &'_ str| {
         name.rsplit_once('/')
@@ -158,14 +165,15 @@ fn asides(source: &dyn ItemSource) -> std::collections::HashSet<usize> {
         let here = here.get(&i).copied().unwrap_or_default();
         kind.is_some_and(|k| !shows(k, here, true, AsFits::Automatic))
     };
-    here.keys().copied().filter(|i| aside(*i)).collect()
+    let aside = here.iter().filter(|(i, _)| aside(**i));
+    aside.map(|(i, here)| (*i, *here)).collect()
 }
 
 /// Whether something that shows in this ZIP is locked. A photo's notes don't show, and nobody is asked for a password on their account:
 /// the photo is there without one.
 fn shown_is_locked(zip: &ZipSource) -> bool {
     let aside = asides(zip);
-    (0..zip.len()).any(|i| zip.item_is_encrypted(i) && !aside.contains(&i))
+    (0..zip.len()).any(|i| zip.item_is_encrypted(i) && !aside.contains_key(&i))
 }
 
 /// A message from the streaming scan worker (`stream_scan`). The walk runs off the event loop and

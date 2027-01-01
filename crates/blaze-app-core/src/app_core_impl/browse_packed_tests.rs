@@ -711,6 +711,45 @@ fn the_viewer_notices_an_archive_that_was_replaced() {
     assert_eq!(there, ["cover.jpg", "r.jpg"]);
 }
 
+/// What's left out of an archive's deck is of two kinds. Data among photos is only left aside for now, and all of it comes when somebody opens one such file.
+/// A photo's caption is part of its photo: it brought every other caption with it, too, and from then on each was a stop of its own between the photos (the
+/// review of 2027-01-01). Now data brings data, and a caption that somebody opens comes alone.
+#[test]
+fn opening_data_in_an_archive_brings_no_captions() {
+    let names = ["a.jpg", "a.txt", "b.jpg", "b.txt", "data.json", "log.csv"];
+    let mut o = open(&names);
+    assert_eq!(rows(&o.core), ["a.jpg", "b.jpg"]);
+    o.core.settings.browse_all_files = true;
+    o.core.browse.names = None;
+    o.core.browse_refresh();
+    settle(&mut o.core);
+    while rows(&o.core).len() < names.len() {
+        o.core.now = std::time::Instant::now();
+        o.core.tick_browse(o.core.now);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let deck = |o: &Open| -> Vec<String> {
+        let name = |i| crate::engine::file_name_of(o.core.source.name(i)).to_string();
+        (0..o.core.source.len()).map(name).collect()
+    };
+    let at = o.row("data.json");
+    assert!(o.core.browse_click(at));
+    shown(&mut o.core);
+    settle(&mut o.core);
+    assert_eq!(o.on_screen(), "data.json");
+    assert_eq!(deck(&o), ["a.jpg", "b.jpg", "data.json", "log.csv"]);
+    // A caption can be opened, too: it's a text. It comes alone.
+    let at = o.row("a.txt");
+    assert!(o.core.browse_click(at));
+    shown(&mut o.core);
+    settle(&mut o.core);
+    assert_eq!(o.on_screen(), "a.txt");
+    assert_eq!(
+        deck(&o),
+        ["a.jpg", "a.txt", "b.jpg", "data.json", "log.csv"]
+    );
+}
+
 /// An archive's data among its photos isn't listed. With all files it is, and then it opens like any text and brings the others with it.
 #[test]
 fn data_thats_left_aside_opens_from_an_archive() {
