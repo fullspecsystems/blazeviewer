@@ -180,6 +180,7 @@ fn letters_selections_and_the_bar_are_where_they_belong() {
         margin: 5,
         measure: 0,
         widest: 9000,
+        wraps: false,
     };
     let Some(pixels) = drawn(&frame, set, true) else {
         return eprintln!("no graphics here: skipped");

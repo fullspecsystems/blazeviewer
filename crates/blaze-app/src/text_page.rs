@@ -378,6 +378,7 @@ impl TextPage {
             margin: core.text_margin(),
             measure: core.text_measure(),
             widest: frame.widest,
+            wraps: core.text_wraps(),
         };
         let cell = cell.unwrap_or(Cell {
             px,
@@ -598,8 +599,7 @@ impl TextPage {
         paper.add_colored_rect(place.page, ink.background);
         let mut clip = place.page;
         if place.sideways > 0.0 {
-            // Scrolled to the left, the text goes under the line numbers.
-            clip.min.x = place.left - (4.0 * place.scale).round();
+            clip.min.x = place.edge;
         }
         if let Some(font) = self.fonts.now() {
             let mut draws = Draws {

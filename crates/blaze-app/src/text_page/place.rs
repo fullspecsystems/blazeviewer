@@ -64,6 +64,8 @@ pub struct Set {
     /// A document's column in the middle is so many letters wide. 0: the text begins on the left.
     pub measure: u32,
     pub widest: u32,
+    /// Long lines go on below. If not, the page scrolls sideways.
+    pub wraps: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,13 +81,20 @@ pub struct Place {
     /// How far the lines are scrolled to the left, and how far they can be.
     pub sideways: f32,
     pub most_sideways: f32,
+    /// Scrolled to the left, the text goes out of sight here: under the line numbers, or at the page's edge.
+    pub edge: f32,
 }
 
 impl Place {
     pub fn new(page: Rect, scale: f32, cell: Cell, set: Set, off: f32, sideways: f32) -> Self {
         let space = SPACE * scale;
         let margin = set.margin as f32 * cell.width;
-        let wide = set.measure as f32 * cell.width;
+        // Some DOS texts have more than the 80 columns of a screen.
+        let columns = match set.wraps {
+            true => set.measure,
+            false => set.measure.max(set.widest),
+        };
+        let wide = columns as f32 * cell.width;
         let before = if set.measure > 0 {
             ((page.width() - wide - margin) / 2.0).max(space.x)
         } else if set.margin > 0 {
@@ -94,8 +103,8 @@ impl Place {
             space.x
         };
         let left = (page.left() + before + margin).round();
-        // A document is wrapped, so nothing of it is out of sight.
-        let most_sideways = if set.measure > 0 {
+        // The text of a DOS screen has its column in the middle, too, but it's hardly ever wrapped: its pictures would fall apart.
+        let most_sideways = if set.measure > 0 && set.wraps {
             0.0
         } else {
             let end = left + set.widest as f32 * cell.width + space.x;
@@ -109,6 +118,10 @@ impl Place {
             first: page.top() + space.y.round() - (off * cell.height).round(),
             sideways: sideways.clamp(0.0, most_sideways).round(),
             most_sideways,
+            edge: match set.margin {
+                0 => page.left(),
+                _ => left - (4.0 * scale).round(),
+            },
         }
     }
 
@@ -281,6 +294,7 @@ mod tests {
             margin,
             measure,
             widest: 84,
+            wraps: measure > 0,
         };
         let left = |set| Place::new(page(), 2.0, CELL, set, 0.0, 0.0).left;
         assert_eq!(left(set(0, 84)), (2400.0 - 84.0 * 15.0) / 2.0);
@@ -297,6 +311,7 @@ mod tests {
                 margin: 5,
                 measure: 0,
                 widest,
+                wraps: false,
             };
             Place::new(page(), 2.0, CELL, set, 0.0, sideways).sideways
         };
@@ -304,6 +319,40 @@ mod tests {
         assert_eq!(wide(400, 500.0), 500.0);
         assert_eq!(wide(400, 1e9), 91.0 + 6000.0 + 56.0 - 2400.0);
         assert_eq!(wide(400, -5.0), 0.0);
+    }
+
+    /// The text of a DOS screen is in the middle and isn't wrapped, so what doesn't fit is a little to the right.
+    #[test]
+    fn a_dos_screen_scrolls_sideways_in_a_narrow_window() {
+        let narrow = Rect::from_min_max(pos2(0.0, 90.0), pos2(1000.0, 1600.0));
+        let most = |page, widest, wraps| {
+            let set = Set {
+                margin: 0,
+                measure: 80,
+                widest,
+                wraps,
+            };
+            Place::new(page, 2.0, CELL, set, 0.0, 0.0).most_sideways
+        };
+        assert_eq!(most(narrow, 80, false), 56.0 + 1200.0 + 56.0 - 1000.0);
+        assert_eq!(most(narrow, 84, true), 0.0, "it's wrapped");
+        assert_eq!(most(page(), 80, false), 0.0, "it fits");
+        assert_eq!(most(page(), 120, false), 0.0, "so does a wider one");
+        assert_eq!(most(page(), 200, false), 56.0 + 3000.0 + 56.0 - 2400.0);
+    }
+
+    /// Line numbers stay, and without them nothing is cut before the window's edge.
+    #[test]
+    fn scrolled_text_goes_under_the_numbers() {
+        let edge = |margin| {
+            let set = Set {
+                margin,
+                widest: 400,
+                ..Set::default()
+            };
+            Place::new(page(), 2.0, CELL, set, 0.0, 300.0).edge
+        };
+        assert_eq!((edge(0), edge(5)), (0.0, 91.0 - 8.0));
     }
 
     #[test]
