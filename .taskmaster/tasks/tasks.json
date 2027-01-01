@@ -3608,6 +3608,17 @@
           173
         ],
         "subtasks": []
+      },
+      {
+        "id": 455,
+        "title": "Web addresses in the Text tab can be clicked",
+        "description": "The owner's idea, 2027-01-01, \"detect phone numbers (or websites) and make them clickable\". For every kind of file: a photo of a poster, a screenshot, a piece of ANSI art. Markdown pages find bare addresses already (`text_file/markdown.rs`, `addresses`), so the same rule can serve here. Nothing is looked up before somebody clicks, and the whole address is seen before it opens: it comes from a stranger's file, or from text recognition that may have misread it. Phone numbers stay text that can be copied, in Giz's view and mine: the ones in old ANSI art are BBS numbers of the 1990s, and many belong to somebody else by now. The owner hasn't answered that yet.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {
