@@ -167,6 +167,8 @@ pub struct Window {
     pub total: Option<u64>,
     /// Which line breaks the file's beginning has.
     pub endings: Endings,
+    /// It begins as XML or JSON do, whatever its name says.
+    pub markup: bool,
 }
 
 /// Which systems' line breaks a text has. More than one is possible.
@@ -324,6 +326,7 @@ struct Known {
     /// What the look into the file's beginning said, or what somebody chose.
     text: Option<(Encoding, u64)>,
     endings: Endings,
+    markup: bool,
     counts: Counts,
 }
 
@@ -335,6 +338,7 @@ impl Known {
             seen: None,
             text: None,
             endings: Endings::default(),
+            markup: false,
             counts,
         }
     }
@@ -395,6 +399,11 @@ impl Known {
         };
         self.text = Some(text);
         self.endings = Endings::of(&sample);
+        let begins = sample
+            .iter()
+            .skip(text.1 as usize)
+            .filter(|b| !matches!(b, 0 | b' ' | b'\t' | b'\r' | b'\n'));
+        self.markup = matches!(begins.copied().next(), Some(b'<' | b'{'));
         let mut counts = lock(&self.counts);
         counts.lines = Lines::new(text.0.unit(), text.1);
         counts.of += 1;
@@ -487,6 +496,7 @@ impl Known {
             wanted,
             total: lock(&self.counts).lines.total(),
             endings: self.endings,
+            markup: self.markup,
         })
     }
 }

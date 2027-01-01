@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use blaze_app_core::app_core_impl::text_file::{TextSettings, MEASURE};
+use blaze_app_core::app_core_impl::text_file::TextSettings;
 use blaze_app_core::app_core_impl::text_forms::PageMove;
 use blaze_app_core::settings::AsFits;
 use blaze_app_core::text_file::encoding::Encoding;
@@ -31,6 +31,10 @@ fn utf8(text: &str, at: usize) -> usize {
 
 pub(crate) fn text_switch(on: bool) {
     blaze_app_core::text_file::switch(on);
+}
+
+pub(crate) fn text_dos_font() -> Vec<u8> {
+    blaze_app_core::text_file::dos_font().to_vec()
 }
 
 pub(crate) fn text_enabled() -> bool {
@@ -96,7 +100,8 @@ impl AppCoreHandle {
             thumb_at: frame.thumb.0,
             thumb_size: frame.thumb.1,
             margin: self.core.text_margin(),
-            measure: if self.core.text_is_set() { MEASURE } else { 0 },
+            measure: self.core.text_measure(),
+            dos: self.core.text_is_dos(),
             widest: frame.widest,
             font_size: settings.text_size,
             ligatures: settings.text_ligatures,

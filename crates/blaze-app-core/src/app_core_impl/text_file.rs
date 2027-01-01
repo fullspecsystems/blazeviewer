@@ -17,6 +17,8 @@ use crate::text_file::{size_near, SIZE};
 
 /// A document is set in lines of this length, at most. Longer ones are hard to read.
 pub const MEASURE: u32 = 84;
+/// And of a DOS screen.
+const DOS: u32 = 80;
 /// A document with fewer lines has no line numbers by itself (the owner, 2027-01-01).
 const SHORT: u64 = 100;
 /// So many files' places are kept.
@@ -53,6 +55,7 @@ pub struct TextViewing {
     /// How many pages were made.
     pub(super) pages: u64,
     pub(super) page_selected: bool,
+    pub(super) draws_pages: bool,
 }
 
 pub(super) struct Open {
@@ -199,8 +202,34 @@ impl AppCore {
         kind.is_some_and(TextKind::is_document)
     }
 
+    /// It's from the days of DOS, and looks as it did then: code page 437, or one of the files that came with what people shared. Kodi and others
+    /// write XML into an `.nfo`, which is none of them.
+    pub fn text_is_dos(&self) -> bool {
+        let Some(open) = self.open_text().filter(|o| !o.made) else {
+            return false;
+        };
+        let Some(window) = open.view.window() else {
+            return false;
+        };
+        let name = self.source.name(open.item);
+        let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
+        let shared = ["nfo", "diz"]
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(ending));
+        window.encoding == Encoding::Cp437 || shared && !window.markup
+    }
+
+    /// The width of a document in the middle of the window, in columns. 0: the text begins at its left edge.
+    pub fn text_measure(&self) -> u32 {
+        match self.text_is_dos() {
+            true => DOS,
+            false if self.text_is_set() => MEASURE,
+            false => 0,
+        }
+    }
+
     pub fn text_wraps(&self) -> bool {
-        let document = self.text_is_document();
+        let document = self.text_is_document() && !self.text_is_dos();
         let now = self.text_view.wraps[usize::from(document)];
         now.unwrap_or_else(|| self.settings.text_wrap.or(document))
     }
@@ -208,7 +237,7 @@ impl AppCore {
     pub fn text_has_numbers(&self) -> bool {
         let document = self.text_is_document();
         let total = || self.open_text()?.view.window()?.total;
-        let short = || document && total().is_some_and(|n| n < SHORT);
+        let short = || document && (self.text_is_dos() || total().is_some_and(|n| n < SHORT));
         let now = self.text_view.numbers[usize::from(document)];
         now.unwrap_or_else(|| self.settings.text_line_numbers.or(!short()))
     }

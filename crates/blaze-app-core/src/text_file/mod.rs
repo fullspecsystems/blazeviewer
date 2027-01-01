@@ -18,6 +18,14 @@ pub mod session;
 pub mod shown;
 pub mod theme;
 pub mod view;
+
+/// The font of a DOS screen, as a TrueType font that's made once. Lines have to be exactly as high as it is, or its blocks don't join.
+pub fn dos_font() -> &'static [u8] {
+    use blaze_decode::blaze_ansi::{outline, Font};
+    static MADE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| outline::truetype(&Font::vga16()))
+}
+
 pub mod wrap;
 
 use std::sync::atomic::{AtomicU8, Ordering};

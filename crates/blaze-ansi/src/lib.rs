@@ -23,6 +23,7 @@ pub mod cp437;
 mod draw;
 mod font;
 mod grid;
+pub mod outline;
 mod palette;
 pub mod sauce;
 mod xbin;

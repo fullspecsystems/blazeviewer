@@ -86,11 +86,13 @@ struct TextStyle: Equatable {
     var background, foreground, selection, numbers, standIn, found, onFound: NSColor
 
     init(page: TextPageFfi, family: String, scale: CGFloat) {
-        font = Self.font(family, size: CGFloat(page.font_size))
+        // Each pixel of the DOS screen is a whole number of this one's, or its edges would be soft.
+        let pixel = max((CGFloat(page.font_size) * 1.25 * scale / 16).rounded(), 1) / scale
+        font = page.dos ? Self.dos(size: 16 * pixel) : Self.font(family, size: CGFloat(page.font_size))
         let manager = NSFontManager.shared
-        bold = manager.convert(font, toHaveTrait: .boldFontMask)
-        italic = manager.convert(font, toHaveTrait: .italicFontMask)
-        both = manager.convert(bold, toHaveTrait: .italicFontMask)
+        bold = page.dos ? font : manager.convert(font, toHaveTrait: .boldFontMask)
+        italic = page.dos ? font : manager.convert(font, toHaveTrait: .italicFontMask)
+        both = page.dos ? font : manager.convert(bold, toHaveTrait: .italicFontMask)
         ligatures = page.ligatures
         let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
         let (up, down) = (font.ascender, -font.descender)
@@ -98,6 +100,11 @@ struct TextStyle: Equatable {
         let height = ((up + down) * 1.3 * scale).rounded() / scale
         cell = CGSize(width: max(advance, 1), height: max(height, 1))
         baseline = (((height - up - down) / 2 + down) * scale).rounded() / scale
+        if page.dos {
+            // Its lines join: a line is as high as the font.
+            cell = CGSize(width: 8 * pixel, height: 16 * pixel)
+            baseline = 4 * pixel
+        }
         background = NSColor(rgba: page.background)
         foreground = NSColor(rgba: page.foreground)
         selection = NSColor(rgba: page.selection)
@@ -105,6 +112,13 @@ struct TextStyle: Equatable {
         standIn = NSColor(rgba: page.stand_in)
         found = NSColor(rgba: page.found)
         onFound = NSColor(rgba: page.on_found)
+    }
+
+    private static let dosFont: CGFont? = CGDataProvider(data: Data(text_dos_font()) as CFData).flatMap(CGFont.init)
+
+    private static func dos(size: CGFloat) -> NSFont {
+        guard let dosFont else { return .monospacedSystemFont(ofSize: size, weight: .regular) }
+        return CTFontCreateWithGraphicsFont(dosFont, size, nil, nil) as NSFont
     }
 
     /// The one with this name if it's installed, or the system's own.
@@ -351,7 +365,7 @@ final class TextFileView: NSView {
 
     /// How far the widest line goes past the right edge.
     private var widest: CGFloat {
-        guard let page, let style, page.measure == 0 else { return 0 }
+        guard let page, let style else { return 0 }
         return max(0, CGFloat(page.widest) * style.cell.width + left + Self.space.width - bounds.width)
     }
 

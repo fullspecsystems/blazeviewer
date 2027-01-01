@@ -42,7 +42,7 @@ mod tools;
 #[cfg(feature = "ffvideo")]
 mod voice_networks;
 use pdf_text::PdfTextInput;
-use text_file::{text_enabled, text_switch};
+use text_file::{text_dos_font, text_enabled, text_switch};
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
 #[cfg(feature = "ffvideo")]
@@ -7551,6 +7551,8 @@ mod ffi {
         margin: u32,
         // The text is set in a column of this width in the middle. 0: it begins at the left edge.
         measure: u32,
+        // In the font of a DOS screen.
+        dos: bool,
         widest: u32,
         font_size: f32,
         ligatures: bool,
@@ -7694,6 +7696,7 @@ mod ffi {
         // For tests: text files are part of the library, or not.
         fn text_switch(on: bool);
         fn text_enabled() -> bool;
+        fn text_dos_font() -> Vec<u8>;
         fn rename_capitals(n: usize) -> String;
         fn rename_endings(n: usize) -> String;
         fn rename_signs(text: &str, kind: u8, find: &str, regex: bool) -> Vec<usize>;

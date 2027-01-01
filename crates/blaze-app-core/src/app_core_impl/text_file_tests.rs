@@ -12,6 +12,11 @@ pub(in crate::app_core_impl) struct Bench {
 
 /// These files in a folder, with the first one on the screen.
 pub(in crate::app_core_impl) fn files(files: &[(&str, &str)]) -> Bench {
+    let bytes: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
+    byte_files(&bytes)
+}
+
+fn byte_files(files: &[(&str, &[u8])]) -> Bench {
     let on = force(true);
     let dir = tempfile::tempdir().unwrap();
     let paths: Vec<_> = files.iter().map(|(n, _)| dir.path().join(n)).collect();
@@ -20,6 +25,7 @@ pub(in crate::app_core_impl) fn files(files: &[(&str, &str)]) -> Bench {
     }
     let mut core = test_core();
     core.native_toast = true;
+    core.draws_text_pages();
     core.source = Arc::new(FsSource::new(paths));
     core.playlist = Playlist::new(files.len(), 0);
     core.text_resize(10.0, 60);
@@ -474,4 +480,28 @@ fn an_encoding_can_be_chosen_and_given_up() {
     b.settle();
     assert_eq!(b.texts(), first);
     assert_eq!(b.core.text_encoding(), Some((Encoding::Utf8, false)));
+}
+
+/// Files of the DOS days have their own font, 80 columns in the middle and no wrapping, or their pictures of letters break.
+#[test]
+fn a_file_from_dos_looks_like_one() {
+    let art = [&[0xDB; 90][..], b"\r\n\xB0\xB1\xB2 hi\r\n"].concat();
+    let b = byte_files(&[("a.nfo", &art)]);
+    assert!(b.core.text_is_dos() && !b.core.text_wraps());
+    assert_eq!((b.core.text_measure(), b.core.text_margin()), (80, 0));
+    assert_eq!(b.texts()[1], "░▒▓ hi");
+    assert!(
+        byte_files(&[("READ.ME", &art)]).core.text_is_dos(),
+        "by its letters"
+    );
+    assert!(files(&[("file_id.diz", "plain words")]).core.text_is_dos());
+    for (name, text) in [
+        ("film.nfo", "\u{feff}<?xml version=\"1.0\"?>"),
+        ("a.txt", "words"),
+        ("a.asc", "-----BEGIN PGP"),
+    ] {
+        let b = files(&[(name, text)]);
+        assert!(!b.core.text_is_dos(), "{name}");
+    }
+    assert_eq!(files(&[("a.txt", "words")]).core.text_measure(), MEASURE);
 }

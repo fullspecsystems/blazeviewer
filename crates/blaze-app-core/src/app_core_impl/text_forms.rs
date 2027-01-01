@@ -114,20 +114,26 @@ fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
 }
 
 impl AppCore {
-    /// Whether the source is on the screen. `None`: the file has nothing else.
+    /// Whether the source is on the screen. `None`: the file has nothing else to show here.
     pub fn text_shows_source(&self) -> Option<bool> {
         let open = self.open_text()?;
         self.text_form().map(|_| !open.made)
     }
 
     fn text_form(&self) -> Option<Form> {
-        Form::of(self.source.name(self.open_text()?.item))
+        let form = Form::of(self.source.name(self.open_text()?.item));
+        form.filter(|f| *f != Form::Markdown || self.text_view.draws_pages)
     }
 
     /// The page that's on the screen instead of the source. The same one again has the same address.
     pub fn text_page(&self) -> Option<&Arc<Page>> {
         let open = self.open_text().filter(|o| o.made)?;
         open.page.as_ref()
+    }
+
+    /// This host can draw a page. Without that, Markdown only has its source.
+    pub fn draws_text_pages(&mut self) {
+        self.text_view.draws_pages = true;
     }
 
     /// Another one for each page that was made. 0: none is on the screen.
