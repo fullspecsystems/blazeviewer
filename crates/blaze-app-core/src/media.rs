@@ -151,6 +151,10 @@ mod tests {
             ("a.STEP", Media::Model),
             ("a.zip", Media::Archive),
             ("a.7z", Media::Archive),
+            // Scene art is a picture, not a drawing: it has a size of its own.
+            ("a.ans", Media::Photo),
+            ("a.ICE", Media::Photo),
+            ("a.xb", Media::Photo),
         ];
         let source = FsSource::new(files.iter().map(|(n, _)| n.into()).collect());
         for (i, (name, media)) in files.iter().enumerate() {

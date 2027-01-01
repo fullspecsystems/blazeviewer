@@ -31,6 +31,8 @@ enum Kind {
     /// An SVG, or a label laid out as one, and its codec name.
     Svg(resvg::usvg::Tree, &'static str),
     Dxf(crate::dxf::Picture, crate::dxf::Format),
+    /// Scene art: no vectors, but drawn from its cells at any size, so it comes through here.
+    Scene(crate::scene::ScenePicture),
 }
 
 impl VectorPicture {
@@ -52,6 +54,9 @@ impl VectorPicture {
                     .map_err(DecodeError::from),
                 "svg" | "svgz" => crate::svg::parse(bytes).map(|t| Kind::Svg(t, "SVG")),
                 "lbx" => crate::label::open(bytes).map(|(t, _)| Kind::Svg(t, crate::label::CODEC)),
+                _ if crate::scene::is_scene_file(name, bytes) => {
+                    crate::scene::ScenePicture::open(name, bytes).map(Kind::Scene)
+                }
                 ext => match crate::dxf::Format::of(ext) {
                     Some(format) => crate::dxf::open(bytes, format).map(|p| Kind::Dxf(p, format)),
                     None => Err(DecodeError::Unsupported),
@@ -85,6 +90,7 @@ impl VectorPicture {
         crate::catch_panics(|| {
             let (rgba, codec) = match &self.0 {
                 Kind::Pdf(doc, index) => return doc.region(*index, uv, out),
+                Kind::Scene(picture) => return picture.render_region(uv, out),
                 Kind::Svg(tree, codec) => (crate::svg::draw(tree, base, uv, out)?, *codec),
                 Kind::Dxf(p, format) => (
                     p.render_region(base, uv, out)

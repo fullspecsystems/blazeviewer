@@ -89,6 +89,7 @@ mod rename;
 pub mod rename_many;
 mod save_rotation;
 mod scad_watch;
+mod scene_art;
 mod secret;
 mod selection;
 mod slide_motion;
@@ -473,6 +474,7 @@ impl AppCore {
             folder_tree_counts: None,
             tree_readers: Default::default(),
             text_view: Default::default(),
+            scene_art: Default::default(),
             still_there: Default::default(),
             fs_tree: None,
             fs_tree_io: None,
@@ -843,6 +845,8 @@ impl AppCore {
             Action::FavoriteSelected => self.toggle_favorite(true),
             Action::TogglePanels => self.toggle_panels(),
             Action::OpenParent => self.open_parent_cmd(),
+            // With a long piece of scene art on screen, the Page keys move through it (task #173).
+            Action::PrevFolder if self.page_long_art(-1.0) => {}
             Action::PrevFolder => self.open_sibling_cmd(-1),
             // One key for "go to…": a page in a PDF, a date in a photo library.
             Action::GoToPage => {
@@ -856,6 +860,7 @@ impl AppCore {
             }
             Action::GoToFirst => self.go_to_first(),
             Action::GoToLast => self.go_to_last(),
+            Action::NextFolder if self.page_long_art(1.0) => {}
             Action::NextFolder => self.open_sibling_cmd(1),
             Action::SlideshowToggle => self.toggle_slideshow(),
             // Menu clicks jump between round values; the keys never get here (they
@@ -1655,7 +1660,10 @@ impl AppCore {
                 }
             }
         }
-        let zooms = self.settings.scroll_action == settings::ScrollAction::Zoom;
+        // A long piece of scene art is read by scrolling (task #173), whatever the wheel does to
+        // photos. Ctrl still zooms.
+        let zooms = self.settings.scroll_action == settings::ScrollAction::Zoom
+            && !self.long_art_on_screen();
         let zoom = zooms != self.mods.ctrl;
         match delta {
             ScrollDelta::Pixels { x, y } => {
@@ -4314,6 +4322,9 @@ impl AppCore {
             .is_some_and(blaze_decode::is_vector_extension)
             || ext.as_deref().is_some_and(blaze_decode::is_model_extension)
             || self.is_raw_item(item)
+            // Scene art is drawn from its cells at whatever size is on screen, like a vector
+            // picture (task #173): there's no original to hold.
+            || self.item_is_scene_art(item)
         {
             return false;
         }

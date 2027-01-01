@@ -26,6 +26,8 @@ pub struct ModelInfo {
     pub metadata: Vec<(String, String)>,
     /// Set for a label, which has none of the rest but `source_bytes`.
     pub label: Option<crate::LabelInfo>,
+    /// Set for scene art, which has none of the rest but `source_bytes` either (task #173).
+    pub scene: Option<crate::SceneInfo>,
 }
 
 #[derive(Debug)]
@@ -72,6 +74,11 @@ fn set_look(slot: &AtomicU32, rgb: [u8; 3]) {
     if slot.swap(pack(rgb), Ordering::AcqRel) != pack(rgb) {
         LOOK_GEN.fetch_add(1, Ordering::Release);
     }
+}
+
+/// Another process-wide setting that changes decoded pixels was changed: scene art's look.
+pub(crate) fn look_changed() {
+    LOOK_GEN.fetch_add(1, Ordering::Release);
 }
 
 /// The generation of the process-wide settings that change decoded pixels (see
@@ -177,6 +184,7 @@ pub(crate) fn render_still(
         }),
         metadata: model.facts.metadata,
         label: None,
+        scene: None,
     }));
     Ok(image)
 }
@@ -244,13 +252,14 @@ fn decode_thumbnail(
         geometry: None,
         metadata,
         label: None,
+        scene: None,
     }));
     img.codec = codec;
     Ok(img)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::{decode_named_bytes, is_model_extension, is_supported_extension, FitBox};
 
     /// A unit cube as binary STL.
@@ -331,7 +340,9 @@ mod tests {
     }
 
     /// The look is process-wide: tests that change it, and read its generation, take turns.
-    static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// Held by every test that changes a process-wide look or watches its generation, scene
+    /// art's included.
+    pub(crate) static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn the_model_colour_setting_reaches_the_still() {

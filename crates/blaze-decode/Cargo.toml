@@ -36,6 +36,8 @@ moxcms = "0.8"
 blaze-encode = { path = "../blaze-encode", default-features = false }
 # 3D models (task #151): STL / OBJ / 3MF parsed and rendered to a still. Pure Rust.
 blaze-mesh = { path = "../blaze-mesh" }
+# Scene art (task #173): ANSI, BinaryText and XBIN read into a grid and drawn. No dependencies.
+blaze-ansi = { path = "../blaze-ansi" }
 # f32 -> f16 packing for HDR (WIC scRGB-linear) buffers handed to the GPU as
 # Rgba16Float. Already in the tree transitively.
 half = "2"

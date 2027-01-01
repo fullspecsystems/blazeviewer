@@ -159,7 +159,7 @@ pub fn graphics_with(song: &Path) -> Option<(PathBuf, Option<FileStamp>)> {
     (!needed).then_some((graphics, stamp))
 }
 
-/// Looks into a `.bin` whether it's a raw karaoke song, or a disc with files. For whoever lists a folder, on a worker. Nothing is downloaded for it.
+/// Looks into a `.bin` whether it's a raw karaoke song, a disc with files, or scene art. For whoever lists a folder, on a worker. Nothing is downloaded for it.
 pub fn look_into_bin(path: &Path) {
     let bin = path.extension().and_then(|e| e.to_str());
     if !bin.is_some_and(|e| e.eq_ignore_ascii_case("bin"))
@@ -172,6 +172,10 @@ pub fn look_into_bin(path: &Path) {
         let present = |s: &Song| s.report().parity == blaze_cdg::Parity::Present;
         crate::audio::enabled() && song(bytes).as_ref().is_some_and(present)
     });
+    // Neither a song nor a disc: it may be a picture for a text screen (task #173).
+    if blaze_source::RawBin::known(path).is_none() {
+        crate::scene_art::look_into_bin(path);
+    }
 }
 
 /// Whether a file with this name may be a karaoke song in a ZIP of its own. Comics are ZIPs as well (`.cbz`), but not of songs.

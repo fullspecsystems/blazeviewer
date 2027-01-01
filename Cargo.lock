@@ -826,6 +826,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "blaze-ansi"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "blaze-app"
 version = "0.12.0"
 dependencies = [
@@ -958,6 +966,7 @@ name = "blaze-decode"
 version = "0.1.0"
 dependencies = [
  "acadrust",
+ "blaze-ansi",
  "blaze-color",
  "blaze-dvd",
  "blaze-encode",
