@@ -7,6 +7,7 @@ use winit::keyboard::KeyCode;
 use super::find::Press;
 use super::{TextPage, Window};
 use crate::panels_ui::text_over::FindField;
+use crate::text_menu;
 use crate::App;
 
 impl App {
@@ -125,6 +126,54 @@ impl App {
         }
     }
 
+    fn open_finder(&mut self) {
+        self.text_find.open(&mut self.core);
+        self.focus_finder(true);
+    }
+
+    /// What View > Text says now. `None`: no text is on the screen.
+    pub(crate) fn text_menu_state(&self) -> Option<text_menu::State> {
+        if !self.text_is_shown() {
+            return None;
+        }
+        text_menu::State::of(&self.core, self.text_find.finds())
+    }
+
+    /// Windows' menus are filled once and not when they open, so this looks whether the flyout still says what's true.
+    pub(crate) fn refresh_text_menu(&mut self) {
+        let Some(sub) = self.text_menu.as_ref() else {
+            return;
+        };
+        let now = self.text_menu_state();
+        let keys = match now {
+            Some(_) => crate::menu::text_source_keys(&self.core.keymap),
+            None => String::new(),
+        };
+        let now = Some((now, keys));
+        if self.text_menu_shows == now {
+            return;
+        }
+        if let Some((state, keys)) = &now {
+            crate::menu::fill_text(sub, state.as_ref(), keys);
+        }
+        self.text_menu_shows = now;
+    }
+
+    pub(crate) fn run_text_command(&mut self, command: text_menu::Command) {
+        // The menu may have been opened over another file.
+        if !self.text_is_shown() {
+            return;
+        }
+        match command {
+            text_menu::Command::Find => self.open_finder(),
+            _ => text_menu::run(&mut self.core, command),
+        }
+        self.overlay_dirty = true;
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
     pub(crate) fn close_finder(&mut self) {
         self.text_find.close(&mut self.core);
         self.focus_finder(false);
@@ -145,8 +194,7 @@ impl App {
             && !(mods.alt || mods.shift || mods.logo)
             && !browse_has_keys
         {
-            self.text_find.open(&mut self.core);
-            self.focus_finder(true);
+            self.open_finder();
             return Some(true);
         }
         match self.text_find.press(code, mods, alt_gr) {

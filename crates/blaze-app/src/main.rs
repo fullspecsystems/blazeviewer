@@ -118,6 +118,7 @@ mod speech;
 mod stall_watch;
 #[cfg(windows)]
 mod system_dialog;
+mod text_menu;
 mod text_page;
 mod text_tab;
 mod toolbar;
@@ -946,6 +947,9 @@ struct App {
     /// The Playback ▸ Audio Track flyout (task #99) — same rebuilt-rows shape as
     /// `subtitle_tracks_menu`, same reasons.
     audio_tracks_menu: Option<muda::Submenu>,
+    /// View > Text, and what it's filled for: the text, if there's one, and Show Source's keys.
+    text_menu: Option<muda::Submenu>,
+    text_menu_shows: Option<(Option<text_menu::State>, String)>,
     /// Playback > Speed (task #201): its rows, and what they show (`None` inside: nothing plays).
     #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     speed_menu: Option<menu::SpeedMenu>,
@@ -1645,6 +1649,8 @@ impl App {
             subtitle_tracks_menu: None,
             subtitle_menu_sig: None,
             audio_tracks_menu: None,
+            text_menu: None,
+            text_menu_shows: None,
             speed_menu: None,
             speed_menu_shows: None,
             audio_menu_sig: None,
@@ -2731,6 +2737,7 @@ impl App {
                     self.core.disc_menu_id() != 0,
                     &self.browse_menu(),
                     &self.file_commands(),
+                    self.text_menu_state().as_ref(),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
@@ -3166,6 +3173,7 @@ impl App {
                 self.core.disc_menu_id() != 0,
                 &self.browse_menu(),
                 &self.file_commands(),
+                self.text_menu_state().as_ref(),
             )
         });
         // The highlight this render shows, reported to the core once the texture is handed over.
@@ -3911,6 +3919,8 @@ impl App {
             self.subtitle_tracks_menu = Some(built.subtitle_tracks);
             self.quick_sort_menu = Some(built.quick_sort);
             self.audio_tracks_menu = Some(built.audio_tracks);
+            self.text_menu = Some(built.text);
+            self.text_menu_shows = None;
             self.speed_menu = Some(built.speeds);
             self.speed_menu_shows = None;
             self.titles_menu = Some(built.titles);
@@ -4441,8 +4451,13 @@ impl App {
     /// `dispatch_action`), and the local menu only needs to outlive this call. `None` position
     /// = the current cursor location. The seam an AppKit host re-implements with an `NSMenu`.
     fn show_context_menu_native(&mut self, state: &contract::ContextMenuState) {
-        let menu =
-            menu::build_context_menu(state, &self.core.settings.quick_sort, &self.core.keymap);
+        let menu = menu::build_context_menu(
+            state,
+            &self.core.settings.quick_sort,
+            &self.core.keymap,
+            self.text_menu_state().as_ref(),
+            self.core.text_has_selection(),
+        );
         let Some(window) = self.window.as_ref() else {
             return;
         };
@@ -4643,6 +4658,7 @@ impl App {
                 self.core.toggle_browse();
                 self.sync_browse();
             }
+            MenuAction::Text(command) => self.run_text_command(command),
             MenuAction::ShowKind(kind) => {
                 let on = self.core.viewed_kinds().0.has(kind);
                 self.core.view_kind(kind, !on);
@@ -7664,6 +7680,7 @@ impl ApplicationHandler for App {
         #[cfg(any(windows, target_os = "macos"))]
         self.refresh_audio_track_menu();
         self.refresh_speed_menu();
+        self.refresh_text_menu();
         self.refresh_title_menu();
         self.refresh_chapter_menu();
         // 0b. Apply any files dropped on the window this burst (coalesced — winit
