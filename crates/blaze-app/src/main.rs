@@ -5533,6 +5533,9 @@ impl App {
     /// advance path used to do inline now land here — the total, not `present`, is flat).
     fn drain_effects(&mut self, event_loop: &ActiveEventLoop) {
         let t0 = Instant::now();
+        if let Some(page) = self.text_page.as_mut() {
+            page.obey(&mut self.core);
+        }
         // Drain until quiescent: a `ShellFlowAction` runs a shell flow method that can enqueue a
         // follow-up effect which must land the SAME event turn — e.g. Fullscreen→`SetWindowMode`
         // (else the mode flip lags a tick) and Quit→`Quit`. Bounded so a pathological re-push

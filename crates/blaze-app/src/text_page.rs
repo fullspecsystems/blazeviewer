@@ -829,6 +829,13 @@ impl TextPage {
         (self.spread, self.sideways) = (1.0, 0.0);
     }
 
+    /// What a key has asked of a Markdown page, at once.
+    pub fn obey(&mut self, core: &mut AppCore) {
+        if let Some(font) = self.fonts.pages() {
+            self.markdown.obey(core, font);
+        }
+    }
+
     /// Go to a heading of the page.
     pub fn go_to(&mut self, heading: &str) {
         if let Some(font) = self.fonts.pages() {

@@ -125,12 +125,21 @@ impl Markdown {
         if let Some(place) = place {
             self.show(font, place, true);
         }
+        self.obey(core, font);
+        self.follow_pictures(core, font, wake);
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// Do what the keys have asked for, and tell the core whether something is selected. After each key and not only when the page is
+    /// drawn: Select All and Copy can come right after each other, and what's copied next would be written over.
+    pub fn obey(&mut self, core: &mut AppCore, font: &mut Opened) {
+        if !self.is_on() || core.text_page_number() != self.number {
+            return;
+        }
         for to in core.take_page_moves() {
             self.go(core, font, to);
         }
-        self.follow_pictures(core, font, wake);
         core.page_selected(self.selected().is_some());
-        std::mem::take(&mut self.dirty)
     }
 
     /// No page is on the screen any more.
