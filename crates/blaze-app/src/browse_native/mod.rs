@@ -1723,8 +1723,14 @@ impl NativePane {
         // Explorer's own: Segoe UI at 9 points, and the icon font for its buttons.
         self.font = font("Segoe UI", 9.0, FW_NORMAL.0 as i32);
         self.title_font = font("Segoe UI", 9.0, FW_SEMIBOLD.0 as i32);
-        self.icon_font = font("Segoe Fluent Icons", 10.0, FW_NORMAL.0 as i32);
-        self.small_icon_font = font("Segoe Fluent Icons", 6.5, FW_NORMAL.0 as i32);
+        // Windows 10 has no Segoe Fluent Icons: there the older icon font, which has the same letters for these, as the
+        // toolbar does. Asked for one that isn't there, GDI took another font and the buttons showed boxes.
+        let icons = match crate::toolbar_native::has_font("Segoe Fluent Icons") {
+            true => "Segoe Fluent Icons",
+            false => "Segoe MDL2 Assets",
+        };
+        self.icon_font = font(icons, 10.0, FW_NORMAL.0 as i32);
+        self.small_icon_font = font(icons, 6.5, FW_NORMAL.0 as i32);
         let f = self.font.0 as usize;
         for h in [
             self.list,
@@ -7245,6 +7251,76 @@ mod tests {
     }
 
     use super::*;
+
+    /// Windows 10 has no Segoe Fluent Icons, and Browse draws its icons with Segoe MDL2 Assets there: that font has to be
+    /// there and have every one of them, or the buttons are boxes. The icons are read out of Browse's own source, so a new
+    /// one is asked about too.
+    #[test]
+    fn every_icon_is_in_windows_10s_icon_font() {
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleDC, CreateFontIndirectW, DeleteDC, DeleteObject, GetGlyphIndicesW,
+            GetTextFaceW, SelectObject, GGI_MARK_NONEXISTING_GLYPHS, HGDIOBJ, LOGFONTW,
+        };
+        let sources = [
+            include_str!("mod.rs"),
+            include_str!("address.rs"),
+            include_str!("beside.rs"),
+            include_str!("drag.rs"),
+            include_str!("drop.rs"),
+            include_str!("grid.rs"),
+            include_str!("tree.rs"),
+            include_str!("win.rs"),
+        ];
+        // The private-use letters, where the icon fonts keep their icons.
+        let mut icons = std::collections::BTreeSet::new();
+        for s in sources {
+            for (at, _) in s.match_indices("\\u{") {
+                let hex: String = s[at + 3..].chars().take_while(|c| *c != '}').collect();
+                if let Ok(c) = u16::from_str_radix(&hex, 16) {
+                    if (0xE000..=0xF8FF).contains(&c) {
+                        icons.insert(c);
+                    }
+                }
+            }
+        }
+        assert!(icons.len() >= 10, "found {icons:x?}");
+        assert!(crate::toolbar_native::has_font("Segoe MDL2 Assets"));
+        let mut want = LOGFONTW {
+            lfHeight: -20,
+            ..Default::default()
+        };
+        let name: Vec<u16> = "Segoe MDL2 Assets".encode_utf16().collect();
+        want.lfFaceName[..name.len()].copy_from_slice(&name);
+        let text: Vec<u16> = icons.iter().copied().collect();
+        let mut glyphs = vec![0u16; text.len()];
+        // SAFETY: a memory DC and a font of the test's own, both let go at the end; the buffers are as long as said.
+        let face = unsafe {
+            let dc = CreateCompatibleDC(None);
+            let font = CreateFontIndirectW(&want);
+            let old = SelectObject(dc, HGDIOBJ(font.0));
+            let mut face = [0u16; 64];
+            let n = GetTextFaceW(dc, Some(&mut face));
+            GetGlyphIndicesW(
+                dc,
+                windows::core::PCWSTR(text.as_ptr()),
+                text.len() as i32,
+                glyphs.as_mut_ptr(),
+                GGI_MARK_NONEXISTING_GLYPHS,
+            );
+            SelectObject(dc, old);
+            let _ = DeleteObject(HGDIOBJ(font.0));
+            let _ = DeleteDC(dc);
+            String::from_utf16_lossy(&face[..n.max(1) as usize - 1])
+        };
+        assert_eq!(face, "Segoe MDL2 Assets", "GDI took another font");
+        let missing: Vec<String> = text
+            .iter()
+            .zip(&glyphs)
+            .filter(|(_, g)| **g == 0xFFFF)
+            .map(|(c, _)| format!("{c:X}"))
+            .collect();
+        assert!(missing.is_empty(), "not in Segoe MDL2 Assets: {missing:?}");
+    }
 
     /// Keys typed while a field waits to open again change its text as the field would: a letter replaces the selection,
     /// Backspace removes it or the letter before the caret, and the caret follows.

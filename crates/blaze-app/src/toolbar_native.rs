@@ -483,7 +483,7 @@ fn fonts(s: &mut Shared, scale: f64) {
 }
 
 /// Whether a font of that name is installed: Segoe Fluent Icons and Segoe UI Variable came with Windows 11.
-fn has_font(name: &str) -> bool {
+pub(crate) fn has_font(name: &str) -> bool {
     use windows::Win32::Graphics::Gdi::{
         EnumFontFamiliesExW, GetDC, ReleaseDC, LOGFONTW, TEXTMETRICW,
     };
@@ -1172,6 +1172,12 @@ unsafe extern "system" fn proxy_proc(
             return LRESULT(0);
         }
         BM_CLICK => {
+            // Behind a question the viewer is switched off (crate::waits), and a click on the strip goes nowhere; a screen
+            // reader's press on a stand-in goes nowhere either. Switching the viewer off leaves the stand-ins' own flag on,
+            // so Narrator's Invoke on the Trash still deleted behind the question (Armin's fault, another way).
+            if viewer_waits(h) {
+                return LRESULT(0);
+            }
             write(|s| {
                 if let Some(does) = s.buttons.get(index).filter(|b| b.enabled).map(|b| b.does) {
                     used(does, &mut s.actions);
@@ -1183,6 +1189,17 @@ unsafe extern "system" fn proxy_proc(
         _ => {}
     }
     windows::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp)
+}
+
+/// Whether the window `h` is in is switched off, behind a question. No window, as in a test: no.
+fn viewer_waits(h: HWND) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
+    // SAFETY: questions about a window; a handle that's gone gives no root.
+    unsafe {
+        let root = GetAncestor(h, GA_ROOT);
+        !root.is_invalid() && !IsWindowEnabled(root).as_bool()
+    }
 }
 
 /// A tooltip window for the toolbar, its words asked for when they're shown. Dark in the dark theme.
@@ -1879,6 +1896,73 @@ mod tests {
             words.iter().any(|&p| light(p)),
             "the words are drawn light on the window's colour"
         );
+    }
+
+    /// Behind a question the viewer is switched off: a screen reader's press on a stand-in does nothing, and once the
+    /// question has gone it does what it did.
+    #[test]
+    fn a_stand_in_does_nothing_while_the_viewer_waits() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+        const BM_CLICK: u32 = 0x00F5;
+        let keymap = Keymap::defaults();
+        let (buttons, _, _) = lay_out(&state(), &keymap, 1400, 1.0);
+        let trash = buttons
+            .iter()
+            .position(|b| b.does == Does::Click(Action::Delete))
+            .unwrap();
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.buttons = buttons;
+            s.actions.clear();
+        });
+        // SAFETY: two windows of the test's own, destroyed at the end.
+        unsafe {
+            let viewer = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("viewer"),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let stand_in = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                PCWSTR::null(),
+                WS_CHILD,
+                0,
+                0,
+                10,
+                10,
+                Some(viewer),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let press = || proxy_proc(stand_in, BM_CLICK, WPARAM(0), LPARAM(0), 0, trash);
+            let _ = EnableWindow(viewer, false);
+            press();
+            assert!(
+                SHARED.with(|s| s.borrow().actions.is_empty()),
+                "nothing deleted behind the question"
+            );
+            let _ = EnableWindow(viewer, true);
+            press();
+            assert!(SHARED.with(|s| matches!(
+                &s.borrow().actions[..],
+                [PanelAction::ToolbarAction(Action::Delete)]
+            )));
+            let _ = DestroyWindow(stand_in);
+            let _ = DestroyWindow(viewer);
+        }
     }
 
     /// Narrator's press: a held button goes once, the others as their click; the panels and Play are on or off.

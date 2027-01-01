@@ -267,7 +267,8 @@ impl EguiOverlay {
         self.resize(device, live.width, live.height);
         let mut raw_input = frame_input(self.state.take_egui_input(window), window.has_focus());
         if let Some(access) = self.access.as_mut() {
-            access.before_frame(&self.ctx, &mut raw_input);
+            // The main window behind a question takes nothing from a screen reader either.
+            access.before_frame(&self.ctx, &mut raw_input, crate::waits::any_open());
         }
         let mut full_output = self.ctx.run(raw_input, build);
         self.shaped.apply(&self.ctx, &mut full_output);

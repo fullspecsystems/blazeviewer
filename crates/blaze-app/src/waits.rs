@@ -11,6 +11,11 @@ use winit::window::Window;
 /// How many questions are open. One can take another's place, and the new one is there before the old one goes.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
 
+/// Whether a question is open, and the viewer waits.
+pub fn any_open() -> bool {
+    OPEN.load(Ordering::Acquire) > 0
+}
+
 /// The viewer waits as long as this is there. **It has to go before the question's window does:** when the owner of a closing window is switched off, Windows brings another
 /// program to the front.
 pub struct Waits {
