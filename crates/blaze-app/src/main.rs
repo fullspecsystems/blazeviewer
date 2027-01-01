@@ -748,6 +748,8 @@ struct App {
     egui_overlay: Option<egui_overlay::EguiOverlay>,
     /// The page of a text file (task #173), from the first one on.
     text_page: Option<text_page::TextPage>,
+    /// Looking for words in it.
+    text_find: text_page::find::Finder,
     /// Wakes the event loop from another thread.
     wake: text_page::Wake,
     /// What screen readers read of the panels (task #416): made with the main window before it's first shown, as AccessKit
@@ -1563,6 +1565,7 @@ impl App {
             requested_wake: None,
             egui_overlay: None,
             text_page: None,
+            text_find: Default::default(),
             wake: std::sync::Arc::new(|| ()),
             overlay_access: None,
             last_toolbar_state: None,
@@ -2314,7 +2317,8 @@ impl App {
     /// Edit ▸ Check All by the photo, Select All while Browse or a text field has the keys (the owner, 2026-12-30). muda
     /// has no hook for a menu that's about to open, so it's kept in step as the keys move.
     fn refresh_all_label(&mut self) {
-        let rows_or_text = self.browse_keys() || self.search.focused || self.browse_filter_typing();
+        let rows_or_text =
+            self.browse_keys() || self.types_in_a_field() || self.browse_filter_typing();
         if self.all_label_shown != Some(rows_or_text) {
             if let Some(items) = &self.selection_items {
                 items.set_all_label(&self.core.keymap, rows_or_text);
@@ -2516,6 +2520,7 @@ impl App {
             || self.core.song_card().is_some()
             || self.core.waveform_frame().is_some()
             || self.text_said().is_some()
+            || self.text_find.shown && self.text_is_shown()
     }
 
     /// Whether the info line currently carries the interactive video playback bar
@@ -2533,6 +2538,10 @@ impl App {
     /// so the core always hears it.
     fn search_takes(&mut self, code: KeyCode, alt_gr: bool, event_loop: &ActiveEventLoop) -> bool {
         use search_keys::SearchKey;
+        if let Some(taken) = self.finder_takes(code, alt_gr) {
+            self.drain_effects(event_loop);
+            return taken;
+        }
         let tab_open = self.core.inspector_panel_visible()
             && self.core.inspector_tab() == blaze_app_core::InspectorTab::Transcript
             && !self.core.transcript_page().paragraphs.is_empty();
@@ -2596,18 +2605,27 @@ impl App {
         taken
     }
 
-    /// Give the search field the keys, or take them back. The input method is allowed only while it has them.
-    fn focus_search(&mut self, on: bool) {
-        if self.search.focused == on {
-            return;
-        }
-        self.search.focused = on;
+    /// The input method is for a field that's typed in.
+    fn allow_ime(&mut self) {
+        let on = self.types_in_a_field();
         if self.ime_allowed != on {
             self.ime_allowed = on;
             if let Some(w) = self.window.as_ref() {
                 w.set_ime_allowed(on);
             }
         }
+    }
+
+    /// Give the search field the keys, or take them back. The input method is allowed only while it has them.
+    fn focus_search(&mut self, on: bool) {
+        if self.search.focused == on {
+            return;
+        }
+        self.search.focused = on;
+        if on {
+            self.text_find.focused = false;
+        }
+        self.allow_ime();
         self.overlay_dirty = true;
         if let Some(w) = self.window.as_ref() {
             w.request_redraw();
@@ -3111,6 +3129,7 @@ impl App {
         let scale = self.core.viewport.scale_factor.max(0.1);
         frame.left_inset = self.content_insets_px().left as f32 / scale;
         frame.text_trouble = self.text_said();
+        frame.text_find = self.find_field();
         if let Some(welcome) = frame.welcome.as_mut() {
             welcome.drops = self.drops_arrive;
         }
@@ -3404,6 +3423,10 @@ impl App {
                 self.find_in_transcript();
             }
             A::TranscriptSearchFocus(on) => self.focus_search(on),
+            A::TextFind(words) => self.text_find.typed(&mut self.core, words),
+            A::TextFindFocus(on) => self.focus_finder(on),
+            A::TextFindNext { back } => self.core.text_find_next(back),
+            A::TextFindClose => self.close_finder(),
             A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),
             // The Describe tab's "Ask" button opens the ask-a-question dialog
@@ -6518,13 +6541,14 @@ impl ApplicationHandler for App {
                         | WindowEvent::ModifiersChanged(_)
                 );
             let typing = browse_typing
-                || self.search.focused
+                || (self.search.focused || self.text_find.focused)
                     && match &event {
                         WindowEvent::KeyboardInput {
                             event: KeyEvent { state, .. },
                             ..
                         } => key_code.is_some_and(|code| {
-                            let has_text = !self.search.text.is_empty();
+                            // Esc closes the one for a text at once.
+                            let has_text = self.text_find.focused || !self.search.text.is_empty();
                             let mods = search_keys::chord_mods(self.core.mods, alt_gr);
                             let pressed = *state == ElementState::Pressed;
                             !pressed
@@ -6691,7 +6715,7 @@ impl ApplicationHandler for App {
             return;
         }
         // A click on the picture gives the keys back (task #293).
-        if self.search.focused
+        if self.types_in_a_field()
             && matches!(
                 event,
                 WindowEvent::MouseInput {
@@ -6701,6 +6725,7 @@ impl ApplicationHandler for App {
             )
         {
             self.focus_search(false);
+            self.focus_finder(false);
         }
         // The key a press counts as (above), for the keyboard arm below.
         let code = key_code.unwrap_or(KeyCode::Escape);

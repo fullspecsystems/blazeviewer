@@ -466,6 +466,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         welcome: None,
         failure: None,
         text_trouble: None,
+        text_find: None,
         selected: false,
         selected_count: None,
         play_hint: None,
@@ -704,6 +705,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             }),
             failure: None,
             text_trouble: None,
+            text_find: None,
             selected: false,
             selected_count: None,
             play_hint: None,
@@ -994,6 +996,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             welcome: None,
             failure: None,
             text_trouble: None,
+            text_find: None,
             selected: false,
             selected_count: None,
             play_hint: None,
@@ -1072,6 +1075,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         // The play hint (bottom-center) — previews its spacing above the info line.
         failure: None,
         text_trouble: None,
+        text_find: None,
         selected: false,
         selected_count: None,
         play_hint: (!tree_only).then(|| panels_ui::PlayHintFrame {

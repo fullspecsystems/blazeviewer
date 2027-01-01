@@ -5,6 +5,7 @@
 //! that messages and panels are over the text as they're over a photo.
 
 mod atlas;
+pub mod find;
 mod place;
 mod window;
 
