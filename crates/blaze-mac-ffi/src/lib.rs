@@ -42,7 +42,7 @@ mod tools;
 #[cfg(feature = "ffvideo")]
 mod voice_networks;
 use pdf_text::PdfTextInput;
-use text_file::{text_enabled, text_switch};
+use text_file::{text_dos_font, text_enabled, text_switch};
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
 #[cfg(feature = "ffvideo")]
@@ -376,6 +376,7 @@ impl AppCoreHandle {
         core.native_tree = true;
         core.native_thumbs = true; // the SwiftUI Thumbnails strip (task #83)
         core.native_toast = true;
+        core.draws_text_pages();
         core.rename_many.has_dialog = true; // task #369
         core.rename_many.has_window = true;
         core.native_info = true;
@@ -7557,6 +7558,8 @@ mod ffi {
         margin: u32,
         // The text is set in a column of this width in the middle. 0: it begins at the left edge.
         measure: u32,
+        // In the font of a DOS screen.
+        dos: bool,
         widest: u32,
         font_size: f32,
         ligatures: bool,
@@ -7700,6 +7703,7 @@ mod ffi {
         // For tests: text files are part of the library, or not.
         fn text_switch(on: bool);
         fn text_enabled() -> bool;
+        fn text_dos_font() -> Vec<u8>;
         fn rename_capitals(n: usize) -> String;
         fn rename_endings(n: usize) -> String;
         fn rename_signs(text: &str, kind: u8, find: &str, regex: bool) -> Vec<usize>;
@@ -8508,6 +8512,28 @@ mod ffi {
         fn text_find(&mut self, what: &str);
         fn text_find_next(&mut self, back: bool);
         fn text_search(&self) -> TextSearchFfi;
+        // The menus: what the text on the screen does, and its encodings. Number 0 is Automatic.
+        // A page that was made from the file, such as Markdown's. 0: there's none on the screen.
+        fn text_page_number(&self) -> u64;
+        fn text_page_key(&self) -> String;
+        fn text_page_json(&self) -> String;
+        // What the keys want, two numbers for each: 0 lines, 1 pages, 2 the top, 3 the end, 4 select all, 5 copy.
+        fn text_page_moves(&mut self) -> Vec<i32>;
+        fn text_page_selected(&mut self, something: bool);
+        // Where the host goes: "#heading", an address, or "" for nowhere.
+        fn text_follow_link(&mut self, link: &str) -> String;
+        fn text_page_picture(&self, link: &str) -> String;
+        // 0: the file only has its source, which is on the screen, 1, or not, 2.
+        fn text_shows_source(&self) -> u8;
+        fn text_wraps(&self) -> bool;
+        fn text_has_numbers(&self) -> bool;
+        fn toggle_text_wrap(&mut self);
+        fn toggle_text_numbers(&mut self);
+        fn text_encoding_name(&self, number: u32) -> String;
+        fn text_encoding_chosen(&self) -> u32;
+        fn choose_text_encoding(&mut self, number: u32);
+        // "": it's nothing for a browser.
+        fn text_for_a_browser(&self) -> String;
         fn text_font(&self) -> String;
         // A title and a line more, or nothing.
         fn text_trouble(&self) -> Vec<String>;

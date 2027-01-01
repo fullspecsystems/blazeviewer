@@ -20,3 +20,5 @@ pub mod icon;
 // One line of Arabic, Hebrew, Hindi and the like, for every place that draws names.
 pub mod shaped;
 pub mod subtitle;
+#[cfg(not(target_os = "macos"))]
+pub mod text_lines;

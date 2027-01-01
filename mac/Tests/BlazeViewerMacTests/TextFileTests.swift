@@ -181,6 +181,25 @@ import XCTest
         XCTAssertNil(source.search)
     }
 
+    /// The menu says which encoding Blaze has found, and another one can be chosen.
+    func testTheMenuOfEncodings() throws {
+        try open("a.txt", "one")
+        XCTAssertEqual(core.text_encoding_name(0).toString(), "Automatic (UTF-8)")
+        XCTAssertEqual(core.text_encoding_name(1).toString(), "UTF-8")
+        XCTAssertEqual(core.text_encoding_name(99).toString(), "")
+        XCTAssertEqual(core.text_encoding_chosen(), 0)
+        core.choose_text_encoding(2)
+        try settle()
+        XCTAssertEqual(core.text_encoding_chosen(), 2)
+        XCTAssertEqual(core.text_encoding_name(0).toString(), "Automatic")
+        core.choose_text_encoding(0)
+        try settle()
+        XCTAssertEqual(source.textLine(0).text, "one")
+        XCTAssertTrue(core.text_wraps())
+        core.toggle_text_wrap()
+        XCTAssertFalse(core.text_wraps())
+    }
+
     /// Return and Esc do the field's work, except in the middle of a word of Japanese.
     func testTheKeysOfTheField() {
         XCTAssertEqual(TextFinder.key(for: "Enter", shift: false, composing: false), .next)
@@ -226,6 +245,55 @@ import XCTest
         try XCTUnwrap(it.representation(using: .png, properties: [:])).write(to: URL(filePath: out).appending(path: "text-pane.png"))
     }
 
+    private func page(_ name: String, _ text: String, size: NSSize = NSSize(width: 900, height: 700)) throws -> MarkdownView {
+        try open(name, text)
+        try settle { core.text_page_number() != 0 }
+        let page = MarkdownView(source: source)
+        page.frame = NSRect(origin: .zero, size: size)
+        page.follow()
+        page.layoutSubtreeIfNeeded()
+        return page
+    }
+
+    /// Markdown is a page: its words without the signs, in their sizes, and links that lead somewhere.
+    func testMarkdownIsAPage() throws {
+        let words = "# Top\n\nOne **two** [three](#end) [four](javascript:x).\n\n- a\n- b\n\n```rust\nfn main() {}\n```\n\n| a | b |\n|---|---|\n| x | y |\n\n## End\n"
+        let page = try page("a.md", words)
+        let text = try XCTUnwrap(page.text.textStorage)
+        XCTAssertEqual(text.string, "Top\nOne two three four.\n\t•\ta\n\t•\tb\nfn main() {}\n\na\nb\nx\ny\n\nEnd")
+        func font(_ word: String) -> NSFont? {
+            text.attribute(.font, at: (text.string as NSString).range(of: word).location, effectiveRange: nil) as? NSFont
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(font("Top")).pointSize, 1.5 * (try XCTUnwrap(font("One")).pointSize))
+        XCTAssertTrue(try XCTUnwrap(font("two")).fontDescriptor.symbolicTraits.contains(.bold))
+        XCTAssertTrue(try XCTUnwrap(font("main")).isFixedPitch)
+        func link(_ word: String) -> String? {
+            text.attribute(.link, at: (text.string as NSString).range(of: word).location, effectiveRange: nil) as? String
+        }
+        XCTAssertEqual(link("three"), "#end")
+        XCTAssertNil(link("four"), "a script leads nowhere")
+        XCTAssertFalse(page.text.acceptsFirstResponder, "Space is the next file")
+    }
+
+    func testAPageIsSearchedAndCopied() throws {
+        let page = try page("a.md", "One\\\ntwo\n\n" + String(repeating: "more words\n\n", count: 200) + "Needle and needle\n")
+        page.find("needle")
+        XCTAssertEqual(page.search, .init(at: 1, count: 2))
+        XCTAssertGreaterThan(page.text.enclosingScrollView!.contentView.bounds.minY, 500, "it's shown")
+        page.findNext(back: true)
+        XCTAssertEqual(page.search?.at, 2)
+        page.find("")
+        XCTAssertNil(page.search)
+        // On a pasteboard of its own: nobody's clipboard changes.
+        let board = NSPasteboard(name: .init("blaze-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        page.text.setSelectedRange(NSRange(location: 0, length: 7))
+        page.copy(to: board)
+        XCTAssertEqual(board.string(forType: .string), "One\ntwo")
+        XCTAssertNotNil(board.data(forType: .rtf))
+        XCTAssertTrue(core.text_has_selection())
+    }
+
     /// Pictures of the text view, to look at: `BLAZE_TEXT_SHOTS=folder`, and `BLAZE_TEXT_FILES` with files in it, separated by colons.
     func testPicturesToLookAt() throws {
         guard let out = ProcessInfo.processInfo.environment["BLAZE_TEXT_SHOTS"] else { throw XCTSkip("no folder") }
@@ -233,6 +301,19 @@ import XCTest
         for (n, file) in files.enumerated() {
             for dark in [true, false] {
                 try open(URL(filePath: file), size: NSSize(width: 1000, height: 640), dark: dark)
+                if file.hasSuffix(".md") {
+                    try settle { core.text_page_number() != 0 }
+                    let page = MarkdownView(source: source)
+                    page.frame = NSRect(x: 0, y: 0, width: 1000, height: 1500)
+                    let window = NSWindow(contentRect: page.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                    window.isReleasedWhenClosed = false
+                    window.contentView = page
+                    page.follow()
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+                    let it = try XCTUnwrap(page.bitmapImageRepForCachingDisplay(in: page.bounds))
+                    page.cacheDisplay(in: page.bounds, to: it)
+                    try XCTUnwrap(it.representation(using: .png, properties: [:])).write(to: URL(filePath: out).appending(path: "\(n)-page-\(dark ? "dark" : "light").png"))
+                }
                 let data = try XCTUnwrap(try picture().representation(using: .png, properties: [:]))
                 try data.write(to: URL(filePath: out).appending(path: "\(n)-\(dark ? "dark" : "light").png"))
             }

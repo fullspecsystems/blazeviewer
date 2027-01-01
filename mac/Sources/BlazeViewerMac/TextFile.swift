@@ -11,12 +11,16 @@ struct TextFile: NSViewRepresentable {
     func makeNSView(context: Context) -> TextFileView {
         let view = TextFileView(source: model.text)
         model.textFile = view
-        view.changed = { [weak model] in model?.textFinder.follow() }
+        view.changed = { [weak model] in
+            guard let model else { return }
+            if model.textPageNumber != 0 { model.markdown.follow() }
+            model.textFinder.follow()
+        }
         return view
     }
 
     func updateNSView(_ view: TextFileView, context: Context) {
-        view.top = model.glassTopInsetPoints
+        view.top = model.textTop
     }
 }
 
@@ -82,11 +86,13 @@ struct TextStyle: Equatable {
     var background, foreground, selection, numbers, standIn, found, onFound: NSColor
 
     init(page: TextPageFfi, family: String, scale: CGFloat) {
-        font = Self.font(family, size: CGFloat(page.font_size))
+        // Each pixel of the DOS screen is a whole number of this one's, or its edges would be soft.
+        let pixel = max((CGFloat(page.font_size) * 1.25 * scale / 16).rounded(), 1) / scale
+        font = page.dos ? Self.dos(size: 16 * pixel) : Self.font(family, size: CGFloat(page.font_size))
         let manager = NSFontManager.shared
-        bold = manager.convert(font, toHaveTrait: .boldFontMask)
-        italic = manager.convert(font, toHaveTrait: .italicFontMask)
-        both = manager.convert(bold, toHaveTrait: .italicFontMask)
+        bold = page.dos ? font : manager.convert(font, toHaveTrait: .boldFontMask)
+        italic = page.dos ? font : manager.convert(font, toHaveTrait: .italicFontMask)
+        both = page.dos ? font : manager.convert(bold, toHaveTrait: .italicFontMask)
         ligatures = page.ligatures
         let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
         let (up, down) = (font.ascender, -font.descender)
@@ -94,6 +100,11 @@ struct TextStyle: Equatable {
         let height = ((up + down) * 1.3 * scale).rounded() / scale
         cell = CGSize(width: max(advance, 1), height: max(height, 1))
         baseline = (((height - up - down) / 2 + down) * scale).rounded() / scale
+        if page.dos {
+            // Its lines join: a line is as high as the font.
+            cell = CGSize(width: 8 * pixel, height: 16 * pixel)
+            baseline = 4 * pixel
+        }
         background = NSColor(rgba: page.background)
         foreground = NSColor(rgba: page.foreground)
         selection = NSColor(rgba: page.selection)
@@ -101,6 +112,13 @@ struct TextStyle: Equatable {
         standIn = NSColor(rgba: page.stand_in)
         found = NSColor(rgba: page.found)
         onFound = NSColor(rgba: page.on_found)
+    }
+
+    private static let dosFont: CGFont? = CGDataProvider(data: Data(text_dos_font()) as CFData).flatMap(CGFont.init)
+
+    private static func dos(size: CGFloat) -> NSFont {
+        guard let dosFont else { return .monospacedSystemFont(ofSize: size, weight: .regular) }
+        return CTFontCreateWithGraphicsFont(dosFont, size, nil, nil) as NSFont
     }
 
     /// The one with this name if it's installed, or the system's own.
@@ -347,7 +365,7 @@ final class TextFileView: NSView {
 
     /// How far the widest line goes past the right edge.
     private var widest: CGFloat {
-        guard let page, let style, page.measure == 0 else { return 0 }
+        guard let page, let style else { return 0 }
         return max(0, CGFloat(page.widest) * style.cell.width + left + Self.space.width - bounds.width)
     }
 
@@ -564,7 +582,7 @@ final class TextTroubleView: NSView {
 
 /// The core's side of it.
 @MainActor final class TextFileCore: TextFileSource {
-    private let core: AppCoreHandle
+    let core: AppCoreHandle
     private weak var model: CoreModel?
 
     init(core: AppCoreHandle, model: CoreModel?) {
@@ -604,7 +622,7 @@ final class TextTroubleView: NSView {
         model?.kick()
     }
 
-    private func moved() {
+    func moved() {
         model?.kick()
         model?.textFile?.follow()
     }
@@ -647,17 +665,23 @@ final class TextTroubleView: NSView {
         }
     }
 
+    /// The page that's on the screen instead of the source. It looks for words by itself.
+    private var page: MarkdownView? { core.text_page_number() == 0 ? nil : model?.markdown }
+
     var search: Search? {
+        if let page { return page.search }
         let it = core.text_search()
         return it.looks ? Search(at: Int(it.at), count: Int(it.count), more: it.more, done: it.done, covered: it.covered) : nil
     }
 
     func find(_ what: String) {
+        if let page { return page.find(what) }
         core.text_find(what)
         moved()
     }
 
     func findNext(back: Bool) {
+        if let page { return page.findNext(back: back) }
         core.text_find_next(back)
         moved()
     }

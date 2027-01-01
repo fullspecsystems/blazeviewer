@@ -278,14 +278,30 @@ JD said yes to a mock-up on 1 January 2027.
 
 1 January 2027, Rowan: Phase 1, on the branch `text-support`. The order is loose files first, then the thin slice on the Mac, then the other encodings. Scene art can be built beside them.
 
-**State at 1 January 2027, Rowan.** In `crates/blaze-app-core/src/text_file/`, with no window of it yet:
+**State at 1 January 2027, Rowan, later the same day.** On `next`, behind `BLAZE_TEXT=1`. Tests always run with text on. `docs/where-code-goes.md` says where everything is.
 
-- `rows.rs`: the rows around any place in a file, from a few kilobytes there. A line over 8 KB is cut at fixed places. Tested against the slow way of saying the rule, with any bytes at all, and with files of terabytes.
-- `lines.rs`: line numbers from a count in the background, with marks that never take more than 64 KB.
-- `session.rs`: a loose file that's open. Each look has a budget of its own on the `Readers` threads, the last one asked for counts, and a file that grew, shrank or was replaced is noticed.
-- Measured on a Mac Studio: the first screen of the corpus's 250 MB log in 6 ms and a jump anywhere in 0.3 ms, with 16 MB for the process. In the 40 MB line a jump takes 14 ms, as each byte is looked at by itself.
+Done in the core, for every system:
 
-Still to do in Phase 1: an entry of an archive, the capability that says what a source can do, the count beside a session, and the table of who does what with text. JD has a mock-up of the text view to look at.
+- **Reading** (phases 1 to 3): a file of any size, 18 encodings and the guess among them, wrapping, selecting, copying, line numbers, a place for each file. A file in an archive, too. The first screen of a 250 MB log takes 6 ms on a Mac Studio and a jump 0.3 ms.
+- **Finding** (`find.rs`): in the file's own encoding and without regard to capitals, the nearest place first, and the field says how much has been looked through.
+- **Colours** (phase 4): `syntect` with the grammars of `bat`, jDracula and jAlucard. Files up to 4 MB.
+- **What shows in a folder** (`beside.rs`), and the same in an archive. Subtitles in any language belong to their film, and without one they don't make a folder one of text. A disc's own XML stays out.
+- **The check and the eye** (`kinds.rs`), Option-click, and a folder that says when its files aren't listed.
+- **Files whose names say nothing** (`proven.rs`): `.ts` and `.mts` are a recording or TypeScript by what's in them, and a file without an ending opens here when it's a text. Only a file that somebody opens is looked into, and nothing is downloaded for it.
+- **JSON** (phase 5) with a line for each value, and its source first. **Markdown** (phase 6) as a page first. Option-Command-U or Ctrl+U goes between the two (`Action::ShowSource`), as browsers show a page's source.
+- **DOS files** look as they did: VGA's font is made into a TrueType font in memory (`blaze-ansi/src/outline.rs`).
+
+Done on the Mac: the text view, its Text tab, the field for finding, View > Text and the menu of a right-click, Browse's menu of kinds, and Markdown's page. Armin builds all of that for Windows and Linux. The text view itself is there.
+
+Still to do:
+
+- **On Windows and Linux:** the Text tab, finding, the menu of kinds, View > Text, Markdown's page, what Narrator reads, Reduce Motion for blinking text.
+- **From an archive,** data that's left aside there can't be opened even when All Files lists it. The archive's source would have to bring it back.
+- **VoiceOver** reads the lines on the screen, and not past them.
+- **A picture's text beside it.** It needs a mock-up first.
+- **View Source** for `.svg` and `.scad`. Where it goes is JD's to say.
+- **The gate:** p95 and p99 of scrolling and the next photo's latency in a mixed folder were not measured yet.
+- **Before a release:** whether Blaze offers itself for text files in Finder and Explorer.
 
 **Scene art, state at 1 January 2027, Fabio.** Phase 7, on the branch `scene-art`, behind `BLAZE_TEXT=1` like the rest.
 

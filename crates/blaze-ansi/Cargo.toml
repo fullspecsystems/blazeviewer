@@ -12,3 +12,5 @@ description = "Blaze Viewer's scene art (task #173): ANSI, BinaryText and XBIN f
 proptest = "1"
 # Only to check that the font tables are still the ones that were traced.
 sha2 = "0.10"
+# To read the font that's made from the bitmaps.
+ttf-parser = "0.25"

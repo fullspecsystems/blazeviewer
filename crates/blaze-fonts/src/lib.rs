@@ -23,6 +23,23 @@ pub fn fallbacks() -> &'static [Face] {
     imp::fallbacks()
 }
 
+/// The font for texts with letters of equal width: its upright regular face, and then whichever others it has. Empty on a PC without one.
+/// On Linux this asks the desktop, so it isn't for the thread of a window.
+pub fn monospace() -> &'static [Face] {
+    #[cfg(target_os = "macos")]
+    return &[];
+    #[cfg(not(target_os = "macos"))]
+    imp::monospace()
+}
+
+/// The font for emoji. egui has its own and can't draw these, which are in colour.
+pub fn emoji() -> &'static [Face] {
+    #[cfg(target_os = "macos")]
+    return &[];
+    #[cfg(not(target_os = "macos"))]
+    imp::emoji()
+}
+
 /// The interface font itself, which on most PCs holds Arabic and Hebrew. The panels and messages
 /// load it in their own way. This is for shaping whole names. Its regular face, then the heavier
 /// one that headers use.
@@ -68,6 +85,127 @@ mod imp {
             };
             pairs.into_iter().find_map(open_pair).unwrap_or_default()
         })
+    }
+
+    pub fn monospace() -> &'static [Face] {
+        static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+        FACES.get_or_init(|| {
+            let families = monospace_files().into_iter();
+            let open_all = |files: Vec<(PathBuf, u32)>| {
+                // Without its regular face a font is of no use.
+                let first = open(files.first()?)?;
+                let others = files.iter().skip(1).filter_map(open);
+                Some(std::iter::once(first).chain(others).collect())
+            };
+            families.filter_map(open_all).next().unwrap_or_default()
+        })
+    }
+
+    pub fn emoji() -> &'static [Face] {
+        static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+        FACES.get_or_init(|| {
+            #[cfg(windows)]
+            let files = [windows_fonts().join("seguiemj.ttf")];
+            #[cfg(not(windows))]
+            let files = [
+                "truetype/noto/NotoColorEmoji.ttf", // Debian, Ubuntu
+                "noto/NotoColorEmoji.ttf",          // Arch
+                "google-noto-color-emoji-fonts/NotoColorEmoji.ttf", // Fedora
+            ]
+            .map(|file| Path::new("/usr/share/fonts").join(file));
+            files
+                .into_iter()
+                .find_map(|f| open(&(f, 0)))
+                .into_iter()
+                .collect()
+        })
+    }
+
+    /// Cascadia Mono comes with Windows 11, and Consolas with all of them (the owner, 2027-01-01: no font of our own).
+    #[cfg(windows)]
+    fn monospace_files() -> Vec<Vec<(PathBuf, u32)>> {
+        let families: [&[&str]; 3] = [
+            &["CascadiaMono.ttf", "CascadiaMonoItalic.ttf"],
+            &[
+                "consola.ttf",
+                "consolab.ttf",
+                "consolai.ttf",
+                "consolaz.ttf",
+            ],
+            &["cour.ttf", "courbd.ttf", "couri.ttf", "courbi.ttf"],
+        ];
+        let fonts = windows_fonts();
+        let files = |family: &[&str]| family.iter().map(|f| (fonts.join(f), 0)).collect();
+        families.into_iter().map(files).collect()
+    }
+
+    /// What the desktop is set to, then what fontconfig gives for "monospace", as the two can differ. Then the usual ones, for a PC
+    /// without fontconfig's tools.
+    #[cfg(not(windows))]
+    fn monospace_files() -> Vec<Vec<(PathBuf, u32)>> {
+        let says = |program: &str, args: &[&str]| {
+            let out = std::process::Command::new(program)
+                .args(args)
+                .output()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let matches = |family: &str| {
+            let style = |style: &str| {
+                let wanted = format!("{family}:{style}");
+                file_from(&says("fc-match", &["-f", "%{file}|%{index}", &wanted])?)
+            };
+            let mut files: Vec<(PathBuf, u32)> = Vec::new();
+            for face in ["regular", "bold", "italic", "bold:italic"] {
+                files.extend(style(face).filter(|f| !files.contains(f)));
+            }
+            files
+        };
+        let chosen = says(
+            "gsettings",
+            &["get", "org.gnome.desktop.interface", "monospace-font-name"],
+        );
+        let chosen = chosen.as_deref().and_then(family_from);
+        let usual = [
+            "truetype/dejavu/DejaVuSansMono",
+            "TTF/DejaVuSansMono",
+            "dejavu-sans-mono-fonts/DejaVuSansMono",
+            "truetype/liberation/LiberationMono-Regular",
+            "truetype/noto/NotoSansMono-Regular",
+        ];
+        chosen
+            .iter()
+            .map(String::as_str)
+            .chain(["monospace"])
+            .map(matches)
+            .chain(
+                usual.map(|file| vec![(PathBuf::from(format!("/usr/share/fonts/{file}.ttf")), 0)]),
+            )
+            .collect()
+    }
+
+    /// The family in GNOME's setting, which is a name with a size in quotes: `'Source Code Pro 10'`.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(super) fn family_from(setting: &str) -> Option<String> {
+        let name = setting.trim().trim_matches('\'');
+        let (family, size) = name.rsplit_once(' ').unwrap_or((name, ""));
+        let family = if size.parse::<f32>().is_ok() {
+            family
+        } else {
+            name
+        };
+        (!family.is_empty()).then(|| family.to_string())
+    }
+
+    /// From fontconfig's answer: the file, and which face in it.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(super) fn file_from(answer: &str) -> Option<(PathBuf, u32)> {
+        let (file, index) = answer.trim().rsplit_once('|')?;
+        // The upper half of the number names an instance of a variable font.
+        let index = index.parse::<u32>().unwrap_or(0) & 0xFFFF;
+        (!file.is_empty()).then(|| (PathBuf::from(file), index))
     }
 
     #[cfg(windows)]
@@ -274,6 +412,42 @@ mod tests {
             assert!(super::imp::open(&(path, 0)).is_none());
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn linux_says_which_font_is_for_texts() {
+        use super::imp::{family_from, file_from};
+        for (setting, family) in [
+            ("'Source Code Pro 10'\n", Some("Source Code Pro")),
+            ("'Monospace 11'", Some("Monospace")),
+            ("'Cascadia Code PL 10.5'", Some("Cascadia Code PL")),
+            ("'Iosevka Term'", Some("Iosevka Term")),
+            ("''\n", None),
+        ] {
+            assert_eq!(family_from(setting).as_deref(), family, "{setting}");
+        }
+        assert_eq!(
+            file_from("/usr/share/fonts/a|b.ttc|65538"),
+            Some(("/usr/share/fonts/a|b.ttc".into(), 2))
+        );
+        assert_eq!(file_from("nothing"), None);
+    }
+
+    /// Letters of equal width, and the first face is the one that isn't bold.
+    #[test]
+    fn there_is_a_font_for_texts() {
+        let found = monospace().first();
+        assert!(
+            found.is_some() || cfg!(not(windows)),
+            "Windows always has one"
+        );
+        let Some(face) = found else {
+            return eprintln!("no monospace font here: skipped");
+        };
+        let font = ab_glyph::FontRef::try_from_slice_and_index(face.data, face.index).unwrap();
+        let wide = |c| font.h_advance_unscaled(font.glyph_id(c));
+        assert_eq!(wide('i'), wide('W'));
+        assert!(cfg!(not(windows)) || !emoji().is_empty());
     }
 
     /// Windows always has them. A Linux without any can't show the names, and says so here.

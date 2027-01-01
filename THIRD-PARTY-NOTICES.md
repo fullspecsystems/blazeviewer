@@ -445,6 +445,17 @@ The names and time zones for where a photo was taken come from [GeoNames](https:
 its `cities500`, `admin1CodesASCII` and `countryInfo` files of 2026-12-23 by `scripts/build-places.py`, which leaves
 out abandoned places and shortens the names of some city districts.
 
+## Text files and program code — MIT, BSD, Apache-2.0
+
+- **Colours for code** come from [syntect](https://github.com/trishume/syntect) (MIT, © 2016 Tristan Hume,
+  `licenses/syntect-LICENSE.txt`) with the Sublime Text grammars that [bat](https://github.com/sharkdp/bat) and
+  [two-face](https://github.com/CosmicHorrorDev/two-face) collect. Their authors' licences, all of them MIT, BSD, Apache-2.0 or freer,
+  are in `licenses/syntax-grammars-LICENSES.md`, which a test compares with the grammars that are built in.
+- **The two themes** are variants of [Dracula](https://draculatheme.com) (MIT, `licenses/dracula-LICENSE.txt`).
+- **Markdown** is read with [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) (MIT), and **old encodings** with
+  [encoding_rs](https://github.com/hsivonen/encoding_rs) ((Apache-2.0 OR MIT) AND BSD-3-Clause) and
+  [chardetng](https://github.com/hsivonen/chardetng) (Apache-2.0 OR MIT).
+
 ## Rust crate dependencies
 
 Blaze uses [oxideav-dvd 0.0.6](https://crates.io/crates/oxideav-dvd/0.0.6)

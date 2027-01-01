@@ -3263,6 +3263,8 @@ pub struct WgpuRenderer {
     /// panel changes, so per-nav-frame egui cost is zero (task #54 Phase 4). Composited
     /// bufferless-fullscreen, above the CPU overlay layers.
     egui: Option<wgpu::BindGroup>,
+    /// The page of a text file, drawn by the shell like `egui`, but under every other layer.
+    page: Option<wgpu::BindGroup>,
     upload: Box<dyn UploadStrategy>,
     /// Resident texture ring (Phase 3). Empty until `reserve_ring`; each `Some`
     /// slot holds a pre-uploaded photo. `present_slot` selects which one draws.
@@ -3656,6 +3658,7 @@ impl WgpuRenderer {
             message: None,
             tree: None,
             egui: None,
+            page: None,
             scene_planar_pipeline: pipelines.scene_planar,
             dovi_pipeline: None,
             planar_bgl: pipelines.planar_bgl,
@@ -3725,6 +3728,7 @@ impl WgpuRenderer {
             || self.chip.is_some()
             || self.message.is_some()
             || self.egui.is_some()
+            || self.page.is_some()
     }
 
     /// The letterbox in content units: lifted to SDR white like every SDR picture, so it
@@ -3990,6 +3994,11 @@ impl Renderer for WgpuRenderer {
     fn set_egui_overlay(&mut self, texture: Option<&wgpu::Texture>) {
         let scale = UI_SCALE;
         self.egui = texture.map(|tex| egui_bind_group(&self.device, &self.bgl, tex, scale));
+    }
+
+    fn set_page_layer(&mut self, texture: Option<&wgpu::Texture>) {
+        let scale = UI_SCALE;
+        self.page = texture.map(|tex| egui_bind_group(&self.device, &self.bgl, tex, scale));
     }
 
     fn set_edr_headroom(&mut self, headroom: f32) {
@@ -5180,6 +5189,12 @@ impl Renderer for WgpuRenderer {
         }
         let hud = &self.overlay_pipeline;
         let layers = [
+            // A text file's page is the picture here (task #173), so everything else goes over it.
+            self.page.as_ref().map(|bg| UiDraw {
+                pipeline: &self.egui_pipeline,
+                bind_group: bg,
+                vbuf: None,
+            }),
             self.subtitle.as_ref().map(|s| UiDraw {
                 pipeline: &self.subtitle_pipeline,
                 bind_group: &s.bind_group,

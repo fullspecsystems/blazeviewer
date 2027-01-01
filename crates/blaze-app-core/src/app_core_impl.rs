@@ -99,6 +99,7 @@ pub mod speakers;
 pub(crate) mod still_there;
 mod subtitles;
 pub mod text_file;
+pub mod text_forms;
 mod thumbs;
 mod toast;
 mod tools;
@@ -982,6 +983,7 @@ impl AppCore {
             // Scanning dialog (the ambient pill replaced it), and the macOS Scanning-sheet Cancel
             // closes itself via `DialogResult::ScanningCancelled` — an unconditional `CloseDialog`
             // here would close whatever *unrelated* dialog happened to be up (the rev-1 bug).
+            Action::ShowSource => self.toggle_text_source(),
             Action::CancelScan => {
                 if self.cancel_scan_command() {
                     self.show_toast("Scan stopped");

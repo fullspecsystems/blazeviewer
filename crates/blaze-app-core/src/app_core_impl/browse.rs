@@ -21,6 +21,7 @@ use crate::browse::{
 use crate::browse_folder::{read_with, Listing, Parts, Reading, Trouble};
 use crate::browse_tiles::{Asking, Facts};
 use crate::packed_folder::Packed;
+use crate::text_file::proven::Looking;
 
 impl AppCore {
     /// Open it, or put it away. The folder, the filter, the order, the focus and where it was scrolled to are still there
@@ -1109,6 +1110,7 @@ impl AppCore {
             }
         }
         self.play_whats_opened();
+        self.open_whats_looked_into();
         // The row on screen is marked. While somebody holds a key and photos go by, only that moves ([`Follow`]), and the
         // host has a whole view again with the last one.
         // After an undo another photo can have the number that the last one had.
@@ -1146,6 +1148,7 @@ impl AppCore {
             b.names.as_ref().and_then(|n| n.coming_since()),
             b.address.asking.as_ref().map(|a| a.asked),
             b.address.going.as_ref().map(|a| a.asked),
+            b.looking.as_ref().map(|_| self.now),
             self.browse_tree_waits(),
         ];
         let soon = b.arranging() || tiles.working();
@@ -1717,6 +1720,7 @@ impl AppCore {
     /// play**, as Return does there. An archive opens. A folder is looked into, which the viewer doesn't notice. `false` when
     /// the file is gone, or when the row was drawn before the rows changed.
     pub fn browse_open(&mut self, at: At) -> bool {
+        self.browse.looking = None; // that was for another file
         if let Some(folder) = self.row_folder(at) {
             self.browse_focus(at);
             self.go_into(&folder);
@@ -1744,6 +1748,13 @@ impl AppCore {
             });
             self.browse_focus(at);
             match path {
+                // Its name says nothing. It can be a text all the same.
+                // Return may still be held down while another program is asked about.
+                Some(_) if self.dialog_open => {}
+                Some(path) if crate::text_file::enabled() => {
+                    let looking = Looking::at(path, &self.tree_readers, self.now);
+                    self.browse.looking = Some(looking);
+                }
                 Some(path) => self.open_elsewhere(path),
                 None => self.show_toast(&format!("Blaze can't show “{name}”")),
             }
@@ -1758,6 +1769,25 @@ impl AppCore {
         self.browse.plays = id.map(|id| (id, self.displayed_item));
         self.play_whats_opened();
         true
+    }
+
+    /// A file whose name says nothing has been looked into. A text is opened here, and anything else is for another program.
+    fn open_whats_looked_into(&mut self) {
+        let Some(looking) = &self.browse.looking else {
+            return;
+        };
+        let Some(text) = looking.is_text(self.now) else {
+            return;
+        };
+        let path = looking.path.clone();
+        self.browse.looking = None;
+        if !text {
+            self.open_elsewhere(path);
+        } else if self.browse.is_nested() {
+            self.look_among_the_others(path);
+        } else {
+            self.open_to_look(vec![path]);
+        }
     }
 
     /// Whoever opens a film can be faster than its picture, which may come from a slow drive. So it plays as soon as it's

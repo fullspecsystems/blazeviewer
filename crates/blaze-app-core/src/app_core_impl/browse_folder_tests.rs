@@ -14,7 +14,10 @@ pub(in crate::app_core_impl) fn tree(files: &[&str]) -> (tempfile::TempDir, Path
     for f in files {
         let p = root.join(f);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, b"x").unwrap();
+        // One that no text can be.
+        let other = ["docx", "xlsx", "pkg"].iter().any(|e| f.ends_with(e));
+        let bytes: &[u8] = if other { b"PK\x03\x04\0\0" } else { b"x" };
+        std::fs::write(p, bytes).unwrap();
     }
     (dir, root)
 }

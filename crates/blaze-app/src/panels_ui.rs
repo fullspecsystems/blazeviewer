@@ -519,6 +519,8 @@ pub struct PanelFrame {
     pub play_hint: Option<PlayHintFrame>,
     /// The card for a file that can't be shown: all there is on screen for that item.
     pub failure: Option<FailureCard>,
+    /// Why there's no text on a text file's page (task #173). Shell-owned, as the page is, so `snapshot` leaves it `None`.
+    pub text_trouble: Option<(&'static str, &'static str)>,
     /// The photo on screen is selected (task #259).
     pub selected: bool,
     /// How many are selected, while the count leads to them (task #283).
@@ -669,6 +671,7 @@ impl PanelFrame {
             // Shell-owned (fade timing); the shell sets this in `render_overlay_frame`.
             play_hint: None,
             failure: FailureCard::snapshot(core),
+            text_trouble: None,
             selected: core.selected_here(),
             selected_count: Count::snapshot(core),
             door: core.door_card(),
@@ -873,6 +876,9 @@ pub fn build(
     }
     if let Some(card) = &frame.failure {
         failure_card(ctx, &p, alpha, content, card, actions);
+    }
+    if let Some(said) = frame.text_trouble {
+        text_over::trouble(ctx, frame.dark, content, said);
     }
     if frame.selected || frame.selected_count.is_some() {
         let beside = match (&frame.inspector, &frame.export) {
@@ -1389,6 +1395,7 @@ mod date_pill;
 mod module_notes;
 mod playback;
 mod selection;
+mod text_over;
 pub mod transcript;
 mod waveform;
 pub use date_pill::DatePill;

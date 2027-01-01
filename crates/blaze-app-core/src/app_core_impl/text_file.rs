@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use super::text_forms::PageMove;
 use super::*;
 use crate::settings::AsFits;
 use crate::text_file::encoding::{Encoding, Known};
@@ -16,6 +17,8 @@ use crate::text_file::{size_near, SIZE};
 
 /// A document is set in lines of this length, at most. Longer ones are hard to read.
 pub const MEASURE: u32 = 84;
+/// And of a DOS screen.
+const DOS: u32 = 80;
 /// A document with fewer lines has no line numbers by itself (the owner, 2027-01-01).
 const SHORT: u64 = 100;
 /// So many files' places are kept.
@@ -34,8 +37,8 @@ pub struct TextSettings {
 
 #[derive(Default)]
 pub struct TextViewing {
-    open: Option<Open>,
-    readers: crate::readers::Readers,
+    pub(super) open: Option<Open>,
+    pub(super) readers: crate::readers::Readers,
     /// The row on top of each file that somebody has left, for as long as the folder is open. Never written anywhere.
     places: HashMap<usize, u64>,
     places_of: u64,
@@ -43,22 +46,60 @@ pub struct TextViewing {
     seq: u64,
     /// Room in the window: lines, and columns without the one for line numbers.
     room: (f32, u32),
+    /// What somebody has switched in the menu, for documents and for code. It goes on until the settings change or Blaze quits.
+    wraps: [Option<bool>; 2],
+    numbers: [Option<bool>; 2],
+    /// Which files open as they're meant to be read.
+    pub(super) opens: super::text_forms::Opens,
+    pub(super) moves: Vec<super::text_forms::PageMove>,
+    /// How many pages were made.
+    pub(super) pages: u64,
+    pub(super) page_selected: bool,
+    pub(super) draws_pages: bool,
 }
 
-struct Open {
-    item: usize,
+pub(super) struct Open {
+    pub(super) item: usize,
     of: u64,
-    session: Session,
-    view: View,
+    pub(super) session: Session,
+    pub(super) view: View,
     /// How many lines the file had when that was told last.
-    told: Option<u64>,
+    pub(super) told: Option<u64>,
     /// The theme that its colours are from.
     dark: bool,
-    search: Option<Search>,
+    pub(super) search: Option<Search>,
+    /// Its source while the formatted one is on the screen, and the other way around.
+    pub(super) other: Option<Pages>,
+    /// The page that was made from it, which the host draws.
+    pub(super) page: Option<Arc<crate::text_file::markdown::Page>>,
+    /// What's on the screen was made from the file.
+    pub(super) made: bool,
+    pub(super) making: Option<super::text_forms::Making>,
+    /// Whether it should open formatted has been looked at.
+    pub(super) asked_form: bool,
+}
+
+/// A text with its place, its selection and what was looked for in it.
+pub(super) struct Pages {
+    pub(super) session: Session,
+    pub(super) view: View,
+    pub(super) told: Option<u64>,
+    pub(super) search: Option<Search>,
+}
+
+impl Pages {
+    pub(super) fn new(session: Session, view: View) -> Self {
+        Pages {
+            session,
+            view,
+            told: None,
+            search: None,
+        }
+    }
 }
 
 /// Somebody looks for something in the text.
-struct Search {
+pub(super) struct Search {
     what: String,
     /// `None`: it can't be in there.
     found: Option<Finding>,
@@ -103,11 +144,11 @@ impl AppCore {
         self.text_view.seq
     }
 
-    fn text_changed(&mut self) {
+    pub(super) fn text_changed(&mut self) {
         self.text_view.seq += 1;
     }
 
-    fn open_text(&self) -> Option<&Open> {
+    pub(super) fn open_text(&self) -> Option<&Open> {
         self.text_view.open.as_ref()
     }
 
@@ -121,13 +162,13 @@ impl AppCore {
     }
 
     /// Wrap the text as its room, its kind and the settings want it.
-    fn fit_text(&mut self) {
+    pub(super) fn fit_text(&mut self) {
         let (lines, columns) = self.text_view.room;
         let Some(item) = self.open_text().map(|o| o.item) else {
             return;
         };
         let document = self.text_kind(item).is_some_and(TextKind::is_document);
-        let columns = match self.settings.text_wrap.or(document) {
+        let columns = match self.text_wraps() {
             true => {
                 let room = columns.saturating_sub(self.text_margin()).max(8);
                 if document {
@@ -150,28 +191,91 @@ impl AppCore {
         let Some(open) = self.open_text() else {
             return 0;
         };
-        let document = self.text_kind(open.item).is_some_and(TextKind::is_document);
-        let short = open
-            .view
-            .window()
-            .and_then(|w| w.total)
-            .is_some_and(|n| n < SHORT);
-        match self.settings.text_line_numbers.or(!(document && short)) {
+        match self.text_has_numbers() {
             true => open.view.frame().digits + 3,
             false => 0,
         }
     }
 
+    fn text_is_document(&self) -> bool {
+        let kind = self.open_text().and_then(|o| self.text_kind(o.item));
+        kind.is_some_and(TextKind::is_document)
+    }
+
+    /// It's from the days of DOS, and looks as it did then: code page 437, or one of the files that came with what people shared. Kodi and others
+    /// write XML into an `.nfo`, which is none of them.
+    pub fn text_is_dos(&self) -> bool {
+        let Some(open) = self.open_text().filter(|o| !o.made) else {
+            return false;
+        };
+        let Some(window) = open.view.window() else {
+            return false;
+        };
+        let name = self.source.name(open.item);
+        let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
+        let shared = ["nfo", "diz"]
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(ending));
+        window.encoding == Encoding::Cp437 || shared && !window.markup
+    }
+
+    /// The width of a document in the middle of the window, in columns. 0: the text begins at its left edge.
+    pub fn text_measure(&self) -> u32 {
+        match self.text_is_dos() {
+            true => DOS,
+            false if self.text_is_set() => MEASURE,
+            false => 0,
+        }
+    }
+
+    pub fn text_wraps(&self) -> bool {
+        let document = self.text_is_document() && !self.text_is_dos();
+        let now = self.text_view.wraps[usize::from(document)];
+        now.unwrap_or_else(|| self.settings.text_wrap.or(document))
+    }
+
+    pub fn text_has_numbers(&self) -> bool {
+        let document = self.text_is_document();
+        let total = || self.open_text()?.view.window()?.total;
+        let short = || document && (self.text_is_dos() || total().is_some_and(|n| n < SHORT));
+        let now = self.text_view.numbers[usize::from(document)];
+        now.unwrap_or_else(|| self.settings.text_line_numbers.or(!short()))
+    }
+
+    /// View > Text > Wrap Lines. It's for this kind of text, and only for now: the settings say what's usual.
+    pub fn toggle_text_wrap(&mut self) {
+        let (wraps, document) = (self.text_wraps(), self.text_is_document());
+        self.text_view.wraps[usize::from(document)] = Some(!wraps);
+        self.text_settings_changed();
+    }
+
+    /// View > Text > Line Numbers, in the same way.
+    pub fn toggle_text_numbers(&mut self) {
+        let (numbers, document) = (self.text_has_numbers(), self.text_is_document());
+        self.text_view.numbers[usize::from(document)] = Some(!numbers);
+        self.text_settings_changed();
+    }
+
+    /// The HTML file on the screen, for the browser when somebody asks for it. None from an archive: a page in there can't have its pictures, and
+    /// nothing is unpacked for it.
+    pub fn text_for_a_browser(&self) -> Option<PathBuf> {
+        let path = self.source.path(self.open_text()?.item)?;
+        let ending = path.extension()?.to_ascii_lowercase();
+        let page = ["html", "htm", "xhtml"].iter().any(|e| ending == *e);
+        page.then(|| path.to_path_buf())
+    }
+
     /// Whether the text is set in a column in the middle, as a document is, and not from the left edge on.
     pub fn text_is_set(&self) -> bool {
-        let document = self.open_text().and_then(|o| self.text_kind(o.item));
-        let document = document.is_some_and(TextKind::is_document);
-        document && self.settings.text_wrap.or(true)
+        self.text_is_document() && self.text_wraps()
     }
 
     /// What to draw. Nothing until the first rows have come.
     pub fn text_frame(&self) -> Option<Frame> {
         let open = self.open_text()?;
+        if self.text_waits_for_its_form() {
+            return None;
+        }
         let mut frame = open.view.window().is_some().then(|| open.view.frame())?;
         if self.text_margin() == 0 {
             frame.lines.iter_mut().for_each(|l| l.number = None);
@@ -248,9 +352,14 @@ impl AppCore {
             self.go_on_reading(true);
             self.emit_panels_changed();
         }
+        self.open_in_its_form();
+        let makes = self.follow_making();
         self.paint_text();
         let searches = self.follow_search();
         let open = self.text_view.open.as_ref()?;
+        if makes {
+            return Some(now + Duration::from_millis(2));
+        }
         if searches {
             return Some(now + Duration::from_millis(16));
         }
@@ -306,6 +415,11 @@ impl AppCore {
             told: None,
             dark: self.hud_dark,
             search: None,
+            other: None,
+            page: None,
+            made: false,
+            making: None,
+            asked_form: false,
         });
         self.fit_text();
         self.go_on_reading(false);
@@ -319,12 +433,13 @@ impl AppCore {
             if self.text_view.places.len() >= PLACES {
                 self.text_view.places.clear();
             }
-            self.text_view.places.insert(open.item, open.view.top());
+            let top = open.of_the_file().1.top();
+            self.text_view.places.insert(open.item, top);
         }
     }
 
     /// Ask for the rows that are needed next.
-    fn go_on_reading(&mut self, force: bool) {
+    pub(super) fn go_on_reading(&mut self, force: bool) {
         if let Some(open) = &mut self.text_view.open {
             if let Some(look) = open.view.wants(force) {
                 open.session.look(look);
@@ -370,6 +485,9 @@ impl AppCore {
     }
 
     pub fn text_has_selection(&self) -> bool {
+        if self.text_page().is_some() {
+            return self.text_view.page_selected;
+        }
         self.open_text()
             .is_some_and(|o| o.view.selected().is_some())
     }
@@ -380,6 +498,19 @@ impl AppCore {
         if mods != contract::Modifiers::NONE || !self.text_presented() || self.open_text().is_none()
         {
             return false;
+        }
+        if self.text_page().is_some() {
+            let to = match key {
+                BlazeKey::ArrowUp => PageMove::Lines(-1),
+                BlazeKey::ArrowDown => PageMove::Lines(1),
+                BlazeKey::PageUp => PageMove::Pages(-1),
+                BlazeKey::PageDown => PageMove::Pages(1),
+                BlazeKey::Home => PageMove::Top,
+                BlazeKey::End => PageMove::End,
+                _ => return false,
+            };
+            self.move_page(to);
+            return true;
         }
         match key {
             BlazeKey::ArrowUp => self.text_scroll(-1.0),
@@ -397,6 +528,21 @@ impl AppCore {
     pub(super) fn text_command(&mut self, action: Action) -> bool {
         if !self.text_presented() || self.open_text().is_none() {
             return false;
+        }
+        // What's selected in a page is the host's.
+        if self.text_page().is_some() {
+            match action {
+                Action::SelectAll => {
+                    self.move_page(PageMove::SelectAll);
+                    return true;
+                }
+                Action::Copy if self.text_view.page_selected => {
+                    self.move_page(PageMove::Copy);
+                    return true;
+                }
+                Action::Copy | Action::DeselectAll => return false,
+                _ => {}
+            }
         }
         match action {
             Action::Copy => return self.copy_selected_text(),
@@ -449,6 +595,7 @@ impl AppCore {
         settings.text_line_numbers = line_numbers;
         settings.text_wrap = wrap;
         settings.text_ligatures = ligatures;
+        (self.text_view.wraps, self.text_view.numbers) = Default::default();
         self.save_settings_soon();
         self.text_settings_changed();
     }
@@ -630,14 +777,19 @@ impl AppCore {
 
     /// The encoding that's used, and whether somebody has chosen it.
     pub fn text_encoding(&self) -> Option<(Encoding, bool)> {
-        let open = self.open_text()?;
-        let chosen = open.session.chosen();
-        Some((chosen.or(open.view.encoding())?, chosen.is_some()))
+        let (session, view) = self.open_text()?.of_the_file();
+        let chosen = session.chosen();
+        Some((chosen.or(view.encoding())?, chosen.is_some()))
     }
 
     /// Read the file in this encoding. `None`: as its beginning says.
     pub fn choose_text_encoding(&mut self, encoding: Option<Encoding>) {
+        // It's about the file, so that's what's shown. What was made from it was made in the old one.
+        if self.text_shows_source() == Some(false) {
+            self.toggle_text_source();
+        }
         if let Some(open) = &mut self.text_view.open {
+            (open.other, open.page, open.making) = (None, None, None);
             open.session.choose(encoding);
             self.go_on_reading(true);
         }
@@ -652,7 +804,7 @@ impl AppCore {
         let mut rows = Vec::new();
         let size = self.exif_cache.get(&item).and_then(|d| d.file_size());
         let open = self.open_text().filter(|o| o.item == item);
-        let window = open.and_then(|o| o.view.window());
+        let window = open.and_then(|o| o.of_the_file().1.window());
         if let Some(size) = window.map(|w| w.len).or(size) {
             rows.push(pair(
                 "File Size",
@@ -672,11 +824,11 @@ impl AppCore {
     }
 
     pub(super) fn text_size_in_line(&self) -> Option<String> {
-        let window = self.open_text()?.view.window()?;
+        let window = self.open_text()?.of_the_file().1.window()?;
         Some(crate::meta::human_bytes(window.len))
     }
 }
 
 #[cfg(test)]
 #[path = "text_file_tests.rs"]
-mod tests;
+pub(super) mod tests;

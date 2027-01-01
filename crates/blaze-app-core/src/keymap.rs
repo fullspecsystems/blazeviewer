@@ -390,6 +390,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::SlideshowToggle,
             Action::SlideshowFaster,
             Action::SlideshowSlower,
+            Action::ShowSource,
             Action::CancelScan,
             // Winit-shell concept (macOS has the native toolbar) — listed because its
             // default binding exists on every platform and must be visible to the
@@ -1210,6 +1211,15 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         ),
         // Stop an in-flight folder scan — menu-only by default (Esc stays Quit); a user can
         // bind a key in Settings if they want one.
+        // As browsers have it for a page's source.
+        one(
+            Action::ShowSource,
+            if cfg!(target_os = "macos") {
+                "Alt+Cmd+U"
+            } else {
+                "Ctrl+U"
+            },
+        ),
         (Action::CancelScan, vec![]),
         one(Action::SlideshowToggle, "S"),
         // `[` shortens the interval (faster), `]` lengthens it (slower).

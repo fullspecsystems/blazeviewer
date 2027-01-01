@@ -24,6 +24,7 @@ mod draw;
 mod editors;
 mod font;
 mod grid;
+pub mod outline;
 mod palette;
 pub mod sauce;
 mod xbin;

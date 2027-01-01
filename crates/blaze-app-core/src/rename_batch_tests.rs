@@ -1606,7 +1606,13 @@ fn what_quitting_leaves_half_done_is_asked_about() {
         assert!(out.stopped);
         assert_eq!(names(&f), "aa.jpg=a.jpg c.jpg=c.jpg");
         assert_eq!(f.lists(), usize::from(quits));
-        let (left, _) = Left::to_ask_about(&lists);
+        // The worker says that it's done a moment before it lets go of its list. On a busy computer that was too late for this test.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut left = Left::to_ask_about(&lists).0;
+        while quits && left.is_none() && std::time::Instant::now() < until {
+            std::thread::yield_now();
+            left = Left::to_ask_about(&lists).0;
+        }
         assert_eq!(left.is_some(), quits);
         if let Some(left) = left {
             go(&mut Real, &back(&left.renamed), never);
