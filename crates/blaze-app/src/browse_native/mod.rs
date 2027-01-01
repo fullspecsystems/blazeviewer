@@ -6694,6 +6694,8 @@ unsafe fn filter_proc_body(
             push(Event::Escape);
             return LRESULT(0);
         }
+        // As in the rows and the tree. The pane took the keyboard from the filter again at its next turn, as the keys were the photo's.
+        (WM_LBUTTONDOWN | WM_RBUTTONDOWN, _) => push(Event::TakeKeys(true)),
         // Without a beep.
         (WM_CHAR, 0x0D | 0x1B | 0x09) => return LRESULT(0),
         _ => {}

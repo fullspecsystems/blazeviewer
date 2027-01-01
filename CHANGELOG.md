@@ -45,6 +45,7 @@ with any pre-release suffix carried only by the tag.
 - With All Files on in the file browser, Quick Sort takes only the file on screen along, as the other commands do.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
+- Windows: a click into the file browser's filter field works right after a click on the photo, too. What you typed went nowhere.
 
 ## [0.12.0] - 2027-01-01
 
