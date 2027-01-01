@@ -26,7 +26,7 @@ From JD, 1 January 2027. The idea is to separate files written for a person from
 - **Sidecars count as Other Files,** whatever their ending, and not towards the majority. A sidecar is a file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`. Next never stops on one, but opening it shows it. Test this with a folder for training an image model: thousands of pairs like `0001.png` and `0001.txt`, where no `.txt` may show.
 - **`quick_sort::companions_in` says what a sidecar is,** so that Browse, Move and Quick Sort can't disagree. It has the list of endings, knows both ways of naming, and decides which of two pictures with the same name gets one.
 - **Each folder decides for itself.** With Include Subfolders on, a majority over the whole tree would be known only at the end, and files would appear or vanish late.
-- **Slideshows leave all text out,** documents too, as they pass over songs today. For JD to confirm.
+- **Slideshows leave all text out,** documents too, as they pass over songs today (JD, 1 January 2027).
 - **Sidecars stay companions.** As long as Other Files is unchecked, a sidecar goes along when its photo is moved, copied or renamed, as now. `sees_all_files` then asks about that check. Check Quick Sort's message and its Undo as well.
 - **Deleting a photo leaves its sidecars,** on purpose, as now. Without the photo, its `.txt` is an ordinary document and appears in the list. Nothing is deleted without being named, and what's left can be seen.
 - Opening any text file opens it in Blaze, without the question about another app.
@@ -243,3 +243,12 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 1 January 2027, Rach: the plan and the corpus. The corpus files match their checksums on Buzz. None has been opened in Blaze.
 
 1 January 2027, Rowan: Phase 1, on the branch `text-support`. The order is loose files first, then the thin slice on the Mac, then the other encodings. Scene art can be built beside them.
+
+**State at 1 January 2027, Rowan.** In `crates/blaze-app-core/src/text_file/`, with no window of it yet:
+
+- `rows.rs`: the rows around any place in a file, from a few kilobytes there. A line over 8 KB is cut at fixed places. Tested against the slow way of saying the rule, with any bytes at all, and with files of terabytes.
+- `lines.rs`: line numbers from a count in the background, with marks that never take more than 64 KB.
+- `session.rs`: a loose file that's open. Each look has a budget of its own on the `Readers` threads, the last one asked for counts, and a file that grew, shrank or was replaced is noticed.
+- Measured on a Mac Studio: the first screen of the corpus's 250 MB log in 6 ms and a jump anywhere in 0.3 ms, with 16 MB for the process. In the 40 MB line a jump takes 14 ms, as each byte is looked at by itself.
+
+Still to do in Phase 1: an entry of an archive, the capability that says what a source can do, the count beside a session, and the table of who does what with text. JD has a mock-up of the text view to look at.

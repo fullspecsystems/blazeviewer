@@ -1025,7 +1025,7 @@
         "id": 173,
         "title": "View text files in Blaze: read-only, highlighted, fast at any size (.scad first)",
         "description": "Owner idea, 2026-12-10, after seeing .scad source highlighted in Quick Look (task #172): \"The comments in the file are hella useful. I half want to see those in Blaze Viewer proper ... perhaps it goes with the details view for some types of files and shows source for supported files.\" To explore later, not committed to. Starting points: the Quick Look spike's OpenSCAD tokenizer (spikes/quicklook/Sources/QLSpikePreview/ScadHTML.swift, Swift; edge cases listed in quicklook-plan.md §4.4). Per the cross-platform rule the tokenizer belongs in the shared core (blaze-app-core or blaze-decode, test-first) with each shell drawing the spans natively (AppKit text on the Mac, egui on winit). Open questions: which formats beyond .scad (SVG? DXF is text but huge), where it lives (the details/info panel vs a toggle on the item), and RAM-only like every other panel cache. Widened 2026-12-19 (owner): view text formats generally, not only .scad. A big job that needs a lot of testing, so not for the current release. The case for it: Blaze's edge is arrowing through a folder of mixed files without stalling, and text is the one common kind that still sends you to another app.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "low",
         "dependencies": [],
         "subtasks": [
