@@ -16,6 +16,8 @@
 
 use blaze_app_core::{Action, Keymap};
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -438,6 +440,8 @@ impl Drop for NativeToolbar {
 }
 
 fn fonts(s: &mut Shared, scale: f64) {
+    // Masks made with the old fonts, whose handles Windows may hand out again.
+    MASKS.with(|m| m.borrow_mut().clear());
     // SAFETY: fonts of our own, the old ones deleted.
     unsafe {
         for f in [s.icons, s.words, s.small] {
@@ -1499,6 +1503,7 @@ unsafe fn draw_with(dc: HDC, all: RECT, s: &Shared, look: Look) {
         );
     }
     let accent = look.on;
+    let sharpen = icons_need_contrast(s.scale);
     SetBkMode(dc, TRANSPARENT);
     for (i, b) in s.buttons.iter().enumerate() {
         let hovered = s.hover == Some(i) && b.enabled;
@@ -1557,11 +1562,11 @@ unsafe fn draw_with(dc: HDC, all: RECT, s: &Shared, look: Look) {
         // Its part in the accent first, under the outline: not while it's on (it would vanish in the fill) or can't be used.
         if let (Some(part), true, false, true) = (b.fill, b.enabled, b.on, details() && look.ours) {
             SetTextColor(dc, rgb(s.detail));
-            glyph(dc, s.icons, glyph_box, part, b.mirror);
+            glyph(dc, s.icons, glyph_box, part, b.mirror, s.detail, sharpen);
         }
         let face = |ink: u32| {
             SetTextColor(dc, rgb(ink));
-            glyph(dc, s.icons, glyph_box, b.glyph, b.mirror);
+            glyph(dc, s.icons, glyph_box, b.glyph, b.mirror, ink, sharpen);
             if let Some((words, _)) = &b.label {
                 let old = SelectObject(dc, HGDIOBJ(s.small as *mut _));
                 let mut at = RECT {
@@ -1643,8 +1648,123 @@ fn glide_part(s: &Shared) -> Option<f32> {
     Some(part.clamp(0.0, 1.0))
 }
 
-/// One glyph of the icon font in the middle of `r`, mirrored left to right for the other way round.
-unsafe fn glyph(dc: HDC, font: isize, r: RECT, c: char, mirror: bool) {
+/// Whether the icons at `scale` are drawn with more contrast ([`contrast_mask`]): when their size isn't a multiple of the
+/// 16 pixels Windows' icon fonts are drawn for, as at 125%, 150% and 175%. At 100% and 200% they're crisp as they are.
+fn icons_need_contrast(scale: f64) -> bool {
+    (ICON * scale).round() as i32 % 16 != 0
+}
+
+/// [`contrast_mask`]'s curve, 1 - (1 - a)^n: the one JD chose for dark ink on light, and a milder one for light ink on dark,
+/// which Windows already smooths with more weight. With 2.2 for both the dark theme's icons came out bolder than the
+/// light theme's; with 1.5 they carry about the same weight (compared at 125, 150 and 175%).
+const DARK_INK_CURVE: f64 = 2.2;
+const LIGHT_INK_CURVE: f64 = 1.5;
+
+/// What a [`contrast_mask`] was made for: the font, the glyph, mirrored or not, the box's width and height, and light ink.
+type MaskKey = (isize, char, bool, i32, i32, bool);
+
+thread_local! {
+    /// [`contrast_mask`]'s masks. Emptied with the fonts ([`fonts`]).
+    static MASKS: RefCell<HashMap<MaskKey, Rc<Vec<u8>>>> = RefCell::default();
+}
+
+/// How much of each pixel of a `w` by `h` box the glyph covers, centred as [`glyph`] draws it, with more contrast. At 125%
+/// Windows' icon fonts have lines 1.25 pixels wide, which grey smoothing can't put on a pixel: half of them came out 50%
+/// grey (JD, Windows 10 at 125%: the trash's middle line black and the two beside it grey). Drawn with the font's own
+/// smoothing, then each pixel's part darkened along a curve, as DirectWrite's enhanced contrast does: the lines stay
+/// thin and even, only darker (JD chose it over no smoothing, ClearType made grey and a darker ClearType). `light` ink is
+/// drawn white on black for it, dark ink black on white: Windows smooths light text on dark with more weight, and a mask
+/// made black on white left the dark theme's icons thinner than before.
+unsafe fn contrast_mask(
+    font: isize,
+    c: char,
+    mirror: bool,
+    w: i32,
+    h: i32,
+    light: bool,
+) -> Option<Rc<Vec<u8>>> {
+    use windows::Win32::Graphics::Gdi::{
+        CreateDIBSection, GdiFlush, PatBlt, BITMAPINFO, BITMAPINFOHEADER, BLACKNESS,
+        DIB_RGB_COLORS, WHITENESS,
+    };
+    let key = (font, c, mirror, w, h, light);
+    if let Some(mask) = MASKS.with(|m| m.borrow().get(&key).cloned()) {
+        return Some(mask);
+    }
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h, // from the top down
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let dc = CreateCompatibleDC(None);
+    let mut bits = std::ptr::null_mut();
+    let Ok(bitmap) = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+        let _ = DeleteDC(dc);
+        return None;
+    };
+    let old = SelectObject(dc, HGDIOBJ(bitmap.0));
+    let _ = PatBlt(dc, 0, 0, w, h, if light { BLACKNESS } else { WHITENESS });
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, rgb(if light { 0xFFFFFF } else { 0x000000 }));
+    glyph_text(
+        dc,
+        font,
+        RECT {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        },
+        c,
+        mirror,
+    );
+    let _ = GdiFlush();
+    let pixels = std::slice::from_raw_parts(bits as *const u32, (w * h) as usize);
+    let curve = if light {
+        LIGHT_INK_CURVE
+    } else {
+        DARK_INK_CURVE
+    };
+    let mask: Vec<u8> = pixels
+        .iter()
+        .map(|&p| {
+            let white =
+                f64::from(((p >> 16) & 0xFF) + ((p >> 8) & 0xFF) + (p & 0xFF)) / (3.0 * 255.0);
+            let part = if light { white } else { 1.0 - white };
+            ((1.0 - (1.0 - part).powf(curve)) * 255.0).round() as u8
+        })
+        .collect();
+    SelectObject(dc, old);
+    let _ = DeleteObject(HGDIOBJ(bitmap.0));
+    let _ = DeleteDC(dc);
+    let mask = Rc::new(mask);
+    MASKS.with(|m| m.borrow_mut().insert(key, mask.clone()));
+    Some(mask)
+}
+
+/// One glyph of the icon font in the middle of `r` in `ink`, mirrored left to right for the other way round, with more
+/// contrast when `sharpen` ([`icons_need_contrast`]). Otherwise in the DC's text colour, which the caller set to `ink`.
+unsafe fn glyph(dc: HDC, font: isize, r: RECT, c: char, mirror: bool, ink: u32, sharpen: bool) {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if sharpen && w > 0 && h > 0 {
+        let [r8, g8, b8] = [(ink >> 16) & 0xFF, (ink >> 8) & 0xFF, ink & 0xFF];
+        let light = r8 * 299 + g8 * 587 + b8 * 114 > 128 * 1000;
+        if let Some(mask) = contrast_mask(font, c, mirror, w, h, light) {
+            crate::browse_native::blend_area(dc, r.left, r.top, w, h, ink, &mask);
+            return;
+        }
+    }
+    glyph_text(dc, font, r, c, mirror);
+}
+
+/// The glyph drawn as text, in the DC's text colour.
+unsafe fn glyph_text(dc: HDC, font: isize, r: RECT, c: char, mirror: bool) {
     let old = SelectObject(dc, HGDIOBJ(font as *mut _));
     let mut text = [0u16; 2];
     let text = c.encode_utf16(&mut text);
@@ -2121,5 +2241,131 @@ mod tests {
         assert!(
             has(&few, Action::Next) && has(&few, Action::Prev) && has(&few, Action::Fullscreen)
         );
+    }
+
+    /// `w` by `h` white pixels with `paint` drawn on them, as 0xRRGGBB.
+    fn rendered(w: i32, h: i32, paint: impl FnOnce(HDC)) -> Vec<u32> {
+        use windows::Win32::Graphics::Gdi::{
+            CreateDIBSection, GdiFlush, PatBlt, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+            WHITENESS,
+        };
+        // SAFETY: a bitmap and DC of our own, freed before returning.
+        unsafe {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let dc = CreateCompatibleDC(None);
+            let mut bits = std::ptr::null_mut();
+            let bitmap =
+                CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let old = SelectObject(dc, HGDIOBJ(bitmap.0));
+            let _ = PatBlt(dc, 0, 0, w, h, WHITENESS);
+            paint(dc);
+            let _ = GdiFlush();
+            let pixels = std::slice::from_raw_parts(bits as *const u32, (w * h) as usize)
+                .iter()
+                .map(|p| p & 0xFF_FFFF)
+                .collect();
+            SelectObject(dc, old);
+            let _ = DeleteObject(HGDIOBJ(bitmap.0));
+            let _ = DeleteDC(dc);
+            pixels
+        }
+    }
+
+    /// At 125% Windows 10's icon font has lines 1.25 pixels wide, and grey smoothing left some of them 50% grey (JD: the
+    /// trash's outer lines). With the contrast curve every line of Pause's two has a dark middle, and no pixel is lighter
+    /// than before. At 100% and 200%, where the font is crisp, the icons are drawn as they were.
+    #[test]
+    fn icons_at_125_percent_have_dark_lines() {
+        assert!(!icons_need_contrast(1.0) && !icons_need_contrast(2.0));
+        assert!(icons_need_contrast(1.25) && icons_need_contrast(1.5) && icons_need_contrast(1.75));
+        MASKS.with(|m| m.borrow_mut().clear());
+        // SAFETY: a font of our own, deleted at the end.
+        let font = unsafe {
+            CreateFontW(
+                -20,
+                0,
+                0,
+                0,
+                FW_NORMAL.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                FONT_OUTPUT_PRECISION(0),
+                FONT_CLIP_PRECISION(0),
+                ANTIALIASED_QUALITY,
+                0,
+                w!("Segoe MDL2 Assets"),
+            )
+            .0 as isize
+        };
+        let (w, h) = (40, 40);
+        let r = RECT {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        };
+        let draw = |sharpen: bool| {
+            rendered(w, h, |dc| unsafe {
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, rgb(0x000000));
+                glyph(dc, font, r, '\u{E769}', false, 0x000000, sharpen);
+            })
+        };
+        let (plain, sharp) = (draw(false), draw(true));
+        let lightness = |p: u32| ((p >> 16) & 0xFF).max((p >> 8) & 0xFF).max(p & 0xFF);
+        assert!(
+            plain
+                .iter()
+                .zip(&sharp)
+                .all(|(&a, &b)| lightness(b) <= lightness(a)),
+            "lighter somewhere"
+        );
+        // Each column's darkest pixel; the lines are the runs of columns with ink, and each run's darkest is its middle.
+        let cores = |px: &[u32]| {
+            let column: Vec<u32> = (0..w)
+                .map(|x| {
+                    (0..h)
+                        .map(|y| lightness(px[(y * w + x) as usize]))
+                        .min()
+                        .unwrap()
+                })
+                .collect();
+            let mut cores = Vec::new();
+            let mut run: Option<u32> = None;
+            for &c in column.iter().chain([255].iter()) {
+                match (c < 200, run) {
+                    (true, r) => run = Some(r.map_or(c, |r| r.min(c))),
+                    (false, Some(r)) => {
+                        cores.push(r);
+                        run = None;
+                    }
+                    (false, None) => {}
+                }
+            }
+            cores
+        };
+        let (before, after) = (cores(&plain), cores(&sharp));
+        println!("Pause's line middles at 20 px: {before:?} before, {after:?} with the curve");
+        assert_eq!(after.len(), 2, "Pause has two lines: {after:?}");
+        assert!(
+            after.iter().all(|&c| c <= 80),
+            "a line still grey: {after:?} (before {before:?})"
+        );
+        // SAFETY: our font.
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(font as *mut _));
+        }
     }
 }

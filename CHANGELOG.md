@@ -54,6 +54,8 @@ with any pre-release suffix carried only by the tag.
 - With All Files on in the file browser, Quick Sort takes only the file on screen along, as the other commands do.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
+- Windows: the toolbar's icons were faint at 125%, 150% and 175% display scaling, with some lines only half as dark as
+  others. They're as dark as at 100% now.
 
 ## [0.12.0] - 2027-01-01
 
