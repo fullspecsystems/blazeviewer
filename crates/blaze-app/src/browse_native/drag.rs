@@ -1,9 +1,9 @@
 //! Dragging rows and folders out of Browse (task #260): as files, the way Explorer drags them, so the picture takes them
 //! like a drop from Explorer, and Explorer or any other app takes them too.
 //!
-//! The shell does the work: its own data object holds the list of files (`CF_HDROP`), its drag helper makes the picture
-//! under the pointer from the control's own drag image, and `SHDoDragDrop` supplies the drop source. Nothing here asks
-//! the disk about the files: the paths are the ones the core listed.
+//! The shell does the work: its own data object holds the list of files (`CF_HDROP`), its drag helper shows a picture of
+//! the rows at the pointer and the words for what a drop does ("Move to Trip"), and `SHDoDragDrop` supplies the drop
+//! source. Nothing here asks the disk about the files: the paths are the ones the core listed.
 //!
 //! Whoever takes files from the list decides what becomes of them, as with File Explorer's own: on the same drive it moves
 //! them, and to another one it copies. Ctrl asks for a copy and Shift for a move (the owner, 2026-12-31). **Blaze never
@@ -15,7 +15,12 @@ use std::path::PathBuf;
 
 use windows::core::{implement, Ref, Result, BOOL, HRESULT};
 use windows::Win32::Foundation::GlobalFree;
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, IntersectRect,
+    PtInRect, ReleaseDC, SelectObject, UnionRect, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+    HGDIOBJ, SRCCOPY,
+};
 use windows::Win32::System::Com::{
     CoCreateInstance, IAdviseSink, IBindCtx, IDataObject, IDataObject_Impl, IEnumFORMATETC,
     IEnumSTATDATA, CLSCTX_INPROC_SERVER, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0,
@@ -23,10 +28,16 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
+use windows::Win32::UI::Controls::LVHITTESTINFO;
 use windows::Win32::UI::Shell::{
     CLSID_DragDropHelper, IDataObjectAsyncCapability, IDataObjectAsyncCapability_Impl,
-    IDragSourceHelper, SHCreateDataObject, SHDoDragDrop, DROPFILES,
+    IDragSourceHelper2, SHCreateDataObject, SHDoDragDrop, DROPFILES, DSH_ALLOWDROPDESCRIPTIONTEXT,
+    SHDRAGIMAGE,
 };
+use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+use super::win::*;
+use super::{send, SHARED};
 
 const CF_HDROP: u16 = 15;
 
@@ -171,27 +182,203 @@ fn data_for(paths: &[PathBuf]) -> Option<IDataObject> {
     }
 }
 
-/// Drag these files from the control `from`, which provides the picture of what's dragged. Returns once they've been
-/// dropped somewhere or the drag was given up.
-pub fn files(from: HWND, at: POINT, paths: &[PathBuf], may_move: bool) {
+/// Where the dragged rows are in the list or the grid: the one the button went down on and, when `several` are dragged,
+/// the other selected ones, as far as they're `near`. The rows are in order from top to bottom in both.
+pub(super) fn rows_near(list: HWND, at: POINT, several: bool) -> Vec<RECT> {
+    let near = near(list, at);
+    let mut hit = LVHITTESTINFO {
+        pt: at,
+        ..Default::default()
+    };
+    let pressed = send(list, LVM_HITTEST, 0, &mut hit as *mut _ as isize);
+    if pressed < 0 {
+        return Vec::new();
+    }
+    let (grid, scale) = SHARED.with(|s| (s.borrow().grid, s.borrow().scale));
+    let bounds = |row: isize| {
+        let part = |part: i32| {
+            let mut r = RECT {
+                left: part,
+                ..Default::default()
+            };
+            send(
+                list,
+                LVM_GETITEMRECT,
+                row as usize,
+                &mut r as *mut _ as isize,
+            );
+            r
+        };
+        if grid {
+            return part(LVIR_SELECTBOUNDS);
+        }
+        // In the list the name's part is as wide as its column: no further than the name itself.
+        let (icon, name) = (part(LVIR_ICON), part(LVIR_LABEL));
+        let text = SHARED.with(|s| s.borrow().rows.get(row as usize).map(|r| r.name.clone()));
+        let width = text.map_or(0, |text| {
+            send(list, LVM_GETSTRINGWIDTHW, 0, text.as_ptr() as isize)
+        });
+        RECT {
+            right: name
+                .right
+                .min(name.left + width as i32 + (12.0 * scale) as i32),
+            ..icon
+        }
+    };
+    let mut rows = vec![bounds(pressed)];
+    if several {
+        let selected =
+            |row: isize| send(list, LVM_GETITEMSTATE, row as usize, LVIS_SELECTED as isize) != 0;
+        let count = send(list, LVM_GETITEMCOUNT, 0, 0);
+        let above = (0..pressed).rev().map(|row| (row, bounds(row)));
+        let below = (pressed + 1..count).map(|row| (row, bounds(row)));
+        let above = above.take_while(|(_, r)| r.bottom > near.top);
+        let below = below.take_while(|(_, r)| r.top < near.bottom);
+        rows.extend(
+            above
+                .chain(below)
+                .filter(|(row, _)| selected(*row))
+                .map(|(_, r)| r),
+        );
+    }
+    rows
+}
+
+/// What of a control can be in the picture: what's in sight of it, not far from the pointer.
+fn near(from: HWND, at: POINT) -> RECT {
+    let mut client = RECT::default();
+    // SAFETY: a question about a window of this thread.
+    let _ = unsafe { GetClientRect(from, &mut client) };
+    let scale = SHARED.with(|s| s.borrow().scale);
+    let (x, y) = ((240.0 * scale) as i32, (120.0 * scale) as i32);
+    let around = RECT {
+        left: at.x - x,
+        top: at.y - y,
+        right: at.x + x,
+        bottom: at.y + y,
+    };
+    both(around, client)
+}
+
+/// What two rectangles have in common: nothing, in the end, for two that don't touch.
+fn both(a: RECT, b: RECT) -> RECT {
+    let mut out = RECT::default();
+    // SAFETY: plain arithmetic on rectangles that live through the call.
+    let _ = unsafe { IntersectRect(&mut out, &a, &b) };
+    out
+}
+
+/// The part of the control that the picture shows, and the rows' parts in it. `None` when no row is near.
+fn framed(rows: &[RECT], near: RECT) -> Option<(RECT, Vec<RECT>)> {
+    let rows = rows.iter().map(|r| both(*r, near));
+    let rows: Vec<RECT> = rows.filter(|r| r.right > r.left).collect();
+    let mut frame = RECT::default();
+    for r in &rows {
+        let so_far = frame;
+        // SAFETY: as in `both`.
+        let _ = unsafe { UnionRect(&mut frame, &so_far, r) };
+    }
+    (!rows.is_empty()).then_some((frame, rows))
+}
+
+/// The dragged rows as they look in the control, clear around them, held where the button went down.
+///
+/// The control's own drag image can't be used: the list believes that nothing was pressed in it, as Blaze handles the
+/// button itself, and places the picture as if the drag had begun in its corner.
+fn picture(from: HWND, at: POINT, rows: &[RECT]) -> Option<SHDRAGIMAGE> {
+    let (frame, rows) = framed(rows, near(from, at))?;
+    let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    // SAFETY: the DCs are given back here. The bitmap has `w * h` pixels of 32 bits, which GDI has finished with after
+    // the flush that selecting it out implies.
+    unsafe {
+        let screen = GetDC(Some(from));
+        let bitmap = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+        let Ok(bitmap) = bitmap else {
+            ReleaseDC(Some(from), screen);
+            return None;
+        };
+        let memory = CreateCompatibleDC(Some(screen));
+        let old = SelectObject(memory, HGDIOBJ(bitmap.0));
+        let copied = BitBlt(
+            memory,
+            0,
+            0,
+            w,
+            h,
+            Some(screen),
+            frame.left,
+            frame.top,
+            SRCCOPY,
+        );
+        SelectObject(memory, old);
+        let _ = DeleteDC(memory);
+        ReleaseDC(Some(from), screen);
+        if copied.is_err() {
+            let _ = DeleteObject(HGDIOBJ(bitmap.0));
+            return None;
+        }
+        let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+        for (i, pixel) in pixels.iter_mut().enumerate() {
+            let p = POINT {
+                x: frame.left + i as i32 % w,
+                y: frame.top + i as i32 / w,
+            };
+            *pixel = match rows.iter().any(|r| PtInRect(r, p).as_bool()) {
+                true => *pixel | 0xFF00_0000,
+                false => 0,
+            };
+        }
+        Some(SHDRAGIMAGE {
+            sizeDragImage: SIZE { cx: w, cy: h },
+            ptOffset: POINT {
+                x: at.x - frame.left,
+                y: at.y - frame.top,
+            },
+            hbmpDragImage: bitmap,
+            crColorKey: COLORREF(u32::MAX),
+        })
+    }
+}
+
+/// Drag these files from the control `from`, in which the button went down `at` this point and `rows` are the places of
+/// what's dragged. Returns once they've been dropped somewhere or the drag was given up.
+pub(super) fn files(from: HWND, at: POINT, rows: &[RECT], paths: &[PathBuf], may_move: bool) {
     if paths.is_empty() {
         return;
     }
     let Some(data) = data_for(paths) else {
         return;
     };
-    // SAFETY: COM calls on the app's thread, as above.
+    // SAFETY: COM calls on the app's thread, as above. The helper owns the picture once it has taken it.
     unsafe {
-        if let Ok(helper) = CoCreateInstance::<_, IDragSourceHelper>(
+        if let Ok(helper) = CoCreateInstance::<_, IDragSourceHelper2>(
             &CLSID_DragDropHelper,
             None,
             CLSCTX_INPROC_SERVER,
         ) {
-            let _ = helper.InitializeFromWindow(Some(from), Some(&at), &data);
+            // For "Move to Trip" under the picture. It has to come before the picture.
+            let _ = helper.SetFlags(DSH_ALLOWDROPDESCRIPTIONTEXT.0 as u32);
+            if let Some(picture) = picture(from, at, rows) {
+                if helper.InitializeFromBitmap(&picture, &data).is_err() {
+                    let _ = DeleteObject(HGDIOBJ(picture.hbmpDragImage.0));
+                }
+            }
         }
         super::free_to_call("SHDoDragDrop");
-        // What it answers changes nothing here (see above).
-        let _ = SHDoDragDrop(Some(from), &data, None, offers(may_move));
+        // Given the control, it would ask that for a picture. What it answers changes nothing here (see above).
+        let _ = SHDoDragDrop(None, &data, None, offers(may_move));
     }
 }
 
@@ -208,6 +395,27 @@ mod tests {
             let both = DROPEFFECT_COPY | DROPEFFECT_LINK;
             assert_eq!(offers(may_move).0 & both.0, both.0);
         }
+    }
+
+    #[test]
+    fn the_picture_holds_the_rows_that_are_near_and_no_more() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let near = rect(0, 100, 300, 200);
+        let rows = [
+            rect(20, 120, 90, 138),
+            rect(20, 190, 400, 208),
+            rect(20, 900, 90, 918),
+        ];
+        let (frame, parts) = framed(&rows, near).expect("two are near");
+        assert_eq!(parts, [rows[0], rect(20, 190, 300, 200)]);
+        assert_eq!(frame, rect(20, 120, 300, 200));
+        assert!(framed(&rows[2..], near).is_none());
+        assert!(framed(&[], near).is_none());
     }
 
     /// As File Explorer asks before it works on after the drop. The shell's own object says no.

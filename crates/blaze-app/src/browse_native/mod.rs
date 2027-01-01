@@ -867,7 +867,12 @@ pub(super) fn maybe_drag(h: HWND, x: i32, y: i32, buttons: usize) {
     SHARED.with(|s| s.borrow_mut().own_drag = Some(own));
     // Nothing is borrowed now: while the drag goes on, the app runs, the drop included.
     let from_tree = SHARED.with(|s| s.borrow().tree == p.from);
-    drag::files(h, POINT { x, y }, &p.paths, !from_tree);
+    let at = POINT { x: p.x, y: p.y };
+    let rows = match from_tree {
+        true => tree::place_of(h, at).into_iter().collect(),
+        false => drag::rows_near(h, at, p.paths.len() > 1),
+    };
+    drag::files(h, at, &rows, &p.paths, !from_tree);
     SHARED.with(|s| s.borrow_mut().own_drag = None);
 }
 

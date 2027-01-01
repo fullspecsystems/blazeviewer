@@ -11,8 +11,8 @@
 //! would delete them itself, before the core has done anything.
 //!
 //! What's shown is what's done: the shell's drag image says "Move to …" or "Copy to …" from a drop description on the
-//! data object, set here by what the core will do, also where the effect that Windows allows is only Copy (a drag
-//! that began in Browse offers other programs no more than that).
+//! data object, set here by what the core will do, also where the effect that Windows allows is only Copy, as for a
+//! folder of the sidebar.
 
 use std::path::{Path, PathBuf};
 
