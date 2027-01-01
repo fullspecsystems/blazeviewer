@@ -1430,6 +1430,17 @@ pub fn padlock_artwork() -> Option<&'static DecodedImage> {
         .as_ref()
 }
 
+/// The page on the card of a locked PDF, with the padlock over its lower right corner, where the Mac shows macOS's own page (the owner, 2027-01-01). Cut to its edges or its soft shadow: whoever draws it
+/// goes by them. Made like the others: once, with straight alpha.
+const PDF_PAGE_ART: &[u8] = include_bytes!("../assets/pdf-page.webp");
+
+pub fn pdf_page_artwork() -> Option<&'static DecodedImage> {
+    use std::sync::OnceLock;
+    static ART: OnceLock<Option<DecodedImage>> = OnceLock::new();
+    ART.get_or_init(|| decode_named_bytes("pdf-page.webp", PDF_PAGE_ART, None, false).ok())
+        .as_ref()
+}
+
 /// The alpha a pixel needs before it counts as **ink**.
 ///
 /// 🪤 Not `1`, and this is load-bearing: the asset is **lossy** WebP, and its alpha channel
@@ -3056,6 +3067,21 @@ mod tests {
         let row = |y: usize| (0..w).any(|x| alpha(x, y) > 128);
         assert!(column(7) && column(w - 8) && row(7) && row(h - 8));
         assert_eq!([alpha(0, 0), alpha(w - 1, 0), alpha(w / 2, h / 4)], [0; 3]);
+    }
+
+    #[test]
+    fn the_pdf_page_is_paper_with_nothing_around_it() {
+        let a = pdf_page_artwork().expect("the page decodes");
+        assert!(std::ptr::eq(a, pdf_page_artwork().unwrap()), "only once");
+        let (w, h) = (a.width as usize, a.height as usize);
+        assert_eq!(a.pixels.len(), w * h * 4);
+        // Upright, and sharp at 200 %, where the card draws it 312 pixels high.
+        assert!(h >= 400 && w < h, "{w} x {h}");
+        let alpha = |x: usize, y: usize| a.pixels[(y * w + x) * 4 + 3];
+        assert_eq!(alpha(w / 2, h / 2), 255);
+        for corner in [alpha(0, 0), alpha(w - 1, 0), alpha(0, h - 1)] {
+            assert!(corner < 16, "{corner}");
+        }
     }
 
     /// Every kind names itself, so the tile never shows a blank format row.

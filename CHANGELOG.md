@@ -83,7 +83,7 @@ with any pre-release suffix carried only by the tag.
   Choose another app.
 - The card that stands in for an archive says what's in it: how many photos, videos and songs, and the folders and files at the top. For .tar.gz and similar files, which
   would have to be unpacked for that, it stays as it was. A padlock on its folder means that the names or some of the files are encrypted. In RAR and 7z archives, that's only known when the names are.
-- On the Mac, the card of a locked PDF and the one of an Apple Photos library have a real picture, like the others.
+- The card of a locked PDF has a real picture, like the others: a page with a padlock. On the Mac, the one of an Apple Photos library has one, too.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
 - Browse is open when Blaze is new on a computer. After that, it opens again with the first folder you open, or when you start Blaze with
   nothing to open, if you left it open. Double-clicking a photo shows just the photo.

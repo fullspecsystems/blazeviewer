@@ -273,7 +273,7 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
     nothing was lost when files were renamed or deleted in Blaze meanwhile. Owed: x64 (Ember), a real second drive or USB stick, Directory Opus.
   - **The cards have real pictures** (the owner, Mac): macOS's own icon for a Photos library, and its PDF page with a padlock for a locked PDF (`CardArt`, asked for when it's drawn, so none of Apple's artwork
     is in the repository). The same padlock lies on the folder of an archive with something encrypted, on every system (`Contents::is_locked`); RAR and 7z with their names in the open are #440. The owner
-    supplied the padlock (`assets/padlock.webp`, made with Gemini, 2026-12-31).
+    supplied the padlock (`assets/padlock.webp`, made with Gemini, 2026-12-31). Windows and Linux have had a page under it since 2027-01-01, too (`assets/pdf-page.webp`, `failure_card`).
   - **The list's headings have no line at the outer ends** (the owner, Mac): `BrowseHeader` leaves out the two that AppKit draws before the sorted first column and after the last one beside a scroll bar
     that takes room, with a mask on its layer. A header view with a `draw` of its own gets AppKit's older look, and covers in the table's colour came out lighter in a real window, where the headings
     are blended with what's behind them. Drawn off screen those covers looked right.
