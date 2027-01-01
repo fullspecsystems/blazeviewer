@@ -143,6 +143,7 @@ mod video_audio;
 // Reader → PCM → WASAPI); the video_audio.rs Windows imp is a thin front over it.
 #[cfg(windows)]
 mod stream_resample;
+mod unseen;
 mod waits;
 #[cfg(windows)]
 mod wasapi_audio;
@@ -881,6 +882,8 @@ struct App {
     /// timed egui repaint. When clear and a panel is open, the retained texture is reused
     /// (a nav frame costs no egui work — the hot-path contract).
     overlay_dirty: bool,
+    /// A press the panels haven't drawn a frame with, for the key right after it.
+    unseen: unseen::Unseen,
     /// Whether an egui panel texture is currently handed to the renderer (so the compositor
     /// draws it). Tracks the last `set_egui_overlay(Some/None)` so we only re-hand on a
     /// visibility edge, not every frame.
@@ -1640,6 +1643,7 @@ impl App {
             left_pane_edge: None,
             inspector_edge: None,
             overlay_dirty: false,
+            unseen: Default::default(),
             door_sig: None,
             song_place: None,
             transcript_follows: true,
@@ -2121,6 +2125,7 @@ impl App {
                 if kind == browse_pane::Kind::Egui && self.core.browse_view().has_keys =>
             {
                 self.browse_egui.focus_filter = true;
+                self.unseen.expects();
                 self.browse_redraw();
                 true
             }
@@ -2685,6 +2690,7 @@ impl App {
             return;
         }
         self.search.focused = on;
+        self.unseen.expects();
         if on {
             self.text_find.focused = false;
             self.browse_lets_go();
@@ -3041,6 +3047,7 @@ impl App {
             self.core.metrics.record("overlay", t0.elapsed());
             self.last_overlay_render = Some(now);
             self.overlay_dirty = false;
+            self.unseen.drawn();
             if let Some(w) = self.window.as_ref() {
                 w.request_redraw();
             }
@@ -3066,6 +3073,29 @@ impl App {
             .flatten()
             .min()
             .filter(|&at| at > now)
+    }
+
+    /// Draws the panels now, before a key that came right after a press they haven't heard of yet ([`unseen`]): so they've said
+    /// who has the keys. Not floored to the display's rate as in [`Self::update_overlay`], which doesn't matter for this one key.
+    fn panels_catch_up(&mut self) {
+        // A field may say only in the next frame that it has the keys.
+        for _ in 0..3 {
+            if !self.overlay_visible() {
+                break;
+            }
+            let now = Instant::now();
+            self.overlay_dirty = false;
+            self.render_overlay_frame();
+            self.last_overlay_render = Some(now);
+            self.browse_events();
+            let again = (self.egui_overlay.as_ref()).and_then(|o| o.repaint_at());
+            if !self.overlay_dirty && again.is_none_or(|at| at > now) {
+                break;
+            }
+        }
+        self.unseen.drawn();
+        // What the last one changed is drawn in the next turn.
+        self.overlay_dirty = true;
     }
 
     /// Render one egui frame of the open panels into the overlay's offscreen texture and
@@ -6547,6 +6577,9 @@ impl ApplicationHandler for App {
         if let WindowEvent::CursorMoved { position, .. } = &event {
             self.last_cursor_moved = Some(*position);
         }
+        if self.unseen.before(&event) {
+            self.panels_catch_up();
+        }
         // A click in Browse's native pane waits in its queue for the app's next turn; a key pressed after it goes after it,
         // or Enter would open what was chosen before the click (task #260).
         #[cfg(windows)]
@@ -6684,6 +6717,7 @@ impl ApplicationHandler for App {
             }
             if (panel_open && pointer) || track {
                 let resp = ov.on_window_event(&win, &event);
+                self.unseen.hears(&event);
                 if resp.repaint {
                     self.overlay_dirty = true;
                 }

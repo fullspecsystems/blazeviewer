@@ -295,6 +295,7 @@ impl App {
             self.browse_lets_go();
         }
         self.text_find.focused = on;
+        self.unseen.expects();
         self.allow_ime();
         self.overlay_dirty = true;
         if let Some(window) = &self.window {

@@ -360,6 +360,54 @@ mod tests {
         }
     }
 
+    /// Ctrl+F and what's typed after it. The app draws the field up to three times before it lets a key through
+    /// (`App::panels_catch_up`), since egui shows a new window only from its second frame on. So it must have the keys by then,
+    /// with everything in it selected, also when it was open before and had the keys as it closed.
+    #[test]
+    fn the_field_is_ready_for_what_is_typed_after_ctrl_f() {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|s| s.animation_time = 0.0);
+        blaze_ui::install_fonts(&ctx);
+        let frame = |field: Option<&FindField>, typed: &[&str]| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000., 700.),
+                )),
+                events: typed.iter().map(|&t| egui::Event::Text(t.into())).collect(),
+                ..Default::default()
+            };
+            let mut actions = Vec::new();
+            let _ = ctx.run(input, |ctx| {
+                if let Some(field) = field {
+                    let at = (0., egui::pos2(988., 72.));
+                    find(ctx, &Palette::new(true), 230, at, field, &mut actions);
+                }
+            });
+            actions
+        };
+        let mut field = FindField {
+            words: "two".into(),
+            said: "1 of 3".into(),
+            finds: true,
+            focused: true,
+            anew: true,
+        };
+        for again in [false, true] {
+            for n in 0..3 {
+                field.anew = n == 0;
+                assert!(frame(Some(&field), &[]).is_empty(), "{n}, again: {again}");
+            }
+            let heard = frame(Some(&field), &["m", "a"]);
+            assert!(
+                matches!(&heard[..], [PanelAction::TextFind(words)] if words == "ma"),
+                "again: {again}"
+            );
+            // It closes, and another frame is drawn without it.
+            assert!(frame(None, &[]).is_empty());
+        }
+    }
+
     #[test]
     fn what_is_typed_and_clicked_in_the_field_is_heard() {
         let field = FindField {
