@@ -506,8 +506,9 @@ impl DiscImage {
             udf,
             cut_off,
         } = list(io::BufReader::new(File::open(&path)?), progress)?;
-        let shows =
-            |f: &DiscFile| f.size <= MAX_ENTRY_BYTES && archive_item(&f.name, &is_supported);
+        let shows = |f: &DiscFile| {
+            f.size <= crate::entry_ceiling(&f.name) && archive_item(&f.name, &is_supported)
+        };
         let items: Vec<usize> = (0..files.len()).filter(|&i| shows(&files[i])).collect();
         // A small text at the beginning of a disc is often still there when the photos aren't.
         if cut_off && items.iter().all(|&i| files[i].cut) {
