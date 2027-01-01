@@ -1805,12 +1805,19 @@ impl ItemSource for ScopedSource {
             return Vec::new();
         };
         let mut names = self.inner.sibling_names(j);
+        let folder = zip_dir_of(self.inner.name(j));
         let left_out = self.beside.iter().map(|&j| self.inner.name(j));
-        for name in left_out.filter(|n| zip_dir_of(n) == zip_dir_of(self.inner.name(j))) {
-            if !names.iter().any(|n| n == name) {
-                names.push(name.to_string());
-            }
+        let mut left_out = left_out.filter(|n| zip_dir_of(n) == folder).peekable();
+        if left_out.peek().is_none() {
+            return names;
         }
+        // In a set, and not one by one: a folder can have tens of thousands of photos with a caption each, and a ZIP says all of them.
+        let more: Vec<String> = {
+            let there: std::collections::HashSet<&str> = names.iter().map(String::as_str).collect();
+            let new = left_out.filter(|name| !there.contains(name));
+            new.map(str::to_string).collect()
+        };
+        names.extend(more);
         names
     }
 
@@ -2961,6 +2968,69 @@ mod tests {
         let projected = seven_z_projected_bytes(&z, None, is_img).unwrap();
         assert_eq!(projected, 12, "sum of the three 4-byte images");
         let _ = std::fs::remove_file(&z);
+    }
+
+    /// What was left out of a folder is added to what the archive says is beside a file. Each such
+    /// name was looked for among all the others one by one: for a film in a ZIP of 50,000
+    /// photos with a caption each, that's 2.5 billion comparisons before its Details are there
+    /// (the review of 2027-01-01). The names are looked up in a set now.
+    #[test]
+    fn what_was_left_out_is_added_to_the_siblings_in_one_pass() {
+        /// A folder of many files that says all of them are beside each other, as a ZIP does.
+        struct Many(Vec<String>);
+        impl ItemSource for Many {
+            fn len(&self) -> usize {
+                self.0.len()
+            }
+            fn name(&self, i: usize) -> &str {
+                &self.0[i]
+            }
+            fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
+                Ok(Vec::new())
+            }
+            fn sibling_names(&self, _: usize) -> Vec<String> {
+                self.0.clone()
+            }
+        }
+        const PHOTOS: usize = 40_000;
+        let mut names = vec!["film.mkv".to_string()];
+        for n in 0..PHOTOS {
+            names.extend([format!("photo {n:05}.jpg"), format!("photo {n:05}.txt")]);
+        }
+        let all: Arc<dyn ItemSource> = Arc::new(Many(names));
+        let caption = |i: usize| all.name(i).ends_with(".txt");
+        let deck = ScopedSource::without(Arc::clone(&all), caption);
+        assert_eq!(deck.len(), PHOTOS + 1);
+        let began = std::time::Instant::now();
+        let beside = deck.sibling_names(0);
+        let took = began.elapsed();
+        // Every name once, the captions among them.
+        assert_eq!(beside.len(), 2 * PHOTOS + 1);
+        let once: std::collections::HashSet<&String> = beside.iter().collect();
+        assert_eq!(once.len(), beside.len());
+        // It was 1.6 billion comparisons, and took 2.1 s here. Now it's 80,000 look-ups.
+        assert!(took < std::time::Duration::from_millis(400), "{took:?}");
+        // A caption that the archive doesn't list beside the film is added, and one from another folder isn't.
+        let few: Arc<dyn ItemSource> = Arc::new(Many(vec![
+            "a/film.mkv".into(),
+            "a/film.srt".into(),
+            "b/other.srt".into(),
+        ]));
+        struct Blind(Arc<dyn ItemSource>);
+        impl ItemSource for Blind {
+            fn len(&self) -> usize {
+                self.0.len()
+            }
+            fn name(&self, i: usize) -> &str {
+                self.0.name(i)
+            }
+            fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
+                Ok(Vec::new())
+            }
+        }
+        let blind: Arc<dyn ItemSource> = Arc::new(Blind(few));
+        let deck = ScopedSource::without(Arc::clone(&blind), |i| blind.name(i).ends_with(".srt"));
+        assert_eq!(deck.sibling_names(0), ["a/film.srt"]);
     }
 
     /// The 7z of Codex's finding (2027-01-01): a file of far more than any piece of scene art
