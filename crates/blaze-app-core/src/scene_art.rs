@@ -298,8 +298,12 @@ pub fn read_error(error: std::io::Error) -> blaze_decode::DecodeError {
 
 /// A `FILE_ID.DIZ` for an archive's card: the few lines that say what's in it, drawn the way a
 /// bulletin board showed them.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Diz {
+    /// Another number for every one that's drawn, and never 0: a host that keeps a picture
+    /// made from these pixels asks by it whether they're still the same. Where the pixels
+    /// are in memory wouldn't do for that, as the next ones may be put in the same place.
+    pub id: u64,
     /// Its words, a line for each row: for whoever has the card read aloud, and for a shell
     /// that can't show the picture.
     pub text: String,
@@ -309,6 +313,17 @@ pub struct Diz {
     pub height: u32,
     pub rgba: std::sync::Arc<Vec<u8>>,
 }
+
+/// Two are equal when they show the same: the number is only for asking whether pixels that
+/// somebody has are still these.
+impl PartialEq for Diz {
+    fn eq(&self, other: &Diz) -> bool {
+        (&self.text, self.width, self.height) == (&other.text, other.width, other.height)
+            && self.rgba == other.rgba
+    }
+}
+
+impl Eq for Diz {}
 
 impl std::fmt::Debug for Diz {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -402,7 +417,9 @@ pub fn diz_from(bytes: &[u8]) -> Option<Diz> {
     let rgba = shown
         .draw(look, [0.0, 0.0, 1.0, 1.0], (width, height))
         .ok()?;
+    static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     Some(Diz {
+        id: DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
         text: text.to_string(),
         width,
         height,
@@ -883,6 +900,17 @@ mod tests {
 
     /// A `FILE_ID.DIZ` becomes a small picture in the DOS font, one pixel for each of the
     /// font's, and its words.
+    #[test]
+    fn every_diz_thats_drawn_has_a_number_of_its_own() {
+        // The same file twice is two pictures: a host that asks by the number fetches the
+        // second, even if its pixels happen to lie where the first one's lay.
+        let (first, again) = (diz_from(b"A pack").unwrap(), diz_from(b"A pack").unwrap());
+        assert!(first.id != 0 && again.id != 0 && first.id != again.id);
+        assert_eq!(first, again, "they show the same");
+        // A copy of one is the same picture.
+        assert_eq!(first.clone().id, first.id);
+    }
+
     #[test]
     fn a_diz_is_a_small_picture_and_its_words() {
         let diz =
