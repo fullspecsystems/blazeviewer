@@ -1592,14 +1592,14 @@ pub(crate) mod archive_video_tests {
         assert_eq!(names, ["p.jpg", "small.txt"]);
         // The limit is the text view's, and only a text has it: what's a picture, a film or a
         // song by its ending may be as large as any entry.
-        let most = Some(text_file::session::MOST_INSIDE);
+        let most = text_file::session::MOST_INSIDE;
         for text in [
             "notes.txt",
             "in/a folder/data.JSON",
             "main.rs",
             "read.me.md",
         ] {
-            assert_eq!(text_ceiling(text), most, "{text}");
+            assert_eq!(text_ceiling(text), Some(most), "{text}");
         }
         for other in [
             "p.jpg",
@@ -1610,9 +1610,9 @@ pub(crate) mod archive_video_tests {
             "x.zip",
         ] {
             assert_eq!(text_ceiling(other), None, "{other}");
-            assert_eq!(blaze_source::entry_ceiling(other) >= 16 << 20, true);
+            assert!(blaze_source::entry_ceiling(other) >= 16 << 20, "{other}");
         }
-        assert_eq!(blaze_source::entry_ceiling("notes.txt"), most.unwrap());
+        assert_eq!(blaze_source::entry_ceiling("notes.txt"), most);
     }
 
     /// Some files of a ZIP locked with a password, and the others not.
