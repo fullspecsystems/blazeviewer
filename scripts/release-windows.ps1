@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   Pipeline: cargo build --release (libheif,dav1d,ffprobe + export-codecs, + speech on x64) → `vpk pack` (Azure Trusted Signing signs the
-  app exe + Setup.exe + Update.exe; bundles the icon, install splash, and the VC++ redist check) →
+  app exe + Setup.exe + Update.exe; bundles the icon, install splash, and the VC++ runtime beside the exe) →
   the flat feed lands in dist\feed (releases.win.json + .nupkg packages + BlazeViewer-win-Setup.exe).
   Pass -Upload to rsync that feed to the downloads.blazeviewer.app web root, which the app reads over
   HTTP for auto-update (see crates/blaze-app/src/update.rs FEED_URL).
@@ -105,16 +105,16 @@ if ($Dirty) {
     }
 }
 
-# Per-arch knobs: the vcpkg triplet blaze-decode/build.rs links, the Rust target triple, the Velopack
-# VC++ redist framework that Setup installs if missing, and the Velopack channel. x64 keeps the
-# historical `win` channel so existing x64 installs keep updating; arm64 gets its own `win-arm64`.
+# Per-arch knobs: the vcpkg triplet blaze-decode/build.rs links, the Rust target triple and the Velopack
+# channel. x64 keeps the historical `win` channel so existing x64 installs keep updating; arm64 gets its
+# own `win-arm64`.
 $ArchCfg = @{
     # The DLL triplets (no `-static-md`). Not a preference: libheif/libde265 (LGPL-3.0 §4) and
     # FFmpeg (LGPL-2.1 §6) require that a user can relink the app against a modified library,
     # which a static link into a proprietary binary does not permit (task #77). Measured cost of
     # the switch: +0.8 MB on disk.
-    x64   = @{ Triplet = "x64-windows";   Target = "x86_64-pc-windows-msvc";  Framework = "vcredist143-x64";   Channel = "win" }
-    arm64 = @{ Triplet = "arm64-windows"; Target = "aarch64-pc-windows-msvc"; Framework = "vcredist143-arm64"; Channel = "win-arm64" }
+    x64   = @{ Triplet = "x64-windows";   Target = "x86_64-pc-windows-msvc";  Channel = "win" }
+    arm64 = @{ Triplet = "arm64-windows"; Target = "aarch64-pc-windows-msvc"; Channel = "win-arm64" }
 }[$Arch]
 $HostArch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
 Write-Host "==> Blaze Viewer $Version (Windows / Velopack / $Arch → channel '$($ArchCfg.Channel)')" -ForegroundColor Cyan
@@ -299,8 +299,8 @@ if ($HaveEnvCreds -or $HaveAzLogin) {
     Write-Host "==> Signing SKIPPED — no AZURE_CLIENT_SECRET (.env.release) and no az login" -ForegroundColor Yellow
 }
 
-# ── 6. Stage the exe and pack. --framework installs the VC++ runtime during setup if it's missing
-#      (the Rust CRT is dynamically linked); the flat feed keeps auto-generated deltas usable.
+# ── 6. Stage the exe and pack. The VC++ runtime goes beside the exe (6a''); the flat feed keeps
+#      auto-generated deltas usable.
 $Stage = Join-Path $RepoRoot "dist\stage"
 $Feed = Join-Path $RepoRoot "dist\feed"
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
@@ -374,6 +374,39 @@ if ($importsWhisper -and $Arch -eq "x64") {
     Write-Host "==> staged $($engineDlls.Count) speech engine DLLs from $WhisperBin"
 }
 
+# ── 6a''. The VC++ runtime ships beside the exe, the way Microsoft allows an app to carry it ("app-local"). Until
+#       0.12.0 vpk's --framework vcredist143-<arch> had Setup install Microsoft's package instead, which most PCs already
+#       have but a Windows 10 PC that skips updates often doesn't: Setup then stopped to download about 25 MB from
+#       Microsoft and asked for admin rights (the package installs for the whole PC), so a PC without admin couldn't
+#       install Blaze at all, and the portable zip, which has no Setup, couldn't start ("vcruntime140.dll was not
+#       found"). These files cost about 370 KB compressed, and the process loads the same ones from System32 today.
+#       Windows looks in the program's folder before System32 for them (none is a KnownDLL), and Blaze's own updates
+#       bring each release's copies, standing in for the security fixes Microsoft's package gets.
+#       The set is what the staged files import, from the redist folder of the Visual Studio that built them (its
+#       copies are at least as new as the compiler, which the runtime requires), plus the OpenMP runtime the x64
+#       speech engine needs: that engine downloads later and loads it from here (blaze_speech::ffi::interface).
+#       vpk skips files that are already signed, so Microsoft's signatures stay.
+if (-not $env:VCToolsRedistDir) { throw "VCToolsRedistDir isn't set: the VS developer shell (scripts/vs-dev-env.ps1) didn't run." }
+$RedistArch = Join-Path $env:VCToolsRedistDir $Arch
+$Runtime = @{}
+Get-ChildItem $RedistArch -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like "Microsoft.VC*.CRT" -or $_.Name -like "Microsoft.VC*.OpenMP" } |
+    Get-ChildItem -Filter "*.dll" | ForEach-Object { $Runtime[$_.Name.ToLower()] = $_.FullName }
+if (-not $Runtime.ContainsKey("vcruntime140.dll")) { throw "No VC++ runtime in $RedistArch. Install the MSVC $Arch build tools in Visual Studio." }
+$runtimeNeeded = @{}
+Get-ChildItem $Stage -File | Where-Object Extension -in ".exe", ".dll" | ForEach-Object {
+    & dumpbin /nologo /dependents $_.FullName | ForEach-Object {
+        if ($_ -match '^\s{4}(\S+\.dll)\s*$' -and $Runtime.ContainsKey($Matches[1].ToLower())) { $runtimeNeeded[$Matches[1].ToLower()] = $true }
+    }
+}
+if ($importsWhisper -and $Arch -eq "x64") { $runtimeNeeded["vcomp140.dll"] = $true }
+if (-not $runtimeNeeded.ContainsKey("vcruntime140.dll")) { throw "dumpbin found no VC++ runtime import in $Exe, so the walk above is broken." }
+foreach ($name in $runtimeNeeded.Keys) {
+    if (-not $Runtime.ContainsKey($name)) { throw "$name is needed but isn't in $RedistArch." }
+    Copy-Item $Runtime[$name] $Stage -Force
+}
+Write-Host "==> staged the VC++ runtime from ${RedistArch}: $(($runtimeNeeded.Keys | Sort-Object) -join ', ')"
+
 # Third-party license notices ship next to the exe — dav1d's BSD-2 (and friends) require the
 # license text to accompany binary distributions (see THIRD-PARTY-NOTICES.md, task #76).
 Copy-Item (Join-Path $RepoRoot "THIRD-PARTY-NOTICES.md") $Stage -Force
@@ -409,7 +442,6 @@ $packArgs = @(
     "--icon", "crates\blaze-app\icons\blazeviewer.ico",
     "--splashImage", "crates\blaze-app\icons\blazeviewer-splash.png",
     "--splashProgressColor", "#FF4915",
-    "--framework", $ArchCfg.Framework,
     "--channel", $ArchCfg.Channel,
     "--outputDir", $Feed
 ) + $SignArgs

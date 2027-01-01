@@ -7,6 +7,13 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: Setup no longer stops to install Microsoft's Visual C++ runtime first, which
+  needed admin rights and a download from Microsoft on PCs that didn't have it yet, such as
+  Windows 10 PCs that skip updates. Blaze now carries the runtime itself, so the portable
+  zip starts on those PCs too.
+
 ## [0.12.0] - 2027-01-01
 
 ### Highlights
