@@ -47,7 +47,7 @@ impl Bench {
         }
     }
 
-    fn key(&mut self, key: BlazeKey) {
+    pub fn key(&mut self, key: BlazeKey) {
         let mods = Modifiers::NONE;
         self.core.handle(CoreEvent::KeyDown {
             key,

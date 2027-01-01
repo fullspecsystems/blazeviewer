@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use blaze_tags::ReadAt;
-use syntect::highlighting::{FontStyle, HighlightIterator, HighlightState, Highlighter};
+use syntect::highlighting::{Color, FontStyle, HighlightIterator, HighlightState, Highlighter};
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference};
 
 use super::encoding::Encoding;
@@ -55,6 +55,53 @@ pub struct Painter {
     marks: Vec<Mark>,
     /// The grammar got lost in this file.
     lost: bool,
+}
+
+fn rgba(c: Color) -> u32 {
+    u32::from_be_bytes([c.r, c.g, c.b, c.a])
+}
+
+/// Code in a page, with its colours for a light page and for a dark one, and whether it's bold or italic.
+pub type Snippet<'c> = Vec<(&'c str, [u32; 2], bool, bool)>;
+
+/// The colours of a few lines of code. `None` if there are more than a few, or the grammar gets lost.
+pub fn snippet<'c>(grammar: &SyntaxReference, code: &'c str) -> Option<Snippet<'c>> {
+    const SHORT: usize = 64 << 10;
+    if code.len() > SHORT {
+        return None;
+    }
+    let lighters = [false, true].map(|dark| Highlighter::new(theme::of(dark)));
+    let mut states = [0, 1].map(|n| HighlightState::new(&lighters[n], ScopeStack::new()));
+    let (mut parse, mut painted) = (ParseState::new(grammar), Vec::new());
+    let began = Instant::now();
+    for line in code.split_inclusive('\n') {
+        if began.elapsed() > LINE_MAY_TAKE {
+            return None;
+        }
+        // The grammars want to see the end of a line.
+        let whole = format!("{}\n", line.trim_end_matches('\n'));
+        let signs = parse.parse_line(&whole, grammar::all()).ok()?;
+        let [light, dark] = &mut states;
+        let light = HighlightIterator::new(light, &signs, &whole, &lighters[0]);
+        let dark = HighlightIterator::new(dark, &signs, &whole, &lighters[1]);
+        let mut at = 0;
+        for ((a, text), (b, _)) in light.zip(dark) {
+            let to = (at + text.len()).min(line.len());
+            let style = a.font_style;
+            let bold = style.contains(FontStyle::BOLD);
+            let italic = style.contains(FontStyle::ITALIC);
+            if at < to {
+                painted.push((
+                    &line[at..to],
+                    [rgba(a.foreground), rgba(b.foreground)],
+                    bold,
+                    italic,
+                ));
+            }
+            at = to;
+        }
+    }
+    Some(painted)
 }
 
 impl Painter {
@@ -162,7 +209,7 @@ fn spans(
         let span = Span {
             from,
             to,
-            colour: u32::from_be_bytes([c.r, c.g, c.b, c.a]),
+            colour: rgba(c),
             bold: style.font_style.contains(FontStyle::BOLD),
             italic: style.font_style.contains(FontStyle::ITALIC),
             underlined: style.font_style.contains(FontStyle::UNDERLINE),

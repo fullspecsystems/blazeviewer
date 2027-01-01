@@ -822,6 +822,8 @@ final class CoreModel {
                     + "target=\(event.window === hostWindow)"
             )
         }
+        // The menu of kinds is open: its window or the one behind it has the event, and the key is the menu's.
+        if event.type == .keyDown, let keys = browse.menuKeys, keys(event, position) { return nil }
         // Keys drive the viewer only while a native panel (NSOpenPanel), an alert, or
         // a dialog sheet doesn't own the keyboard (don't swallow the password field's
         // typing!) …

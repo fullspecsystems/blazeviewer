@@ -1,4 +1,5 @@
 use super::super::text_file::tests::files;
+use super::*;
 use crate::action::Action;
 
 const SMALL: &str = r#"{"b":1,"a":[2.50]}"#;
@@ -62,4 +63,53 @@ fn an_encoding_leads_back_to_the_source() {
     b.core.dispatch_action(Action::ShowSource);
     b.settle();
     assert_eq!(b.texts()[1], r#"  "Ã©""#);
+}
+
+#[test]
+fn markdown_opens_as_a_page() {
+    let mut b = files(&[("a.md", "# One\n\ntwo"), ("b.md", "three")]);
+    let page = b.core.text_page().expect("a page").clone();
+    assert_eq!(page.blocks.len(), 2);
+    assert_eq!(b.core.text_shows_source(), Some(false));
+    // The keys are for the host, and no folder changes.
+    b.key(BlazeKey::PageDown);
+    b.key(BlazeKey::ArrowUp);
+    assert_eq!(
+        b.core.take_page_moves(),
+        [PageMove::Pages(1), PageMove::Lines(-1)]
+    );
+    b.core.dispatch_action(Action::ShowSource);
+    b.settle();
+    assert!(b.core.text_page().is_none());
+    assert_eq!(b.texts(), ["# One", "", "two"]);
+    // The next one shows its source as well, until somebody wants a page again.
+    b.core.mark_resolved(1);
+    b.settle();
+    assert_eq!(
+        (b.core.text_page().is_none(), b.texts()),
+        (true, vec!["three".into()])
+    );
+    b.core.dispatch_action(Action::ShowSource);
+    b.settle();
+    assert!(b.core.text_page().is_some());
+}
+
+#[test]
+fn a_link_in_a_page_opens_a_file_in_its_folder() {
+    let mut b = files(&[("a.md", "[x](sub/../b%20c.md)"), ("b c.md", "")]);
+    assert_eq!(
+        b.core.follow_link("https://example.invalid/"),
+        Leads::Out("https://example.invalid/".into())
+    );
+    assert_eq!(b.core.follow_link("#top"), Leads::Here("top".into()));
+    b.core.effects.clear();
+    b.core.follow_link("sub/../b%20c.md");
+    let to = b.core.effects.iter().find_map(|e| match e {
+        contract::CoreEffect::BeginDirScan { cursor, .. } => Some(cursor.clone()),
+        _ => None,
+    });
+    let Some(blaze_core::open::Cursor::At(to)) = to else {
+        panic!("nothing opens");
+    };
+    assert_eq!(to.file_name().unwrap(), "b c.md");
 }

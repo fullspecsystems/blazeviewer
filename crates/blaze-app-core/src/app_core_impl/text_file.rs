@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use super::text_forms::PageMove;
 use super::*;
 use crate::settings::AsFits;
 use crate::text_file::encoding::{Encoding, Known};
@@ -46,8 +47,9 @@ pub struct TextViewing {
     /// What somebody has switched in the menu, for documents and for code. It goes on until the settings change or Blaze quits.
     wraps: [Option<bool>; 2],
     numbers: [Option<bool>; 2],
-    /// JSON opens formatted. It's what somebody did with the last one, and not kept.
-    pub(super) formats: bool,
+    /// Which files open as they're meant to be read.
+    pub(super) opens: super::text_forms::Opens,
+    pub(super) moves: Vec<super::text_forms::PageMove>,
 }
 
 pub(super) struct Open {
@@ -62,6 +64,8 @@ pub(super) struct Open {
     pub(super) search: Option<Search>,
     /// Its source while the formatted one is on the screen, and the other way around.
     pub(super) other: Option<Pages>,
+    /// The page that was made from it, which the host draws.
+    pub(super) page: Option<Arc<crate::text_file::markdown::Page>>,
     /// What's on the screen was made from the file.
     pub(super) made: bool,
     pub(super) making: Option<super::text_forms::Making>,
@@ -380,6 +384,7 @@ impl AppCore {
             dark: self.hud_dark,
             search: None,
             other: None,
+            page: None,
             made: false,
             making: None,
             asked_form: false,
@@ -459,6 +464,19 @@ impl AppCore {
         {
             return false;
         }
+        if self.text_page().is_some() {
+            let to = match key {
+                BlazeKey::ArrowUp => PageMove::Lines(-1),
+                BlazeKey::ArrowDown => PageMove::Lines(1),
+                BlazeKey::PageUp => PageMove::Pages(-1),
+                BlazeKey::PageDown => PageMove::Pages(1),
+                BlazeKey::Home => PageMove::Top,
+                BlazeKey::End => PageMove::End,
+                _ => return false,
+            };
+            self.move_page(to);
+            return true;
+        }
         match key {
             BlazeKey::ArrowUp => self.text_scroll(-1.0),
             BlazeKey::ArrowDown => self.text_scroll(1.0),
@@ -475,6 +493,17 @@ impl AppCore {
     pub(super) fn text_command(&mut self, action: Action) -> bool {
         if !self.text_presented() || self.open_text().is_none() {
             return false;
+        }
+        // What's selected in a page is the host's.
+        if self.text_page().is_some() {
+            match action {
+                Action::SelectAll => {
+                    self.move_page(PageMove::SelectAll);
+                    return true;
+                }
+                Action::Copy | Action::DeselectAll => return false,
+                _ => {}
+            }
         }
         match action {
             Action::Copy => return self.copy_selected_text(),
@@ -721,7 +750,7 @@ impl AppCore {
             self.toggle_text_source();
         }
         if let Some(open) = &mut self.text_view.open {
-            (open.other, open.making) = (None, None);
+            (open.other, open.page, open.making) = (None, None, None);
             open.session.choose(encoding);
             self.go_on_reading(true);
         }

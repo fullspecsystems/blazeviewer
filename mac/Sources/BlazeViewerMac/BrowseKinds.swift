@@ -69,7 +69,6 @@ struct BrowseKindsList: View {
     let close: () -> Void
     @State private var typed = ""
     @State private var typedAt = Date.distantPast
-    @FocusState private var hasKeys: Bool
 
     private var kinds: [BrowseKind] { browse.kinds }
     /// `nil` where there's no choosing, as among files from everywhere.
@@ -109,12 +108,8 @@ struct BrowseKindsList: View {
         }
         .padding(8)
         .frame(width: 272)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($hasKeys)
-        .background(TakesKeys())
-        .onKeyPress(phases: [.down, .repeat], action: press)
-        .onAppear { hasKeys = true }
+        .onAppear { browse.menuKeys = press }
+        .onDisappear { browse.menuKeys = nil }
     }
 
     private var noEye: some View { Color.clear.frame(width: 40, height: 1) }
@@ -162,25 +157,31 @@ struct BrowseKindsList: View {
         if place.eye { browse.view(kind, kind.viewed != true) } else if only { browse.listOnly(kind) } else { browse.list(kind, !kind.listed) }
     }
 
-    private func press(_ key: KeyPress) -> KeyPress.Result {
+    /// The key monitor asks here first while the list is open ([`CoreModel.forward`]). A popover without a field leaves the keys with the window behind it.
+    /// Returns whether the key was for the list. All of them are, apart from commands.
+    private func press(_ key: NSEvent, _ position: String) -> Bool {
+        let flags = key.modifierFlags.intersection([.command, .control, .option, .shift])
+        if !flags.isDisjoint(with: [.command, .control]) { return false }
         let go: BrowseKindsPlace.Key
-        switch key.key {
-        case .escape:
+        switch position {
+        case "Escape":
             close()
-            return .handled
-        case .space, .return:
-            guard let at else { return .handled }
-            act(at, only: key.modifiers.contains(.option))
+            return true
+        case "Space", "Return", "NumpadEnter":
+            guard let at else { return true }
+            if !key.isARepeat { act(at, only: flags.contains(.option)) }
             // Return is for those who know what they want, as in a menu.
-            if key.key == .return { close() }
-            return .handled
-        case .upArrow: go = .up
-        case .downArrow: go = .down
-        case .leftArrow: go = .left
-        case .rightArrow: go = .right
-        case .home: go = .first
-        case .end: go = .last
-        default: return type(key)
+            if position != "Space" { close() }
+            return true
+        case "Up": go = .up
+        case "Down": go = .down
+        case "Left": go = .left
+        case "Right": go = .right
+        case "Home": go = .first
+        case "End": go = .last
+        default:
+            type(key.characters ?? "")
+            return true
         }
         // The first arrow goes to the top, or from the bottom up.
         if at == nil, go == .up || go == .down {
@@ -190,43 +191,17 @@ struct BrowseKindsList: View {
             now.go(go, eyes)
             at = now
         }
-        return .handled
+        return true
     }
 
-    private func type(_ key: KeyPress) -> KeyPress.Result {
-        guard key.modifiers.isDisjoint(with: [.command, .control]), let letter = key.characters.first, letter.isLetter || letter.isNumber else {
-            return .ignored
-        }
-        typed = Date.now.timeIntervalSince(typedAt) < 1 ? typed + key.characters : key.characters
+    private func type(_ letters: String) {
+        guard let letter = letters.first, letter.isLetter || letter.isNumber else { return }
+        typed = Date.now.timeIntervalSince(typedAt) < 1 ? typed + letters : letters
         typedAt = .now
         var now = at ?? BrowseKindsPlace()
         now.find(typed, names)
         at = now
-        return .handled
     }
-}
-
-/// A popover without a text field leaves the keys with the window behind it. This one is a menu, and the arrows are its own.
-private struct TakesKeys: NSViewRepresentable {
-    final class View: NSView {
-        private weak var before: NSWindow?
-
-        override func viewWillMove(toWindow new: NSWindow?) {
-            super.viewWillMove(toWindow: new)
-            // It closes, and the window behind it has them again.
-            if new == nil, window?.isKeyWindow == true { before?.makeKey() }
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            before = NSApp.keyWindow
-            DispatchQueue.main.async { window.makeKey() }
-        }
-    }
-
-    func makeNSView(context: Context) -> View { View() }
-    func updateNSView(_ view: View, context: Context) {}
 }
 
 /// Something to click in the list, drawn as AppKit draws a menu's items.

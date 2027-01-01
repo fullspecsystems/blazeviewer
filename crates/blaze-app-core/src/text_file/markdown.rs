@@ -1,0 +1,435 @@
+//! Markdown as somebody reads it: headings, paragraphs, lists, tables and code, one block after the other. A host draws them with its system's own
+//! letters. Nothing in a file can do anything by itself: HTML shows as the text it is, no picture is fetched, and a link leads somewhere
+//! only when somebody clicks it.
+
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use serde::Serialize;
+
+use super::{grammar, paint};
+
+/// A larger file shows its source.
+pub const MOST: u64 = 2 << 20;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Page {
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Paragraph,
+    /// `level` says which.
+    Heading,
+    /// Every line as it's written.
+    Code,
+    /// HTML, which shows as what it is.
+    Raw,
+    Table,
+    Rule,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Block {
+    pub kind: Kind,
+    /// Of a heading: 1 to 6.
+    pub level: u8,
+    /// How many lists it's in.
+    pub indent: u8,
+    /// How many quotes it's in.
+    pub quotes: u8,
+    /// What's in front of the first block of a list's item: a dot, its number, or a box.
+    pub marker: String,
+    pub words: Words,
+    /// The cells of a table. The first row is its head.
+    pub rows: Vec<Vec<Words>>,
+    /// Of each column: -1 left, 0 in the middle, 1 right.
+    pub sides: Vec<i8>,
+    /// Where a link in the page leads, for a heading.
+    pub anchor: String,
+}
+
+pub type Words = Vec<Run>;
+
+/// Some words that look the same.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Run {
+    pub text: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub struck: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub code: bool,
+    /// It stands for a picture.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picture: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link: String,
+    /// In program code: for a light page and for a dark one, 0xRRGGBBAA.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colours: Option<[u32; 2]>,
+}
+
+impl Run {
+    fn looks_like(&self, other: &Run) -> bool {
+        let of = |r: &Run| (r.bold, r.italic, r.struck, r.code, r.picture, r.colours);
+        of(self) == of(other) && self.link == other.link
+    }
+}
+
+/// Where a link leads once somebody clicks it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Leads {
+    /// For the browser or the mail program.
+    Out(String),
+    /// A heading of this page.
+    Here(String),
+    /// A file by its place from this one's folder.
+    File(PathBuf),
+    Nowhere,
+}
+
+/// Only what's known to be harmless leads anywhere. `\\server\share` and `file:` would make Windows sign in to somebody else's computer.
+pub fn leads(link: &str) -> Leads {
+    if let Some(heading) = link.strip_prefix('#') {
+        return Leads::Here(plain(heading).to_lowercase());
+    }
+    let lower = link.to_ascii_lowercase();
+    if ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|s| lower.starts_with(s))
+    {
+        return Leads::Out(link.to_string());
+    }
+    let file = plain(link.split(['#', '?']).next().unwrap_or_default());
+    let path = Path::new(&file);
+    let step = |c: Component| {
+        matches!(
+            c,
+            Component::Normal(_) | Component::ParentDir | Component::CurDir
+        )
+    };
+    let strange = file.is_empty() || file.contains([':', '\\', '\0']);
+    match !strange && path.components().all(step) {
+        true => Leads::File(path.to_path_buf()),
+        false => Leads::Nowhere,
+    }
+}
+
+/// Without the `%20` and the like.
+fn plain(link: &str) -> String {
+    let bytes = link.as_bytes();
+    let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
+    while at < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        let code = match bytes[at..] {
+            [b'%', a, b, ..] => hex(a).zip(hex(b)).map(|(a, b)| (a * 16 + b) as u8),
+            _ => None,
+        };
+        out.push(code.unwrap_or(bytes[at]));
+        at += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[derive(Default)]
+struct Maker {
+    page: Page,
+    /// The block that's being written.
+    open: Option<Block>,
+    /// The next number of each list around, or none for dots.
+    lists: Vec<Option<u64>>,
+    quotes: u8,
+    marker: String,
+    bold: u32,
+    italic: u32,
+    struck: u32,
+    links: Vec<String>,
+    picture: Option<(String, String)>,
+    /// The language of the code that's being read, and the code.
+    code: Option<(String, String)>,
+    cell: Option<Words>,
+    anchors: HashMap<String, usize>,
+}
+
+pub fn page(text: &str) -> Page {
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    let mut maker = Maker::default();
+    for event in Parser::new_ext(text, options) {
+        maker.take(event);
+    }
+    maker.close();
+    maker.page
+}
+
+impl Maker {
+    fn block(&mut self, kind: Kind) -> &mut Block {
+        self.close();
+        let marker = std::mem::take(&mut self.marker);
+        self.open.insert(Block {
+            kind,
+            indent: self.lists.len().min(200) as u8,
+            quotes: self.quotes,
+            marker,
+            ..Block::default()
+        })
+    }
+
+    fn close(&mut self) {
+        let Some(mut block) = self.open.take() else {
+            return;
+        };
+        if block.kind == Kind::Heading {
+            block.anchor = self.anchor(&block.words);
+        }
+        self.page.blocks.push(block);
+    }
+
+    /// As GitHub names them.
+    fn anchor(&mut self, words: &Words) -> String {
+        let all: String = words.iter().map(|r| r.text.as_str()).collect();
+        let keep = |c: &char| c.is_alphanumeric() || matches!(c, '-' | '_' | ' ');
+        let name: String = all.trim().to_lowercase().chars().filter(keep).collect();
+        let name = name.replace(' ', "-");
+        let seen = self.anchors.entry(name.clone()).or_default();
+        *seen += 1;
+        match *seen {
+            1 => name,
+            n => format!("{name}-{}", n - 1),
+        }
+    }
+
+    fn say(&mut self, text: &str, code: bool) {
+        if let Some((_, alt)) = &mut self.picture {
+            alt.push_str(text);
+            return;
+        }
+        let run = Run {
+            text: text.to_string(),
+            bold: self.bold > 0,
+            italic: self.italic > 0,
+            struck: self.struck > 0,
+            code,
+            link: self.links.last().cloned().unwrap_or_default(),
+            ..Run::default()
+        };
+        self.add(run);
+    }
+
+    fn add(&mut self, run: Run) {
+        let words = match &mut self.cell {
+            Some(words) => words,
+            None => {
+                if self.open.is_none() {
+                    // An item of a list without space between its lines has no paragraphs.
+                    self.block(Kind::Paragraph);
+                }
+                &mut self.open.get_or_insert_default().words
+            }
+        };
+        match words.last_mut().filter(|last| last.looks_like(&run)) {
+            Some(last) => last.text.push_str(&run.text),
+            None => words.push(run),
+        }
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::Start(tag) => self.start(tag),
+            Event::End(tag) => self.end(tag),
+            Event::Text(text) => match &mut self.code {
+                Some((_, code)) => code.push_str(&text),
+                None => self.say(&text, false),
+            },
+            Event::Code(text) | Event::InlineMath(text) | Event::DisplayMath(text) => {
+                self.say(&text, true);
+            }
+            Event::Html(text) => {
+                if self.open.as_ref().is_none_or(|b| b.kind != Kind::Raw) {
+                    self.block(Kind::Raw);
+                }
+                self.say(&text, false);
+            }
+            Event::InlineHtml(text) => self.say(&text, true),
+            Event::SoftBreak => self.say(" ", false),
+            Event::HardBreak => self.say("\n", false),
+            Event::Rule => {
+                self.block(Kind::Rule);
+                self.close();
+            }
+            Event::TaskListMarker(done) => {
+                let mark = if done { "☑" } else { "☐" };
+                match &mut self.open {
+                    Some(block) if block.words.is_empty() => block.marker = mark.into(),
+                    _ => self.marker = mark.into(),
+                }
+            }
+            Event::FootnoteReference(name) => self.say(&format!("[{name}]"), false),
+        }
+    }
+
+    fn start(&mut self, tag: Tag) {
+        match tag {
+            Tag::Paragraph => _ = self.block(Kind::Paragraph),
+            Tag::Heading { level, .. } => self.block(Kind::Heading).level = level as u8,
+            Tag::BlockQuote(_) => {
+                self.close();
+                self.quotes = self.quotes.saturating_add(1);
+            }
+            Tag::CodeBlock(kind) => {
+                let language = match kind {
+                    CodeBlockKind::Fenced(name) => name
+                        .split([' ', ',', '{'])
+                        .next()
+                        .unwrap_or_default()
+                        .to_string(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                self.code = Some((language, String::new()));
+            }
+            Tag::MetadataBlock(_) => self.code = Some(("yaml".into(), String::new())),
+            Tag::HtmlBlock => _ = self.block(Kind::Raw),
+            Tag::List(first) => {
+                self.close();
+                self.lists.push(first);
+            }
+            Tag::Item => {
+                self.close();
+                self.marker = match self.lists.last_mut() {
+                    Some(Some(n)) => {
+                        *n += 1;
+                        format!("{}.", *n - 1)
+                    }
+                    _ => "•".into(),
+                };
+            }
+            Tag::FootnoteDefinition(name) => {
+                self.close();
+                self.marker = format!("[{name}]");
+            }
+            Tag::Table(sides) => {
+                let side = |a: &Alignment| match a {
+                    Alignment::Center => 0,
+                    Alignment::Right => 1,
+                    Alignment::None | Alignment::Left => -1,
+                };
+                self.block(Kind::Table).sides = sides.iter().map(side).collect();
+            }
+            Tag::TableHead | Tag::TableRow => {
+                if let Some(block) = &mut self.open {
+                    block.rows.push(Vec::new());
+                }
+            }
+            Tag::TableCell => self.cell = Some(Vec::new()),
+            Tag::Emphasis => self.italic += 1,
+            Tag::Strong => self.bold += 1,
+            Tag::Strikethrough => self.struck += 1,
+            Tag::Link { dest_url, .. } => self.links.push(dest_url.to_string()),
+            Tag::Image { dest_url, .. } => {
+                self.picture = Some((dest_url.to_string(), String::new()))
+            }
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Table | TagEnd::HtmlBlock => {
+                self.close()
+            }
+            TagEnd::BlockQuote(_) => {
+                self.close();
+                self.quotes = self.quotes.saturating_sub(1);
+            }
+            TagEnd::CodeBlock | TagEnd::MetadataBlock(_) => {
+                let Some((language, code)) = self.code.take() else {
+                    return;
+                };
+                let words = colourful(&language, code.trim_end_matches('\n'));
+                self.block(Kind::Code).words = words;
+                self.close();
+            }
+            TagEnd::List(_) => {
+                self.close();
+                self.lists.pop();
+                self.marker.clear();
+            }
+            TagEnd::Item | TagEnd::FootnoteDefinition => {
+                // One with nothing in it has its dot all the same.
+                if !self.marker.is_empty() {
+                    self.block(Kind::Paragraph);
+                }
+                self.close();
+            }
+            TagEnd::TableCell => {
+                let cell = self.cell.take().unwrap_or_default();
+                if let Some(row) = self.open.as_mut().and_then(|b| b.rows.last_mut()) {
+                    row.push(cell);
+                }
+            }
+            TagEnd::Emphasis => self.italic = self.italic.saturating_sub(1),
+            TagEnd::Strong => self.bold = self.bold.saturating_sub(1),
+            TagEnd::Strikethrough => self.struck = self.struck.saturating_sub(1),
+            TagEnd::Link => _ = self.links.pop(),
+            TagEnd::Image => {
+                let Some((link, alt)) = self.picture.take() else {
+                    return;
+                };
+                let name = || link.rsplit('/').next().unwrap_or_default().to_string();
+                let text = if alt.trim().is_empty() { name() } else { alt };
+                // A badge is a picture in a link, and that's where a click leads.
+                let link = self.links.last().cloned().unwrap_or(link);
+                self.add(Run {
+                    text,
+                    picture: true,
+                    link,
+                    ..Run::default()
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+fn colourful(language: &str, code: &str) -> Words {
+    let plain = |text: &str| Run {
+        text: text.to_string(),
+        ..Run::default()
+    };
+    let grammar = grammar::all()
+        .find_syntax_by_token(language)
+        .filter(|_| !language.is_empty());
+    let painted = grammar.and_then(|g| paint::snippet(g, code));
+    let Some(painted) = painted else {
+        return vec![plain(code)];
+    };
+    let mut words: Words = Vec::new();
+    for (text, colours, bold, italic) in painted {
+        let run = Run {
+            colours: Some(colours),
+            bold,
+            italic,
+            ..plain(text)
+        };
+        match words.last_mut().filter(|last| last.looks_like(&run)) {
+            Some(last) => last.text.push_str(text),
+            None => words.push(run),
+        }
+    }
+    words
+}
+
+#[cfg(test)]
+#[path = "markdown_tests.rs"]
+mod tests;

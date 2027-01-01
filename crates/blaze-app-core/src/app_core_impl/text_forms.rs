@@ -1,9 +1,13 @@
-//! A text file as it's meant to be read, and its source: JSON with a line for each value (task #173). The made one is a text of its own, in
-//! memory, so that it scrolls, wraps, selects and is searched like any other.
+//! A text file as it's meant to be read, and its source (task #173).
+//!
+//! - **JSON** with a line for each value. That's a text of its own, in memory, so that it scrolls, wraps, selects and is searched like any
+//!   other. The source comes first, as the plan says.
+//! - **Markdown** as a page. The host draws it with its system's own letters, and the page comes first.
 
 use super::text_file::{Open, Pages};
 use super::*;
 use crate::text_file::json::{self, Broken};
+use crate::text_file::markdown::{self, Leads, Page};
 use crate::text_file::session::{Asking, Input, Session, Trouble, Window};
 use crate::text_file::view::View;
 
@@ -17,6 +21,48 @@ pub(super) enum Form {
     Json,
     /// One value after the other.
     JsonLines,
+    Markdown,
+}
+
+/// What somebody did with the last file of each kind. It isn't kept.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Opens {
+    json: bool,
+    markdown: bool,
+}
+
+impl Default for Opens {
+    fn default() -> Self {
+        Opens {
+            json: false,
+            markdown: true,
+        }
+    }
+}
+
+impl Opens {
+    fn of(&mut self, form: Form) -> &mut bool {
+        match form {
+            Form::Json | Form::JsonLines => &mut self.json,
+            Form::Markdown => &mut self.markdown,
+        }
+    }
+}
+
+/// Where the keys go in a page, which the host scrolls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageMove {
+    Lines(i32),
+    Pages(i32),
+    Top,
+    End,
+    SelectAll,
+}
+
+/// A page that was made from the file.
+enum Made {
+    Text(Vec<u8>),
+    Page(Page),
 }
 
 impl Form {
@@ -25,6 +71,7 @@ impl Form {
         Some(match ending.as_str() {
             "json" | "geojson" | "topojson" | "webmanifest" | "har" | "ipynb" => Form::Json,
             "jsonl" | "ndjson" => Form::JsonLines,
+            "md" | "markdown" | "mdown" | "mkd" | "mkdn" => Form::Markdown,
             _ => return None,
         })
     }
@@ -40,32 +87,72 @@ enum Not {
 
 /// It's being made.
 pub(super) struct Making {
-    asking: Asking<Result<Vec<u8>, Not>>,
+    asking: Asking<Result<Made, Not>>,
     /// The file has only just opened, and would show its source for a moment.
     hides: bool,
     since: Instant,
 }
 
-fn make(form: Form, text: Result<String, Trouble>) -> Result<Vec<u8>, Not> {
+fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
     let text = text.map_err(|_| Not::Unread)?;
+    if form == Form::Markdown {
+        return Ok(Made::Page(markdown::page(&text)));
+    }
     let made = json::formatted(&text, form == Form::JsonLines);
-    made.map(String::into_bytes).map_err(|e| match e {
-        json::Trouble::TooLarge => Not::TooLarge,
-        json::Trouble::Broken(Broken(at)) => {
-            let line = text.as_bytes()[..at]
-                .iter()
-                .filter(|b| **b == b'\n')
-                .count();
-            Not::Broken(line as u64 + 1, at)
-        }
-    })
+    made.map(|t| Made::Text(t.into_bytes()))
+        .map_err(|e| match e {
+            json::Trouble::TooLarge => Not::TooLarge,
+            json::Trouble::Broken(Broken(at)) => {
+                let line = text.as_bytes()[..at]
+                    .iter()
+                    .filter(|b| **b == b'\n')
+                    .count();
+                Not::Broken(line as u64 + 1, at)
+            }
+        })
 }
 
 impl AppCore {
     /// Whether the source is on the screen. `None`: the file has nothing else.
     pub fn text_shows_source(&self) -> Option<bool> {
         let open = self.open_text()?;
-        Form::of(self.source.name(open.item)).map(|_| !open.made)
+        self.text_form().map(|_| !open.made)
+    }
+
+    fn text_form(&self) -> Option<Form> {
+        Form::of(self.source.name(self.open_text()?.item))
+    }
+
+    /// The page that's on the screen instead of the source. The same one again has the same address.
+    pub fn text_page(&self) -> Option<&Arc<Page>> {
+        let open = self.open_text().filter(|o| o.made)?;
+        open.page.as_ref()
+    }
+
+    /// Where the keys have gone in it since the host last asked.
+    pub fn take_page_moves(&mut self) -> Vec<PageMove> {
+        std::mem::take(&mut self.text_view.moves)
+    }
+
+    pub(super) fn move_page(&mut self, to: PageMove) {
+        self.text_view.moves.push(to);
+        self.text_changed();
+    }
+
+    /// Somebody has clicked a link in the page. Returns where the host goes: out, or to a heading. A file opens here.
+    pub fn follow_link(&mut self, link: &str) -> Leads {
+        let leads = markdown::leads(link);
+        let Leads::File(to) = &leads else {
+            return leads;
+        };
+        let item = self.open_text().map(|o| o.item);
+        // From an archive there's no way to another file yet, and an album or a list may not say what's beside its files.
+        let folder = item.and_then(|i| self.source.beside(i));
+        match folder.map(|f| crate::address::tidy(&f.join(to))) {
+            Some(file) => self.open_to_look(vec![file]),
+            None => self.show_toast("Links to other files only work in folders"),
+        }
+        leads
     }
 
     /// View > Text > Show Source. The next file of this kind opens in the same way, until Blaze quits.
@@ -76,7 +163,9 @@ impl AppCore {
             }
             return;
         };
-        self.text_view.formats = source;
+        if let Some(form) = self.text_form() {
+            *self.text_view.opens.of(form) = source;
+        }
         if source {
             self.make_text(false);
         } else {
@@ -95,7 +184,8 @@ impl AppCore {
         if let Some(open) = &mut self.text_view.open {
             open.asked_form = true;
         }
-        if self.text_view.formats && self.text_shows_source() == Some(true) {
+        let form = self.text_form();
+        if form.is_some_and(|f| *self.text_view.opens.of(f)) {
             self.make_text(true);
         }
     }
@@ -105,17 +195,22 @@ impl AppCore {
         let Some(open) = &mut self.text_view.open else {
             return;
         };
-        if open.other.is_some() {
+        if open.other.is_some() || open.page.is_some() {
             return self.turn_text();
         }
         let form = Form::of(self.source.name(open.item));
         let (Some(window), Some(form)) = (open.view.window(), form) else {
             return;
         };
-        if window.len > MOST {
+        let most = match form {
+            Form::Markdown => markdown::MOST,
+            _ => MOST,
+        };
+        if window.len > most {
             // Nobody has asked about this one.
             if !hides {
-                self.show_toast("Only files of up to 16 MB can be formatted");
+                let most = most >> 20;
+                self.show_toast(&format!("Only files of up to {most} MB can be formatted"));
             }
             return;
         }
@@ -148,7 +243,11 @@ impl AppCore {
         let by_itself = making.hides;
         open.making = None;
         match made {
-            Ok(bytes) => {
+            Ok(Made::Page(page)) => {
+                open.page = Some(Arc::new(page));
+                self.turn_text();
+            }
+            Ok(Made::Text(bytes)) => {
                 let input = Input::Made(Arc::new(bytes));
                 let session = Session::new(input, self.text_view.readers.clone());
                 open.other = Some(Pages::new(session, View::new(0)));
@@ -191,7 +290,10 @@ impl AppCore {
         let Some(open) = &mut self.text_view.open else {
             return;
         };
-        if let Some(other) = &mut open.other {
+        if open.page.is_some() {
+            open.made = !open.made;
+            self.text_view.moves.clear();
+        } else if let Some(other) = &mut open.other {
             std::mem::swap(&mut open.session, &mut other.session);
             std::mem::swap(&mut open.view, &mut other.view);
             std::mem::swap(&mut open.told, &mut other.told);

@@ -9,6 +9,7 @@ pub mod find;
 pub mod grammar;
 pub mod json;
 pub mod lines;
+pub mod markdown;
 pub mod names;
 pub mod paint;
 pub mod proven;

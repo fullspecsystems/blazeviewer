@@ -89,6 +89,7 @@ flate2 = "1"
 zeroize = "1"
 # Unpacks the list of places (places.rs). In the tree already, through zip.
 miniz_oxide = "0.8"
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [features]
 # Linux AppImage builds link the pinned PDFium shared library.

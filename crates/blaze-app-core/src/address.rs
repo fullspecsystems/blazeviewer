@@ -213,7 +213,7 @@ fn from_the_root(path: PathBuf) -> PathBuf {
 }
 
 /// Without `.` and `..`, as a terminal takes them: by the text, wherever a link leads.
-fn tidy(path: &Path) -> PathBuf {
+pub(crate) fn tidy(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
