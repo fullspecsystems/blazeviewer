@@ -193,13 +193,48 @@ struct Maker {
     anchors: HashMap<String, usize>,
     /// How long all links are that the runs have got so far.
     linked: usize,
-    runs: usize,
+    counts: Counts,
 }
 
 /// A link's words can be thousands of runs, and each has the whole link. So a small file could fill the memory. Past this, words are only words.
 const MOST_LINKED: usize = 8 << 20;
 /// More pieces than this, and the whole window would stand still while they're set. Nothing that somebody has written has as many.
 const MOST_RUNS: usize = 200_000;
+
+/// What a page may have at most, before only its source is shown. A file of a megabyte can ask for millions of each, and a host lays them out
+/// while its window waits. No README comes near any of them (agreed with Armin for all three systems, 2027-01-01).
+const MOST_COLUMNS: usize = 100;
+const MOST_CELLS: usize = 50_000;
+/// A block, a line of code or HTML, a row of a table.
+const MOST_PIECES: usize = 50_000;
+const MOST_PICTURES: usize = 2_000;
+/// In one paragraph or cell.
+const MOST_PICTURES_HERE: usize = 100;
+
+#[derive(Default)]
+struct Counts {
+    columns: usize,
+    cells: usize,
+    pieces: usize,
+    pictures: usize,
+    pictures_here: usize,
+    runs: usize,
+}
+
+impl Counts {
+    fn too_many(&self) -> bool {
+        self.runs > MOST_RUNS
+            || self.columns > MOST_COLUMNS
+            || self.cells > MOST_CELLS
+            || self.pieces > MOST_PIECES
+            || self.pictures > MOST_PICTURES
+            || self.pictures_here > MOST_PICTURES_HERE
+    }
+
+    fn lines(&mut self, text: &str) {
+        self.pieces += text.bytes().filter(|b| *b == b'\n').count();
+    }
+}
 
 impl Page {
     /// For a host that isn't written in Rust.
@@ -235,24 +270,22 @@ fn addresses(text: &str) -> Vec<Range<usize>> {
             continue;
         };
         let end = rest.find(|c: char| c.is_whitespace() || c == '<' || c.is_control());
-        let mut link = &rest[..end.unwrap_or(rest.len())];
+        let end = end.unwrap_or(rest.len());
+        // What comes after it has nothing to do with this one, whether it's an address or not.
+        from = at + end.max(4);
+        let mut link = &rest[..end];
+        // How many more brackets close than open. Counted once: a file can have a million of them.
+        let count = |sign: char| link.matches(sign).count();
+        let mut closing = count(')').saturating_sub(count('('));
         loop {
-            let open = link.matches('(').count() < link.matches(')').count();
-            let cut =
-                link.trim_end_matches(['?', '!', '.', ',', ':', ';', '*', '_', '~', '\'', '"']);
-            let cut = if open {
-                cut.strip_suffix(')').unwrap_or(cut)
-            } else {
-                cut
-            };
-            if cut.len() == link.len() {
-                break;
+            link = link.trim_end_matches(['?', '!', '.', ',', ':', ';', '*', '_', '~', '\'', '"']);
+            match link.strip_suffix(')').filter(|_| closing > 0) {
+                Some(shorter) => (link, closing) = (shorter, closing - 1),
+                None => break,
             }
-            link = cut;
         }
         if link.len() > scheme.len() && link[scheme.len()..].starts_with(char::is_alphanumeric) {
             all.push(at..at + link.len());
-            from = at + link.len();
         }
     }
     all
@@ -268,7 +301,7 @@ pub fn page(text: &str) -> Option<Page> {
     let mut maker = Maker::default();
     for event in TextMergeStream::new(Parser::new_ext(text, options)) {
         maker.take(event);
-        if maker.runs > MOST_RUNS {
+        if maker.counts.too_many() {
             return None;
         }
     }
@@ -279,6 +312,8 @@ pub fn page(text: &str) -> Option<Page> {
 impl Maker {
     fn block(&mut self, kind: Kind) -> &mut Block {
         self.close();
+        self.counts.pieces += 1;
+        self.counts.pictures_here = 0;
         let marker = std::mem::take(&mut self.marker);
         self.open.insert(Block {
             kind,
@@ -373,7 +408,7 @@ impl Maker {
         match words.last_mut().filter(|last| last.looks_like(&run)) {
             Some(last) => last.text.push_str(&run.text),
             None => {
-                self.runs += 1;
+                self.counts.runs += 1;
                 words.push(run);
             }
         }
@@ -384,7 +419,10 @@ impl Maker {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
             Event::Text(text) => match &mut self.code {
-                Some((_, code)) => code.push_str(&text),
+                Some((_, code)) => {
+                    self.counts.lines(&text);
+                    code.push_str(&text);
+                }
                 None => self.say(&text, false),
             },
             Event::Code(text) | Event::InlineMath(text) | Event::DisplayMath(text) => {
@@ -394,6 +432,7 @@ impl Maker {
                 if self.open.as_ref().is_none_or(|b| b.kind != Kind::Raw) {
                     self.block(Kind::Raw);
                 }
+                self.counts.lines(&text);
                 self.say(&text, false);
             }
             Event::InlineHtml(text) => self.say(&text, true),
@@ -459,14 +498,20 @@ impl Maker {
                     Alignment::Right => 1,
                     Alignment::None | Alignment::Left => -1,
                 };
+                self.counts.columns = self.counts.columns.max(sides.len());
                 self.block(Kind::Table).sides = sides.iter().map(side).collect();
             }
             Tag::TableHead | Tag::TableRow => {
+                self.counts.pieces += 1;
                 if let Some(block) = &mut self.open {
                     block.rows.push(Vec::new());
                 }
             }
-            Tag::TableCell => self.cell = Some(Vec::new()),
+            Tag::TableCell => {
+                self.counts.cells += 1;
+                self.counts.pictures_here = 0;
+                self.cell = Some(Vec::new());
+            }
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.struck += 1,
@@ -476,6 +521,8 @@ impl Maker {
                 _ => dest_url.to_string(),
             }),
             Tag::Image { dest_url, .. } => {
+                self.counts.pictures += 1;
+                self.counts.pictures_here += 1;
                 self.picture = Some((dest_url.to_string(), String::new()))
             }
             _ => {}

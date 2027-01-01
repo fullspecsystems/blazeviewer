@@ -31,7 +31,26 @@ fn openscad_is_there() -> bool {
 
 /// What the viewer shows instead of the picture, if it shows the source.
 pub(crate) fn source_of(name: &str) -> Option<TextKind> {
-    (as_source() && !AS_FILES.get() && is_drawing(name)).then_some(TextKind::Code)
+    // A design's picture is another program's work, and nobody who reads its source has asked for that.
+    let picture = AS_FILES.get() && !ends_with(name, "scad");
+    (as_source() && !picture && is_drawing(name)).then_some(TextKind::Code)
+}
+
+/// Whether a program has squeezed this `.svg` into a few endless lines. Asks the disk, so only on a worker. Nothing is downloaded for it.
+pub(crate) fn is_squeezed(path: &std::path::Path) -> bool {
+    use super::pretty::{self, Kind, BEGINNING};
+    use std::io::Read;
+    let read = || -> std::io::Result<Vec<u8>> {
+        let about = std::fs::metadata(path)?;
+        if !about.is_file() || crate::browse_counts::in_the_cloud(&about) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(path)?;
+        file.take(BEGINNING as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().is_ok_and(|bytes| pretty::is_squeezed(Kind::Markup, &String::from_utf8_lossy(&bytes)))
 }
 
 #[cfg(not(test))]
@@ -71,7 +90,7 @@ thread_local! {
     static AS_FILES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Until it's dropped, drawings are pictures for this thread whatever the viewer shows: it makes their small pictures.
+/// Until it's dropped, an `.svg` is a picture for this thread whatever the viewer shows: it makes the small ones.
 pub(crate) struct AsFiles(bool);
 
 impl AsFiles {

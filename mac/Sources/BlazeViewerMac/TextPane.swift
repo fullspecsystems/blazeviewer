@@ -96,11 +96,8 @@ struct TextPane: View {
     }
 
     private var sample: some View {
-        let font = TextStyle.font(look.font, size: look.size)
-        var words = AttributedString("if size != 0 { a -> b } // 0O 1lI")
-        words.appKit.ligature = look.ligatures ? 1 : 0
-        return Text(words)
-            .font(Font(font))
+        Text(verbatim: "if size != 0 { a -> b } // 0O 1lI")
+            .font(Font(TextStyle.font(look.font, size: look.size, ligatures: look.ligatures)))
             .lineLimit(1)
             .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
             .accessibilityHidden(true)

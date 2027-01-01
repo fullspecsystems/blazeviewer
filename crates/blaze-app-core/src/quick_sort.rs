@@ -351,7 +351,7 @@ fn unique_name_for_group(
 /// This list is the reason quick sort moves sidecars at all: filing an image out of a training
 /// set and orphaning its label file corrupts the set *silently*, which is the worst failure
 /// mode a sort tool can have.
-const SIDECAR_EXTS: &[&str] = &[
+pub(crate) const SIDECAR_EXTS: &[&str] = &[
     "xmp", "txt", "json", "yaml", "yml", "aae", "thm", "pp3", "dop", "on1", "arp",
 ];
 
@@ -845,7 +845,7 @@ pub(crate) fn io_text(e: std::io::Error) -> String {
 /// `name`: what it's called there. That's Rename, with the folder it's in (task #360). What belongs to the photo gets the new
 /// name, too, and if any of those names is taken, nothing happens at all.
 ///
-/// `alone`: only this file, and nothing that belongs to it. Somebody has chosen it in another program, which shows them all. What they have chosen as well does go along, so that the two
+/// `along`: what goes with it. For somebody who sees every file there is, only what they have chosen as well does, so that the two
 /// have one name there: a photo beside a stranger's `.xmp` of the same name would get the stranger's edits.
 ///
 /// **Runs on a worker, never the event loop** (see the module doc).
@@ -855,7 +855,7 @@ pub(crate) fn file_photo(
     mode: SortMode,
     seen: Option<FileStamp>,
     name: Option<&str>,
-    alone: Option<&std::collections::HashSet<PathBuf>>,
+    along: &Along,
 ) -> Result<SortOutcome, String> {
     if mode == SortMode::Move {
         not_in_a_photo_library(src)?;
@@ -888,9 +888,7 @@ pub(crate) fn file_photo(
         })
         .unwrap_or_default();
     let mut present = companions_at(Some(src_dir), src_name, &siblings);
-    if let Some(chosen) = alone {
-        present.retain(|one| chosen.contains(&src_dir.join(&one.name)));
-    }
+    present.retain(|one| along.takes(&src_dir.join(&one.name)));
 
     // By another way, such as /tmp for /private/tmp. The file itself would be in its own way, and get a number.
     if mode == SortMode::Move && name.is_none() && same_folder(src_dir, dest_dir) {
@@ -967,7 +965,8 @@ pub(crate) fn file_photo(
 /// [`file_photo`] for a photo that hasn't changed.
 #[cfg(test)]
 pub(crate) fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcome, String> {
-    file_photo(src, dest_dir, mode, FileStamp::of(src), None, None)
+    let along = Along::default();
+    file_photo(src, dest_dir, mode, FileStamp::of(src), None, &along)
 }
 
 /// Whether both lead to one folder. **Asks the drive.**
@@ -1209,6 +1208,32 @@ fn move_file_with(
 
 // ── The worker ────────────────────────────────────────────────────────────────────────────
 
+/// What goes along with a file that a command is about, of all that belongs to it. **Nothing does that has a row of its own** (the owner, 2026-12-31):
+/// somebody who sees two files has given the command for one of them.
+#[derive(Clone, Debug, Default)]
+pub struct Along {
+    /// Somebody sees every file there is, or has chosen them in another program: only what's `chosen` as well.
+    pub(crate) exactly: bool,
+    pub(crate) chosen: std::sync::Arc<std::collections::HashSet<PathBuf>>,
+    /// What the viewer lists beside it, and the command isn't about.
+    pub(crate) apart: std::sync::Arc<std::collections::HashSet<PathBuf>>,
+}
+
+impl Along {
+    pub(crate) fn takes(&self, one: &Path) -> bool {
+        match self.exactly {
+            true => self.chosen.contains(one),
+            false => !self.apart.contains(one),
+        }
+    }
+}
+
+/// How a name begins, up to its first dot. What belongs together begins alike, whatever letters it has.
+pub(crate) fn begins(name: &str) -> String {
+    let first = name.split('.').next().unwrap_or_default();
+    first.to_ascii_lowercase()
+}
+
 /// One queued sort, as handed to the worker.
 #[derive(Clone, Debug)]
 pub struct SortJob {
@@ -1230,9 +1255,7 @@ pub struct SortJob {
     pub(crate) seen: Option<FileStamp>,
     /// Somebody was asked about it, or typed a new name for it. Then it's the one from that time.
     pub(crate) asked: Option<Asked>,
-    /// Nothing that belongs to it goes along ([`file_photo`]), unless it's `chosen` as well.
-    pub(crate) alone: bool,
-    pub(crate) chosen: std::sync::Arc<std::collections::HashSet<PathBuf>>,
+    pub(crate) along: Along,
     pub(crate) batch: BatchId,
     /// Where the undo of a single one goes ([`crate::undo::UndoStack::reserve`]).
     pub(crate) undo_place: u64,
@@ -1602,7 +1625,7 @@ impl SortWork {
                     job.mode,
                     job.seen,
                     job.name.as_deref(),
-                    job.alone.then_some(&*job.chosen),
+                    &job.along,
                 );
                 SortDone::Filed(job, result)
             }
@@ -3693,8 +3716,7 @@ mod tests {
             }
             let work = SortWork::File(SortJob {
                 asked: None,
-                alone: false,
-                chosen: Default::default(),
+                along: Along::default(),
                 makes_folder: true,
                 name: None,
                 batch: None,
@@ -3752,8 +3774,7 @@ mod tests {
         let mut queue = SortQueue::new();
         assert!(queue.submit(SortWork::File(SortJob {
             asked: None,
-            alone: false,
-            chosen: Default::default(),
+            along: Along::default(),
             batch: None,
             undo_place: 0,
             index: Some(0),
@@ -3799,6 +3820,11 @@ mod tests {
     /// stranger's edits.
     #[test]
     fn what_was_chosen_together_keeps_one_name() {
+        let only = |chosen: &std::collections::HashSet<PathBuf>| Along {
+            exactly: true,
+            chosen: std::sync::Arc::new(chosen.clone()),
+            ..Default::default()
+        };
         let t = tempfile::tempdir().unwrap();
         let (a, b) = (t.path().join("a"), t.path().join("b"));
         for folder in [&a, &b] {
@@ -3811,7 +3837,7 @@ mod tests {
         let src = a.join("IMG_1.jpg");
         let chosen = [src.clone(), a.join("IMG_1.xmp")].into_iter().collect();
         let seen = FileStamp::of(&src);
-        let out = file_photo(&src, &b, SortMode::Move, seen, None, Some(&chosen)).unwrap();
+        let out = file_photo(&src, &b, SortMode::Move, seen, None, &only(&chosen)).unwrap();
         assert_eq!(out.dest, b.join("IMG_1-1.jpg"));
         let text = |p: PathBuf| std::fs::read_to_string(p).unwrap();
         assert_eq!(text(b.join("IMG_1-1.xmp")), "mine");
@@ -3823,7 +3849,7 @@ mod tests {
         let src = a.join("IMG_2.jpg");
         let none = Default::default();
         let seen = FileStamp::of(&src);
-        file_photo(&src, &b, SortMode::Move, seen, None, Some(&none)).unwrap();
+        file_photo(&src, &b, SortMode::Move, seen, None, &only(&none)).unwrap();
         assert!(a.join("IMG_2.xmp").is_file());
         for (name, is) in [
             ("a.xmp", true),
@@ -3860,7 +3886,14 @@ mod tests {
             std::fs::remove_file(p)
         });
         assert!(moved.unwrap_err().starts_with(LOCKED) && !there.exists());
-        let out = file_photo(&src, &to, SortMode::Copy, FileStamp::of(&src), None, None);
+        let out = file_photo(
+            &src,
+            &to,
+            SortMode::Copy,
+            FileStamp::of(&src),
+            None,
+            &Along::default(),
+        );
         let there: Vec<_> = std::fs::read_dir(&to)
             .unwrap()
             .flatten()

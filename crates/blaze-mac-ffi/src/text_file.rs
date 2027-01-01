@@ -286,8 +286,26 @@ impl AppCoreHandle {
         }
     }
 
-    pub(crate) fn text_preview_is_picture(&self) -> bool {
-        self.core.preview_is_a_picture()
+    pub(crate) fn text_sides(&self) -> u8 {
+        use blaze_app_core::app_core_impl::text_forms::Side;
+        self.core.text_sides().map_or(0, |s| {
+            let now = match s.now {
+                Side::Preview => 1,
+                Side::Formatted => 2,
+                Side::Source => 3,
+            };
+            u8::from(s.preview) | u8::from(s.formatted) << 1 | u8::from(s.picture) << 2 | now << 4
+        })
+    }
+
+    pub(crate) fn text_show_side(&mut self, side: u8) {
+        use blaze_app_core::app_core_impl::text_forms::Side;
+        self.core.now = std::time::Instant::now();
+        self.core.show_side(match side {
+            1 => Side::Preview,
+            2 => Side::Formatted,
+            _ => Side::Source,
+        });
     }
 
     pub(crate) fn text_wraps(&self) -> bool {

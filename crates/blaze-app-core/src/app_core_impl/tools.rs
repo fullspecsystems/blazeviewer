@@ -236,6 +236,8 @@ impl AppCore {
             }
             if shows(Tool::Text) {
                 self.ensure_caption(); // what a file says is no analysis either
+            } else {
+                self.captions.leave();
             }
             if asked(Tool::Text) && self.text_scan.is_none() {
                 self.ensure_text_scan();

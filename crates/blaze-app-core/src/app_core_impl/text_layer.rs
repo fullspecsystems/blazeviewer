@@ -127,7 +127,7 @@ impl AppCore {
 
     /// The item on the screen is a text that nobody can have read yet.
     pub(super) fn text_is_unseen(&self) -> bool {
-        if self.art_is_on_its_way() {
+        if self.art_is_on_its_way() || self.drawing_is_on_its_way() {
             return true;
         }
         if self.text_on_the_screen().is_none() {

@@ -1422,7 +1422,8 @@ impl AppCoreHandle {
     /// the prefetch ring does.
     /// Whether the cell is a text file, which has its system's icon.
     fn thumb_text(&self, i: usize) -> bool {
-        self.core.item_is_text(i)
+        let kind = blaze_app_core::video::small_kind(self.core.source.as_ref(), i);
+        matches!(kind, blaze_app_core::LibraryItemKind::Text(_))
     }
 
     fn thumb_archive(&self, i: usize) -> bool {
@@ -8651,8 +8652,11 @@ mod ffi {
         fn text_page_folder(&self) -> String;
         // 0: the file only has its source, which is on the screen, 1, or not, 2.
         fn text_shows_source(&self) -> u8;
-        // What's there beside the source is a picture, and not a page.
-        fn text_preview_is_picture(&self) -> bool;
+        // The sides that the file has, for the switch. 0: only one. Otherwise 1 for a preview, 2 for a formatted text, 4 if the preview is a
+        // picture, and 16, 32 or 48 for the one on the screen: the preview, the formatted text or the source.
+        fn text_sides(&self) -> u8;
+        // 1, 2 or 3, in the same order.
+        fn text_show_side(&mut self, side: u8);
         fn text_wraps(&self) -> bool;
         fn text_has_numbers(&self) -> bool;
         fn toggle_text_wrap(&mut self);

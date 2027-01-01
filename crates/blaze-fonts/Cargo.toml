@@ -17,3 +17,7 @@ sys-locale = "0.3"
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 fontconfig-parser = "0.5"
 zbus = "4.4"
+
+# For a desktop without a bus.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dev-dependencies]
+zbus = { version = "4.4", features = ["p2p"] }

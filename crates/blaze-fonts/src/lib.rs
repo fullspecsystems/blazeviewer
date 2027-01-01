@@ -69,6 +69,8 @@ pub fn interface_styles() -> &'static [Face] {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod desktop;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub mod portal;
 
 #[cfg(not(target_os = "macos"))]
 mod imp {

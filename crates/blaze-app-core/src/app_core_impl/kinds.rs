@@ -169,6 +169,7 @@ impl AppCore {
         if self.settings.shown() == before {
             return;
         }
+        let turned_on = said.is_none_or(|(_, on)| on);
         let mut message = said.map(|(media, on)| {
             let on = if on { "on" } else { "off" };
             format!("Show {}: {on}", words(media))
@@ -184,6 +185,9 @@ impl AppCore {
             let other = others.into_iter().find(|&i| !gone(self, i));
             match other.and_then(|i| self.source.path(i)) {
                 Some(path) => cursor = blaze_core::open::Cursor::At(path.to_path_buf()),
+                // Another kind is back, and what was only still there because there was nothing else can go. With the place of a
+                // photo the folder would be read as if somebody had opened that one.
+                None if turned_on => cursor = blaze_core::open::Cursor::First,
                 None => {
                     message = message.map(|m| format!("{m}. This folder has nothing else."));
                 }

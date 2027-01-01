@@ -45,7 +45,7 @@ impl TextPage {
         let page = self.drawn.as_ref()?.2.page;
         let of = self.of?;
         let mut number = DefaultHasher::new();
-        (of, core.text_shows_source()).hash(&mut number);
+        (of, core.text_sides().map(|s| s.now as u8)).hash(&mut number);
         let name = core.source.name(core.displayed_item?).to_string();
         let (parts, chosen) = match self.markdown.is_on() {
             true => self.markdown.spoken(self.fonts.pages()?)?,

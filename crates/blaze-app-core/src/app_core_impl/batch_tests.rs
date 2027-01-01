@@ -1382,6 +1382,9 @@ fn only_pictures_are_called_photos() {
         ("report.docx", false),
         ("book.cbz", false),
         ("Old.photoslibrary", false),
+        ("notes.txt", false),
+        ("main.rs", false),
+        ("logo.svg", true),
     ] {
         assert_eq!(
             is_picture(&Path::new("/mod/some").join(name)),
@@ -2169,4 +2172,63 @@ fn quick_sort_takes_only_the_photo_when_all_files_are_listed() {
             assert!(!r.dir.0.join(folder).join("a.txt").exists());
         }
     }
+}
+
+/// **Nothing goes along that has a row of its own.** Somebody views a photo and its notes as two files, and files or renames the photo. Its
+/// edits, which aren't in the viewer, do go along.
+#[test]
+fn what_the_viewer_lists_stays_when_the_photo_goes() {
+    let names = ["a.jpg", "a.txt", "b.jpg", "b.txt"];
+    let there = |r: &Rig, folder: &str| {
+        let all = std::fs::read_dir(r.dir.0.join(folder))
+            .into_iter()
+            .flatten();
+        let mut all: Vec<String> = all
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        all.sort();
+        all
+    };
+    let begin = |test: &str| {
+        let r = rig(test, &names);
+        for edits in ["a.xmp", "b.xmp"] {
+            std::fs::write(r.dir.0.join("photos").join(edits), edits).unwrap();
+        }
+        r
+    };
+    for (slot, folder) in [(0, "keepers"), (1, "prints")] {
+        let mut r = begin(&format!("apart{slot}"));
+        r.core.mark_resolved(0);
+        r.core.quick_sort_to_slot(slot);
+        r.finish_sorting();
+        assert_eq!(there(&r, folder), ["a.jpg", "a.xmp"]);
+        r.core.undo();
+        r.finish_sorting();
+        r.settle();
+        assert_eq!(there(&r, "photos").len(), 6);
+    }
+    // With a command for what's checked. If the notes are checked as well, they go, too, and once.
+    for (checked, arrive) in [
+        (
+            &["a.jpg", "b.jpg"][..],
+            &["a.jpg", "a.xmp", "b.jpg", "b.xmp"][..],
+        ),
+        (&["a.jpg", "a.txt"], &["a.jpg", "a.txt", "a.xmp"]),
+    ] {
+        let mut r = begin(&format!("apart{}", arrive.len()));
+        r.select(checked);
+        r.core.sort_selected(0);
+        r.settle();
+        assert_eq!(there(&r, "keepers"), arrive);
+    }
+    // And a new name.
+    let mut r = begin("apart_name");
+    r.core.mark_resolved(0);
+    r.core.dispatch_action(crate::action::Action::Rename);
+    r.core.name_file("c.jpg").unwrap();
+    r.settle();
+    assert_eq!(
+        there(&r, "photos"),
+        ["a.txt", "b.jpg", "b.txt", "b.xmp", "c.jpg", "c.xmp"]
+    );
 }

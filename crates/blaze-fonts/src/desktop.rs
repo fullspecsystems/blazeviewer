@@ -1,6 +1,7 @@
 //! Which font a Linux desktop has for texts. Blaze starts no program to find out, as it only looks at a file: the desktop's portal is
 //! asked over D-Bus if it's running, and fontconfig's files are read.
 
+use crate::portal;
 use fontconfig_parser::FontConfig;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, OnceLock};
@@ -53,29 +54,11 @@ fn soon<T: Send + 'static>(
     told.recv_timeout(wait).ok()?
 }
 
-/// One of GNOME's settings, which KDE's portal and others answer for as well.
+/// One of GNOME's settings. KDE's portal has none of them, and there fontconfig says it.
 fn setting(key: &str) -> Option<String> {
-    use zbus::proxy::{CacheProperties, MethodFlags};
-    use zbus::zvariant::{OwnedValue, Value};
-    let bus = zbus::blocking::Connection::session().ok()?;
-    let portal = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy>::new(&bus)
-        .destination("org.freedesktop.portal.Desktop")
-        .and_then(|b| b.path("/org/freedesktop/portal/desktop"))
-        .and_then(|b| b.interface("org.freedesktop.portal.Settings"))
-        .ok()?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .ok()?;
-    // `Read` is the older one of two and is everywhere. Its answer is wrapped twice.
-    let wanted = ("org.gnome.desktop.interface", key);
-    let flags = MethodFlags::NoAutoStart.into();
-    let answer: OwnedValue = portal.call_with_flags("Read", flags, &wanted).ok()??;
-    let mut answer: &Value = &answer;
-    while let Value::Value(inner) = answer {
-        answer = inner;
-    }
-    match answer {
-        Value::Str(text) => Some(text.to_string()),
+    let answer = portal::read(&portal::open()?, ("org.gnome.desktop.interface", key))?;
+    match portal::inside(&answer) {
+        zbus::zvariant::Value::Str(text) => Some(text.to_string()),
         _ => None,
     }
 }

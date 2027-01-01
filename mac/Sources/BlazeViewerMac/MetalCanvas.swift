@@ -250,8 +250,15 @@ final class MetalCanvasNSView: NSView {
         return (Float(p.x * scale), Float((bounds.height - p.y) * scale))
     }
 
+    /// Whether something else is on top there. This view's tracking area doesn't stop at what lies over it, so it hears of every move over a text as
+    /// well, and took away the hand over a link and the I-beam over words that the text had just set (the owner, 2027-01-01).
+    func isCovered(at windowPoint: NSPoint) -> Bool {
+        guard let content = window?.contentView else { return false }
+        return content.hitTest(content.superview?.convert(windowPoint, from: nil) ?? windowPoint) !== self
+    }
+
     private func updateCanvasCursor(_ event: NSEvent) {
-        guard let model else { return }
+        guard let model, !(model.textVisible && isCovered(at: event.locationInWindow)) else { return }
         let (x, y) = corePoint(for: event)
         if !event.modifierFlags.contains(.option), model.desiredCursor != .pointingHand,
            model.pdfText.hit(CGPoint(x: CGFloat(x), y: CGFloat(y)), model: model) != nil {

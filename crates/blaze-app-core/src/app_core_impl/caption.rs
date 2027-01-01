@@ -29,10 +29,12 @@ impl AppCore {
         };
         let (tell, answer) = std::sync::mpsc::channel();
         let place = crate::readers::Place::of(&path);
-        self.tree_readers.run(place, Default::default(), move || {
-            let _ = tell.send(Caption::of(&path));
+        let off = Arc::<std::sync::atomic::AtomicBool>::default();
+        let stop = off.clone();
+        self.tree_readers.run(place, off.clone(), move || {
+            let _ = tell.send(Caption::of(&path, &stop));
         });
-        self.captions.wait_for(answer);
+        self.captions.wait_for(answer, off);
     }
 
     /// Copy on the caption's heading.
@@ -41,6 +43,7 @@ impl AppCore {
             return;
         };
         let text = caption.text.clone();
+        self.forget_other_copies(); // one that's still being read would take its place
         let toast = Some("Copied caption".to_string());
         self.effects.push(contract::CoreEffect::WriteClipboard(
             contract::ClipboardPayload::Text { text, toast },
@@ -83,6 +86,20 @@ mod tests {
         assert_eq!(core.text_panel().caption.unwrap().text, "a red boat");
         core.copy_caption();
         assert_eq!(clipboard_text_effects(&core).len(), 1);
+
+        // Somebody edits it in another program, and comes back.
+        std::fs::write(at("1.txt"), "a blue boat").unwrap();
+        read(&mut core);
+        assert_eq!(core.caption().unwrap().text, "a red boat");
+        core.handle(contract::CoreEvent::FocusLost);
+        core.ensure_caption();
+        assert_eq!(core.caption().unwrap().text, "a red boat", "until then");
+        read(&mut core);
+        assert_eq!(core.caption().unwrap().text, "a blue boat");
+        std::fs::remove_file(at("1.txt")).unwrap();
+        core.captions.leave();
+        read(&mut core);
+        assert_eq!(core.caption(), None);
 
         // The next picture never has the last one's words, not for a moment.
         core.displayed_item = Some(1);

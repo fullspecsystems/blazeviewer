@@ -209,6 +209,18 @@ import XCTest
         XCTAssertNil(TextFinder.key(for: "A", shift: false, composing: false))
     }
 
+    /// The switch turned off only a part of them, and nothing at all in Settings' sample. Hoefler Text comes with macOS and joins "fi".
+    func testWithoutLigaturesEachSignStandsAlone() {
+        for text in ["fi", "ffl"] {
+            let signs = { (ligatures: Bool) in
+                let font = TextStyle.font("Hoefler Text", size: 20, ligatures: ligatures)
+                return CTLineGetGlyphCount(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font])))
+            }
+            XCTAssertLessThan(signs(true), text.count)
+            XCTAssertEqual(signs(false), text.count)
+        }
+    }
+
     func testFontsWithEvenLettersAreFound() {
         let fonts = TextFonts.look()
         XCTAssertTrue(fonts.contains("Menlo"))

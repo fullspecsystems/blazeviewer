@@ -1,7 +1,8 @@
 //! A text file as it's meant to be read, and its source (task #173).
 //!
 //! - **JSON** with a line for each value. That's a text of its own, in memory, so that it scrolls, wraps, selects and is searched like any
-//!   other. The source comes first, as the plan says.
+//!   other. The source comes first, and for a file that a program has squeezed into a few endless lines the formatted one.
+//! - **XML, SVG and CSS** in the same way, and only where they're squeezed: a tidy file has nothing to gain (`text_file/pretty.rs`).
 //! - **Markdown** as a page. The host draws it with its system's own letters, and the page comes first.
 //! - **Drawings**, an `.svg` or a `.scad`: the picture, and the source that somebody wrote. The picture comes first, and for the viewer the
 //!   file is one or the other (`text_file/drawing.rs`).
@@ -13,6 +14,7 @@ use super::text_file::{Open, Pages};
 use super::*;
 use crate::text_file::json::{self, Broken};
 use crate::text_file::markdown::{self, Leads, Page};
+use crate::text_file::pretty;
 use crate::text_file::session::{Asking, Input, Session, Trouble, Window};
 use crate::text_file::view::View;
 
@@ -26,42 +28,71 @@ pub(super) enum Form {
     Json,
     /// One value after the other.
     JsonLines,
+    /// XML and SVG.
+    Markup,
+    Css,
     Markdown,
     /// A picture for a text screen that has a text's ending.
     Art,
 }
 
-/// What somebody did with the last file of each kind. It isn't kept.
-#[derive(Clone, Copy, Debug)]
+/// What somebody did with the last file of each kind: whether it showed as its other form. It isn't kept, and until somebody chooses, each
+/// file shows in the form that's easier to read.
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Opens {
-    json: bool,
-    markdown: bool,
-    art: bool,
-}
-
-impl Default for Opens {
-    fn default() -> Self {
-        Opens {
-            json: false,
-            markdown: true,
-            art: true,
-        }
-    }
+    json: Option<bool>,
+    markup: Option<bool>,
+    css: Option<bool>,
+    markdown: Option<bool>,
+    art: Option<bool>,
 }
 
 impl Opens {
-    fn of(&mut self, form: Form) -> &mut bool {
+    fn of(&mut self, form: Form) -> &mut Option<bool> {
         match form {
             Form::Json | Form::JsonLines => &mut self.json,
+            Form::Markup => &mut self.markup,
+            Form::Css => &mut self.css,
             Form::Markdown => &mut self.markdown,
             Form::Art => &mut self.art,
         }
     }
 
+    /// Whether a file opens in its other form. `squeezed`: a program has put it into a few endless lines.
+    fn other(mut self, form: Form, squeezed: bool) -> bool {
+        self.of(form).unwrap_or(match form {
+            Form::Json | Form::Markup | Form::Css => squeezed,
+            Form::JsonLines => false,
+            Form::Markdown | Form::Art => true,
+        })
+    }
+
     /// Whether a text that's art opens as its picture.
     pub(super) fn art(&self) -> bool {
-        self.art
+        self.other(Form::Art, false)
     }
+}
+
+/// How a file can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// The picture it draws, or Markdown's page.
+    Preview,
+    /// Its text with a line for each value, tag or rule.
+    Formatted,
+    /// Its text as it's written.
+    Source,
+}
+
+/// The sides that a file has, for a host's switch. It always has its source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sides {
+    pub preview: bool,
+    pub formatted: bool,
+    /// The one that's on the screen, or on its way there.
+    pub now: Side,
+    /// Its preview is a picture, and not a page.
+    pub picture: bool,
 }
 
 /// Where the keys go in a page, which the host scrolls.
@@ -92,11 +123,54 @@ impl Form {
             Some(Form::Json)
         } else if is(&["jsonl", "ndjson"]) {
             Some(Form::JsonLines)
+        } else if is(MARKUP) {
+            Some(Form::Markup)
+        } else if is(&["css"]) {
+            Some(Form::Css)
         } else {
             is(&["nfo", "diz", "asc"]).then_some(Form::Art)
         }
     }
+
+    /// How it's written, if its other form is a text that Blaze puts in order.
+    fn kind(self) -> Option<pretty::Kind> {
+        match self {
+            Form::Json => Some(pretty::Kind::Json),
+            Form::Markup => Some(pretty::Kind::Markup),
+            Form::Css => Some(pretty::Kind::Css),
+            Form::JsonLines | Form::Markdown | Form::Art => None,
+        }
+    }
 }
+
+/// What's written in tags and is no page for a browser.
+const MARKUP: &[&str] = &[
+    "svg",
+    "xml",
+    "plist",
+    "xaml",
+    "gpx",
+    "kml",
+    "rss",
+    "atom",
+    "xsl",
+    "xslt",
+    "xsd",
+    "wsdl",
+    "resx",
+    "csproj",
+    "vbproj",
+    "vcxproj",
+    "storyboard",
+    "xib",
+    "entitlements",
+    "opf",
+    "ncx",
+    "dae",
+    "x3d",
+    "fodt",
+    "mathml",
+];
 
 /// Why there's no other form.
 enum Not {
@@ -123,18 +197,35 @@ fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
     if form == Form::Art {
         return Err(Not::Unread); // never asked for: its picture isn't made from the text
     }
-    let made = json::formatted(&text, form == Form::JsonLines);
+    let made = match form {
+        Form::Markup => pretty::markup(&text),
+        Form::Css => pretty::css(&text),
+        _ => json::formatted(&text, form == Form::JsonLines),
+    };
     made.map(|t| Made::Text(t.into_bytes()))
         .map_err(|e| match e {
             json::Trouble::TooLarge => Not::TooLarge,
             json::Trouble::Broken(Broken(at)) => {
-                let line = text.as_bytes()[..at]
-                    .iter()
-                    .filter(|b| **b == b'\n')
-                    .count();
+                let before = &text.as_bytes()[..at];
+                let line = before.iter().filter(|b| **b == b'\n').count();
                 Not::Broken(line as u64 + 1, at)
             }
         })
+}
+
+/// The lines that are loaded, as far as that goes. A line that's too long for one row goes on in the next.
+fn beginning(window: &Window) -> String {
+    let mut text = String::new();
+    for (n, line) in window.lines.iter().enumerate() {
+        if n > 0 && line.row.begins {
+            text.push('\n');
+        }
+        text.push_str(&line.shown.text);
+        if text.len() > pretty::BEGINNING {
+            break;
+        }
+    }
+    text
 }
 
 impl AppCore {
@@ -157,8 +248,93 @@ impl AppCore {
             Form::Markdown => self.text_view.draws_pages,
             // Only one that a look has found to be art. Most files with these endings are plain text.
             Form::Art => self.text_on_screen_is_art(),
+            // A tidy one would look nearly the same.
+            Form::Markup | Form::Css => self.open_text().is_some_and(|o| o.squeezed),
             _ => true,
         })
+    }
+
+    /// The sides of the file on the screen, and which one it shows. `None`: it only has one.
+    pub fn text_sides(&self) -> Option<Sides> {
+        let sides = |preview, formatted, now, picture| {
+            Some(Sides {
+                preview,
+                formatted,
+                now,
+                picture,
+            })
+        };
+        if self.art_picture_on_screen() {
+            return sides(true, false, Side::Preview, true);
+        }
+        let open = self.open_text();
+        // Also while it's being made, so that a host's switch doesn't jump to and fro.
+        let other = open.is_some_and(|o| o.made || o.making.is_some());
+        if let Some(item) = self.drawing_on_screen() {
+            let squeezed = match open {
+                Some(open) => open.squeezed,
+                None => self.text_view.drawing.says(self.content_gen, item),
+            };
+            if !crate::text_file::drawing::as_source() {
+                return sides(true, squeezed, Side::Preview, true);
+            }
+            // Before the text is there, as it will open.
+            let formatted = match open {
+                Some(open) if open.asked_form => other,
+                _ => squeezed && self.text_view.opens.other(Form::Markup, squeezed),
+            };
+            let now = if formatted {
+                Side::Formatted
+            } else {
+                Side::Source
+            };
+            return sides(true, squeezed, now, true);
+        }
+        let page = match self.text_form()? {
+            Form::Markdown => true,
+            Form::Art => return sides(true, false, Side::Source, true),
+            _ => false,
+        };
+        let now = match (other, page) {
+            (false, _) => Side::Source,
+            (true, true) => Side::Preview,
+            (true, false) => Side::Formatted,
+        };
+        sides(page, !page, now, false)
+    }
+
+    /// A click on a host's switch. The next file of this kind opens in the same way, until Blaze quits.
+    pub fn show_side(&mut self, side: Side) {
+        let Some(sides) = self.text_sides().filter(|s| s.now != side) else {
+            return;
+        };
+        if self.drawing_on_screen().is_none() {
+            return self.toggle_text_source(); // it has two
+        }
+        let formatted = match side {
+            Side::Preview => return self.show_drawings(false),
+            Side::Formatted if !sides.formatted => return,
+            side => side == Side::Formatted,
+        };
+        self.text_view.opens.markup = Some(formatted);
+        match (sides.now, formatted) {
+            (Side::Preview, _) => self.show_drawings(true), // and it opens as it was chosen
+            (_, true) => self.make_text(false),
+            (_, false) => self.show_the_source(),
+        }
+    }
+
+    /// What's on the screen is the text as it's written from now on, and not what was made from it.
+    pub(super) fn show_the_source(&mut self) {
+        let Some(open) = &mut self.text_view.open else {
+            return;
+        };
+        open.making = None;
+        if open.made {
+            self.turn_text();
+        } else {
+            self.text_changed();
+        }
     }
 
     /// The page that's on the screen instead of the source. The same one again has the same address.
@@ -239,7 +415,7 @@ impl AppCore {
     pub(super) fn toggle_text_source(&mut self) {
         // The picture of a text with colour codes goes back to its text, and the next one opens as text.
         if self.art_picture_on_screen() {
-            *self.text_view.opens.of(Form::Art) = false;
+            self.text_view.opens.art = Some(false);
             return self.show_art_as(false);
         }
         if self.drawing_on_screen().is_some() {
@@ -252,7 +428,7 @@ impl AppCore {
             return;
         };
         if let Some(form) = self.text_form() {
-            *self.text_view.opens.of(form) = source;
+            *self.text_view.opens.of(form) = Some(source);
         }
         if self.text_form() == Some(Form::Art) {
             return self.show_art_as(true);
@@ -271,13 +447,20 @@ impl AppCore {
         if open.is_none() {
             return;
         }
+        let name = self.open_text().map(|o| self.source.name(o.item));
+        let kind = name.and_then(Form::of).and_then(Form::kind);
         if let Some(open) = &mut self.text_view.open {
             open.asked_form = true;
+            let window = open.view.window();
+            open.squeezed = kind
+                .zip(window)
+                .is_some_and(|(kind, window)| pretty::is_squeezed(kind, &beginning(window)));
         }
         // Whether a text with one of scene art's endings is a picture, only a look into it says. Its answer turns it.
         self.look_for_art();
         let form = self.text_form().filter(|f| *f != Form::Art);
-        if form.is_some_and(|f| *self.text_view.opens.of(f)) {
+        let squeezed = self.open_text().is_some_and(|o| o.squeezed);
+        if form.is_some_and(|f| self.text_view.opens.other(f, squeezed)) {
             self.make_text(true);
         }
     }
@@ -290,22 +473,64 @@ impl AppCore {
         (parked && one).then_some(item)
     }
 
-    /// What's there beside the source is a picture, and not a page or a text that was put in order. For the sign that a host has for it.
-    pub fn preview_is_a_picture(&self) -> bool {
-        self.art_picture_on_screen()
-            || self.drawing_on_screen().is_some()
-            || self.text_form() == Some(Form::Art)
+    /// An `.svg` is on the screen as its picture, and somebody has stopped there: a worker reads its beginning, which says whether the switch
+    /// has a formatted side for it. Only a file on a drive, and nothing is downloaded.
+    pub(super) fn tick_drawing_look(&mut self, now: Instant, blazing: bool) -> Option<Instant> {
+        let at = self.content_gen;
+        let item = self.drawing_on_screen().filter(|_| !blazing)?;
+        if !crate::text_file::drawing::as_source() && !self.text_view.drawing.knows(at, item) {
+            let path = self.source.path(item).filter(|_| {
+                Form::of(self.source.name(item)) == Some(Form::Markup) && !self.file_not_here(item)
+            });
+            let look = path.map(|path| {
+                let (tell, answer) = std::sync::mpsc::channel();
+                let (place, path) = (crate::readers::Place::of(path), path.to_path_buf());
+                let readers = &self.text_view.readers;
+                readers.run(place, Default::default(), move || {
+                    let _ = tell.send(crate::text_file::drawing::is_squeezed(&path));
+                });
+                answer
+            });
+            self.text_view.drawing = DrawingLook {
+                of: Some((at, item)),
+                coming: look,
+                squeezed: false,
+            };
+        }
+        let look = &mut self.text_view.drawing;
+        let answer = look.coming.as_ref()?.try_recv();
+        if answer == Err(std::sync::mpsc::TryRecvError::Empty) {
+            return Some(now + self.frame_interval);
+        }
+        (look.coming, look.squeezed) = (None, answer == Ok(true));
+        if look.squeezed {
+            self.emit_panels_changed(); // the switch has one side more
+        }
+        None
     }
 
-    /// From now on, all drawings show as their source, or as pictures again. The one on the screen is read anew, and what was decoded ahead of it
-    /// goes with that.
+    /// It changes its side, and hasn't been shown with the new one yet. If nobody had seen the old one either, nobody knows which file this is, and
+    /// Delete or Quick Sort have to wait.
+    pub(super) fn drawing_is_on_its_way(&self) -> bool {
+        let shown = self
+            .presented_epoch
+            .is_some_and(|at| at >= self.content_epoch);
+        let here = self.drawing_on_screen();
+        here.is_some() && here == self.text_view.turning && !shown
+    }
+
+    /// From now on, all drawings show as their source, or as pictures again. The file on the screen is read anew if it's one, or if there's one
+    /// near it: what was decoded ahead is the other side.
     pub(super) fn show_drawings(&mut self, source: bool) {
         use crate::text_file::drawing;
         if drawing::as_source() == source {
             return;
         }
+        let unseen = self.text_is_unseen();
         drawing::show_source(source);
-        let is_one = |core: &Self, item: usize| drawing::is_drawing(core.source.name(item));
+        let is_one = |core: &Self, item: usize| {
+            item < core.source.len() && drawing::is_drawing(core.source.name(item))
+        };
         let known = self.meta_cache.keys().chain(self.failed.iter()).copied();
         for item in known.collect::<Vec<_>>() {
             if is_one(self, item) {
@@ -315,9 +540,17 @@ impl AppCore {
                 self.forget_details(item);
             }
         }
-        if let Some(item) = self.displayed_item.filter(|&i| is_one(self, i)) {
+        let Some(here) = self.displayed_item else {
+            return;
+        };
+        let one = is_one(self, here);
+        if one {
             self.leave_live_model();
-            self.read_again(item, None);
+            self.text_view.turning = unseen.then_some(here);
+        }
+        let near = self.targets.iter().chain(&self.target_item);
+        if one || near.copied().any(|i| is_one(self, i)) {
+            self.read_again(here, None);
         }
     }
 
@@ -408,7 +641,12 @@ impl AppCore {
         match why {
             Not::Broken(line, at) => {
                 let line = hud::format_thousands(line);
-                self.show_toast(&format!("Line {line} isn't valid JSON"));
+                let name = self.open_text().map(|o| self.source.name(o.item));
+                let what = match name.and_then(Form::of) {
+                    Some(Form::Markup) => "XML",
+                    _ => "JSON",
+                };
+                self.show_toast(&format!("Line {line} isn't valid {what}"));
                 let Some(open) = &mut self.text_view.open else {
                     return;
                 };
@@ -448,6 +686,24 @@ impl AppCore {
         self.text_changed();
         self.go_on_reading(false);
         self.emit_panels_changed();
+    }
+}
+
+/// Whether the `.svg` on the screen is squeezed, while only its picture is there.
+#[derive(Default)]
+pub(super) struct DrawingLook {
+    of: Option<(u64, usize)>,
+    coming: Option<std::sync::mpsc::Receiver<bool>>,
+    squeezed: bool,
+}
+
+impl DrawingLook {
+    fn knows(&self, deck: u64, item: usize) -> bool {
+        self.of == Some((deck, item))
+    }
+
+    fn says(&self, deck: u64, item: usize) -> bool {
+        self.knows(deck, item) && self.squeezed
     }
 }
 

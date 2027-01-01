@@ -13,6 +13,7 @@ pub mod lines;
 pub mod markdown;
 pub mod names;
 pub mod paint;
+pub mod pretty;
 pub mod proven;
 pub mod rows;
 pub mod session;
