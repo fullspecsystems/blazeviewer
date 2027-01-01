@@ -92,9 +92,9 @@ impl Drop for Forced {
 
 /// What a file called `name` holds, if text files are [`enabled`] and that's one.
 pub fn kind_of(name: &str) -> Option<names::TextKind> {
-    if enabled() {
-        names::kind_of(name)
-    } else {
-        None
+    if !enabled() {
+        return None;
     }
+    let design = || drawing::is_only_text(name).then_some(names::TextKind::Code);
+    names::kind_of(name).or_else(design)
 }

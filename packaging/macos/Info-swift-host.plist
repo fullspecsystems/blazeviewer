@@ -341,7 +341,9 @@
 			</array>
 		</dict>
 		<dict>
-			<!-- Offered under Open With, and never the program that a double-click starts (task #173). HTML and RTF are left out. -->
+			<!-- Offered under Open With, and never the program that a double-click starts (task #173). Only the most general type
+			     does that: with public.json, public.yaml, Markdown's or CSV's own type here, Blaze took them over from TextEdit,
+			     which only has the general ones (measured on macOS 27, 2027-01-01). -->
 			<key>CFBundleTypeName</key>
 			<string>Text Document</string>
 			<key>CFBundleTypeRole</key>
@@ -352,12 +354,7 @@
 			<string>BlazeViewer</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>public.plain-text</string>
-				<string>public.json</string>
-				<string>public.xml</string>
-				<string>public.yaml</string>
-				<string>net.daringfireball.markdown</string>
-				<string>public.comma-separated-values-text</string>
+				<string>public.text</string>
 			</array>
 		</dict>
 		<dict>

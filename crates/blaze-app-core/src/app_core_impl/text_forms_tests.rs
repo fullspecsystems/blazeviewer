@@ -121,6 +121,7 @@ const DRAWING: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4
 fn a_drawing_has_its_source_too() {
     use crate::media::Media;
     use crate::video::{classify_library_file, file_kind, item_kind, LibraryItemKind};
+    crate::text_file::drawing::tests::OPENSCAD.set(Some(true));
     let mut b = files(&[
         ("a.svg", DRAWING),
         ("b.SCAD", "// a box\ncube(3);"),

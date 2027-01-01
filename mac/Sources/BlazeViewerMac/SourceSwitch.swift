@@ -51,7 +51,7 @@ struct SourceSwitch: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.primary.opacity(on ? 1 : 0.7))
+        .foregroundStyle(.primary.opacity(on ? 1 : 0.82))
         .help("Show \(name) (⌥⌘U)")
         .accessibilityLabel(name)
         .accessibilityAddTraits(on ? .isSelected : [])

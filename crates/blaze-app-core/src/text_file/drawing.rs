@@ -8,11 +8,25 @@ use super::names::TextKind;
 
 /// A drawing whose file is a text that people read and write. An `.svgz` is compressed, and a `.dxf` is a text for programs.
 pub fn is_drawing(name: &str) -> bool {
-    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
-    super::enabled()
-        && ["svg", "scad"]
-            .iter()
-            .any(|e| e.eq_ignore_ascii_case(ending))
+    super::enabled() && (ends_with(name, "svg") || ends_with(name, "scad") && openscad_is_there())
+}
+
+/// An OpenSCAD design where there's no OpenSCAD to draw it: then it's a text like any other, and has only its source.
+pub(super) fn is_only_text(name: &str) -> bool {
+    ends_with(name, "scad") && !openscad_is_there()
+}
+
+fn ends_with(name: &str, ending: &str) -> bool {
+    let mine = name.rsplit_once('.').map(|(_, mine)| mine);
+    mine.is_some_and(|mine| mine.eq_ignore_ascii_case(ending))
+}
+
+fn openscad_is_there() -> bool {
+    #[cfg(test)]
+    if let Some(there) = tests::OPENSCAD.get() {
+        return there;
+    }
+    blaze_decode::is_supported_extension("scad")
 }
 
 /// What the viewer shows instead of the picture, if it shows the source.
@@ -69,5 +83,29 @@ impl AsFiles {
 impl Drop for AsFiles {
     fn drop(&mut self) {
         AS_FILES.set(self.0);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    thread_local! {
+        /// Whether a test's computer has OpenSCAD. `None`: as this one is.
+        pub(crate) static OPENSCAD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn a_design_without_openscad_is_a_text() {
+        OPENSCAD.set(Some(true));
+        assert!(is_drawing("box.scad") && is_drawing("A.SVG"));
+        assert_eq!(crate::text_file::kind_of("box.scad"), None);
+        OPENSCAD.set(Some(false));
+        assert!(!is_drawing("box.SCAD") && is_drawing("a.svg"));
+        assert_eq!(crate::text_file::kind_of("box.SCAD"), Some(TextKind::Code));
+        assert_eq!(crate::text_file::kind_of("a.svg"), None);
+        for other in ["a.svgz", "b.dxf", "scad", "c.txt"] {
+            assert!(!is_drawing(other), "{other}");
+        }
     }
 }
