@@ -7,6 +7,34 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-01
+
+### Highlights
+
+**Browse your files.** Press Command-B, or Ctrl+B on Windows and Linux, for
+a file browser beside the picture. It has your favorite folders, your drives
+and the size of every folder. Click a photo and it's on screen.
+
+**Tidy up while you look.** Rename, move, copy and delete files and whole
+folders, or drag them to Finder or File Explorer. Undo takes back what you
+did in Blaze, step by step.
+
+**Rename hundreds at once.** Number them, replace text, or build names from
+a photo's date or a song's artist and title. You see every new name before
+anything changes.
+
+**Look inside archives.** Their folders open as on a disk, and disc images
+(.iso) do, too.
+
+**Karaoke.** The words of songs with CD+G graphics move with the music.
+
+**Some keys have moved.** Quick Sort is Shift with a number now, so a number
+typed by mistake can't move a photo. Fit is 9, and Crop to Fill is 8. You can
+change them in Settings > Shortcuts.
+
+**More careful with your files.** If a drive is unplugged or a server goes
+away while Blaze moves your photos, it says so, and they stay where they were.
+
 ### Added
 
 - **Browse**, a file browser beside the picture. Press Command-B on the Mac, or Ctrl+B on Windows and Linux. It has a sidebar with
@@ -3008,7 +3036,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.2...v0.12.0
 [0.11.2]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.10.0...v0.11.0

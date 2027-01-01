@@ -3467,6 +3467,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 444,
+        "title": "A photo dragged to Finder or File Explorer leaves its .xmp and its Live Photo video behind",
+        "description": "Blaze's own move takes along what belongs to a photo and isn't in the list (All Files off). A drag out hands over exactly the rows, as Finder and File Explorer do with theirs, and since 2026-12-31 such a drag moves the files on the same drive. So the photo goes, and its .xmp, which has no row, stays behind without a word. Nothing is lost, and Finder's or Explorer's Undo brings the photo back. Before, the drag copied the photo alone. To decide: hand over the whole pair in the normal view, on the Mac and on Windows, and whether Copy does the same. Found by Fabio on 2027-01-01.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
