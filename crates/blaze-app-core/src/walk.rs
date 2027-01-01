@@ -20,6 +20,18 @@ enum Kind {
     Other,
 }
 
+/// A file that somebody once looked into may be another one by now, and what it is decides what's beside it. So it's asked before
+/// [`place_texts`], for the files of the folder that's being listed, and not for every remembered file before the first folder is read.
+/// It asks the disk, which whoever only counts a folder doesn't.
+pub(crate) fn look_again<T>(all: &mut [T], entry: impl Fn(&mut T) -> &mut Entry + Copy) {
+    if !crate::text_file::enabled() {
+        return;
+    }
+    for file in all.iter_mut().map(entry).filter(|e| e.is_file()) {
+        crate::text_file::proven::look_again(file.path());
+    }
+}
+
 /// Say of each text file what it is among the others in its folder.
 pub(crate) fn place_texts<T>(all: &mut [T], entry: impl Fn(&mut T) -> &mut Entry + Copy) {
     if !crate::text_file::enabled() {
@@ -187,6 +199,7 @@ impl Walk {
 
     fn read(&self, folder: &Path, depth: usize) -> Vec<Entry> {
         let mut entries = self.names(folder, depth);
+        look_again(&mut entries, |e| e);
         place_texts(&mut entries, |e| e);
         entries
     }

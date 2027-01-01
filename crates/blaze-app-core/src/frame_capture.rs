@@ -176,6 +176,10 @@ fn profiled_still(
     if crate::scene_art::is_art_name(source.name(item)) {
         return None;
     }
+    // Nor is a file read whose name doesn't say that it's a picture: it can be anything, of any size.
+    if !crate::engine::name_says_picture(source, item) {
+        return None;
+    }
     let bytes = source.bytes(item).ok()?;
     let src = blaze_decode::decode_named_bytes_for_export(
         &crate::engine::item_decode_name(source, item),

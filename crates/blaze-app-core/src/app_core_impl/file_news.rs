@@ -153,6 +153,10 @@ impl AppCore {
             if changed && source.song_inside(item).is_some() {
                 crate::engine::is_packed_song(source.as_ref(), item);
             }
+            // And code can be a recording now, or a text with no ending something else: what a look once said is asked again.
+            if changed {
+                crate::text_file::proven::look_again(&path);
+            }
             _ = tell.send(stamp);
         });
         Some(now + SOON)

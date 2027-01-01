@@ -83,6 +83,42 @@ fn an_edited_photo_is_read_again() {
 }
 
 /// One photo on and back, which had the old picture as well. And a neighbour that's changed before anybody has got there.
+/// A file on screen that becomes another one may be another kind of file, too: a recording where the code was. What a look
+/// once said of it is asked again before it's read anew, or the recording is opened as a text and fails as one (the
+/// second look at the repairs, 2027-01-01).
+#[test]
+fn a_file_thats_another_kind_now_is_looked_into_again() {
+    use crate::text_file::proven;
+    use crate::video::LibraryItemKind;
+    let mut r = rig();
+    let clip = r._dir.path().join("clip.mts");
+    write(&clip, "export const a = 1;", 3600);
+    proven::look(&clip);
+    assert!(matches!(
+        proven::known(&clip),
+        Some(LibraryItemKind::Text(_))
+    ));
+    r.files.push(clip.clone());
+    r.core.source = Arc::new(FsSource::new(r.files.clone()));
+    r.core.playlist = Playlist::new(r.files.len(), 0);
+    let gen = r.core.content_gen;
+    r.core.still_there.news.came(3, gen);
+    assert_eq!(r.go(3), 0);
+    let mut packets = vec![0u8; 188 * 20];
+    packets.iter_mut().step_by(188).for_each(|b| *b = 0x47);
+    std::fs::write(&clip, packets).unwrap();
+    let file = std::fs::File::options().write(true).open(&clip).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(10))
+        .unwrap();
+    drop(file);
+    r.core.still_there.news.look_again();
+    assert_eq!(r.looks(), 1);
+    assert!(matches!(
+        proven::known(&clip),
+        Some(LibraryItemKind::Video(_))
+    ));
+}
+
 #[test]
 fn its_seen_on_coming_back_to_the_photo() {
     let mut r = rig();
