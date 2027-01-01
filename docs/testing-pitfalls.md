@@ -307,6 +307,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **The same with a network drive that's connected in a virtual Mac:** even an `ls` of it through the tool that runs your commands hangs, and macOS asks whether that tool may
   "access files on a network volume". An `ls` of Desktop, Documents or Downloads asks the same way. Don't read a share from in there. Send the files in from the host instead, as a `tar` over the command channel. (Hit 2026-12-31.)
 
+- **A table's headings look right drawn off screen (`cacheDisplay`) and wrong in the window, or the other way round.** In a window, AppKit blends the headings with what's behind them, so a small view in
+  the table's own colour comes out as a lighter bar. Drawn off screen there's no blending: the same view is invisible, and a mask that's right in the window turns the headings black in dark. And a header
+  view with a `draw` of its own gets an older look altogether. Anything about a table's headings needs a picture of a real window, in dark and in light. (Hit 2026-12-31.)
+
 ## When something only appears after a click
 
 - **Work is done, but the screen shows it once the mouse moves or a key is pressed.** That's a real bug, and tests rarely see
