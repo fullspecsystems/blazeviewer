@@ -144,7 +144,11 @@ impl AppCore {
     /// What to draw. Nothing until the first rows have come.
     pub fn text_frame(&self) -> Option<Frame> {
         let open = self.open_text()?;
-        open.view.window().is_some().then(|| open.view.frame())
+        let mut frame = open.view.window().is_some().then(|| open.view.frame())?;
+        if self.text_margin() == 0 {
+            frame.lines.iter_mut().for_each(|l| l.number = None);
+        }
+        Some(frame)
     }
 
     /// Why there's no text, in the words of a card.
@@ -377,6 +381,10 @@ impl AppCore {
             Action::ScaleFit | Action::ScaleOriginal => {
                 self.text_resized(SIZE - self.settings.text_size);
             }
+            Action::RotateCw | Action::RotateCcw | Action::SaveRotation => {
+                self.show_toast("Text files can't be rotated");
+            }
+            Action::ScaleFill => {}
             _ => return false,
         }
         true

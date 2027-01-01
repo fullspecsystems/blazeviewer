@@ -193,6 +193,8 @@ fn line_numbers_are_on_except_for_short_documents() {
         b.core.mark_resolved(item);
         b.settle();
         assert_eq!(b.core.text_margin(), margin, "{item}");
+        let numbered = b.core.text_frame().unwrap().lines[0].number.is_some();
+        assert_eq!(numbered, margin > 0, "{item}");
     }
     b.core.settings.text_line_numbers = AsFits::Never;
     b.core.text_settings_changed();
@@ -323,4 +325,28 @@ fn colours_follow_the_scrolling() {
             .iter()
             .all(|l| l.spans.iter().all(|s| s.to as usize <= l.text.len())));
     }
+}
+
+/// Nothing of a text is recognized, described, turned or exported, and nothing is sent for it.
+#[test]
+fn commands_for_pictures_leave_a_text_alone() {
+    let mut b = files(&[("a.txt", "one")]);
+    assert!(b.core.no_picture().is_some());
+    for action in [
+        Action::DescribeImage,
+        Action::AskImage,
+        Action::CopyImageText,
+        Action::RotateCw,
+    ] {
+        b.core.dispatch_action(action);
+        assert!(
+            b.core.describe_scan.is_none() && b.core.rotations.is_empty(),
+            "{action:?}"
+        );
+        // In a message, or in the tab that it opens.
+        let said = b.core.toast_native.is_some() || b.core.panels.inspector.is_some();
+        assert!(said, "{action:?} says why");
+        b.core.toast_native = None;
+    }
+    assert!(!b.core.can_export());
 }

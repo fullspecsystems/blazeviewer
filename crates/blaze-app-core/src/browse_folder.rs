@@ -290,7 +290,9 @@ impl Listing {
         let sign = |k| {
             matches!(
                 k,
-                LibraryItemKind::Archive(_) | LibraryItemKind::PhotoLibrary
+                LibraryItemKind::Archive(_)
+                    | LibraryItemKind::PhotoLibrary
+                    | LibraryItemKind::Text(_)
             )
         };
         kind.is_some_and(|k| !sign(k)) && !self.is_other(entry)

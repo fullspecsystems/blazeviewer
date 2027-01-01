@@ -2533,6 +2533,7 @@ final class CoreModel {
     /// thumbnail, which it has none of (task #105). Typed off the path: the strip never
     /// opens an archive to fill a cell.
     func thumbArchive(_ i: Int) -> Bool { core.thumb_archive(UInt(i)) }
+    func thumbText(_ i: Int) -> Bool { core.thumb_text(UInt(i)) }
     func thumbRotation(_ i: Int) -> Int { Int(core.thumb_rotation(UInt(i))) }
     func thumbFailed(_ i: Int) -> Bool { core.thumb_failed(UInt(i)) }
 
@@ -2621,6 +2622,12 @@ final class CoreModel {
             item.representedObject = id
             menu.addItem(item)
         }
+        let text = core.text_presented()
+        if text {
+            if core.text_has_selection() { add("copy", "Copy") }
+            add("select_all", "Select All")
+            menu.addItem(.separator())
+        }
         if pdfText.hasSelection {
             add("copy_pdf_text", "Copy Text")
             menu.items.last?.keyEquivalent = "c"
@@ -2631,14 +2638,16 @@ final class CoreModel {
         add("random", "Random")
         add("random_prev", "Previous Random")
         menu.addItem(.separator())
-        add("rotate_ccw", "Rotate Left")
-        add("rotate_cw", "Rotate Right")
-        menu.addItem(.separator())
+        if !text {
+            add("rotate_ccw", "Rotate Left")
+            add("rotate_cw", "Rotate Right")
+            menu.addItem(.separator())
+        }
         add("toggle_selected", selectedHere ? "Uncheck" : "Check")
         // Flicker compare (task #43): the pin item flips to its unpin reading on the
         // pinned photo; the flip appears only once a pin exists (menu-bar parity).
-        add("compare_pin", comparePinnedHere ? "Unpin from Compare" : "Pin for Compare")
-        if comparePinned {
+        if !text { add("compare_pin", comparePinnedHere ? "Unpin from Compare" : "Pin for Compare") }
+        if comparePinned, !text {
             add("compare_toggle", "Compare with Pinned")
         }
         if hasMotion {
@@ -2647,12 +2656,17 @@ final class CoreModel {
         menu.addItem(.separator())
         add("slideshow", "Start/Stop Slideshow")
         menu.addItem(.separator())
-        add("copy", core.pdf_page_key().valid ? "Copy Page as Image" : "Copy Image")
+        // With nothing selected, Copy means the file.
+        if !text {
+            add("copy", core.pdf_page_key().valid ? "Copy Page as Image" : "Copy Image")
+        } else if !core.text_has_selection() {
+            add("copy", "Copy File")
+        }
         let library = core.tree_is_library()
         if !library { add("copy_path", "Copy File Path") }
-        add("copy_image_details", "Copy Image Details")
-        add("copy_text", "Copy Text from Image")
-        if !library {
+        add("copy_image_details", text ? "Copy Details" : "Copy Image Details")
+        if !text { add("copy_text", "Copy Text from Image") }
+        if !library, !text {
             menu.addItem(.separator())
             add("describe", "Describe Image")
             add("ask_image", "Ask About Image…")

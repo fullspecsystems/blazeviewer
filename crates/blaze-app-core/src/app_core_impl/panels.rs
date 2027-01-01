@@ -903,6 +903,10 @@ impl AppCore {
         if self.current_nothing_to_show() {
             return Some(self.current_decode_error());
         }
+        // Its words are text already, and nothing of it is sent anywhere.
+        if self.displayed_item.is_some_and(|i| self.item_is_text(i)) {
+            return Some("This is a text file, not a picture".into());
+        }
         self.song_card().map(|_| NO_COVER.into())
     }
 

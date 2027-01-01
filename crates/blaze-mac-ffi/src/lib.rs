@@ -1419,6 +1419,11 @@ impl AppCoreHandle {
     /// draws the door artwork here instead, from the same one-time asset the card uses.
     /// It never touches the archive — the strip has no more right to decompress one than
     /// the prefetch ring does.
+    /// Whether the cell is a text file, which has its system's icon.
+    fn thumb_text(&self, i: usize) -> bool {
+        self.core.item_is_text(i)
+    }
+
     fn thumb_archive(&self, i: usize) -> bool {
         self.core.item_archive_kind(i).is_some()
     }
@@ -8221,6 +8226,7 @@ mod ffi {
         fn thumb_name(&self, i: usize) -> String;
         fn thumb_day(&self, i: usize) -> String;
         fn thumb_archive(&self, i: usize) -> bool;
+        fn thumb_text(&self, i: usize) -> bool;
         fn thumb_badge(&self, i: usize) -> u8;
         fn thumb_burst(&self, i: usize) -> usize;
         fn thumb_rotation(&self, i: usize) -> u8;
