@@ -19,6 +19,10 @@ impl AppCore {
                 false => crate::command_target::NOTHING_SELECTED,
             });
         }
+        // Pasted in File Explorer, what was cut leaves its folder. Nothing leaves a photo library by way of Blaze.
+        if cut && !Self::may_be_moved_away(&files) {
+            return self.show_toast(crate::delete::IN_PHOTO_LIBRARY);
+        }
         let what = match &files[..] {
             [one] => crate::browse_picks::short(&crate::fs_tree::display_name(one)),
             all => crate::batch::count(all.len(), all.iter().all(|f| crate::batch::is_picture(f))),
