@@ -5911,7 +5911,15 @@ unsafe fn blend_coverage(hdc: HDC, r: RECT, side: i32, color: u32, coverage: &[u
 }
 
 /// `color` put over `hdc` at `x`, `y`, `w` by `h` pixels, as much in each pixel as `coverage` says (row by row).
-unsafe fn blend_area(hdc: HDC, x: i32, y: i32, w: i32, h: i32, color: u32, coverage: &[u8]) {
+pub(crate) unsafe fn blend_area(
+    hdc: HDC,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: u32,
+    coverage: &[u8],
+) {
     if w <= 0 || h <= 0 || coverage.len() < (w * h) as usize {
         return;
     }

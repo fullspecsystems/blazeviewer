@@ -56,6 +56,8 @@ with any pre-release suffix carried only by the tag.
   title in the menu bar could do nothing, or something else.
 - Windows: Blaze no longer needs Microsoft's Visual C++ runtime on the PC. Where it was missing, Setup stopped to download it and
   asked for admin rights, and the portable version didn't start.
+- Windows: the toolbar's icons were faint at 125%, 150% and 175% display scaling, with some lines only half as dark as
+  others. They're as dark as at 100% now.
 
 ## [0.12.0] - 2027-01-01
 
