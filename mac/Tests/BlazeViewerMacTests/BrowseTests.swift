@@ -3376,8 +3376,8 @@ final class BrowseTests: XCTestCase {
         XCTAssertNil(none(day2 + "/", day2), "a folder into itself")
         XCTAssertNil(BrowseDrop.plan(browse, [], into: day2, allowed: .every, keys: []))
 
-        XCTAssertTrue(BrowseDrop.offers(.withinApplication).isSuperset(of: [.move, .copy, .generic]))
-        XCTAssertEqual(BrowseDrop.offers(.outsideApplication), .copy, "another program gets copies")
+        // Finder gets the same as Browse itself, and moves them on the same drive (the owner, 2026-12-31). Nobody is told that they may be deleted.
+        XCTAssertEqual(BrowseDrop.offers, [.move, .copy, .generic])
 
         // What a drag carries: a folder has a slash at its end, also when Finder names it by a number.
         let (_, table, _) = try aList()
@@ -3654,6 +3654,27 @@ final class BrowseTests: XCTestCase {
             XCTAssertEqual(menu.count, 0, file)
             XCTAssertTrue(text.contains("model.panelAction("), file)
         }
+    }
+
+    /// What a drag to Finder does on the same drive: another program takes files and a folder out of the listed one. They go from the list, also the one on screen and a checked one, and are back
+    /// after its Undo.
+    func testFilesThatFinderTakesAwayAndBringsBack() throws {
+        open("Iceland")
+        browse.click(BrowseAt(row: 1, version: browse.state.version))
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        XCTAssertTrue(core.browse_check(browse.state.version, 3, false))
+        wait("checked") { browse.checkedFiles.count == 1 }
+        func names() -> [String] { (0..<browse.state.rows).compactMap { browse.row(BrowseAt(row: $0, version: browse.state.version))?.name } }
+        let before = names()
+        let went = [before[0], before[1], before[3]]
+        let there = root.appending(path: "Taken")
+        try FileManager.default.createDirectory(at: there, withIntermediateDirectories: false)
+        for name in went { try FileManager.default.moveItem(at: root.appending(path: "Iceland/" + name), to: there.appending(path: name)) }
+        core.browse_folder_changed(root.appending(path: "Iceland").path) // as the Mac tells it
+        wait("gone from the list") { names() == before.filter { !went.contains($0) } }
+        for name in went { try FileManager.default.moveItem(at: there.appending(path: name), to: root.appending(path: "Iceland/" + name)) }
+        core.browse_folder_changed(root.appending(path: "Iceland").path) // as the Mac tells it
+        wait("back in the list") { names() == before }
     }
 
     // MARK: View > Hide Sidebar

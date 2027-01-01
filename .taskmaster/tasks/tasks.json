@@ -3440,6 +3440,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 441,
+        "title": "Windows: files dragged from Browse to File Explorer are only copied",
+        "description": "On the Mac, files dragged from Browse to Finder are moved on the same drive and copied to another one since 2026-12-31, as the owner expects it from Finder. On Windows a drag offers Copy and Link only, and File Explorer moves on the same drive as well. So offer Move too, and let whoever takes the files decide. Blaze must never delete the originals itself: Explorer moves them by its own means (an optimized move), and a program that answers Move without doing it leaves a copy behind, which is harmless. To be tried in the ARM64 VM with Explorer and Directory Opus: the same drive, another one, Ctrl and Shift held, a program that isn't a file manager, the photo on screen moved away, and Explorer's Undo. The owner wants the same rule on Windows. The system's own keys come with it: Shift moves and Ctrl copies.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

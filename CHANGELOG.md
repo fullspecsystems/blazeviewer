@@ -53,6 +53,7 @@ with any pre-release suffix carried only by the tag.
   leads back to it.
 - Rename, move, copy and delete files and whole folders in Browse, and make new ones. Drag them onto a folder, or copy and paste them,
   also from and to Finder or Explorer. Undo takes each step back. Nothing is replaced: a file whose name is taken gets a number.
+  On the Mac, files that you drag to Finder are moved on the same drive and copied to another one, as in Finder itself.
 - On the Mac, drag the icon in the title bar onto a folder in Browse to move the file you're viewing.
 - Rename many files at once. Select them in Browse and choose Rename: replace text, add text, number them, or build the names
   from what's in the files, such as Artist / Album / 01 Title for music, or Year / Month / Date for photos. A list shows every new name

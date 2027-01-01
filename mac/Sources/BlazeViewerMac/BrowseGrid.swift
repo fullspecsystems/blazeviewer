@@ -302,9 +302,8 @@ final class BrowseTile: NSView, NSDraggingSource {
         return true
     }
 
-    /// Within Blaze the files may be moved into another folder. Another program gets copies only.
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        BrowseDrop.offers(context)
+        BrowseDrop.offers
     }
 }
 

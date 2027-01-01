@@ -264,6 +264,9 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
     narrow window has taken, the window gives back. Windows and Linux never touched the setting.
   - **What lies on the photo or under its thumbnails means the photo or the checked files, wherever the keys are** (the owner found that the X in the corner did nothing and its circle checked the blue rows):
     `CoreModel.panelAction` on the Mac, as `DispatchAction` on Windows and Linux. The toolbar, the menus and the keys go by where somebody is (`browse_command`). A test keeps the panels from `menuAction`.
+  - **Files dragged to Finder are moved on the same drive and copied to another one** (the owner, Mac): `BrowseDrop.offers` is the same for other programs as within Browse. They decide, as with Finder's own
+    files, and Finder's Undo brings back what it moved. Only copies were offered before, and a copy left
+    behind without anybody noticing is worse than a move that Undo takes back, for privacy, too (the owner). The keys are the system's own: whoever takes the files goes by them. A folder dragged out of the sidebar is still copied. Windows still offers Copy and Link only: open, see #441.
   - **The cards have real pictures** (the owner, Mac): macOS's own icon for a Photos library, and its PDF page with a padlock for a locked PDF (`CardArt`, asked for when it's drawn, so none of Apple's artwork
     is in the repository). The same padlock lies on the folder of an archive with something encrypted, on every system (`Contents::is_locked`); RAR and 7z with their names in the open are #440. The owner
     supplied the padlock (`assets/padlock.webp`, made with Gemini, 2026-12-31).

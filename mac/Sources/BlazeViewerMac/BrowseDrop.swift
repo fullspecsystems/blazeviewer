@@ -15,11 +15,10 @@ enum BrowseDrop {
         keys.contains(.option) ? .copy : keys.contains(.command) ? .move : .usual
     }
 
-    /// What a drag out of Browse offers. Within Blaze the files may be moved, into another folder of Browse. Another
-    /// program gets copies only, as before: Undo here can't bring back what Finder has moved.
-    static func offers(_ context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? [.copy, .move, .generic] : .copy
-    }
+    /// What a drag out of the list or the grid offers, to another folder of Browse and to another program. As with Finder's own files, whoever takes them decides: on the same drive Finder moves
+    /// them, and to another one it copies. Option asks for a copy and Command for a move (the owner, 2026-12-31; until then other programs got copies only). What Finder has moved, Finder's
+    /// Undo brings back.
+    static let offers: NSDragOperation = [.copy, .move, .generic]
 
     /// What a drop would do: the sign for the pointer, and how the core is asked for it.
     struct Plan: Equatable {

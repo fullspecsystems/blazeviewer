@@ -999,8 +999,7 @@ struct BrowseList: NSViewRepresentable {
                     showSelection()
                 },
                 clicked: { [weak self] in self?.click(row: -1) })
-            table.setDraggingSourceOperationMask(BrowseDrop.offers(.withinApplication), forLocal: true)
-            table.setDraggingSourceOperationMask(BrowseDrop.offers(.outsideApplication), forLocal: false)
+            for local in [true, false] { table.setDraggingSourceOperationMask(BrowseDrop.offers, forLocal: local) }
             table.registerForDraggedTypes([.fileURL])
             table.dragLeft = { [unowned table] in table.ringed = false }
             table.setAccessibilityLabel("Files and folders")
