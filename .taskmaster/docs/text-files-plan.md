@@ -23,10 +23,12 @@ From JD, 1 January 2027. The idea is to separate files written for a person from
 - **Documents show by default:** `.txt`, `.md`, `.nfo`, `.diz` and the others listed below. Next and Previous stop on them among pictures too. A `how-we-got-here.txt` belongs with the trip's photos.
 - **Code and data** (`.rs`, `.json`, `.xml`, `.yml` and the rest) show when the folder has more text files, documents included, than pictures, films, songs and PDFs together. So a code folder with a picture or two shows everything, and a photo folder skips its metadata.
 - **Opening a code or data file that is being skipped** brings the folder's other text files along, as opening a song does when songs are hidden (`Shown::opened_at`).
-- **Sidecars count as Other Files,** whatever their ending, and not towards the majority. A sidecar is a text file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`. Next never stops on one, but opening it shows it. Test this with a folder for training an image model: thousands of pairs like `0001.png` and `0001.txt`, where no `.txt` may show.
+- **Sidecars count as Other Files,** whatever their ending, and not towards the majority. A sidecar is a file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`. Next never stops on one, but opening it shows it. Test this with a folder for training an image model: thousands of pairs like `0001.png` and `0001.txt`, where no `.txt` may show.
+- **`quick_sort::companions_in` says what a sidecar is,** so that Browse, Move and Quick Sort can't disagree. It has the list of endings, knows both ways of naming, and decides which of two pictures with the same name gets one.
 - **Each folder decides for itself.** With Include Subfolders on, a majority over the whole tree would be known only at the end, and files would appear or vanish late.
 - **Slideshows leave all text out,** documents too, as they pass over songs today. For JD to confirm.
-- **Sidecars stay companions.** As long as Other Files is unchecked, a sidecar goes along when its photo is moved or deleted, as `.xmp` does today. `sees_all_files` then asks about that check. Quick Sort already moves a `.txt`, `.json` or `.xmp` of the same name. Check its message and its Undo.
+- **Sidecars stay companions.** As long as Other Files is unchecked, a sidecar goes along when its photo is moved, copied or renamed, as now. `sees_all_files` then asks about that check. Check Quick Sort's message and its Undo as well.
+- **Deleting a photo leaves its sidecars,** on purpose, as now. Without the photo, its `.txt` is an ordinary document and appears in the list. Nothing is deleted without being named, and what's left can be seen.
 - Opening any text file opens it in Blaze, without the question about another app.
 
 The folder's count follows what the folder shows by itself. The viewer's "3 / 41" follows its own list.
