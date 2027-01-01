@@ -17,7 +17,7 @@ pub const MOST: u64 = 2 * CUT + REACH;
 /// one, within this many bytes. If there's none, a letter may be torn there, and is shown as unreadable.
 const REACH: u64 = 256;
 /// What's read at once.
-const BLOCK: u64 = 64 * 1024;
+pub const BLOCK: u64 = 64 * 1024;
 /// As many blocks are kept: a megabyte.
 const KEPT: usize = 16;
 
