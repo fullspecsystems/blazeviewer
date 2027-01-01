@@ -18,6 +18,13 @@ enum ScreenFit {
         case switchingMode
     }
 
+    /// Where the window of Blaze's own full screen has to go when the screens have changed. `nil`: it's there. That mode only took the screen's size on the way in, so after
+    /// a monitor was plugged into a laptop the window stood in its bottom left corner, as large as the laptop's display (the owner, 2026-12-31).
+    static func filling(_ frame: NSRect, screen: NSRect?) -> NSRect? {
+        guard let screen, !screen.isEmpty, frame != screen else { return nil }
+        return screen
+    }
+
     static func isNeeded(for frame: NSRect, in visible: NSRect, state: State) -> Bool {
         state == .window && (frame.width > visible.width || frame.height > visible.height)
     }

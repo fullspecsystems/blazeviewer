@@ -132,10 +132,11 @@ static readonly List<int> held=new List<int>();static bool button;
 static void MouseIn(int x,int y,uint f){var b=new byte[40];BitConverter.GetBytes(x).CopyTo(b,8);BitConverter.GetBytes(y).CopyTo(b,12);BitConverter.GetBytes(f).CopyTo(b,20);SendInput(1,b,40);}
 public static void RealMove(int x,int y){int l=GetSystemMetrics(76),t=GetSystemMetrics(77),w=GetSystemMetrics(78),h=GetSystemMetrics(79);MouseIn((int)Math.Round((x-l)*65535.0/(w-1)),(int)Math.Round((y-t)*65535.0/(h-1)),0xC001);}
 public static void RealButton(bool down){button=down;MouseIn(0,0,down?2u:4u);}
+public static void RealRight(bool down){MouseIn(0,0,down?8u:16u);}
 // The side buttons: 1 is Back, 2 is Forward.
 public static void RealWheel(int by){var b=new byte[40];BitConverter.GetBytes(by).CopyTo(b,16);BitConverter.GetBytes(0x800u).CopyTo(b,20);SendInput(1,b,40);}
 public static void RealSide(int which,bool down){var b=new byte[40];BitConverter.GetBytes(which).CopyTo(b,16);BitConverter.GetBytes(down?0x80u:0x100u).CopyTo(b,20);SendInput(1,b,40);}
-public static void RealKey(int vk,bool down){held.Remove(vk);if(down)held.Add(vk);var b=new byte[40];BitConverter.GetBytes(1).CopyTo(b,0);BitConverter.GetBytes((ushort)vk).CopyTo(b,8);BitConverter.GetBytes((ushort)MapVirtualKeyW((uint)vk,0)).CopyTo(b,10);BitConverter.GetBytes((down?0u:2u)|((vk>=0x21&&vk<=0x28)||vk==0x2D||vk==0x5B?1u:0u)).CopyTo(b,12);SendInput(1,b,40);}
+public static void RealKey(int vk,bool down){held.Remove(vk);if(down)held.Add(vk);var b=new byte[40];BitConverter.GetBytes(1).CopyTo(b,0);BitConverter.GetBytes((ushort)vk).CopyTo(b,8);BitConverter.GetBytes((ushort)MapVirtualKeyW((uint)vk,0)).CopyTo(b,10);BitConverter.GetBytes((down?0u:2u)|((vk>=0x21&&vk<=0x28)||vk==0x2D||vk==0x2E||vk==0x5B?1u:0u)).CopyTo(b,12);SendInput(1,b,40);}
 // One drag from here to there in one go. Explorer answers no other program while it drags, so nothing may be asked of it then, not even by releasing an object
 // of its, which PowerShell does whenever it likes. "" if the button went up over the window it was meant for. The button never stays down: a thread sees to that.
 public static string RealDrag(int x0,int y0,int x1,int y1,IntPtr onto,bool stop){return RealDrag(x0,y0,x1,y1,onto,stop,0);}
@@ -146,6 +147,8 @@ public static string RealDrag(int x0,int y0,int x1,int y1,IntPtr onto,bool stop,
  for(int s=1;s<=20;s++){if(stop&&LastInput()!=mark){LetGo();return "somebody";}if(hold!=0&&s==6)RealKey(hold,true);RealMove(x0+(x1-x0)*s/20,y0+(y1-y0)*s/20);System.Threading.Thread.Sleep(25);mark=LastInput();}
  System.Threading.Thread.Sleep(250);if(stop&&LastInput()!=mark){LetGo();return "somebody";}var over=At(x1,y1);if(over!=onto){uint op;GetWindowThreadProcessId(over,out op);var or=new RECT();GetWindowRect(over,out or);LetGo();return "covered by a window of class "+Cls(over)+", process "+op+", at "+or.L+","+or.T+" to "+or.R+","+or.B;}RealButton(false);if(hold!=0){System.Threading.Thread.Sleep(150);RealKey(hold,false);}return "";}
 // Whatever is still held. A drag is called off with Esc before the button goes up, so that nothing is dropped anywhere.
+// However a run goes wrong, it ends (a later call takes the place of the one before): the button and the keys are let go, and the tested Blaze goes with it.
+static int turn;public static void Limit(int ms,int blaze){int mine=++turn;var t=new System.Threading.Thread(()=>{System.Threading.Thread.Sleep(ms);if(mine!=turn)return;try{LetGo();}catch{}RealButton(false);try{System.Diagnostics.Process.GetProcessById(blaze).Kill();}catch{}Environment.Exit(3);});t.IsBackground=true;t.Start();}
 public static void LetGo(){if(button){RealKey(0x1B,true);RealKey(0x1B,false);System.Threading.Thread.Sleep(120);RealButton(false);}foreach(int k in held.ToArray())RealKey(k,false);}
 // The top window at a point of the screen.
 public static IntPtr At(int x,int y){return GetAncestor(WindowFromPoint(((long)y<<32)|(uint)x),2);}

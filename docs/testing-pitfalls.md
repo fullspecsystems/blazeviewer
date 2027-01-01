@@ -131,6 +131,19 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **Blaze ends at once with exit code 0, and no window comes:** another Blaze is open, perhaps the owner's. A second start hands its files to that
   one and ends, also with a profile of its own, so the test may also have changed what the open one shows. Start the tested build with
   `--new-window`, unless the hand-over itself is being tested. (Hit 2026-12-31.)
+- **A real click on a window of the test script's own process hangs the script, with the button down.**
+  The press is handled on the same thread that still has to send the release.
+  Give the window a process of its own, and a watchdog that lets go of the button. The same script
+  works with posted messages, so it looks like Blaze hanging. (Hit 2026-12-31.)
+- **Delete sent with `SendInput` or `keybd_event` arrives as the number pad's key** unless it's marked as
+  extended (`KEYEVENTF_EXTENDEDKEY`). With it, Shift+Delete brings its question; without it, it didn't. By Windows'
+  documentation the arrows, Home, End, Page Up and Page Down are extended keys too. (Hit 2026-12-31.)
+- **A test window outside the screen isn't asked to draw when it's shown.** On the screen, `ShowWindow` brings a
+  `WM_PAINT`. Far outside it brings none, so a test that counts them gets 0. `InvalidateRect`, or `RedrawWindow` with
+  `RDW_INTERNALPAINT`, brings one there too. (Hit 2026-12-31.)
+- **A window switched off with `EnableWindow` still gets posted messages.** `PostMessage` with a key or a click
+  goes round the lock, so a test that posts reports a fault that nobody can cause by hand. Test what's
+  behind a question with real input. (Hit 2026-12-31.)
 
 ## Updates (Velopack)
 
@@ -397,6 +410,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   Built on its own, or by another crate that leaves `blaze-app` out, it breaks. Check a change to one crate with `-p` for that crate alone, and
   add the feature to its own `Cargo.toml` or declare the call by hand. The compiler names the gating feature (`the item is gated behind`).
   (Hit 2026-12-31.)
+
+- **Two builds that should differ in Browse's small pictures come out the same.** While Browse lists the folder that the viewer has open, it takes the pictures from the viewer's own
+  strip, and what's measured is the strip. To see Browse make its own, view a photo in one folder and list another one, by its row in the sidebar or the address bar. The same
+  goes for black or empty tiles that one person sees and another doesn't. (Hit 2026-12-31.)
 
 ## Comparing pictures with a reference
 

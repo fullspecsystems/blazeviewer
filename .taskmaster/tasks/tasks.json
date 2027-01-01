@@ -3395,6 +3395,24 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 436,
+        "title": "Mac Thumbnails: a screen reader that follows the pointer finds the scroll area, not the thumbnail",
+        "description": "Fabio, 2026-12-31: asked at a point over a thumbnail in the left panel, the scroll area answers. That was so before his names for the panel, too (b6c2cf9d gives the same). With the keys each thumbnail is found as a button. Also open: the panel's two tabs have the Close button's help, because it's set on the whole bar (`LeftPaneTabBar`); giving them their own changes the tooltip. After 0.12.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 437,
+        "title": "Windows Browse: the system's icons keep their size when the display's scale changes",
+        "description": "Armin, 2026-12-31: after a change from 100 to 200 % while Blaze is open, the icons in Browse's list, sidebar and address bar stay as small as they were. They come from the system's image list, which probably goes by the scale at the start of the program. A new start puts it right. After 0.12.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

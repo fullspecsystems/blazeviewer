@@ -210,6 +210,19 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-31, the evening's round (Rowan, with Fabio, Armin, Ember and Dowd):**
+  - **Behind a question the viewer waits, on all systems.** Command-Delete on the Mac and the toolbar's Trash button elsewhere still took photos while the question before a permanent
+    delete named another one. Mac: `MenuBar.isHeldBack`, gray while a menu is open. Windows: the viewer's window is switched off (`waits.rs`), and on again before the question's window
+    goes. Linux: it passes over clicks. Settings, About, Loading and the rename window ask nothing. **Owed (Ember):** a screen reader's own press on the toolbar's stand-ins and on
+    the panels drawn with egui still gets through on Windows.
+  - **Space** answers a delete question only for somebody who has gone through the buttons by key (the owner agreed). Filled buttons show a ring then.
+  - **Settings and AccessKit:** a control that keeps its egui id and gets another parent ends the program. `card_row` puts its title into its control's id, and
+    `blaze_ui::access::Parents` sends a fresh tree whenever something has moved. It needs no screen reader, only a program that listens.
+  - **Films in the grid on Windows** (`FILMS_AT_ONCE`): Ember measured six 4K films in 3.2 s and no dropped frame in a playing one, with Browse in a folder that isn't viewed. Not tried: a
+    disk that nobody has read from yet.
+  - **A replaced archive** opens anew by View Folder and by Refresh, also from the viewer. **A broken-off disc image** lists what's missing, if the disc says it was longer.
+  - Tried on: macOS 15 (test Mac), macOS 27 (the owner), Windows ARM64 and x64, Linux in the container.
+
 - **2026-12-31, the Mac's edge and the toolbar (Rowan; the owner took it after two trial pictures):** toolbar buttons keep their distance from the window's right edge, so
   in windows of less than about 1,180 points the usual width (501) ended in the middle of the toolbar's arrows. As long as nobody has dragged the edge, Browse now ends in the
   gap after its own button (`ToolbarController.gapAfterBrowse`, measured, `BrowsePane.widths(endsBy:)`), down to a list of 230 points. A drag catches in the gap within

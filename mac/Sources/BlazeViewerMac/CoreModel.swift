@@ -4943,6 +4943,7 @@ final class CoreModel {
             MainActor.assumeIsolated {
                 self?.scheduleEDRRefresh()
                 self?.clampToScreenWhenSettled()
+                self?.fillScreenWhenSettled()
             }
         }
         // HDR toggled / display re-configured without the window moving — the case the
@@ -4956,6 +4957,7 @@ final class CoreModel {
                 self?.labDisplayChanges += 1
                 #endif
                 self?.scheduleEDRRefresh()
+                self?.fillScreenWhenSettled()
             }
         }
         // Remember the windowed frame across moves/resizes (#1 — the debounced save
@@ -5041,6 +5043,43 @@ final class CoreModel {
         }
         RunLoop.main.add(timer, forMode: .common)
         dragSettleTimer = timer
+    }
+
+    /// In Blaze's own full screen, a display has come, gone or got another size. macOS says so more than once, moves windows by itself in between, and with a monitor it can take
+    /// a second or two until all of it is as it stays. So it's looked at now and a few times more, and nothing is done when the window fills its screen.
+    private func fillScreenWhenSettled() {
+        guard speedModeFullscreen else { return }
+        for after in [0, 0.3, 1, 2.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in self?.fillScreenNow() }
+        }
+    }
+
+    private func fillScreenNow() {
+        guard speedModeFullscreen, !switchingWindowMode, let window = hostWindow,
+            let screen = window.screen ?? NSScreen.main, let frame = ScreenFit.filling(window.frame, screen: screen.frame)
+        else { return }
+        log("full screen: \(window.frame) → \(frame) after a change of the screens")
+        fill(window, frame)
+        canvasView?.reconcileSizeIfNeeded()
+    }
+
+    /// Grow to the screen and render the fullscreen-sized frame *inside one
+    /// CoreAnimation transaction*, so the small windowed drawable is never
+    /// stretched up to fill the enlarged layer for a frame — the "buttons
+    /// balloon" flash. The CAMetalLayer's default `.resize` gravity would
+    /// scale the stale contents to the new bounds; `display: false` suppresses
+    /// AppKit's immediate stretched composite, and `reportSizeNow` reads the
+    /// settled bounds to resize the surface + redraw before the commit.
+    private func fill(_ window: NSWindow, _ frame: NSRect) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        window.setFrame(frame, display: false)
+        // Settle the SwiftUI-driven canvas bounds *synchronously* so `reportSizeNow`
+        // reads the new (fullscreen) size, not the stale windowed one — otherwise it
+        // would render a small frame that the layer then stretches up to fill.
+        window.contentView?.layoutSubtreeIfNeeded()
+        canvasView?.reportSizeNow()
+        CATransaction.commit()
     }
 
     private func clampToScreenNow() {
@@ -6179,22 +6218,7 @@ final class CoreModel {
             }
             NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
             if let screen = window.screen ?? NSScreen.main {
-                // Grow to the screen and render the fullscreen-sized frame *inside one
-                // CoreAnimation transaction*, so the small windowed drawable is never
-                // stretched up to fill the enlarged layer for a frame — the "buttons
-                // balloon" flash. The CAMetalLayer's default `.resize` gravity would
-                // scale the stale contents to the new bounds; `display: false` suppresses
-                // AppKit's immediate stretched composite, and `reportSizeNow` reads the
-                // settled bounds to resize the surface + redraw before the commit.
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                window.setFrame(screen.frame, display: false)
-                // Settle the SwiftUI-driven canvas bounds *synchronously* so `reportSizeNow`
-                // reads the new (fullscreen) size, not the stale windowed one — otherwise it
-                // would render a small frame that the layer then stretches up to fill.
-                window.contentView?.layoutSubtreeIfNeeded()
-                canvasView?.reportSizeNow()
-                CATransaction.commit()
+                fill(window, screen.frame)
             }
             window.makeKeyAndOrderFront(nil)
         } else {
