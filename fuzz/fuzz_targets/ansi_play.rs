@@ -1,0 +1,59 @@
+//! Fuzz the scene art player and the drawing (task #173): any bytes, read as each kind of scene
+//! file, must never panic, hang, or grow past the limits. Whatever opens is drawn, small and by
+//! the part, so the drawing sees hostile grids too (a width of one, a font of one row, a cell
+//! count at the limit).
+//!
+//! Seeds: the synthetic files in `crates/blaze-ansi/tests`, and any ANSI file.
+#![no_main]
+
+use blaze_ansi::{open, Format, Limits, Look};
+use libfuzzer_sys::fuzz_target;
+
+fuzz_target!(|data: &[u8]| {
+    // Small limits keep each input fast and make the ways out at a limit reachable. Drawing a
+    // whole picture small looks at every pixel of it, so the cells are what an input costs.
+    let limits = Limits {
+        max_cells: 3_000,
+        max_columns: 200,
+    };
+    for format in [
+        Format::Ansi,
+        Format::Ice,
+        Format::Text,
+        Format::Diz,
+        Format::Bin,
+        Format::Xbin,
+    ] {
+        let Ok(art) = open(format, data, &limits) else {
+            continue;
+        };
+        let grid = &art.grid;
+        assert!(grid.width() >= 1 && grid.height() >= 1);
+        assert!(grid.width() <= limits.max_columns);
+        assert!(grid.width() as usize * grid.height() as usize <= limits.max_cells);
+        let _ = grid.text();
+        let mut look = art.look();
+        for _ in 0..2 {
+            let size = art.size_within(look, (48, 48));
+            let drawn = art.draw(look, [0.0, 0.0, 1.0, 1.0], size).unwrap();
+            assert_eq!(drawn.len(), (size.0 * size.1 * 4) as usize);
+            // The bottom right corner at twice the font's own size.
+            let (w, h) = art.native_size(look);
+            let (tw, th) = (w.min(12), h.min(6));
+            let corner = [
+                1.0 - tw as f64 / w as f64,
+                1.0 - th as f64 / h as f64,
+                1.0,
+                1.0,
+            ];
+            let tile = art.draw(look, corner, (tw * 2, th * 2)).unwrap();
+            assert_eq!(tile.len(), (tw * th * 16) as usize);
+            look = Look {
+                nine: !look.nine,
+                dos_aspect: !look.dos_aspect,
+                ice: !look.ice,
+                blink_off: true,
+            };
+        }
+    }
+});

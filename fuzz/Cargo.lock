@@ -198,6 +198,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "blaze-ansi"
+version = "0.1.0"
+
+[[package]]
 name = "blaze-color"
 version = "0.1.0"
 
@@ -240,6 +244,7 @@ dependencies = [
 name = "blaze-decode-fuzz"
 version = "0.0.0"
 dependencies = [
+ "blaze-ansi",
  "blaze-decode",
  "blaze-mesh",
  "blaze-pattern",

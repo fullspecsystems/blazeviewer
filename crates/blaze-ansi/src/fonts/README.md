@@ -1,0 +1,35 @@
+# Where the fonts come from
+
+Every font here is a table of bitmaps that someone else drew. Before one goes into this folder, trace
+it to a source that says what may be done with it, and write that down here. If nothing says so,
+leave the font out.
+
+## VGA 8x16 and 8x8 (`vga_8x16.rs`, `vga_8x8.rs`)
+
+IBM drew them for the VGA's ROM in 1987. The tables here are `vgafont16` and `vgafont8` from the VGA
+BIOS that Bochs, QEMU and SeaBIOS share, which begins:
+
+> These fonts come from ftp://ftp.simtel.net/pub/simtelnet/msdos/screen/fntcol16.zip
+> The package is (c) by Joseph Gil
+> The individual fonts are public domain
+
+| | |
+|---|---|
+| Taken from | `vgafonts.h` of <https://github.com/qemu/vgabios>, last changed in `4b4e3d35` (2002), fetched 1 January 2027 |
+| The same tables | `vgasrc/vgafonts.c` of <https://github.com/coreboot/seabios>, last changed in `2f2ec113` (2016) |
+| SHA-256 of the 4,096 bytes of 8x16 | `c7dd5990fa5401649cf69e9bbb4c8a51f86865939b9318281a27de7f314eda3a` |
+| SHA-256 of the 2,048 bytes of 8x8 | `75c79a7e7fa423dda67ec6d6d76cec86b63f85677726368750c75b0920ddf319` |
+
+`font.rs` has a test that the tables still are these.
+
+## What's left out, and why
+
+- **The 42 narrower letters of VGA's text mode.** With cells 9 pixels wide, the ROM swaps 42 glyphs
+  of the 8x16 font for narrower ones: 0, M, T, V, W, X, Y, Z, some accented letters and some Greek.
+  Blocks, shades and lines are the same in both. ANSI art was drawn in that mode. libansilove
+  (`font_pc_80x25.h`) and FreeBSD (`share/vt/fonts/vgarom-8x16.hex`) have that set, under their
+  projects' BSD licences but with no statement about the font, and Linux has it under the GPL. No
+  public-domain statement was found for it. `Font::with_narrow_letters` takes such a table when
+  there's a decision to bundle one.
+- **The 8x8 font of libansilove** isn't the ROM's. It's the one from MS-DOS's code page files.
+- **The Amiga fonts** (Topaz, MicroKnight, mO'sOul, P0T-NOoDLE): not traced yet.
