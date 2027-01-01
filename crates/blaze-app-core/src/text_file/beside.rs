@@ -245,6 +245,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_archive_lists_what_a_folder_would() {
+        let _on = super::super::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("all.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for name in [
+            "trip/a.jpg",
+            "trip/a.txt",
+            "trip/b.jpg",
+            "trip/data.json",
+            "trip/story.txt",
+            "src/main.rs",
+            "src/lib.rs",
+            "src/logo.png",
+        ] {
+            use std::io::Write;
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"fn main() {}").unwrap();
+        }
+        zip.finish().unwrap();
+        let all = crate::scan::open_archive(&path, None).unwrap().source;
+        let names: Vec<_> = (0..all.len()).map(|i| all.name(i).to_string()).collect();
+        let want = [
+            "src/lib.rs",
+            "src/logo.png",
+            "src/main.rs",
+            "trip/a.jpg",
+            "trip/b.jpg",
+            "trip/story.txt",
+        ];
+        assert_eq!(names, want);
+        // And one of them can be read.
+        let item = names.iter().position(|n| n == "src/main.rs").unwrap();
+        assert!(matches!(
+            crate::video::item_kind(all.as_ref(), item),
+            LibraryItemKind::Text(TextKind::Code)
+        ));
+        assert_eq!(all.bytes(item).unwrap(), b"fn main() {}");
+    }
+
     /// In the viewer and in Browse, in one go and a part at a time.
     #[test]
     fn a_folder_lists_what_it_should() {

@@ -102,7 +102,7 @@ fn build_folder(
 /// A [`Resolved`] for an archive `source`: the archive path is the display root, and entry names
 /// are already archive-relative (so the info panel uses them).
 pub fn archive_resolved(path: &Path, source: Arc<dyn ItemSource>) -> Resolved {
-    let source = without_songs_graphics(source);
+    let source = without_asides(without_songs_graphics(source));
     Resolved {
         root: path.to_path_buf(),
         source,
@@ -131,6 +131,38 @@ fn without_songs_graphics(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
     }
     let belongs = |i: usize| belong.contains(names[i].as_str());
     Arc::new(blaze_source::ScopedSource::without(source, belongs))
+}
+
+/// The texts in an archive, too, show as they do in a folder: none that's only about a picture beside it, and no code among photos.
+fn without_asides(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
+    let name = |i: usize| source.name(i).rsplit('/').next().unwrap_or_default();
+    if !text_file::enabled() || !(0..source.len()).any(|i| text_file::kind_of(name(i)).is_some()) {
+        return source;
+    }
+    let mut folders: std::collections::HashMap<&str, Vec<usize>> = Default::default();
+    for i in 0..source.len() {
+        let folder = source.name(i).rsplit_once('/').map_or("", |(f, _)| f);
+        folders.entry(folder).or_default().push(i);
+    }
+    let mut aside = std::collections::HashSet::new();
+    for items in folders.values() {
+        let names = items.iter().map(|i| std::ffi::OsStr::new(name(*i)));
+        let Some(beside) = text_file::beside::Beside::of(names) else {
+            continue;
+        };
+        aside.extend(items.iter().copied().filter(|i| {
+            let kind = text_file::kind_of(name(*i));
+            let here = beside.is(name(*i).as_ref());
+            kind.is_some_and(|k| !text_file::beside::shows(k, here, true, AsFits::Automatic))
+        }));
+    }
+    let whole = Arc::clone(&source);
+    match aside.len() {
+        0 => whole,
+        _ => Arc::new(blaze_source::ScopedSource::without(whole, |i| {
+            aside.contains(&i)
+        })),
+    }
 }
 
 /// A message from the streaming scan worker (`stream_scan`). The walk runs off the event loop and
@@ -176,6 +208,7 @@ pub fn is_supported_archive_entry(ext: &str) -> bool {
     is_supported_extension(ext)
         || crate::video::VideoContainer::from_extension(ext).is_some()
         || crate::audio::container(ext).is_some()
+        || text_file::kind_of(&format!("a.{ext}")).is_some()
 }
 
 /// Whether a path is a library item the **filesystem scanner** lists: a supported image
