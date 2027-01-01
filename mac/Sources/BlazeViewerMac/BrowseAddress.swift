@@ -277,6 +277,21 @@ final class BrowseAddressText: NSTextField {
         get { BrowseAddressCell.self }
         set {}
     }
+
+    /// What's left to do once it has its window and its width, and before anybody sees it.
+    private var opens: (() -> Void)?
+
+    func whenItHasItsPlace(_ opens: @escaping () -> Void) {
+        self.opens = opens
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        guard let opens, window != nil, bounds.width > 0 else { return }
+        self.opens = nil
+        opens()
+    }
 }
 
 /// The text is typed in a view that's wider than the field, and what's outside the field isn't drawn: at the end of a long path half a letter was missing, and
@@ -324,12 +339,14 @@ struct BrowseAddressField: NSViewRepresentable {
         guard context.coordinator.opening != asked else { return }
         context.coordinator.opening = asked
         field.stringValue = browse.address.text
-        // It gets its window only after this.
-        DispatchQueue.main.async {
+        // It gets its window only after this. A turn of the run loop later was too late: for a moment the text was there without its selection and without the room
+        // beside its slashes, so the names jumped (the owner, 2027-01-01).
+        field.whenItHasItsPlace { [weak field, coordinator = context.coordinator] in
+            guard let field else { return }
             field.window?.makeFirstResponder(field)
             field.currentEditor()?.selectAll(nil)
-            context.coordinator.space(field.currentEditor())
-            context.coordinator.watchClicks(beside: field)
+            coordinator.space(field.currentEditor())
+            coordinator.watchClicks(beside: field)
             showEnd(of: field)
         }
     }

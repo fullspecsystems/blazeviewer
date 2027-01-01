@@ -1413,10 +1413,24 @@ final class BrowseTests: XCTestCase {
             }
             return try XCTUnwrap(columns.first)...XCTUnwrap(columns.last)
         }
+        /// It's as it stays from its very first picture: in between the names jumped (the owner, 2027-01-01).
+        func opensAtOnce() throws {
+            browse.openAddress()
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+            let new = try XCTUnwrap(field(), "no turn of the run loop has gone by")
+            let editor = try XCTUnwrap(new.currentEditor() as? NSTextView)
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: (new.stringValue as NSString).length))
+            let line = try XCTUnwrap(editor.textStorage)
+            XCTAssertEqual(line.size().width, BrowseAddress.spaced(line.string).size().width, accuracy: 0.01, "the room beside the slashes")
+            let (at, wide) = (editor.visibleRect, editor.frame.width)
+            settle()
+            XCTAssertEqual(editor.visibleRect, at)
+            XCTAssertEqual(editor.frame.width, wide)
+        }
         // Too long for the bar: both show its end.
         let names = try text()
-        browse.openAddress()
-        settle()
+        try opensAtOnce()
         let typed = try text()
         XCTAssertLessThanOrEqual(abs(names.upperBound - typed.upperBound), 2, "the last letter: \(names) and \(typed)")
         browse.closeAddress()
@@ -1426,8 +1440,7 @@ final class BrowseTests: XCTestCase {
         wait("a short path") { browse.state.folder == "/private/tmp" }
         settle()
         let short = try text()
-        browse.openAddress()
-        settle()
+        try opensAtOnce()
         let shortTyped = try text()
         let itsCoordinator = try XCTUnwrap(field()?.delegate as? BrowseAddressField.Coordinator)
         XCTAssertTrue(itsCoordinator.watches, "a click elsewhere is noticed with a short path, too")
