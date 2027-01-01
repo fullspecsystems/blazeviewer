@@ -428,7 +428,7 @@ impl Known {
         }
         let (mut lines, mut wanted) = (Vec::new(), 0);
         if let Some(middle) = rows.row_at(look.at)? {
-            let mut line = |rows: &mut Rows<'_, Open<'_>>, row: Row| -> io::Result<Line> {
+            let line = |rows: &mut Rows<'_, Open<'_>>, row: Row| -> io::Result<Line> {
                 let bytes = rows.text(row)?;
                 let shown = shown(encoding, &bytes);
                 let breaks = breaks(&shown.text, look.columns);

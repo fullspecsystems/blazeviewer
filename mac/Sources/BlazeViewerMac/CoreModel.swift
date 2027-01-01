@@ -453,6 +453,10 @@ final class CoreModel {
     /// not a nag about it, so it stays put — including while blazing, where suppressing it
     /// would leave an entirely blank screen.
     private(set) var doorVisible = false
+    /// A text file is on the screen (task #173), and the view that draws it.
+    private(set) var textVisible = false
+    @ObservationIgnored weak var textFile: TextFileView?
+    @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
     private(set) var doorName = ""
     private(set) var doorFormat = ""
     private(set) var doorShortcut = ""
@@ -3700,6 +3704,7 @@ final class CoreModel {
         }
         core.tick()
         drainEffects()
+        textFile?.follow()
         // Browse goes with the photo while a key is held. No refresh comes then, and this costs three numbers.
         browse.followTick()
         // Reconcile the native video against the core's authority: if we hold a player the
@@ -3993,6 +3998,7 @@ final class CoreModel {
         // There at once and gone at once, like the photo it stands in for. It faded as the panels do, 0.2 s each way: while blazing it was never quite there, and it lay over the
         // next photo for a dozen frames (the owner, 2026-12-31).
         if door.visible != doorVisible { doorVisible = door.visible }
+        if core.text_presented() != textVisible { textVisible.toggle() }
         // The decode-failure placeholder (task #127): also content, pulled here for the same
         // reason as the door card — it tracks the item actually on screen (which lands from
         // the decode pool on no marker). Compare-then-assign so an unchanged state doesn't
@@ -4057,7 +4063,7 @@ final class CoreModel {
 
     /// Any input may start work (a hold, a decode, an open) — make sure the loop is alive;
     /// it re-pauses itself once the engine goes quiet.
-    private func kick() {
+    func kick() {
         framePump?.paused = false
     }
 

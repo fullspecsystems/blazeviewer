@@ -309,10 +309,10 @@ impl<'b, R: ReadAt> Rows<'b, R> {
             }
             return Ok(at);
         }
-        for _ in 0..3 {
+        // UTF-8 has up to three bytes after a letter's first, and UTF-16 one more pair.
+        for _ in 0..if width == 1 { 3 } else { 1 } {
             let goes_on = match (self.unit, self.unit_at(at)?) {
                 (_, None) => false,
-                // UTF-8 has up to three bytes after a letter's first, and UTF-16 one more pair.
                 (Unit::Byte, Some(here)) => here & 0xC0 == 0x80,
                 (_, Some(here)) => (0xDC00..0xE000).contains(&here),
             };

@@ -36,11 +36,13 @@ mod photos;
 #[cfg(any(debug_assertions, feature = "pretend-library"))]
 mod pretend_library;
 mod rename;
+mod text_file;
 use rename::{rename_capitals, rename_common_signs, rename_endings, rename_signs};
 mod tools;
 #[cfg(feature = "ffvideo")]
 mod voice_networks;
 use pdf_text::PdfTextInput;
+use text_file::text_switch;
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
 #[cfg(feature = "ffvideo")]
@@ -89,6 +91,8 @@ pub struct AppCoreHandle {
     aimed: (u64, Option<blaze_app_core::browse_picks::ToTrash>),
     /// What somebody types a new name for.
     naming: Option<blaze_app_core::browse::Named>,
+    /// The lines of the text file that `text_take` has read for the view (task #173).
+    text: blaze_app_core::text_file::view::Frame,
     // Both worker handles and their generation counters now live on `AppCore` (task #126):
     // `core.dir_scan`, `core.archive_load`, and the single `core.bg` generation space they
     // share — which is what lets the core cancel a displaced worker of EITHER kind itself,
@@ -390,6 +394,7 @@ impl AppCoreHandle {
             core.components = blaze_app_core::components::Components::new(known, roots);
         }
         AppCoreHandle {
+            text: Default::default(),
             core,
             aimed: (0, None),
             naming: None,
@@ -7508,6 +7513,43 @@ mod ffi {
         colored: bool,
     }
 
+    // A text file on the screen (task #173). Lines and columns, and colours as 0xRRGGBBAA.
+    #[swift_bridge(swift_repr = "struct")]
+    pub struct TextPageFfi {
+        lines: u32,
+        // How much of the first line is off the top already, from 0 to 1.
+        off: f32,
+        // The scroll bar's thumb, as parts of the bar.
+        thumb_at: f64,
+        thumb_size: f64,
+        // Columns for the line numbers, with the space beside them. 0: none.
+        margin: u32,
+        // The text is set in a column of this width in the middle. 0: it begins at the left edge.
+        measure: u32,
+        widest: u32,
+        font_size: f32,
+        ligatures: bool,
+        background: u32,
+        foreground: u32,
+        selection: u32,
+        numbers: u32,
+        stand_in: u32,
+    }
+
+    // One line of it. Places are in UTF-16, as AppKit counts.
+    #[swift_bridge(swift_repr = "struct")]
+    pub struct TextLineFfi {
+        // 0: none.
+        number: u64,
+        selected_from: u32,
+        selected_to: u32,
+        // The selection goes on over the line break.
+        selected_past: bool,
+        // The row it belongs to and where in it it begins, which is its name as long as the file is the same.
+        row: u64,
+        from: u32,
+    }
+
     // Where the waveform's strip is, and what's around it (task #326). In points from the waveform's left edge.
     #[swift_bridge(swift_repr = "struct")]
     pub struct WaveformViewFfi {
@@ -7597,6 +7639,8 @@ mod ffi {
         // Renaming: the names of the choices below the list, "" after the last one; the signs in a field, three numbers for each (where, how long, and
         // what it is: 1 a field, 2 a folder, 3 a backslash, 4 one of several, 5 how often, 6 a place, 7 a function, 8 wrong, 20 and more a ( )); and
         // the common signs as lines, each with its meaning after a tab.
+        // For tests: text files are part of the library, or not.
+        fn text_switch(on: bool);
         fn rename_capitals(n: usize) -> String;
         fn rename_endings(n: usize) -> String;
         fn rename_signs(text: &str, kind: u8, find: &str, regex: bool) -> Vec<usize>;
@@ -8379,6 +8423,23 @@ mod ffi {
         fn waveform_time_places(&self) -> Vec<f32>;
         fn waveform_width(&self) -> f32;
         fn waveform_view(&self) -> WaveformViewFfi;
+        // The text view (task #173). `text_take` keeps what's to be drawn until the next one, for the calls that ask for its lines.
+        fn text_presented(&self) -> bool;
+        fn text_seq(&self) -> u64;
+        fn text_resize(&mut self, lines: f32, columns: u32);
+        fn text_take(&mut self) -> TextPageFfi;
+        fn text_line(&self, line: usize) -> TextLineFfi;
+        fn text_line_string(&self, line: usize) -> String;
+        // From, to, and 0 for a sign that can't be seen or 1 for broken bytes, again and again.
+        fn text_line_marks(&self, line: usize) -> Vec<u32>;
+        fn text_font(&self) -> String;
+        // A title and a line more, or nothing.
+        fn text_trouble(&self) -> Vec<String>;
+        fn text_scroll(&mut self, lines: f32);
+        fn text_scroll_to(&mut self, part: f64);
+        fn text_press(&mut self, line: usize, at: usize, clicks: u32, extend: bool);
+        fn text_drag(&mut self, line: usize, at: usize);
+        fn text_has_selection(&self) -> bool;
         fn waveform_back(&self) -> String;
         fn waveform_go_back(&mut self);
         fn waveform_zoom(&mut self, closer: bool);

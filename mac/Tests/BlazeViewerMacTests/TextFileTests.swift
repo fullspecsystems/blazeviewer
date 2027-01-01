@@ -1,0 +1,171 @@
+import AppKit
+import BlazeMacFfi
+import XCTest
+
+@testable import BlazeViewerMac
+
+/// The text view (task #173) with the real core behind it, in a window that's never shown.
+@MainActor final class TextFileTests: XCTestCase {
+    private var core: AppCoreHandle!
+    private var source: TextFileCore!
+    private var view: TextFileView!
+    private var window: NSWindow!
+    private var folder: URL!
+
+    override func setUp() async throws {
+        text_switch(true)
+        folder = FileManager.default.temporaryDirectory.appending(path: "blaze-text-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        text_switch(false)
+        try? FileManager.default.removeItem(at: folder)
+        (view, window, source, core) = (nil, nil, nil, nil)
+    }
+
+    /// A file with this text on the screen.
+    private func open(_ name: String, _ text: String, size: NSSize = NSSize(width: 800, height: 600), dark: Bool = true) throws {
+        let file = folder.appending(path: name)
+        try Data(text.utf8).write(to: file)
+        try open(file, size: size, dark: dark)
+    }
+
+    private func open(_ file: URL, size: NSSize, dark: Bool) throws {
+        core = AppCoreHandle(UInt32(size.width), UInt32(size.height), 2)
+        core.os_theme_changed(dark)
+        source = TextFileCore(core: core, model: nil)
+        view = TextFileView(source: source)
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        core.open_path(file.path)
+        try settle { self.core.text_presented() && self.source.textPage().lines > 0 }
+    }
+
+    /// As the app's pump does, until this is so.
+    private func settle(_ done: () -> Bool = { true }) throws {
+        let end = Date(timeIntervalSinceNow: 20)
+        var still = 0
+        while still < 8 {
+            core.tick()
+            while core.next_effect() != nil {}
+            view.layoutSubtreeIfNeeded()
+            let seq = core.text_seq()
+            view.follow()
+            still = done() && seq == core.text_seq() ? still + 1 : 0
+            XCTAssertLessThan(Date(), end)
+            if Date() > end { throw XCTSkip("nothing came") }
+            usleep(1500)
+        }
+    }
+
+    private var texts: [String] {
+        let page = source.textPage()
+        return (0..<Int(page.lines)).map { source.textLine($0).text }
+    }
+
+    private func picture() throws -> NSBitmapImageRep {
+        let size = view.bounds.size
+        let it = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        it.size = size
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: it)).cgContext
+        // The view is flipped, and its layers with it.
+        context.translateBy(x: 0, y: size.height)
+        context.scaleBy(x: 1, y: -1)
+        try XCTUnwrap(view.layer).render(in: context)
+        return it
+    }
+
+    private func numbered(_ lines: Int) -> String { (1...lines).map { "line \($0)\n" }.joined() }
+
+    func testItDrawsTheLinesOnThePage() throws {
+        try open("main.rs", "fn main() {}\n" + String(repeating: "\n", count: 40))
+        XCTAssertEqual(texts.first, "fn main() {}")
+        let picture = try picture()
+        let page = source.textPage()
+        let empty = try XCTUnwrap(picture.colorAt(x: 1200, y: 600)?.usingColorSpace(.sRGB))
+        XCTAssertEqual(empty.redComponent, NSColor(rgba: page.background).redComponent, accuracy: 0.02)
+        // Something is written on the first line and nothing on the tenth.
+        let line = { (n: Int) in
+            (200..<500).contains { x in
+                let at = Int((18 + (CGFloat(n) + 0.5) * 20) * 2)
+                return (at - 12..<at + 12).contains { (picture.colorAt(x: x, y: $0)?.brightnessComponent ?? 0) > 0.6 }
+            }
+        }
+        XCTAssertTrue(line(0))
+        XCTAssertFalse(line(10))
+    }
+
+    /// The letters stand on their feet: an L has its bar at the bottom. They were upside down at first, in a view that counts from the top.
+    func testLettersAreUpright() throws {
+        try open("main.rs", "LLLLLLLL\n")
+        let picture = try picture()
+        // How much is written in each row of pixels of the first line.
+        let rows = (30..<90).map { y in
+            (100..<230).filter { (picture.colorAt(x: $0, y: y)?.brightnessComponent ?? 0) > 0.6 }.count
+        }
+        let written = rows.indices.filter { rows[$0] > 0 }
+        let (top, bottom) = try (XCTUnwrap(written.first), XCTUnwrap(written.last))
+        XCTAssertGreaterThan(rows[bottom - 1], 2 * rows[top + 1])
+    }
+
+    func testAClickAndADragSelect() throws {
+        try open("main.rs", "let size = 12;\nnext line\n")
+        let cell = try XCTUnwrap(view.cellSize)
+        let point = { (line: Int, column: Double) in
+            NSPoint(x: self.view.textLeft + column * cell.width, y: self.window.frame.height - 18 - (Double(line) + 0.5) * cell.height)
+        }
+        let event = { (type: NSEvent.EventType, at: NSPoint, clicks: Int) in
+            try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: type, location: at, modifierFlags: [], timestamp: 0, windowNumber: self.window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: clicks, pressure: 1))
+        }
+        try view.mouseDown(with: event(.leftMouseDown, point(0, 4.1), 1))
+        try view.mouseDragged(with: event(.leftMouseDragged, point(1, 3.9), 1))
+        try view.mouseUp(with: event(.leftMouseUp, point(1, 3.9), 1))
+        try settle()
+        var first = source.textLine(0), second = source.textLine(1)
+        XCTAssertEqual(first.selected, NSRange(location: 4, length: 10))
+        XCTAssertTrue(first.selectedPast)
+        XCTAssertEqual(second.selected, NSRange(location: 0, length: 4))
+        // Twice for the word.
+        try view.mouseDown(with: event(.leftMouseDown, point(0, 5.5), 2))
+        try view.mouseUp(with: event(.leftMouseUp, point(0, 5.5), 2))
+        try settle()
+        (first, second) = (source.textLine(0), source.textLine(1))
+        XCTAssertEqual(first.selected, NSRange(location: 4, length: 4))
+        XCTAssertEqual(second.selected.length, 0)
+    }
+
+    /// A line that stays on the screen isn't drawn again when it moves.
+    func testScrollingDrawsOnlyWhatsNew() throws {
+        try open("server.log", numbered(5000))
+        view.drawLines()
+        let before = view.linesDrawn
+        XCTAssertGreaterThan(before, 20)
+        source.textScroll(lines: 1)
+        try settle()
+        view.drawLines()
+        XCTAssertEqual(texts.first, "line 2")
+        XCTAssertGreaterThan(view.linesDrawn, before)
+        XCTAssertLessThanOrEqual(view.linesDrawn - before, 2)
+    }
+
+    /// Pictures of the text view, to look at: `BLAZE_TEXT_SHOTS=folder`, and `BLAZE_TEXT_FILES` with files in it, separated by colons.
+    func testPicturesToLookAt() throws {
+        guard let out = ProcessInfo.processInfo.environment["BLAZE_TEXT_SHOTS"] else { throw XCTSkip("no folder") }
+        let files = (ProcessInfo.processInfo.environment["BLAZE_TEXT_FILES"] ?? "").split(separator: ":").map(String.init)
+        for (n, file) in files.enumerated() {
+            for dark in [true, false] {
+                try open(URL(filePath: file), size: NSSize(width: 1000, height: 640), dark: dark)
+                let data = try XCTUnwrap(try picture().representation(using: .png, properties: [:]))
+                try data.write(to: URL(filePath: out).appending(path: "\(n)-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+}

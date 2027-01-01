@@ -9,8 +9,11 @@ pub mod names;
 pub mod rows;
 pub mod session;
 pub mod shown;
+pub mod theme;
 pub mod view;
 pub mod wrap;
+
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// A text's size at first, in points, and how small and large it can be.
 pub const SIZE: f32 = 13.0;
@@ -32,8 +35,22 @@ pub fn enabled() -> bool {
     if let Some(on) = FORCED.with(|f| f.get()) {
         return on;
     }
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("BLAZE_TEXT").is_ok_and(|v| v == "1"))
+    match SWITCHED.load(Ordering::Relaxed) {
+        0 => {
+            let on = std::env::var("BLAZE_TEXT").is_ok_and(|v| v == "1");
+            switch(on);
+            on
+        }
+        n => n == 2,
+    }
+}
+
+/// Not known yet, off, or on.
+static SWITCHED: AtomicU8 = AtomicU8::new(0);
+
+/// For the tests of a host.
+pub fn switch(on: bool) {
+    SWITCHED.store(if on { 2 } else { 1 }, Ordering::Relaxed);
 }
 
 #[cfg(test)]

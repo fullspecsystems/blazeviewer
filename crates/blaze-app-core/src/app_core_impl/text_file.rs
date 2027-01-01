@@ -177,6 +177,7 @@ impl AppCore {
                 self.open_text_file(item);
             }
             self.text_changed();
+            self.emit_panels_changed();
         }
         self.text_view.open.as_ref()?;
         self.take_copied_text();
@@ -257,8 +258,10 @@ impl AppCore {
     fn move_text(&mut self, how: impl FnOnce(&mut View) -> bool) {
         if let Some(open) = &mut self.text_view.open {
             how(&mut open.view);
+            // Whoever goes on tries again, too.
+            let again = open.view.trouble().is_some();
             self.text_changed();
-            self.go_on_reading(false);
+            self.go_on_reading(again);
         }
     }
 

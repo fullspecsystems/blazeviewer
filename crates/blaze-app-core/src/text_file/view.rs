@@ -356,7 +356,8 @@ impl View {
 
     /// The rows that are needed next, if what's loaded gets short. `force`: ask in any case, since the file or its encoding may be another.
     pub fn wants(&self, force: bool) -> Option<Look> {
-        if self.height <= 0.0 {
+        // A file that can't be read isn't asked for over and over.
+        if self.height <= 0.0 || self.trouble.is_some() && !force {
             return None;
         }
         let screen = self.height.ceil() as usize + 1;
