@@ -39,8 +39,9 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const ATLAS: TextureId = TextureId::Managed(0);
 /// A longer line of plain letters is placed in pieces of this many, and only those in sight.
 const PIECE: usize = 256;
-/// Lines whose letters stay placed.
+/// Lines whose letters stay placed, and how much memory they may take.
 const KEEP: usize = 2000;
+const KEEP_BYTES: usize = 32 << 20;
 /// While the mouse selects above or below the text, it goes on this often.
 const STEP: Duration = Duration::from_millis(33);
 /// Seconds in which a thrown text loses most of its speed.
@@ -122,6 +123,7 @@ struct Placed {
     row: Rc<Line>,
     text: String,
     used: u64,
+    bytes: usize,
 }
 
 /// The lines whose letters are placed already, for one font and size.
@@ -144,7 +146,9 @@ impl Lines {
             return placed.row.clone();
         }
         let row = Rc::new(font.line(text, &key.1, px, ligatures));
+        let styles = key.1.len() * std::mem::size_of::<Styled>();
         let placed = Placed {
+            bytes: row.bytes() + text.len() + styles,
             row: row.clone(),
             text: text.to_string(),
             used: self.times,
@@ -153,8 +157,13 @@ impl Lines {
         row
     }
 
-    fn tidy(&mut self) {
-        if self.all.len() > KEEP {
+    fn bytes(&self) -> usize {
+        self.all.values().map(|p| p.bytes).sum()
+    }
+
+    /// The page was drawn. What it didn't need goes once there's more than so much.
+    fn tidy(&mut self, most: usize) {
+        if self.all.len() > KEEP || self.bytes() > most {
             let now = self.times;
             self.all.retain(|_, p| p.used == now);
         }
@@ -492,7 +501,7 @@ impl TextPage {
         self.render(device, queue, size, dark, |this| {
             this.paint(frame, place, &theme, hot)
         });
-        self.lines.tidy();
+        self.lines.tidy(KEEP_BYTES);
     }
 
     /// Draw what `paint` gives into the page's texture.

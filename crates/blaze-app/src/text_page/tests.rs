@@ -250,6 +250,30 @@ fn another_font_has_letters_of_its_own() {
     assert!(after == fresh, "nothing is left of the first one");
 }
 
+/// A long line of other letters than ours takes as much as a thousand short ones. What the page shows now stays in any case.
+#[test]
+fn laid_out_lines_take_only_so_much_memory() {
+    let Some(mut screen) = screen("") else {
+        return eprintln!("no graphics or no font here: skipped");
+    };
+    let font = &mut screen.page.fonts.now().unwrap().font;
+    let mut lines = Lines::default();
+    let long = |n: usize| format!("{n} {}", "\u{E9}".repeat(2000));
+    for n in 0..20 {
+        lines.get(font, &long(n), Vec::new(), PX);
+    }
+    let (count, bytes) = (lines.all.len(), lines.bytes());
+    assert!(bytes > 20 * 2000 * 30, "{bytes}");
+    lines.tidy(bytes);
+    assert_eq!(lines.all.len(), count);
+    for n in 3..5 {
+        lines.get(font, &long(n), Vec::new(), PX);
+    }
+    lines.tidy(bytes - 1);
+    assert_eq!(lines.all.len(), 2, "what was needed last");
+    assert!(lines.bytes() < bytes / 9);
+}
+
 /// The pictures in old texts are made of blocks that touch. Nothing is between them, and no edge is soft.
 #[test]
 fn a_dos_screens_blocks_join() {

@@ -10,7 +10,7 @@ use blaze_ui::icon::Icon;
 use super::super::atlas::Atlas;
 use super::super::fonts::Opened;
 use super::super::{over, ATLAS};
-use super::lay::{Laid, Look};
+use super::lay::{self, Laid, Look};
 use super::pictures::Made;
 use super::sheet::{Letters, Piece, Shape};
 use super::{Markdown, Spot, Texture};
@@ -180,7 +180,7 @@ impl Markdown {
             marker(&mut pen, piece, (left, top), laid, &look, &ink);
             self.words(&mut pen, *n, (left, top), laid, &ink, theme, &mut pictures);
         }
-        self.cache.tidy();
+        self.cache.tidy(lay::KEEP_BYTES);
         let job = |clip_rect, mesh| ClippedPrimitive {
             clip_rect,
             primitive: Primitive::Mesh(mesh),

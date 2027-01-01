@@ -19,6 +19,8 @@ const AROUND: (f32, f32) = (28.0, 20.0);
 const WIDEST: f32 = 48.0;
 /// Pieces that stay placed.
 const KEEP: usize = 600;
+/// And how much memory they may take. One long paragraph can need as much as a thousand lines.
+pub const KEEP_BYTES: usize = 32 << 20;
 /// Rows of a table that are measured, and letters in them. The others take what those need.
 const MEASURED: usize = 80;
 const MEASURED_LETTERS: usize = 32 << 10;
@@ -130,6 +132,12 @@ impl Cell {
 }
 
 impl Laid {
+    fn bytes(&self) -> usize {
+        let rows = self.cells.iter().flat_map(|c| &c.flow.rows);
+        let each = |r: &Row| std::mem::size_of::<Row>() + r.line.bytes();
+        rows.map(each).sum::<usize>() + self.cells.len() * std::mem::size_of::<Cell>()
+    }
+
     /// The rows that have something between two places of the text. A table's row can have thousands of them, and as many words of code.
     pub fn rows_in(&self, from: u32, to: u32) -> impl Iterator<Item = (&Cell, &Row)> {
         let first = self.cells.partition_point(|c| c.ends().1 <= from);
@@ -164,7 +172,7 @@ type Columns = Rc<Vec<(f32, f32)>>;
 /// What's placed already.
 #[derive(Default)]
 pub struct Cache {
-    laid: HashMap<usize, (Rc<Laid>, u64)>,
+    laid: HashMap<usize, (Rc<Laid>, u64, usize)>,
     columns: HashMap<u32, Columns>,
     times: u64,
 }
@@ -180,11 +188,15 @@ impl Cache {
         }
     }
 
-    /// The page was drawn. What wasn't needed for a long time goes.
-    pub fn tidy(&mut self) {
-        if self.laid.len() > KEEP {
+    pub fn bytes(&self) -> usize {
+        self.laid.values().map(|(_, _, bytes)| bytes).sum()
+    }
+
+    /// The page was drawn. What wasn't needed for it goes once there's more than so much.
+    pub fn tidy(&mut self, most: usize) {
+        if self.laid.len() > KEEP || self.bytes() > most {
             let now = self.times;
-            self.laid.retain(|_, (_, used)| *used + 1 >= now);
+            self.laid.retain(|_, (_, used, _)| *used + 1 >= now);
         }
         self.times += 1;
     }
@@ -236,12 +248,13 @@ impl Heights for Set<'_> {
 impl Set<'_> {
     pub fn lay(&mut self, n: usize) -> Rc<Laid> {
         let now = self.cache.times;
-        if let Some((laid, used)) = self.cache.laid.get_mut(&n) {
+        if let Some((laid, used, _)) = self.cache.laid.get_mut(&n) {
             *used = now;
             return laid.clone();
         }
         let laid = Rc::new(self.place(n));
-        self.cache.laid.insert(n, (laid.clone(), now));
+        let bytes = laid.bytes();
+        self.cache.laid.insert(n, (laid.clone(), now, bytes));
         laid
     }
 

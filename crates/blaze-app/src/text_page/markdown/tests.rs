@@ -234,6 +234,26 @@ fn a_picture_that_comes_moves_nothing() {
     assert!(large > small + 400.0, "{small} and {large}");
 }
 
+#[test]
+fn laid_out_pieces_take_only_so_much_memory() {
+    let long = format!("{}\n\n", "some words ".repeat(300)).repeat(40);
+    let Some(mut b) = bench(&long, 1600.0, 900.0) else {
+        return;
+    };
+    for piece in 0..40 {
+        b.page.show(&mut b.font, (piece, 0), true);
+    }
+    let all = b.page.cache.bytes();
+    assert!(all > 40 * 3300 * 30, "{all}");
+    b.page.cache.tidy(all);
+    assert_eq!(b.page.cache.bytes(), all);
+    b.page.cache.tidy(all);
+    b.seen();
+    b.page.cache.tidy(all - 1);
+    let left = b.page.cache.bytes();
+    assert!(left > 0 && left < all / 8, "{left} of {all}");
+}
+
 /// As wide as it's laid out, in the text and in a table.
 #[test]
 fn a_picture_knows_how_wide_it_is_drawn() {
@@ -330,8 +350,13 @@ fn how_long_a_long_page_takes() {
         eprintln!("  {what}: {:.1} ms", since.elapsed().as_secs_f64() * 1000.0);
         Instant::now()
     };
-    for parts in [10, 1_000, 10_000] {
-        let text = part.repeat(parts);
+    let lines = format!("```\n{}x\n```\n", "\n".repeat(50_000));
+    for text in [
+        part.repeat(10),
+        part.repeat(1_000),
+        part.repeat(10_000),
+        lines,
+    ] {
         let blocks = markdown::page(&text).unwrap();
         let mut now = Instant::now();
         let sheet = Sheet::of(&blocks);

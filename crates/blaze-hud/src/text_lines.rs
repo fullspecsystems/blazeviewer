@@ -72,6 +72,13 @@ pub struct Line {
 }
 
 impl Line {
+    /// How much memory it takes, for those who keep many.
+    pub fn bytes(&self) -> usize {
+        let glyphs = self.glyphs.capacity() * std::mem::size_of::<Glyph>();
+        let cells = self.cells.capacity() * std::mem::size_of::<Cell>();
+        std::mem::size_of::<Line>() + glyphs + cells
+    }
+
     /// The place between two letters that's nearest to `x`, as a byte of the text.
     pub fn place_at(&self, x: f32) -> usize {
         let Some(last) = self.cells.last() else {
