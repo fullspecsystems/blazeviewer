@@ -25,7 +25,7 @@ with any pre-release suffix carried only by the tag.
   formatted files and ANSI art in .nfo files, too. Over a picture, it only shows while the pointer is near. Option-Command-U or
   Ctrl+U does the same. (Windows and Linux have the key so far, and no switch.)
 - **Captions.** When a picture has a text file with the same name, such as 0001.txt beside 0001.png, the Text tab shows
-  it above the text found in the picture. (Mac)
+  it above the text found in the picture.
 - **FILE_ID.DIZ.** The card of an old ZIP shows the small picture made of text that came in it. (Mac)
 - **ANSI art.** .ans, .ice, .xb, .bin, .idf, .tnd and .adf files are drawn as they looked on a DOS screen, blinking
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
@@ -58,6 +58,7 @@ with any pre-release suffix carried only by the tag.
   asked for admin rights, and the portable version didn't start.
 - Windows: the toolbar's icons were faint at 125%, 150% and 175% display scaling, with some lines only half as dark as
   others. They're as dark as at 100% now.
+- Windows: a click into the file browser's filter field works right after a click on the photo, too. What you typed went nowhere.
 
 ## [0.12.0] - 2027-01-01
 

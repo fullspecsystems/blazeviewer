@@ -127,6 +127,35 @@ fn a_link_is_followed_when_the_button_comes_up_on_it() {
     assert!(b.page.copied().unwrap().contains(" and a "));
 }
 
+/// Nobody's download begins because a page is looked at. A click on the picture's name begins it, and the next one follows the link around it.
+#[test]
+fn a_picture_that_waits_comes_with_a_click() {
+    use pictures::State;
+    let text = "![a tree](tree.png) and [![a badge](badge.png)](https://example.com)";
+    let Some(mut b) = bench(text, 1600.0, 2400.0) else {
+        return;
+    };
+    let states = |b: &Bench| (b.page.pictures.files.iter().map(|f| f.state)).collect::<Vec<_>>();
+    let link = Some("https://example.com".to_string());
+    assert_eq!(b.click("a tree", 1), None);
+    assert_eq!(b.click("a badge", 1), link);
+    assert_eq!(states(&b), [State::New; 2]);
+    for file in &mut b.page.pictures.files {
+        file.state = State::Waits;
+    }
+    let tree = b.at("a tree");
+    b.page.hovers(&mut b.font, tree, Instant::now());
+    assert!(b.page.is_on_link());
+    assert_eq!(b.click("and", 1), None);
+    assert_eq!(b.click("a tree", 2), None, "a word is selected");
+    assert_eq!(states(&b), [State::Waits; 2]);
+    assert_eq!(b.click("a tree", 1), None);
+    assert_eq!(states(&b), [State::New, State::Waits]);
+    assert_eq!(b.click("a badge", 1), None);
+    assert_eq!(states(&b), [State::New; 2]);
+    assert_eq!(b.click("a badge", 1), link);
+}
+
 #[test]
 fn a_links_address_shows_after_a_moment() {
     let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {
@@ -171,12 +200,6 @@ fn words_are_found_in_all_of_the_page() {
     assert_eq!(b.page.search().unwrap().count, 0);
     b.page.look_for(&mut b.font, "");
     assert_eq!(b.page.search(), None);
-    // Letters of more than one byte, large and small.
-    let places = places(
-        &Sheet::of(&markdown::page("Über den \u{1F600} ÜBERN").unwrap()),
-        "über",
-    );
-    assert_eq!(places, [((0, 0), 5), ((0, 15), 20)]);
 }
 
 #[test]
@@ -231,13 +254,67 @@ fn a_picture_that_comes_moves_nothing() {
     b.page.show(&mut b.font, (1, 3), true);
     b.page.by(&mut b.font, 200.0);
     let (top, y) = (b.page.top, b.seen()[0].1);
-    b.page.pictures.all[0].size = Some((600, 500));
+    b.page.pictures.files[0].size = Some((600, 500));
     b.page.cache.forget(&b.page.sheet, 1);
     b.page.by(&mut b.font, 0.0);
     assert_eq!((b.page.top, b.seen()[0].1), (top, y));
     b.page.show(&mut b.font, (0, 0), true);
     let large = b.seen()[1].2.height;
     assert!(large > small + 400.0, "{small} and {large}");
+}
+
+#[test]
+fn laid_out_pieces_take_only_so_much_memory() {
+    let long = format!("{}\n\n", "some words ".repeat(300)).repeat(40);
+    let Some(mut b) = bench(&long, 1600.0, 900.0) else {
+        return;
+    };
+    for piece in 0..40 {
+        b.page.show(&mut b.font, (piece, 0), true);
+    }
+    let all = b.page.cache.bytes();
+    assert!(all > 40 * 3300 * 30, "{all}");
+    b.page.cache.tidy(all);
+    assert_eq!(b.page.cache.bytes(), all);
+    b.page.cache.tidy(all);
+    b.seen();
+    b.page.cache.tidy(all - 1);
+    let left = b.page.cache.bytes();
+    assert!(left > 0 && left < all / 8, "{left} of {all}");
+}
+
+/// As wide as it's laid out, in the text and in a table.
+#[test]
+fn a_picture_knows_how_wide_it_is_drawn() {
+    let text = "![A cat](cat.png)\n\n- ![A cat](cat.png)\n\n| a | b | c |\n|---|---|---|\n\
+        | ![A cat](cat.png) | some words | ![A tree](tree.png) ![A cat](cat.png) |\n";
+    let Some(mut b) = bench(text, 900.0, 2400.0) else {
+        return;
+    };
+    assert_eq!(b.page.pictures.files.len(), 2);
+    for sizes in [[(3000, 50), (40, 40)], [(60, 50), (1500, 40)]] {
+        for (file, size) in b.page.pictures.files.iter_mut().zip(sizes) {
+            file.size = Some(size);
+        }
+        b.page.cache = Cache::default();
+        let seen = b.seen();
+        let drawn: Vec<f32> = (b.page.sheet.pictures.iter())
+            .map(|p| {
+                let laid = &seen.iter().find(|s| s.0 == p.piece).unwrap().2;
+                let (_, row) = laid.rows_in(p.from, p.to).next().unwrap();
+                let (from, to) = row.line.parts(p.from, p.to)[0];
+                to - from
+            })
+            .collect();
+        let look = b.page.look.unwrap();
+        let page = &mut b.page;
+        let (font, cache) = (&mut b.font, &mut page.cache);
+        let mut set = Markdown::set(&page.sheet, &page.pictures, &look, cache, font);
+        let widths: Vec<f32> = (0..drawn.len()).map(|n| set.width_of(n)).collect();
+        for (drawn, width) in drawn.iter().zip(&widths) {
+            assert!((drawn - width).abs() <= 1.0, "{drawn:?} and {widths:?}");
+        }
+    }
 }
 
 /// All of it in the page's texture: words, a link, the box of a program, and a picture.
@@ -252,13 +329,8 @@ fn a_page_is_drawn_in_its_colours() {
     let (Some(mut b), Some(mut screen)) = (bench(text, wide, high), screen("")) else {
         return;
     };
-    b.page.pictures.all[0].state = pictures::State::Here(4);
-    b.page.pictures.all[0].size = Some((60, 60));
-    let red = Made {
-        size: (1, 1),
-        levels: vec![vec![255, 0, 0, 255]],
-    };
-    b.page.come.push((0, red));
+    b.page.pictures.files[0].size = Some((60, 60));
+    b.page.come.push((0, Made::red_pixel()));
     screen.page.fonts.put_for_pages("", b.font.font);
     screen.page.markdown = b.page;
     let mut drawn = |dark: bool| {
@@ -307,8 +379,13 @@ fn how_long_a_long_page_takes() {
         eprintln!("  {what}: {:.1} ms", since.elapsed().as_secs_f64() * 1000.0);
         Instant::now()
     };
-    for parts in [10, 1_000, 10_000] {
-        let text = part.repeat(parts);
+    let lines = format!("```\n{}x\n```\n", "\n".repeat(50_000));
+    for text in [
+        part.repeat(10),
+        part.repeat(1_000),
+        part.repeat(10_000),
+        lines,
+    ] {
         let blocks = markdown::page(&text).unwrap();
         let mut now = Instant::now();
         let sheet = Sheet::of(&blocks);
@@ -340,6 +417,41 @@ fn how_long_a_long_page_takes() {
 }
 
 /// As in plain text: what was found last is selected when the field is closed, so that somebody can copy it or read on from there.
+/// The window lost the mouse while the button was down on a link, or it went down on the scroll bar after that. Wherever it comes up now,
+/// no browser opens.
+#[test]
+fn a_link_isnt_followed_after_the_mouse_was_lost() {
+    use super::super::tests::screen;
+    use super::super::Held;
+    let (Some(b), Some(mut screen)) = (bench(TEXT, 1600.0, 2400.0), screen("")) else {
+        return;
+    };
+    let mut b = b;
+    let at = b.at("a link");
+    let there = Some((f64::from(at.x), f64::from(at.y)));
+    screen.page.fonts.put_for_pages("", b.font.font);
+    screen.page.markdown = b.page;
+    let page = &mut screen.page;
+    let press = |page: &mut super::super::TextPage| {
+        let font = page.fonts.pages().unwrap();
+        page.markdown.press(font, at, 1, false);
+        page.held = Some(Held::Selects((at.x, at.y), None));
+    };
+    press(page);
+    let link = Some("https://example.com".to_string());
+    assert_eq!(page.release(there), (true, link));
+    assert_eq!(page.release(there), (false, None), "only once");
+    press(page);
+    page.cancel();
+    assert_eq!(page.release(there), (false, None));
+    press(page);
+    page.held = Some(Held::Thumb(3.0));
+    assert_eq!(page.release(there), (true, None), "it was the scroll bar");
+    press(page);
+    assert_eq!(page.release(None), (true, None));
+    assert_eq!(page.release(there), (false, None));
+}
+
 #[test]
 fn what_was_found_stays_selected() {
     let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {

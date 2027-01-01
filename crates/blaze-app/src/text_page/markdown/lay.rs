@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use blaze_hud::text_lines::{Flow, Kind, Manner, Room, Side, TextFont};
+use blaze_hud::text_lines::{Flow, Kind, Manner, Room, Row, Side, TextFont};
 use egui::{pos2, Pos2, Rect};
 
-use super::pictures::Picture;
+use super::pictures::Pictures;
 use super::roll::Heights;
 use super::sheet::{Letters, Piece, Shape, Sheet, PICTURE};
 use super::Spot;
@@ -19,8 +19,11 @@ const AROUND: (f32, f32) = (28.0, 20.0);
 const WIDEST: f32 = 48.0;
 /// Pieces that stay placed.
 const KEEP: usize = 600;
-/// Rows of a table that are measured. The others take what those need.
+/// And how much memory they may take. One long paragraph can need as much as a thousand lines.
+pub const KEEP_BYTES: usize = 32 << 20;
+/// Rows of a table that are measured, and letters in them. The others take what those need.
 const MEASURED: usize = 80;
+const MEASURED_LETTERS: usize = 32 << 10;
 
 /// The sizes of a page. They go with those of the plain text.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,7 +123,34 @@ pub struct Laid {
     pub height: f32,
 }
 
+impl Cell {
+    fn ends(&self) -> (u32, u32) {
+        let rows = &self.flow.rows;
+        let from = rows.first().map_or(0, |r| r.from);
+        (from, rows.last().map_or(from, |r| r.to))
+    }
+}
+
 impl Laid {
+    fn bytes(&self) -> usize {
+        let rows = self.cells.iter().flat_map(|c| &c.flow.rows);
+        let each = |r: &Row| std::mem::size_of::<Row>() + r.line.bytes();
+        rows.map(each).sum::<usize>() + self.cells.len() * std::mem::size_of::<Cell>()
+    }
+
+    /// The rows that have something between two places of the text. A table's row can have thousands of them, and as many words of code.
+    pub fn rows_in(&self, from: u32, to: u32) -> impl Iterator<Item = (&Cell, &Row)> {
+        let first = self.cells.partition_point(|c| c.ends().1 <= from);
+        let cells = self.cells[first..].iter();
+        let cells = cells.take_while(move |c| c.ends().0 < to);
+        cells.flat_map(move |cell| {
+            let rows = &cell.flow.rows;
+            let first = rows.partition_point(|r| r.to <= from);
+            let rows = rows[first..].iter().take_while(move |r| r.from < to);
+            rows.map(move |row| (cell, row))
+        })
+    }
+
     /// The cell and its row nearest to this place, which is counted from the piece's top.
     fn row_at(&self, at: Pos2) -> Option<(&Cell, usize)> {
         let cell = self.cells.iter().find(|c| at.x < c.x + c.width);
@@ -142,7 +172,7 @@ type Columns = Rc<Vec<(f32, f32)>>;
 /// What's placed already.
 #[derive(Default)]
 pub struct Cache {
-    laid: HashMap<usize, (Rc<Laid>, u64)>,
+    laid: HashMap<usize, (Rc<Laid>, u64, usize)>,
     columns: HashMap<u32, Columns>,
     times: u64,
 }
@@ -158,11 +188,15 @@ impl Cache {
         }
     }
 
-    /// The page was drawn. What wasn't needed for a long time goes.
-    pub fn tidy(&mut self) {
-        if self.laid.len() > KEEP {
+    pub fn bytes(&self) -> usize {
+        self.laid.values().map(|(_, _, bytes)| bytes).sum()
+    }
+
+    /// The page was drawn. What wasn't needed for it goes once there's more than so much.
+    pub fn tidy(&mut self, most: usize) {
+        if self.laid.len() > KEEP || self.bytes() > most {
             let now = self.times;
-            self.laid.retain(|_, (_, used)| *used + 1 >= now);
+            self.laid.retain(|_, (_, used, _)| *used + 1 >= now);
         }
         self.times += 1;
     }
@@ -199,7 +233,7 @@ fn padding(piece: &Piece, look: &Look) -> (f32, f32) {
 /// Places the pieces as they're needed.
 pub struct Set<'a> {
     pub sheet: &'a Sheet,
-    pub pictures: &'a [Picture],
+    pub pictures: &'a Pictures,
     pub look: &'a Look,
     pub cache: &'a mut Cache,
     pub font: &'a mut TextFont,
@@ -214,12 +248,13 @@ impl Heights for Set<'_> {
 impl Set<'_> {
     pub fn lay(&mut self, n: usize) -> Rc<Laid> {
         let now = self.cache.times;
-        if let Some((laid, used)) = self.cache.laid.get_mut(&n) {
+        if let Some((laid, used, _)) = self.cache.laid.get_mut(&n) {
             *used = now;
             return laid.clone();
         }
         let laid = Rc::new(self.place(n));
-        self.cache.laid.insert(n, (laid.clone(), now));
+        let bytes = laid.bytes();
+        self.cache.laid.insert(n, (laid.clone(), now, bytes));
         laid
     }
 
@@ -288,11 +323,30 @@ impl Set<'_> {
         }
     }
 
+    /// How wide this picture is drawn.
+    pub fn width_of(&mut self, n: usize) -> f32 {
+        let Some((wide, _)) = self.pictures.size_of(n) else {
+            return 0.0;
+        };
+        let (sheet, look) = (self.sheet, self.look);
+        let place = &sheet.pictures[n];
+        let piece = &sheet.pieces[place.piece];
+        let room = match piece.shape {
+            Shape::Row { table, .. } => {
+                let cell = piece.cells.partition_point(|(_, to)| *to <= place.from);
+                let columns = self.columns(table);
+                let column = columns.get(cell).map_or(0.0, |(_, width)| *width);
+                column - 2.0 * padding(piece, look).1
+            }
+            _ => look.width - look.inset(piece),
+        };
+        room.clamp(1.0, (wide as f32).max(1.0))
+    }
+
     /// The letters of a cell.
     fn flow(&mut self, piece: &Piece, (from, to): (u32, u32), of: Manner) -> Flow {
         let (mut kinds, mut rooms) = (Vec::new(), Vec::new());
-        let here = |l: &&Letters| l.from < to && l.to > from;
-        for l in piece.letters.iter().filter(here) {
+        for l in piece.letters_in(from, to) {
             let (a, b) = (l.from.max(from) - from, l.to.min(to) - from);
             if let Some(n) = l.picture {
                 rooms.push(self.room(n, (a, b), of));
@@ -320,7 +374,7 @@ impl Set<'_> {
 
     /// A picture that's here has its own size, and its name doesn't show. One that isn't has a sign before its name.
     fn room(&self, n: u32, (from, to): (u32, u32), of: Manner) -> Room {
-        match self.pictures.get(n as usize).and_then(|p| p.size) {
+        match self.pictures.size_of(n as usize) {
             Some((wide, high)) => {
                 let (wide, high) = (wide as f32, high as f32);
                 let fit = (of.width / wide).min(1.0);
@@ -353,14 +407,17 @@ impl Set<'_> {
         let (mut natural, mut least) = (vec![0f32; count], vec![0f32; count]);
         let inset = look.inset(&sheet.pieces[from]);
         let room = (look.width - inset).max(look.size);
+        let mut left = MEASURED_LETTERS;
         for (n, piece) in sheet.pieces[from..to].iter().enumerate() {
+            let measured = n < MEASURED && piece.text.len() <= left;
+            left -= if measured { piece.text.len() } else { 0 };
             let of = Manner {
                 width: room,
                 ..look.manner(piece)
             };
             for (c, (a, b)) in piece.cells.iter().enumerate() {
                 let text = piece.text.get(*a as usize..*b as usize).unwrap_or("");
-                let wide = if n < MEASURED {
+                let wide = if measured {
                     self.flow(piece, (*a, *b), of).width().ceil()
                 } else {
                     (text.chars().count() as f32 * 0.55 * of.px).min(room)
@@ -464,8 +521,8 @@ impl Set<'_> {
         (n, byte)
     }
 
-    /// The link whose letters are at a place of the window.
-    pub fn link_at(&mut self, at: usize, off: f32, place: Pos2) -> Option<u32> {
+    /// The link or the picture whose letters are at a place of the window.
+    pub fn letters_at(&mut self, at: usize, off: f32, place: Pos2) -> Option<Letters> {
         let x = place.x - self.look.page.left() - self.look.left;
         let all = self.in_sight(at, off, place.y + 1.0);
         let (n, y, laid) = all.last()?;
@@ -480,11 +537,9 @@ impl Set<'_> {
             let parts = row.line.parts(l.from.max(row.from), l.to.min(row.to));
             (parts.iter()).any(|(a, b)| (*a..*b).contains(&(x - cell.x)))
         };
-        let links = piece.letters.iter().filter(|l| l.link.is_some());
-        links
-            .filter(|l| l.from < row.to && l.to > row.from)
-            .find(has)?
-            .link
+        let all = piece.letters_in(row.from, row.to).iter();
+        let click = |l: &&Letters| l.link.is_some() || l.picture.is_some();
+        all.filter(click).find(has).copied()
     }
 }
 
@@ -506,7 +561,50 @@ fn shares(natural: &[f32], least: &[f32], room: f32) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::shares;
+    use super::*;
+
+    #[test]
+    fn only_rows_with_something_in_them_are_looked_at() {
+        let row = |(from, to): (u32, u32)| Row {
+            line: Default::default(),
+            from,
+            to,
+            top: 0.0,
+            height: 10.0,
+            baseline: 8.0,
+        };
+        let cell = |ends: &[(u32, u32)]| Cell {
+            x: 0.0,
+            y: 0.0,
+            width: 50.0,
+            flow: Flow {
+                rows: ends.iter().copied().map(row).collect(),
+                height: 10.0,
+            },
+        };
+        let laid = Laid {
+            // The second cell is empty, and the third one has an empty line.
+            cells: vec![
+                cell(&[(0, 4), (4, 9)]),
+                cell(&[(10, 10)]),
+                cell(&[(11, 14), (15, 15), (16, 20)]),
+            ],
+            top: 0.0,
+            bottom: 30.0,
+            height: 30.0,
+        };
+        let every = || laid.cells.iter().flat_map(|c| &c.flow.rows);
+        for from in 0..22 {
+            for to in from + 1..23 {
+                let slow: Vec<_> = every()
+                    .filter(|r| from < r.to && to > r.from)
+                    .map(|r| (r.from, r.to))
+                    .collect();
+                let found = laid.rows_in(from, to).map(|(_, r)| (r.from, r.to));
+                assert_eq!(found.collect::<Vec<_>>(), slow, "{from} to {to}");
+            }
+        }
+    }
 
     #[test]
     fn a_table_is_as_wide_as_it_has_to_be_and_no_wider_than_the_page() {

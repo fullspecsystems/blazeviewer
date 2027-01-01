@@ -873,7 +873,16 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             },
             page_text: None,
             page_text_note: None,
-            caption: None,
+            // `PB_SHOT_CAPTION=1`: the text file beside the picture.
+            caption: std::env::var_os("PB_SHOT_CAPTION").map(|_| {
+                blaze_app_core::caption::Caption {
+                    name: "open-house.txt".into(),
+                    text:
+                        "The sign at the corner, before they took it down.\n\nCondo Lane, in May."
+                            .into(),
+                    more: false,
+                }
+            }),
         }),
         InspectorTab::Transcript => {
             InspectorSnapshot::Transcript(blaze_app_core::panels::TranscriptPanel {

@@ -246,6 +246,16 @@ pub fn write_wayland_text(focused: bool, write: impl FnOnce()) -> bool {
     focused
 }
 
+/// The text as other programs can take it, and what to say. Windows ends a text at its first null character, and many Linux programs take
+/// nothing of one that has any. So they're left out.
+pub fn text_for_others(mut text: String, toast: String) -> (String, String) {
+    if !text.contains('\0') {
+        return (text, toast);
+    }
+    text.retain(|c| c != '\0');
+    (text, "Copied without null characters".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(target_os = "linux")]
@@ -256,6 +266,17 @@ mod tests {
         assert_eq!(writes, 0);
         assert!(super::write_wayland_text(true, || writes += 1));
         assert_eq!(writes, 1);
+    }
+
+    #[test]
+    fn a_text_isnt_cut_at_a_null_character() {
+        let others =
+            |text: &str| super::text_for_others(text.to_string(), "Copied text".to_string());
+        let (text, said) = others("one\ntwo");
+        assert_eq!((text.as_str(), said.as_str()), ("one\ntwo", "Copied text"));
+        let (text, said) = others("one\0\ntwo\0");
+        assert_eq!(text, "one\ntwo");
+        assert_ne!(said, "Copied text", "it says that something is missing");
     }
 
     use blaze_decode::{ColorTransform, DecodedImage, PixelFormat};

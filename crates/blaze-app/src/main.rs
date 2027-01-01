@@ -2181,6 +2181,28 @@ impl App {
         }
     }
 
+    /// A field that the overlay draws gets the keys, so neither Browse's rows nor a field of its pane has them any longer.
+    fn browse_lets_go(&mut self) {
+        self.core.browse_take_keys(false);
+        #[cfg(windows)]
+        if self.browse_native.is_some() {
+            browse_native::click_beside();
+        }
+    }
+
+    /// Browse's rows or a field of its pane have got the keys, so the field that the overlay draws hasn't any longer. Its pane on Windows
+    /// has windows of its own, whose clicks don't come by here.
+    fn fields_let_go(&mut self) {
+        #[cfg(windows)]
+        let typing = self.browse_native.is_some() && browse_native::has_the_keyboard();
+        #[cfg(not(windows))]
+        let typing = false;
+        if self.types_in_a_field() && (typing || self.browse_keys()) {
+            self.focus_search(false);
+            self.focus_finder(false);
+        }
+    }
+
     /// What somebody did in Browse's pane since the last turn, for the core.
     fn browse_events(&mut self) {
         #[cfg_attr(not(windows), allow(unused_mut))] // the native pane has more
@@ -2275,6 +2297,7 @@ impl App {
                 event => browse_pane::apply(&mut self.core, event),
             }
         }
+        self.fields_let_go();
     }
 
     /// Browse's pane and the room the picture leaves for it, after the core's turn.
@@ -2645,6 +2668,7 @@ impl App {
         self.search.focused = on;
         if on {
             self.text_find.focused = false;
+            self.browse_lets_go();
         }
         self.allow_ime();
         self.overlay_dirty = true;
@@ -3432,6 +3456,7 @@ impl App {
             A::CopyDetails => self.core.dispatch_action(Action::CopyImageDetails),
             A::CopyText => self.core.dispatch_action(Action::CopyImageText),
             A::CopyPageText => self.core.copy_pdf_page_text(),
+            A::CopyCaption => self.core.copy_caption(),
             A::CopyDescribe => self.core.dispatch_action(Action::CopyDescription),
             A::CopyTranscript => self.core.copy_transcript(),
             A::TranscriptGo { paragraph, offset } => {
@@ -5093,10 +5118,9 @@ impl App {
         }
         // Apply + persist a live Settings edit (the auto-save path — window stays open).
         if let Some((mut settings, keymap)) = live_edit {
-            let text = text_tab::Look::of(&self.core.settings).text;
-            let code = settings
-                .as_mut()
-                .and_then(|new| text_tab::code_apart(new, &self.core.settings));
+            let now = &self.core.settings;
+            let text = (settings.as_mut()).and_then(|new| text_tab::text_apart(new, now));
+            let code = (settings.as_mut()).and_then(|new| text_tab::code_apart(new, now));
             let prev_shown = (
                 self.core.settings.show_archives,
                 self.core.settings.show_audio,
@@ -5116,8 +5140,8 @@ impl App {
             if shown != prev_shown {
                 self.core.rescan_current_folder();
             }
-            if text_tab::Look::of(&self.core.settings).text != text {
-                self.core.text_settings_changed();
+            if let Some(text) = text {
+                self.core.set_text_settings(text);
             }
             if let Some(code) = code {
                 self.core.set_code_shown(code);
@@ -5470,6 +5494,7 @@ impl App {
                         format!("Copied {}", file_name_of(&text))
                     }
                 });
+                let (text, toast) = clipboard::text_for_others(text, toast);
                 // arboard here talks to X11. On Wayland use the existing winit
                 // connection so copy works even without an XWayland clipboard bridge.
                 #[cfg(target_os = "linux")]
@@ -5510,6 +5535,9 @@ impl App {
     /// advance path used to do inline now land here — the total, not `present`, is flat).
     fn drain_effects(&mut self, event_loop: &ActiveEventLoop) {
         let t0 = Instant::now();
+        if let Some(page) = self.text_page.as_mut() {
+            page.obey(&mut self.core);
+        }
         // Drain until quiescent: a `ShellFlowAction` runs a shell flow method that can enqueue a
         // follow-up effect which must land the SAME event turn — e.g. Fullscreen→`SetWindowMode`
         // (else the mode flip lags a tick) and Quit→`Quit`. Bounded so a pathological re-push

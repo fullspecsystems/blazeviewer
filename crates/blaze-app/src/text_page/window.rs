@@ -21,6 +21,19 @@ fn looker<'a>(page: &'a mut Option<TextPage>, core: &'a mut AppCore) -> Looker<'
     }
 }
 
+/// As the messages so far say it, and for somebody who has swapped the buttons, too.
+#[cfg(windows)]
+fn left_button_is_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LBUTTON};
+    // SAFETY: it only reads the state of a button.
+    unsafe { GetKeyState(i32::from(VK_LBUTTON.0)) < 0 }
+}
+
+#[cfg(not(windows))]
+fn left_button_is_down() -> bool {
+    true
+}
+
 impl App {
     /// The text on the screen now has its page here.
     pub(crate) fn text_is_shown(&self) -> bool {
@@ -128,8 +141,7 @@ impl App {
             return false;
         };
         if !pressed {
-            let link = self.last_pointer.and_then(|(x, y)| page.clicked(x, y));
-            let had = page.release();
+            let (had, link) = page.release(self.last_pointer);
             if let Some(link) = link {
                 self.follow_text_link(&link);
             }
@@ -144,7 +156,7 @@ impl App {
     /// The window has lost the mouse.
     pub(crate) fn text_lets_go(&mut self) {
         if let Some(page) = self.text_page.as_mut() {
-            page.release();
+            page.cancel();
         }
     }
 
@@ -176,6 +188,10 @@ impl App {
 
     /// The mouse is somewhere else. Returns whether the page holds it.
     pub(crate) fn text_moved(&mut self, x: f64, y: f64) -> bool {
+        if self.text_page.as_ref().is_some_and(|p| p.is_held()) && !left_button_is_down() {
+            // A menu had the mouse when it came up, and winit says nothing about that.
+            self.text_lets_go();
+        }
         match self.text_page.as_mut() {
             Some(page) => page.moved(&mut self.core, x, y, Instant::now()),
             None => false,
@@ -211,6 +227,7 @@ impl App {
     pub(crate) fn focus_finder(&mut self, on: bool) {
         if on {
             self.focus_search(false);
+            self.browse_lets_go();
         }
         self.text_find.focused = on;
         self.allow_ime();

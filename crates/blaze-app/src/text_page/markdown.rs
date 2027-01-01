@@ -2,7 +2,9 @@
 //! places them, and has what's selected and looked for in them. Nothing is fetched: a picture on a server is its name, and a link leads
 //! somewhere only when somebody clicks it. The Mac's is `MarkdownPage.swift`, with the same sizes.
 
+mod find;
 mod lay;
+mod near;
 mod paint;
 mod pictures;
 mod roll;
@@ -22,22 +24,29 @@ use egui::{pos2, Pos2, Rect, TextureId};
 use super::fonts::Opened;
 use super::Wake;
 use lay::{Cache, Look, Set};
-use pictures::{Made, Pictures};
+use pictures::{Made, Not, Pictures};
 use roll::Roll;
 use sheet::{Sheet, PICTURE};
 
-/// The most places that are kept of what somebody looks for.
-const MOST_FOUND: usize = 10_000;
 /// The mouse has to stay on a link for so long before its address shows, as anywhere in Windows.
 const WAIT: Duration = Duration::from_millis(500);
 
 /// A piece of the page, and a byte of its text.
 pub type Spot = (usize, u32);
 
-/// A link under the mouse.
+/// What a click does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Click {
+    /// Follow this link of [`Sheet::links`].
+    Link(u32),
+    /// Bring this file of the pictures here.
+    Fetch(usize),
+}
+
+/// A link under the mouse, or a picture that waits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Hover {
-    link: u32,
+    click: Click,
     at: Pos2,
     since: Instant,
     says: bool,
@@ -47,7 +56,7 @@ struct Hover {
 struct Find {
     words: String,
     /// From and to, in the order of the page.
-    found: Vec<(Spot, u32)>,
+    found: Vec<(Spot, Spot)>,
     at: Option<usize>,
 }
 
@@ -77,13 +86,14 @@ pub struct Markdown {
     clicks: u32,
     find: Find,
     pictures: Pictures,
+    /// Of each of its files.
     textures: HashMap<usize, Texture>,
     /// Pictures that the graphics card doesn't have yet, and textures that it can forget.
     come: Vec<(usize, Made)>,
     gone: Vec<TextureId>,
     hover: Option<Hover>,
     /// The link that the button went down on.
-    pressed: Option<u32>,
+    pressed: Option<Click>,
     /// It has to be drawn again.
     dirty: bool,
 }
@@ -125,12 +135,21 @@ impl Markdown {
         if let Some(place) = place {
             self.show(font, place, true);
         }
+        self.obey(core, font);
+        self.follow_pictures(core, font, wake);
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// Do what the keys have asked for, and tell the core whether something is selected. After each key and not only when the page is
+    /// drawn: Select All and Copy can come right after each other, and what's copied next would be written over.
+    pub fn obey(&mut self, core: &mut AppCore, font: &mut Opened) {
+        if !self.is_on() || core.text_page_number() != self.number {
+            return;
+        }
         for to in core.take_page_moves() {
             self.go(core, font, to);
         }
-        self.follow_pictures(core, font, wake);
         core.page_selected(self.selected().is_some());
-        std::mem::take(&mut self.dirty)
     }
 
     /// No page is on the screen any more.
@@ -163,7 +182,7 @@ impl Markdown {
     ) -> Set<'a> {
         Set {
             sheet,
-            pictures: &pictures.all,
+            pictures,
             look,
             cache,
             font: &mut font.font,
@@ -264,22 +283,18 @@ impl Markdown {
     // --- pictures ----------------------------------------------------------------------------------------------------
 
     fn follow_pictures(&mut self, core: &AppCore, font: &mut Opened, wake: &Wake) {
-        if self.sheet.pictures.is_empty() {
+        let Some(look) = self.look.filter(|_| !self.sheet.pictures.is_empty()) else {
             return;
+        };
+        self.pictures.at_scale(look.scale);
+        let come = self.pictures.take().and_then(|come| {
+            // The name of one that waits is drawn as a link.
+            self.dirty |= come == Err(Not::Here);
+            come.ok()
+        });
+        if let Some((n, _, true)) = come {
+            self.make_room(font, n);
         }
-        if let Some((n, made)) = self.pictures.take() {
-            let piece = self.sheet.pictures[n].piece;
-            // What's on the screen stays where it is, also when the picture is above it in the same piece.
-            let top = self.top;
-            self.cache.forget(&self.sheet, piece);
-            if top.0 == piece && top.1 > self.sheet.pictures[n].from {
-                self.show(font, top, true);
-            } else {
-                self.by(font, 0.0);
-            }
-            self.come.push((n, made));
-        }
-        let Some(look) = self.look else { return };
         let (at, off) = (self.roll.at, self.roll.off);
         let view = look.page.height();
         let last = self.with(font, |_, set, _| set.spot_at(at, off, pos2(f32::MAX, view)));
@@ -289,12 +304,37 @@ impl Markdown {
         };
         let from = letter(self.top);
         let screen = from..last.map_or(from, letter).max(from + 1);
+        let pictures = &self.pictures;
+        let mut set = Self::set(&self.sheet, pictures, &look, &mut self.cache, font);
+        let widths = pictures.widths(&screen, |n| set.width_of(n));
+        if let Some((n, made, _)) = come {
+            let made = self.pictures.keep(n, made, &widths);
+            self.come.retain(|(m, _)| *m != n);
+            self.come.push((n, made));
+        }
+        self.pictures.compare(&widths);
         for n in self.pictures.tidy(&screen) {
             self.gone.extend(self.textures.remove(&n).map(|t| t.id));
             self.come.retain(|(m, _)| *m != n);
         }
-        let path = |n: usize| core.page_picture(&self.sheet.pictures[n].link);
-        (self.pictures).ask(&screen, core.page_folder(), path, look.scale, wake);
+        let path = |link: &str| core.page_picture(link);
+        (self.pictures).ask(&screen, core.page_folder(), path, wake);
+    }
+
+    /// This file has another size now. What's on the screen stays where it is, also when it's in the same piece, below the picture.
+    fn make_room(&mut self, font: &mut Opened, file: usize) {
+        let (top, mut above) = (self.top, false);
+        for (n, place) in self.sheet.pictures.iter().enumerate() {
+            if self.pictures.file_of(n) == Some(file) {
+                self.cache.forget(&self.sheet, place.piece);
+                above |= place.piece == top.0 && place.from < top.1;
+            }
+        }
+        if above {
+            self.show(font, top, true);
+        } else {
+            self.by(font, 0.0);
+        }
     }
 
     // --- the mouse ---------------------------------------------------------------------------------------------------
@@ -311,20 +351,24 @@ impl Markdown {
         })
     }
 
-    fn link_at(&mut self, font: &mut Opened, at: Pos2) -> Option<u32> {
+    /// A picture that waits comes first, and its link when it's here.
+    fn click_at(&mut self, font: &mut Opened, at: Pos2) -> Option<Click> {
         let look = self.look.filter(|l| l.page.contains(at))?;
         let (first, off) = (self.roll.at, self.roll.off);
         let at = pos2(at.x, at.y - look.page.min.y);
-        self.with(font, |_, set, _| set.link_at(first, off, at))?
+        let letters = self.with(font, |_, set, _| set.letters_at(first, off, at))??;
+        let waits = |n: u32| self.pictures.waiting(n as usize);
+        let fetch = letters.picture.and_then(waits).map(Click::Fetch);
+        fetch.or(letters.link.map(Click::Link))
     }
 
     /// The mouse is here, and holds nothing.
     pub fn hovers(&mut self, font: &mut Opened, at: Pos2, now: Instant) {
-        let link = self.link_at(font, at);
-        if link != self.hover.map(|h| h.link) {
+        let click = self.click_at(font, at);
+        if click != self.hover.map(|h| h.click) {
             self.dirty |= self.hover.is_some_and(|h| h.says);
-            self.hover = link.map(|link| Hover {
-                link,
+            self.hover = click.map(|click| Hover {
+                click,
                 at,
                 since: now,
                 says: false,
@@ -357,7 +401,7 @@ impl Markdown {
 
     /// The button went down. `clicks`: 2 for a word, and 3 for a paragraph.
     pub fn press(&mut self, font: &mut Opened, at: Pos2, clicks: u32, extend: bool) {
-        self.pressed = self.link_at(font, at).filter(|_| clicks == 1 && !extend);
+        self.pressed = self.click_at(font, at).filter(|_| clicks == 1 && !extend);
         let Some(spot) = self.spot_at(font, at) else {
             return;
         };
@@ -408,9 +452,23 @@ impl Markdown {
 
     /// The button is up again. Returns where the link leads that was clicked.
     pub fn release(&mut self, font: &mut Opened, at: Pos2) -> Option<String> {
-        let link = self.pressed.take()?;
-        let same = self.selected().is_none() && self.link_at(font, at) == Some(link);
-        same.then(|| self.sheet.links[link as usize].clone())
+        let click = self.pressed.take()?;
+        if self.selected().is_some() || self.click_at(font, at) != Some(click) {
+            return None;
+        }
+        match click {
+            Click::Link(link) => Some(self.sheet.links[link as usize].clone()),
+            Click::Fetch(file) => {
+                self.pictures.fetch(file);
+                (self.hover, self.dirty) = (None, true);
+                None
+            }
+        }
+    }
+
+    /// The button that went down on a link won't come up there.
+    pub fn cancel(&mut self) {
+        self.pressed = None;
     }
 
     /// A link leads to this heading.
@@ -467,7 +525,7 @@ impl Markdown {
         }
         self.find = Find {
             words: words.to_string(),
-            found: places(&self.sheet, words),
+            found: find::places(&self.sheet, words),
             at: None,
         };
         self.dirty = true;
@@ -488,8 +546,7 @@ impl Markdown {
 
     /// The one that was found last.
     fn is_at(&self) -> Option<(Spot, Spot)> {
-        let (from, to) = *self.find.found.get(self.find.at?)?;
-        Some((from, (from.0, to)))
+        self.find.found.get(self.find.at?).copied()
     }
 
     fn find_at(&mut self, font: &mut Opened, n: usize) {
@@ -501,43 +558,13 @@ impl Markdown {
         (!self.find.words.is_empty()).then(|| TextSearch {
             at: self.find.at.map_or(0, |n| n + 1),
             count: self.find.found.len(),
-            more: self.find.found.len() == MOST_FOUND,
+            more: self.find.found.len() == find::MOST,
             done: true,
             covered: 1.0,
         })
     }
 }
 
-/// Where these words are in the page. Large and small letters are the same.
-fn places(sheet: &Sheet, words: &str) -> Vec<(Spot, u32)> {
-    let small = |c: char| c.to_lowercase().next().unwrap_or(c);
-    let words: Vec<char> = words.chars().map(small).collect();
-    let mut found = Vec::new();
-    let Some((first, rest)) = words.split_first() else {
-        return found;
-    };
-    for (n, piece) in sheet.pieces.iter().enumerate() {
-        let mut from = 0;
-        while let Some(begin) = piece.text[from..].find(|c| small(c) == *first) {
-            let begin = from + begin;
-            let mut after = piece.text[begin..].char_indices().skip(1);
-            let same = rest
-                .iter()
-                .all(|w| after.next().is_some_and(|(_, c)| small(c) == *w));
-            let end = after.next().map_or(piece.text.len(), |(n, _)| begin + n);
-            let next = piece.text[begin..].chars().next().map_or(1, char::len_utf8);
-            if same {
-                found.push(((n, begin as u32), end as u32));
-                if found.len() == MOST_FOUND {
-                    return found;
-                }
-            }
-            from = if same { end } else { begin + next };
-        }
-    }
-    found
-}
-
 #[cfg(test)]
 #[path = "markdown/tests.rs"]
-mod tests;
+pub(super) mod tests;

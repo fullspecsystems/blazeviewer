@@ -157,7 +157,7 @@ fn segments(piece: &Piece, from: u32, to: u32) -> Vec<(u32, u32, What)> {
         _ => None,
     };
     let (mut all, mut at): (Vec<(u32, u32, What)>, u32) = (Vec::new(), from);
-    for l in piece.letters.iter().filter(|l| l.from < to && l.to > from) {
+    for l in piece.letters_in(from, to) {
         let Some(what) = what(l) else { continue };
         let (mut a, b) = (l.from.max(from), l.to.min(to));
         if at < a {

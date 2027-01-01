@@ -147,6 +147,8 @@ pub enum PanelAction {
     CopyText,
     /// The Text tab's PDF section: copy the page's own text (task #182).
     CopyPageText,
+    /// The text file beside the picture (task #173).
+    CopyCaption,
     CopyDescribe,
     CopyTranscript,
     /// A word in the transcript was clicked: go to it (task #293).
@@ -1429,6 +1431,7 @@ const INFO_BAR_H: f32 = 4.0;
 /// extends above/below the 4 px track (the bar is a scrubber — task #79 follow-up).
 const INFO_BAR_KNOB_R: f32 = 4.5;
 const INFO_BAR_HIT_PAD: f32 = 6.0;
+mod caption;
 mod date_pill;
 mod module_notes;
 mod playback;
@@ -4052,11 +4055,11 @@ fn inspector_panel(
             // The tab bar is the header (no redundant title); it rides the shared header
             // scaffold so its height/centering/close match the tree + Help.
             let tab = insp.tab;
-            // With the page's own text in its own section, the header's Copy is the rest.
-            let pdf_text =
-                matches!(&insp.snapshot, InspectorSnapshot::Text(t) if t.page_text.is_some());
+            // A PDF page's own text and a caption have a Copy of their own, and the header's is the rest.
+            let others = matches!(&insp.snapshot, InspectorSnapshot::Text(t)
+                if t.page_text.is_some() || t.caption.is_some());
             let (rect, cy, controls_left, copy, close) =
-                header_bar(ui, p, Some(copy_label(tab, pdf_text)));
+                header_bar(ui, p, Some(copy_label(tab, others)));
             inspector_tabs(ui, p, rect, cy, controls_left, tab, &insp.tabs, actions);
             if close {
                 actions.push(PanelAction::CloseInspector);
@@ -4653,10 +4656,10 @@ fn inspector_tabs(
 }
 
 /// The header Copy's tooltip, as on the Mac.
-fn copy_label(tab: InspectorTab, pdf_text: bool) -> &'static str {
+fn copy_label(tab: InspectorTab, others: bool) -> &'static str {
     match tab {
         InspectorTab::Details => "Copy details",
-        InspectorTab::Text if pdf_text => "Copy recognized text and QR codes",
+        InspectorTab::Text if others => "Copy recognized text and QR codes",
         InspectorTab::Text => "Copy all text",
         InspectorTab::Describe => "Copy description",
         InspectorTab::Transcript => "Copy transcript",
@@ -4955,6 +4958,11 @@ fn text_body(
     content_w: f32,
     actions: &mut Vec<PanelAction>,
 ) {
+    if let Some(beside) = &t.caption {
+        ui.set_max_width(content_w);
+        let of_a_pdf = t.page_text.is_some() || t.page_text_note.is_some();
+        caption::section(ui, p, beside, of_a_pdf, actions);
+    }
     pdf_text_section(ui, p, t, content_w, actions);
     match &t.body {
         TextBody::NoPhoto => {}

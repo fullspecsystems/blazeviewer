@@ -10,10 +10,10 @@ use blaze_ui::icon::Icon;
 use super::super::atlas::Atlas;
 use super::super::fonts::Opened;
 use super::super::{over, ATLAS};
-use super::lay::{Laid, Look};
-use super::pictures::{Made, State};
+use super::lay::{self, Laid, Look};
+use super::pictures::Made;
 use super::sheet::{Letters, Piece, Shape};
-use super::{Markdown, Texture};
+use super::{Click, Markdown, Spot, Texture};
 use blaze_app_core::text_file::theme;
 
 /// The longest address that shows under the mouse, in letters.
@@ -109,6 +109,13 @@ impl Pen<'_> {
     }
 }
 
+/// What a piece has of a part of the page.
+fn within(n: usize, (from, to): (Spot, Spot)) -> Option<(u32, u32)> {
+    let begin = if n == from.0 { from.1 } else { 0 };
+    let end = if n == to.0 { to.1 } else { u32::MAX };
+    (from.0..=to.0).contains(&n).then_some((begin, end))
+}
+
 impl Markdown {
     pub fn free(&mut self, renderer: &mut egui_wgpu::Renderer) {
         for id in self.gone.drain(..) {
@@ -173,7 +180,7 @@ impl Markdown {
             marker(&mut pen, piece, (left, top), laid, &look, &ink);
             self.words(&mut pen, *n, (left, top), laid, &ink, theme, &mut pictures);
         }
-        self.cache.tidy();
+        self.cache.tidy(lay::KEEP_BYTES);
         let job = |clip_rect, mesh| ClippedPrimitive {
             clip_rect,
             primitive: Primitive::Mesh(mesh),
@@ -186,8 +193,11 @@ impl Markdown {
             jobs.push(job(look.page, mesh));
         }
         let tip = self.hover.filter(|h| h.says).map(|h| {
-            let link = self.sheet.links[h.link as usize].as_str();
-            address(pen.font, pen.atlas, link, h.at, &look, &ink)
+            let words = match h.click {
+                Click::Link(link) => self.sheet.links[link as usize].as_str(),
+                Click::Fetch(_) => "This picture isn't on this computer. Click to load it.",
+            };
+            address(pen.font, pen.atlas, words, h.at, &look, &ink)
         });
         jobs.extend(tip.into_iter().flatten().map(|m| job(look.page, m)));
         jobs
@@ -257,24 +267,22 @@ impl Markdown {
         let Some(look) = self.look else { return };
         let piece = &self.sheet.pieces[n];
         let mut mark = |from: u32, to: u32, colour: Color32, tight: bool| {
-            for cell in &laid.cells {
-                for row in &cell.flow.rows {
-                    if from >= row.to || to <= row.from {
-                        continue;
-                    }
-                    let x = (left + cell.x).round();
-                    let y = top + cell.y + row.top;
-                    let (mut a, mut b) = (y, y + row.height);
-                    let mut more = 0.0;
-                    if tight {
-                        let of = look.manner(piece).px;
-                        (a, b) = (y + row.baseline - of, y + row.baseline + 0.32 * of);
-                        more = (2.0 * look.scale).round();
-                    }
-                    for (begin, end) in row.line.parts(from, to) {
-                        let (begin, end) = ((x + begin).round(), (x + end).round());
-                        pen.area(begin - more, a.round(), end + more, b.round(), colour);
-                    }
+            for (cell, row) in laid.rows_in(from, to) {
+                let x = (left + cell.x).round();
+                let y = top + cell.y + row.top;
+                let (mut a, mut b) = (y, y + row.height);
+                if a > look.page.bottom() || b < look.page.top() {
+                    continue;
+                }
+                let mut more = 0.0;
+                if tight {
+                    let of = look.manner(piece).px;
+                    (a, b) = (y + row.baseline - of, y + row.baseline + 0.32 * of);
+                    more = (2.0 * look.scale).round();
+                }
+                for (begin, end) in row.line.parts(from, to) {
+                    let (begin, end) = ((x + begin).round(), (x + end).round());
+                    pen.area(begin - more, a.round(), end + more, b.round(), colour);
                 }
             }
         };
@@ -285,23 +293,21 @@ impl Markdown {
             }
         }
         let found = &self.find.found;
-        let first = found.partition_point(|(spot, _)| spot.0 < n);
-        for (i, ((_, from), to)) in found.iter().enumerate().skip(first) {
-            if found[i].0 .0 != n {
+        let first = found.partition_point(|(_, to)| to.0 < n);
+        for (i, found) in found.iter().enumerate().skip(first) {
+            let Some((from, to)) = within(n, *found) else {
                 break;
-            }
+            };
             let here = self.find.at == Some(i);
             let part = if here { 0xFF } else { 0x59 };
-            mark(*from, *to, ink.of(theme.found & !0xFF | part), false);
+            mark(from, to, ink.of(theme.found & !0xFF | part), false);
         }
         let Some((from, to)) = self.selected() else {
             return;
         };
-        if n < from.0 || n > to.0 {
+        let Some((begin, end)) = within(n, (from, to)) else {
             return;
-        }
-        let begin = if n == from.0 { from.1 } else { 0 };
-        let end = if n == to.0 { to.1 } else { u32::MAX };
+        };
         mark(begin, end, ink.of(theme.selection), false);
         // An empty line of code shows that it's selected as well.
         if piece.text.is_empty() && n < to.0 {
@@ -332,16 +338,14 @@ impl Markdown {
             _ => ink.of(theme.foreground),
         };
         let here = self.find.at.and_then(|i| self.find.found.get(i));
-        let here = here
-            .filter(|(spot, _)| spot.0 == n)
-            .map(|(s, to)| (s.1, *to));
+        let here = here.and_then(|found| within(n, *found));
         let colour = |at: u32| {
             if here.is_some_and(|(a, b)| (a..b).contains(&at)) {
                 return ink.of(theme.on_found);
             }
             let past = piece.letters.partition_point(|l| l.to <= at);
             match piece.letters.get(past).filter(|l| l.from <= at) {
-                Some(l) => colour_of(l, ink, plain),
+                Some(l) => self.colour_of(l, ink, plain),
                 None => plain,
             }
         };
@@ -354,8 +358,7 @@ impl Markdown {
                 }
                 let baseline = y + row.baseline;
                 pen.letters(&row.line, x, baseline, &colour);
-                let here = |l: &&Letters| l.from < row.to && l.to > row.from;
-                for l in piece.letters.iter().filter(here) {
+                for l in piece.letters_in(row.from, row.to) {
                     let (from, to) = (l.from.max(row.from), l.to.min(row.to));
                     if let Some(picture) = l.picture {
                         let first = row.line.parts(l.from, l.from + 1);
@@ -369,8 +372,8 @@ impl Markdown {
                     }
                     let hair = (look.size / 15.0).round().max(1.0);
                     let px = look.manner(piece).px;
-                    let colour = colour_of(l, ink, plain);
-                    if l.link.is_some() {
+                    let colour = self.colour_of(l, ink, plain);
+                    if l.link.is_some() || self.waits(l.picture) {
                         let y = (baseline + 0.12 * px).round();
                         for (a, b) in row.line.parts(from, to) {
                             pen.line(x + a, y, x + b, y + hair, colour);
@@ -387,8 +390,25 @@ impl Markdown {
         }
     }
 
+    /// Only a click brings this picture here.
+    fn waits(&self, picture: Option<u32>) -> bool {
+        picture.is_some_and(|n| self.pictures.waiting(n as usize).is_some())
+    }
+
+    fn colour_of(&self, l: &Letters, ink: &Ink, plain: Color32) -> Color32 {
+        if let Some(colours) = l.colours {
+            return ink.of(colours[usize::from(ink.dark)]);
+        }
+        match (l.link, l.picture) {
+            (Some(_), _) => ink.link,
+            (None, Some(_)) if self.waits(l.picture) => ink.link,
+            (None, Some(_)) => ink.pale(0.6),
+            (None, None) => plain,
+        }
+    }
+
     fn size_of(&self, picture: u32) -> Option<(u32, u32)> {
-        self.pictures.all.get(picture as usize)?.size
+        self.pictures.size_of(picture as usize)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -405,29 +425,21 @@ impl Markdown {
         let Some((wide, high)) = self.size_of(picture) else {
             let px = (0.9 * look.size).round();
             let bottom = baseline + 0.1 * look.size;
-            return pen.sign(Icon::Image, left, bottom, px, ink.pale(0.6));
+            let colour = match self.waits(Some(picture)) {
+                true => ink.link,
+                false => ink.pale(0.6),
+            };
+            return pen.sign(Icon::Image, left, bottom, px, colour);
         };
-        let state = self.pictures.all[picture as usize].state;
-        let texture = self.textures.get(&(picture as usize));
+        let file = self.pictures.file_of(picture as usize);
         // One that had to go for a while leaves its room.
-        let (Some(texture), State::Here(_)) = (texture, state) else {
+        let Some(texture) = file.and_then(|n| self.textures.get(&n)) else {
             return;
         };
         let (left, right) = (left.round(), right.round());
         let high = (high as f32 * (right - left) / wide as f32).round();
         let area = Rect::from_min_max(pos2(left, baseline - high), pos2(right, baseline));
         pictures.push((area, texture.id));
-    }
-}
-
-fn colour_of(l: &Letters, ink: &Ink, plain: Color32) -> Color32 {
-    if let Some(colours) = l.colours {
-        return ink.of(colours[usize::from(ink.dark)]);
-    }
-    match (l.link, l.picture) {
-        (Some(_), _) => ink.link,
-        (None, Some(_)) => ink.pale(0.6),
-        (None, None) => plain,
     }
 }
 
@@ -541,8 +553,8 @@ fn address(
 
 fn upload(device: &wgpu::Device, queue: &wgpu::Queue, made: &Made) -> wgpu::Texture {
     let size = wgpu::Extent3d {
-        width: made.size.0,
-        height: made.size.1,
+        width: made.pixels.0,
+        height: made.pixels.1,
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {

@@ -694,6 +694,17 @@ pub fn click_beside() {
     give_back_keyboard();
 }
 
+/// One of the pane's own fields has the keyboard: the filter, the address or a name.
+pub fn has_the_keyboard() -> bool {
+    let pane = SHARED.with(|s| s.borrow().pane);
+    // SAFETY: which of our own windows has the keyboard.
+    unsafe {
+        let focus = GetFocus();
+        !focus.is_invalid()
+            && windows::Win32::UI::WindowsAndMessaging::IsChild(hwnd(pane), focus).as_bool()
+    }
+}
+
 /// The layout in view takes this size, in points, at once: the slider is drawn there before the app's next turn, and the
 /// next notch of the wheel goes on from it.
 fn set_size(points: f32) {
@@ -1704,6 +1715,8 @@ impl NativePane {
         if (scale - self.scale).abs() < 0.001 {
             return;
         }
+        // It's as large as the old scale had it, and draws with the fonts that go here.
+        kinds::close();
         let ratio = if self.scale > 0.0 {
             scale / self.scale
         } else {
@@ -6702,6 +6715,8 @@ unsafe fn filter_proc_body(
             push(Event::Escape);
             return LRESULT(0);
         }
+        // As in the rows and the tree. The pane took the keyboard from the filter again at its next turn, as the keys were the photo's.
+        (WM_LBUTTONDOWN | WM_RBUTTONDOWN, _) => push(Event::TakeKeys(true)),
         // Without a beep.
         (WM_CHAR, 0x0D | 0x1B | 0x09) => return LRESULT(0),
         _ => {}

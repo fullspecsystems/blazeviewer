@@ -39,8 +39,9 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const ATLAS: TextureId = TextureId::Managed(0);
 /// A longer line of plain letters is placed in pieces of this many, and only those in sight.
 const PIECE: usize = 256;
-/// Lines whose letters stay placed.
+/// Lines whose letters stay placed, and how much memory they may take.
 const KEEP: usize = 2000;
+const KEEP_BYTES: usize = 32 << 20;
 /// While the mouse selects above or below the text, it goes on this often.
 const STEP: Duration = Duration::from_millis(33);
 /// Seconds in which a thrown text loses most of its speed.
@@ -122,6 +123,7 @@ struct Placed {
     row: Rc<Line>,
     text: String,
     used: u64,
+    bytes: usize,
 }
 
 /// The lines whose letters are placed already, for one font and size.
@@ -144,7 +146,9 @@ impl Lines {
             return placed.row.clone();
         }
         let row = Rc::new(font.line(text, &key.1, px, ligatures));
+        let styles = key.1.len() * std::mem::size_of::<Styled>();
         let placed = Placed {
+            bytes: row.bytes() + text.len() + styles,
             row: row.clone(),
             text: text.to_string(),
             used: self.times,
@@ -153,8 +157,13 @@ impl Lines {
         row
     }
 
-    fn tidy(&mut self) {
-        if self.all.len() > KEEP {
+    fn bytes(&self) -> usize {
+        self.all.values().map(|p| p.bytes).sum()
+    }
+
+    /// The page was drawn. What it didn't need goes once there's more than so much.
+    fn tidy(&mut self, most: usize) {
+        if self.all.len() > KEEP || self.bytes() > most {
             let now = self.times;
             self.all.retain(|_, p| p.used == now);
         }
@@ -189,7 +198,17 @@ pub struct TextPage {
     legible: bool,
     /// Whose text was drawn last.
     of: Option<TextOf>,
+    /// The text that the mouse and the fingers are on.
+    touched: Option<Side>,
     reader: access::Reader,
+}
+
+/// A file, and which side of it: its page, or what's in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Side {
+    of: TextOf,
+    page: u64,
+    source: Option<bool>,
 }
 
 /// What [`TextPage::follow`] has done.
@@ -235,6 +254,7 @@ impl TextPage {
             said: None,
             legible: false,
             of: None,
+            touched: None,
             reader: Default::default(),
         }
     }
@@ -259,8 +279,8 @@ impl TextPage {
         let was = self.drawn.is_some();
         if !core.text_presented() {
             (self.drawn, self.said) = (None, None);
-            (self.held, self.hot, self.sideways) = (None, false, 0.0);
-            (self.glides, self.spread, self.of) = (None, 1.0, None);
+            self.let_go();
+            (self.hot, self.of) = (false, None);
             self.markdown.leave(&mut self.renderer);
             return Followed {
                 changed: was,
@@ -275,6 +295,16 @@ impl TextPage {
                 legible: self.legible,
             };
         };
+        let side = Side {
+            of,
+            page: core.text_page_number(),
+            source: core.text_shows_source(),
+        };
+        if self.touched.replace(side) != Some(side) {
+            // What somebody began in the one before ends there.
+            self.let_go();
+            self.touched = Some(side);
+        }
         let page = Rect::from_min_max(
             pos2(window.insets.left as f32, window.insets.top as f32),
             pos2(
@@ -348,6 +378,7 @@ impl TextPage {
             margin: core.text_margin(),
             measure: core.text_measure(),
             widest: frame.widest,
+            wraps: core.text_wraps(),
         };
         let cell = cell.unwrap_or(Cell {
             px,
@@ -492,7 +523,7 @@ impl TextPage {
         self.render(device, queue, size, dark, |this| {
             this.paint(frame, place, &theme, hot)
         });
-        self.lines.tidy();
+        self.lines.tidy(KEEP_BYTES);
     }
 
     /// Draw what `paint` gives into the page's texture.
@@ -568,8 +599,7 @@ impl TextPage {
         paper.add_colored_rect(place.page, ink.background);
         let mut clip = place.page;
         if place.sideways > 0.0 {
-            // Scrolled to the left, the text goes under the line numbers.
-            clip.min.x = place.left - (4.0 * place.scale).round();
+            clip.min.x = place.edge;
         }
         if let Some(font) = self.fonts.now() {
             let mut draws = Draws {
@@ -674,6 +704,7 @@ impl TextPage {
             return false;
         }
         self.stop();
+        self.cancel();
         let at = (x as f32, y as f32);
         if self.is_bar_at(x, y) {
             let Some((_, frame, place)) = &self.drawn else {
@@ -772,9 +803,37 @@ impl TextPage {
         }
     }
 
-    /// The button is up here. Returns the link that was clicked.
-    pub fn clicked(&mut self, x: f64, y: f64) -> Option<String> {
-        self.markdown.release(self.fonts.pages()?, point(x, y))
+    /// The button is up, and the mouse is there. Returns whether the page had it, and the link that was clicked.
+    pub fn release(&mut self, at: Option<(f64, f64)>) -> (bool, Option<String>) {
+        let held = self.held.take();
+        let pressed = at.filter(|_| matches!(held, Some(Held::Selects(..))));
+        let link = match (pressed, self.fonts.pages()) {
+            (Some((x, y)), Some(font)) => self.markdown.release(font, point(x, y)),
+            _ => None,
+        };
+        self.markdown.cancel();
+        (held.is_some(), link)
+    }
+
+    /// Nobody will let go of the button over this page any more: the window has lost the mouse.
+    pub fn cancel(&mut self) {
+        self.held = None;
+        self.markdown.cancel();
+    }
+
+    /// Another text is there, or none. Nothing goes on in it that began in the last one.
+    fn let_go(&mut self) {
+        self.cancel();
+        self.stop();
+        (self.touched, self.clicked) = (None, None);
+        (self.spread, self.sideways) = (1.0, 0.0);
+    }
+
+    /// What a key has asked of a Markdown page, at once.
+    pub fn obey(&mut self, core: &mut AppCore) {
+        if let Some(font) = self.fonts.pages() {
+            self.markdown.obey(core, font);
+        }
     }
 
     /// Go to a heading of the page.
@@ -790,11 +849,6 @@ impl TextPage {
             Some(font) => Looker::Page(&mut self.markdown, font),
             None => Looker::Text(core),
         }
-    }
-
-    /// The button is up again, or the window has lost the mouse. Returns whether the page had it.
-    pub fn release(&mut self) -> bool {
-        self.held.take().is_some()
     }
 
     /// The mouse has left the window.

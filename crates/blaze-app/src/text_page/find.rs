@@ -81,13 +81,16 @@ impl Finder {
         text.look_for(&self.words);
     }
 
-    /// The text has changed: the search may have come further, or this is another file. Returns whether the field looks different now.
+    /// The text has changed: the search may have come further, or this is another file, or its other side, which may still have what
+    /// was looked for in it. Returns whether the field looks different now.
     pub fn follow(&mut self, mut text: Looker) -> bool {
+        let words = if self.shown { &self.words } else { "" };
+        // Nothing happens when it's looked for already.
+        if !words.is_empty() || text.search().is_some() {
+            text.look_for(words);
+        }
         if !self.shown {
             return false;
-        }
-        if text.search().is_none() && !self.words.is_empty() {
-            text.look_for(&self.words);
         }
         let now = text.search();
         std::mem::replace(&mut self.search, now) != now
@@ -152,6 +155,32 @@ mod tests {
         ctrl: true,
         ..Modifiers::NONE
     };
+
+    /// Somebody looks for something in the source, turns to the page, looks for something else there, and turns back. Each side still
+    /// has what was looked for in it.
+    #[test]
+    fn a_side_that_comes_back_is_searched_for_the_words_in_the_field() {
+        let text = "an apple, an orange, an apple";
+        let Some(mut b) = super::super::markdown::tests::bench(text, 900.0, 900.0) else {
+            return;
+        };
+        b.page.look_for(&mut b.font, "apple");
+        let mut finder = Finder {
+            shown: true,
+            words: "Orange".into(),
+            ..Finder::default()
+        };
+        assert!(finder.follow(Looker::Page(&mut b.page, &mut b.font)));
+        assert_eq!(finder.said(), "1 of 1");
+        assert!(!finder.follow(Looker::Page(&mut b.page, &mut b.font)));
+        // Nothing is in the field now, or it was closed on the other side.
+        for (shown, words) in [(true, ""), (false, "Orange")] {
+            b.page.look_for(&mut b.font, "apple");
+            (finder.shown, finder.words) = (shown, words.into());
+            finder.follow(Looker::Page(&mut b.page, &mut b.font));
+            assert_eq!(b.page.search(), None);
+        }
+    }
 
     #[test]
     fn it_says_how_many_there_are() {
