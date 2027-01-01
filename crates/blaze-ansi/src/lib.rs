@@ -430,6 +430,22 @@ impl Art {
         (fit(width, max.0), fit(height, max.1))
     }
 
+    /// The rows `from..from + rows` as a piece of their own, blank where this one has none:
+    /// what a screen of `rows` rows shows once it has scrolled down to `from`. A piece that's
+    /// being played is drawn this way, so that every picture of the screen has the same size
+    /// whatever has arrived. At most the cells a piece may have ([`Limits::default`]).
+    pub fn window(&self, from: u32, rows: u32) -> Art {
+        let most = (Limits::default().max_cells / self.grid.width() as usize).max(1);
+        let rows = rows.clamp(1, most.min(u32::MAX as usize) as u32);
+        Art {
+            grid: self.grid.window(from, rows),
+            font: self.font.clone(),
+            sauce: self.sauce.clone(),
+            missing_font: self.missing_font.clone(),
+            ..*self
+        }
+    }
+
     /// Draws the part `[left, top, right, bottom]` of the picture, each from 0 to 1, into `out`
     /// pixels: RGBA, opaque, `out.0 * out.1 * 4` bytes. The whole picture is `[0, 0, 1, 1]`.
     ///
@@ -453,6 +469,12 @@ pub struct Playback {
     bytes: Vec<u8>,
     /// The cells are lent to `so_far` and have to come back before playing on.
     lent: bool,
+    /// What the player was made with, for starting over.
+    width: u32,
+    plain: bool,
+    limits: Limits,
+    /// iCE colours as the record or the name says, until the file switches them itself.
+    ice_at_first: bool,
 }
 
 impl Playback {
@@ -470,20 +492,33 @@ impl Playback {
             .filter(|&columns| columns <= limits.max_columns);
         let script = Script::of(format, &bytes[..end], told, limits);
         let player = ansi::Player::new(&script.bytes, script.width, limits, script.plain);
+        let ice_at_first = record.as_ref().map_or(format == Format::Ice, Sauce::ice);
         let mut playback = Playback {
             so_far: Art {
                 grid: Grid::blank(whole.grid.width(), 1),
-                // As the record or the name says, until the file switches it itself.
-                ice: record.as_ref().map_or(format == Format::Ice, Sauce::ice),
+                ice: ice_at_first,
                 ..whole.clone()
             },
             whole,
             player,
+            width: script.width,
+            plain: script.plain,
+            limits: *limits,
+            ice_at_first,
             bytes: script.bytes.into_owned(),
             lent: false,
         };
         playback.show();
         Some(playback)
+    }
+
+    /// Back to the start, with nothing drawn, to play it once more.
+    pub fn rewind(&mut self) {
+        self.player = ansi::Player::new(&self.bytes, self.width, &self.limits, self.plain);
+        // What was lent belonged to the player that's gone.
+        self.lent = false;
+        self.so_far.ice = self.ice_at_first;
+        self.show();
     }
 
     /// The file played to its end.
@@ -657,6 +692,25 @@ mod tests {
         let art = open_as(Format::Tundra, &narrow);
         assert_eq!((art.grid.width(), art.grid.height()), (3, 2));
         assert_eq!(art.grid.text(), " ab\nc\n");
+    }
+
+    /// A screen's window into a piece: the rows asked for, and blank ones past its end.
+    #[test]
+    fn a_window_is_some_rows_of_a_piece_and_blank_past_its_end() {
+        let art = open_as(Format::Ansi, b"one\r\ntwo\r\nthree");
+        assert_eq!(art.grid.height(), 3);
+        let screen = art.window(1, 4);
+        assert_eq!((screen.grid.width(), screen.grid.height()), (80, 4));
+        assert_eq!(screen.grid.text(), "two\nthree\n\n\n");
+        assert_eq!(screen.look(), art.look());
+        // Whatever is asked for, it's a piece that can be drawn.
+        assert_eq!(art.window(99, 0).grid.height(), 1);
+        assert_eq!(art.window(u32::MAX, 2).grid.text(), "\n\n");
+        assert_eq!(art.window(0, u32::MAX).grid.height(), 25_000);
+        // Two rows of the three, at the font's own size: 640 by 32.
+        let look = art.look();
+        let two = art.window(0, 2);
+        assert_eq!(two.native_size(look), (art.native_size(look).0, 32));
     }
 
     #[test]
@@ -993,6 +1047,20 @@ mod tests {
             // Playing on at the end changes nothing.
             assert!(!playback.advance(5));
             assert_eq!(playback.so_far().grid, playback.whole().grid);
+            // Once more from the start: nothing is drawn, and it ends in the same picture.
+            playback.rewind();
+            assert_eq!(
+                (playback.position(), playback.so_far().grid.height()),
+                (0, 1)
+            );
+            assert_eq!(playback.so_far().grid.text().trim(), "");
+            while playback.advance(step) {}
+            assert_eq!(
+                playback.so_far().grid,
+                playback.whole().grid,
+                "again, step {step}"
+            );
+            assert_eq!(playback.so_far().ice, playback.whole().ice);
         }
     }
 

@@ -17,7 +17,8 @@ Not for the site yet. It isn't in a release, and Windows and Linux don't have al
 - **Markdown** opens as a page, JSON as its source. Option-Command-U goes between the two. Nothing is fetched: a picture on the web is its name until somebody clicks it.
 - **HTML** shows its source. Open in Web Browser is in View > Text and in the right-click menu.
 - **.nfo and FILE_ID.DIZ** are drawn in the letters of a DOS screen, and can still be selected and searched.
-- **Scene art:** .ans, .ice, .xb, and .bin when it's a screen's memory. They count as photos.
+- **Scene art:** .ans, .ice, .xb, .idf, .tnd, and .bin or .adf when that's what they are. They count as photos. P plays a piece made of codes as it arrived by modem, at 2,400, 14,400 or 28,800 baud (the
+  speed keys). It never starts by itself.
 - **What shows:** documents always. Code and data in a folder that's mostly text. The captions of photos (0001.png with 0001.txt), subtitles of films and other sidecars only under Other Files.
 - **The menu of kinds** takes the place of Viewable Files, All Files and the filter by type in the file browser. A check lists a kind, an eye lets the viewer stop on it, Option-click lists only that kind. The eyes are the
   same as View > Show.
