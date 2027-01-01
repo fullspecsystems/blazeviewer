@@ -2255,3 +2255,75 @@ fn what_goes_along_is_found_at_once_among_a_hundred_thousand() {
     println!("took {took:?}");
     assert!(took < std::time::Duration::from_millis(500), "{took:?}");
 }
+
+/// The notes of a photo are data that somebody has checked as well. Filed first, they were found once more beside the photo, and there were three files.
+#[test]
+fn what_was_checked_with_its_photo_is_copied_once() {
+    let names = ["sample.json", "sample.png", "z.jpg"];
+    for slot in [0, 1] {
+        let mut r = rig(&format!("once{slot}"), &names);
+        r.select(&["sample.json", "sample.png"]);
+        r.core.sort_selected(slot);
+        r.settle();
+        let to = r.dir.0.join(["keepers", "prints"][slot as usize]);
+        let all = std::fs::read_dir(to)
+            .unwrap()
+            .map(|e| e.unwrap().file_name());
+        let mut all: Vec<_> = all.map(|n| n.into_string().unwrap()).collect();
+        all.sort();
+        assert_eq!(all, ["sample.json", "sample.png"], "{slot}");
+    }
+}
+
+/// Two files that somebody views side by side are moved together and come back. Each has its place in the viewer again, so the next command is about
+/// the same as the first one would have been.
+#[test]
+fn both_are_in_their_places_again_after_undo() {
+    let names = ["a.jpg", "a.txt", "b.jpg"];
+    let mut r = rig("rows_back", &names);
+    let deck = |r: &Rig| -> Vec<String> {
+        let source = &r.core.source;
+        let name = |i| {
+            source
+                .path(i)
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        (0..source.len()).map(name).collect()
+    };
+    assert_eq!(deck(&r), names);
+    r.select(&["a.jpg", "a.txt"]);
+    r.core.sort_selected(0);
+    r.settle();
+    assert_eq!(deck(&r), ["b.jpg"]);
+    r.core.undo();
+    r.finish_sorting();
+    r.settle();
+    assert_eq!(deck(&r), names);
+    assert!(r.dir.0.join("photos/a.txt").exists());
+}
+
+/// Browse lists every file, but of another folder than the photo's. That says nothing about the photo, whose movie and edits go along as ever.
+#[test]
+fn what_browse_lists_elsewhere_splits_no_photo() {
+    for (here, hidden) in [(false, false), (true, false), (true, true)] {
+        let mut r = rig(&format!("elsewhere{here}{hidden}"), &ABCDE);
+        std::fs::write(r.dir.0.join("photos/a.xmp"), "edits").unwrap();
+        std::fs::create_dir_all(r.dir.0.join("other")).unwrap();
+        r.core.toggle_browse();
+        r.core
+            .browse_to(r.dir.0.join(if here { "photos" } else { "other" }));
+        r.core.browse_set_all_files(true);
+        if hidden {
+            r.core.toggle_panels();
+        }
+        r.core.mark_resolved(0);
+        r.core.quick_sort_to_slot(0);
+        r.finish_sorting();
+        let along = r.dir.0.join("keepers/a.xmp").exists();
+        assert_eq!(along, !here || hidden, "here: {here}, behind Tab: {hidden}");
+    }
+}

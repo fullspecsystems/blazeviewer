@@ -294,6 +294,7 @@ impl AppCore {
                 *path = new;
             }
         }
+        self.rename_many.along.follow(new);
     }
 
     /// Something was renamed, moved or deleted while the window is open. It begins again with what's left of its files, and with what somebody has

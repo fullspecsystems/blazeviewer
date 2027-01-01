@@ -108,6 +108,8 @@ pub(crate) struct Batch {
     pub arrived: Vec<PathBuf>,
     /// Those that were checked when the command was given. They are again, if they stay or come back.
     pub checked: HashSet<PathBuf>,
+    /// Files that had places of their own in the viewer and went along with another one of the command, and where those were.
+    pub rows: std::collections::HashMap<PathBuf, usize>,
     /// The ones that stayed, and why.
     pub failed: Vec<(Placed, String)>,
     /// The ones among them that can't go to the Trash, as they were then.
@@ -506,6 +508,7 @@ impl Batch {
                 photos: self.photos,
                 checked: std::mem::take(&mut self.checked),
                 show: self.show.clone(),
+                rows: std::mem::take(&mut self.rows),
                 entries,
             },
         };
@@ -694,6 +697,7 @@ mod tests {
 
     fn batch(what: What, total: usize, failed: &[&str]) -> Batch {
         Batch {
+            rows: Default::default(),
             id: 1,
             show: Show::First,
             names: false,

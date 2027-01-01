@@ -4992,6 +4992,8 @@ final class CoreModel {
         default:
             desiredCursor = .arrow
         }
+        // Over a text it's the text's. The core says this with every move, as it doesn't know what lies over the picture.
+        if let canvasView, textVisible, canvasView.isCovered(at: canvasView.window?.mouseLocationOutsideOfEventStream ?? .zero) { return }
         desiredCursor.set()
     }
 

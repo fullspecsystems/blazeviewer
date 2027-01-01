@@ -74,7 +74,7 @@ fn what_means_something_stays() {
         ),
         (
             "<a><b> </b><c></c></a>",
-            "<a>\n  <b></b>\n  <c></c>\n</a>\n",
+            "<a>\n  <b> </b>\n  <c></c>\n</a>\n",
         ),
     ] {
         assert_eq!(markup(text).unwrap(), made, "{text}");
@@ -197,4 +197,22 @@ fn css_takes_as_long_as_its_long() {
     assert!(css(&format!("{}{room}", "{}".repeat(200_000))).is_ok());
     assert!(css(&format!("{room}a{}", "/**/".repeat(200_000))).is_ok());
     assert!(begun.elapsed().as_secs() < 10, "{:?}", begun.elapsed());
+}
+
+/// What stands between two tags can be all that somebody has written there.
+#[test]
+fn a_space_that_is_the_value_stays() {
+    for (text, has) in [
+        ("<a><b> </b><c>x</c></a>", "<b> </b>"),
+        ("<a><b></b><c>x</c></a>", "<b></b>"),
+        ("<a><b>\n  </b><c>x</c></a>", "<b></b>"),
+        (
+            "<svg><text><tspan>one</tspan> <tspan>two</tspan></text></svg>",
+            "<text><tspan>one</tspan> <tspan>two</tspan></text>",
+        ),
+    ] {
+        let made = markup(text).unwrap();
+        assert!(made.contains(has), "{made}");
+        assert_eq!(markup(&made).unwrap(), made);
+    }
 }

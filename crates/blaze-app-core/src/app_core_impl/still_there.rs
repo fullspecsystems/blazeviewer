@@ -72,6 +72,7 @@ impl AppCore {
             self.browse_reads_again();
         }
         self.still_there.news.look_again();
+        self.captions.look_again(); // somebody can have edited it there
         self.still_there.archive.look_again();
         let Some(path) = self.viewed_on_disk() else {
             return;

@@ -651,7 +651,10 @@ impl AppCore {
             Opens::Found(_) => {
                 let found = self.found_to_view();
                 match &found[..] {
-                    [_] => self.open_paths(found, None),
+                    // An archive or a disc opens. Anything else is the one file that was found, and not its whole folder.
+                    [one] if blaze_source::archive_kind(one).is_some() => {
+                        self.open_paths(found, None)
+                    }
                     _ => self.view_together(found),
                 }
                 true

@@ -124,6 +124,8 @@ pub struct Selection {
     /// The files come from another program, so it's about exactly those. Nothing else goes along that nobody has chosen there, such as a Live Photo's movie: that
     /// would be a surprise (the owner, 2026-12-30). `None`: it goes by what the list shows now.
     pub(crate) exact: Option<bool>,
+    /// What goes along with the files of this command, if that was decided before.
+    pub(crate) along: Option<crate::quick_sort::Along>,
     /// Single files that a command or an Undo is about right now, and that were checked: they are again when they're where they were.
     pub(crate) check_again: HashSet<std::path::PathBuf>,
     /// With one file checked: its row in the list, and for which rows and checks that is.

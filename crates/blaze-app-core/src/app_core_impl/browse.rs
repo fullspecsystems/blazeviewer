@@ -185,6 +185,14 @@ impl AppCore {
                 || self.all_files().is_some() && self.browse_lists().others)
     }
 
+    /// Whether the list shows every file beside this one. What Browse lists somewhere else, or behind Tab, says nothing about it.
+    pub(super) fn sees_all_beside(&self, file: &Path) -> bool {
+        let folder = file.parent();
+        let listed = matches!(&self.browse.place, Place::Folder(f) if Some(f.as_path()) == folder)
+            || self.browse.open.iter().any(|f| Some(f.as_path()) == folder);
+        listed && self.browse_on_screen() && self.sees_all_files()
+    }
+
     /// What goes along with these files, for a command that's given now. `exactly`: somebody sees every file there is.
     pub(super) fn along(&self, exactly: bool, files: &[&Path]) -> crate::quick_sort::Along {
         use crate::quick_sort::{begins, may_belong, Along};
@@ -197,12 +205,20 @@ impl AppCore {
                 ..Default::default()
             };
         }
-        // A photo and its notes can be in the viewer as two files: somebody has opened both, or looks at a list of them.
+        // A photo and its notes can be in the viewer as two files: somebody has picked both. In a folder they're one, also when somebody has
+        // opened the notes or a Live Photo's movie by themselves just now, which then has a place beside its photo for a while.
+        if !self.can_read_again().is_empty() {
+            return Along::default();
+        }
         let name = |path: &Path| Some(begins(path.file_name()?.to_str()?));
         let alike: HashSet<String> = files.iter().filter_map(|f| name(f)).collect();
         let deck = (0..self.source.len()).filter_map(|i| self.source.path(i));
         // This goes through the whole deck on the window's thread, so the names come first, and nothing is set aside for each.
         let mut small = String::new();
+        let is_a_text = |path: &Path| {
+            let name = path.file_name().and_then(|n| n.to_str());
+            name.and_then(crate::text_file::kind_of).is_some()
+        };
         let mut is_alike = |path: &Path| {
             let first = path.file_name().and_then(|n| n.to_str()?.split('.').next());
             small.clear();
@@ -217,8 +233,8 @@ impl AppCore {
         let apart = deck
             .filter(|p| is_alike(p))
             .filter(|p| may_belong(p) && !all.contains(p))
-            // An `.xmp` is never a file of its own there, whoever put it in.
-            .filter(|p| crate::video::classify_library_file(p).is_some())
+            // Only a text is ever a file of its own. An `.xmp` or a Live Photo's movie isn't, whoever put it in.
+            .filter(|p| is_a_text(p))
             .map(Path::to_path_buf);
         Along {
             apart: Arc::new(apart.collect()),
@@ -1777,6 +1793,18 @@ impl AppCore {
         Some(path.to_path_buf())
     }
 
+    /// Whether this file's row is still the selected one, in rows that are as somebody has asked for them, and nothing plays that it would end.
+    fn is_at_the_row_of(&self, path: &Path) -> bool {
+        let view = self.browse_view();
+        let at = |row| At {
+            version: view.version,
+            row,
+        };
+        self.browse.rows_match()
+            && !self.space_toggles_video()
+            && view.focus.and_then(|row| self.row_path(at(row))).as_deref() == Some(path)
+    }
+
     /// Whoever stops at a file that Blaze doesn't know sees it if it's a text, whatever its name (the owner, 2027-01-01). On the way past nothing is
     /// read, and another program only ever gets a file that somebody opens.
     fn look_into_where_they_stay(&mut self) {
@@ -1784,7 +1812,7 @@ impl AppCore {
         let now = self.now;
         let lands = &mut self.browse.lands;
         let stays = lands.take_if(|l| now.saturating_duration_since(l.1) >= STAYS);
-        if let Some((path, _)) = stays {
+        if let Some((path, _)) = stays.filter(|(path, _)| self.is_at_the_row_of(path)) {
             let before = self.what_is_looked_at();
             let mut looking = Looking::at(path, &self.tree_readers, now, before);
             looking.opens = false;
@@ -1867,6 +1895,10 @@ impl AppCore {
         let Some(looking) = &self.browse.looking else {
             return;
         };
+        if !looking.opens && !self.is_at_the_row_of(&looking.path) {
+            self.browse.looking = None;
+            return;
+        }
         let Some(text) = looking.is_text(self.now) else {
             return;
         };
@@ -1881,7 +1913,9 @@ impl AppCore {
         } else if self.browse.is_nested() {
             self.look_among_the_others(path);
         } else {
-            self.open_to_look(vec![path]);
+            // The worker has seen that it's a file, so nobody asks the disk again.
+            let one = blaze_core::open::LaunchInput::Files(vec![path]);
+            self.open_asked_for(blaze_core::open::plan(one), false);
         }
     }
 

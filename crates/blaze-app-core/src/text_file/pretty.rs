@@ -274,9 +274,11 @@ pub fn markup(text: &str) -> Result<String, Trouble> {
                         made.add(rule);
                     }
                     made.line(depth)?;
-                } else if piece.wordy || keeps || inside.trim().is_empty() {
+                } else if piece.wordy || keeps || inside.trim().is_empty() || sets(written) {
                     add_tag(&mut made, written, depth)?;
-                    made.add(if piece.wordy || keeps { inside } else { "" });
+                    // A single space can be all that's in there, such as what somebody separates with. A new line is only how it was written.
+                    let blank = inside.trim().is_empty() && inside.contains('\n') && !keeps;
+                    made.add(if blank { "" } else { inside });
                 } else {
                     add_tag(&mut made, written, depth)?;
                     depth += 1;
@@ -289,6 +291,11 @@ pub fn markup(text: &str) -> Result<String, Trouble> {
     }
     made.add("\n");
     Ok(made.0)
+}
+
+/// The spaces between an SVG's words are words, also where there are only tags around them.
+fn sets(tag: &str) -> bool {
+    matches!(name_of(tag), "text" | "tspan" | "textPath")
 }
 
 /// The rules in a `<style>`, if that's all there is in it.

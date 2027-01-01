@@ -236,7 +236,8 @@ impl AppCore {
             return Some(false);
         }
         if self.drawing_on_screen().is_some() {
-            return Some(crate::text_file::drawing::as_source());
+            let now = self.text_sides().map(|s| s.now);
+            return Some(now == Some(Side::Source));
         }
         let open = self.open_text()?;
         self.text_form().map(|_| !open.made)
@@ -309,6 +310,12 @@ impl AppCore {
             return;
         };
         if self.drawing_on_screen().is_none() {
+            // The other one is still being made, and somebody wants the source after all.
+            let making = self.open_text().is_some_and(|o| o.making.is_some());
+            if let (Side::Source, true, Some(form)) = (side, making, self.text_form()) {
+                *self.text_view.opens.of(form) = Some(false);
+                return self.show_the_source();
+            }
             return self.toggle_text_source(); // it has two
         }
         let formatted = match side {
@@ -419,7 +426,11 @@ impl AppCore {
             return self.show_art_as(false);
         }
         if self.drawing_on_screen().is_some() {
-            return self.show_drawings(!crate::text_file::drawing::as_source());
+            // From the picture to its text, and from a formatted one on to what's really in the file.
+            return match self.text_sides().map(|s| s.now) {
+                Some(Side::Formatted) => self.show_side(Side::Source),
+                now => self.show_drawings(now == Some(Side::Preview)),
+            };
         }
         let Some(source) = self.text_shows_source() else {
             if self.text_presented() {
@@ -486,10 +497,11 @@ impl AppCore {
                 let (tell, answer) = std::sync::mpsc::channel();
                 let (place, path) = (crate::readers::Place::of(path), path.to_path_buf());
                 let readers = &self.text_view.readers;
-                readers.run(place, Default::default(), move || {
+                let off = Arc::<std::sync::atomic::AtomicBool>::default();
+                readers.run(place, off.clone(), move || {
                     let _ = tell.send(crate::text_file::drawing::is_squeezed(&path));
                 });
-                answer
+                (answer, Off(off))
             });
             self.text_view.drawing = DrawingLook {
                 of: Some((at, item)),
@@ -498,7 +510,7 @@ impl AppCore {
             };
         }
         let look = &mut self.text_view.drawing;
-        let answer = look.coming.as_ref()?.try_recv();
+        let answer = look.coming.as_ref()?.0.try_recv();
         if answer == Err(std::sync::mpsc::TryRecvError::Empty) {
             return Some(now + self.frame_interval);
         }
@@ -515,7 +527,8 @@ impl AppCore {
         let shown = self
             .presented_epoch
             .is_some_and(|at| at >= self.content_epoch);
-        let here = self.drawing_on_screen();
+        // Also when somebody goes on meanwhile: until the next one is there, this is the one that a command would be about.
+        let here = self.displayed_item;
         here.is_some() && here == self.text_view.turning && !shown
     }
 
@@ -693,8 +706,17 @@ impl AppCore {
 #[derive(Default)]
 pub(super) struct DrawingLook {
     of: Option<(u64, usize)>,
-    coming: Option<std::sync::mpsc::Receiver<bool>>,
+    coming: Option<(std::sync::mpsc::Receiver<bool>, Off)>,
     squeezed: bool,
+}
+
+/// Once it's dropped, nobody waits for that look any more, and one that hasn't begun never does.
+struct Off(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for Off {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl DrawingLook {

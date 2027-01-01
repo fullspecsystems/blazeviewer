@@ -390,11 +390,8 @@ impl AppCore {
         // A Live Photo's movie goes along with its photo. If both are selected, the photo is filed first and takes it along, so that they
         // keep one name. In the Trash each has its own place, so there the movie goes first.
         let last = matches!(what, What::File { .. });
-        let goes_along = match self.sees_all_files() {
-            true => crate::quick_sort::may_belong,
-            false => crate::quick_sort::may_go_along,
-        };
-        files.sort_by_key(|(_, path)| goes_along(path) == last);
+        // The same with a caption or data of the same name: filed first, it would be found once more beside its photo.
+        files.sort_by_key(|(_, path)| crate::quick_sort::may_belong(path) == last);
         let leaves = !matches!(
             &what,
             What::File {
@@ -440,7 +437,8 @@ impl AppCore {
             }
         }
         let given: Vec<&Path> = files.iter().map(|f| f.1.as_path()).collect();
-        let along = self.along(alone, &given);
+        let along = self.selection.along.clone();
+        let along = along.unwrap_or_else(|| self.along(alone, &given));
         for (index, path) in &files {
             let (index, path) = (*index, path.clone());
             let work = match (&what, &folder) {
@@ -547,6 +545,7 @@ impl AppCore {
 
     pub(super) fn open_batch(&mut self, id: u64, what: What, total: usize, photos: bool) {
         self.selection.batches.push(Batch {
+            rows: Default::default(),
             id,
             show: Show::First,
             names: matches!(what, What::Rename | What::NewFolder),
@@ -706,6 +705,9 @@ impl AppCore {
             }
             SortDone::Filed(job, Ok(outcome)) if outcome.along => {
                 if job.mode == SortMode::Move {
+                    if let Some(at) = job.index {
+                        b.rows.insert(job.src.clone(), at);
+                    }
                     b.gone.push(job.src);
                 }
             }
@@ -867,6 +869,7 @@ impl AppCore {
             photos: b.photos,
             checked: b.checked.clone(),
             show: b.show.clone(),
+            rows: std::mem::take(&mut b.rows),
             entries: std::mem::take(&mut b.undo),
         });
         let trashed = undo.is_some();
@@ -891,7 +894,18 @@ impl AppCore {
         // After an undo the ones that came back are in the deck again. Otherwise it's the ones
         // that never left their folder.
         let back = match undoing {
-            true => std::mem::take(&mut b.returned),
+            true => {
+                let mut back = std::mem::take(&mut b.returned);
+                // Those that had gone along with another one of the command had places of their own, and have them again.
+                let rows = std::mem::take(&mut b.rows).into_iter();
+                let along: Vec<_> = rows
+                    .filter(|(p, _)| !back.iter().any(|b| b.1 == *p))
+                    .collect();
+                if !back.is_empty() {
+                    back.extend(along.into_iter().map(|(path, at)| (Some(at), path)));
+                }
+                back
+            }
             false => b.stayed(),
         };
         let came_back = b.from_trash && (!back.is_empty() || !b.folders_there.is_empty());
@@ -1108,6 +1122,7 @@ impl AppCore {
         photos: bool,
         checked: HashSet<PathBuf>,
         show: Show,
+        rows: std::collections::HashMap<PathBuf, usize>,
         entries: Vec<UndoAction>,
         again: bool,
     ) {
@@ -1187,6 +1202,7 @@ impl AppCore {
             b.show = show;
             b.again = again;
             b.checked = checked;
+            b.rows = rows;
             b.one = again && one;
         }
         for work in work {

@@ -1173,6 +1173,35 @@ fn whoever_stops_at_an_unknown_file_sees_it_if_its_a_text() {
         let here = blaze_core::open::Cursor::At(at_trip(name));
         assert_eq!((opens, said), (Some(here), false), "{name}");
     }
+    // They click it and go on before the look has begun, or before its answer is there.
+    std::fs::write(at_trip("third"), "still more words").unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    for waits in [0, 200] {
+        for how in ["nothing selected", "a filter", "another folder"] {
+            core.effects.clear();
+            core.now = Instant::now();
+            core.browse_click(at(&core, "third", 0));
+            core.now += Duration::from_millis(waits);
+            core.tick_browse(core.now);
+            core.effects.clear(); // it may have been quick
+            match how {
+                "a filter" => core.browse_set_filter("jpg"),
+                "nothing selected" => core.browse_pick_none(),
+                _ => core.browse_to(root.clone()),
+            }
+            settle(&mut core);
+            core.now += Duration::from_millis(200);
+            core.tick_browse(core.now);
+            look(&mut core);
+            let file = blaze_core::open::Cursor::At(at_trip("third"));
+            let opens = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { cursor, .. } if *cursor == file);
+            assert!(!core.effects.iter().any(opens), "{how}, after {waits} ms");
+            core.browse_set_filter("");
+            core.browse_to(root.join("trip"));
+            settle(&mut core);
+        }
+    }
     let (opens, said) = stop_at(&mut core, "blob.zzz");
     assert!(opens.is_none());
     assert!(said, "it says that it can't");

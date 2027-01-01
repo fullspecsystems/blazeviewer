@@ -1159,3 +1159,67 @@ fn what_the_menus_cost() {
         core.browse_check(At { version, row }, false);
     });
 }
+
+/// Somebody has opened a Live Photo's movie by itself, so it has a place beside its photo for a while. It still belongs to the photo. The same with edits
+/// that Blaze knows as a text since somebody has read them.
+#[test]
+fn what_was_opened_by_itself_still_belongs_to_its_photo() {
+    let (_dir, root, mut core) = pair(false);
+    crate::text_file::proven::look(&root.join("trip/live.xmp"));
+    let paths = ["live.heic", "live.mov", "live.xmp", "a.jpg"].map(|n| root.join("trip").join(n));
+    core.scan_root = Some(root.join("trip"));
+    core.source = Arc::new(FsSource::new(paths.to_vec()));
+    let along = core.along(false, &[&paths[0]]);
+    assert!(along.takes(&paths[1]) && along.takes(&paths[2]));
+    // Also among files that somebody has picked one by one.
+    core.scan_root = None;
+    let along = core.along(false, &[&paths[0]]);
+    assert!(along.takes(&paths[1]) && along.takes(&paths[2]));
+}
+
+/// A photo and its notes are viewed side by side, and only the photo is copied. Then the viewer goes to another folder. Paste means what Copy meant.
+#[test]
+fn paste_means_what_was_copied_then() {
+    for moving in [false, true] {
+        let (_dir, root) = tree(&[
+            "trip/dog.jpg",
+            "trip/dog.txt",
+            "trip/cat.jpg",
+            "other/c.jpg",
+        ]);
+        let mut core = viewing(&root, "trip", 0);
+        let both = ["dog.jpg", "dog.txt", "cat.jpg"].map(|n| root.join("trip").join(n));
+        core.scan_root = None;
+        core.source = Arc::new(FsSource::new(both.to_vec()));
+        core.playlist = Playlist::new(3, 0);
+        core.browse_set_all_files(false);
+        core.browse_to(root.join("trip"));
+        core.browse_refresh();
+        settle(&mut core);
+        core.browse_take_keys(true);
+        core.browse_focus(at(&core, "dog.jpg", 0));
+        core.browse_copy_picked(false);
+        assert_eq!(core.browse.copied, [both[0].clone()]);
+        core.source = Arc::new(FsSource::new(vec![root.join("other/c.jpg")]));
+        core.playlist = Playlist::new(1, 0);
+        core.scan_root = Some(root.join("other"));
+        core.browse_to(root.join("other"));
+        settle(&mut core);
+        assert!(core.browse_paste(vec![both[0].clone()], moving));
+        done(&mut core);
+        assert!(root.join("other/dog.jpg").exists());
+        assert!(!root.join("other/dog.txt").exists(), "{moving}");
+    }
+}
+
+/// The window for new names is open, and the folder gets another name meanwhile. The notes beside the photo are still not what somebody has asked about.
+#[test]
+fn the_rename_window_remembers_what_stays_when_the_folder_is_renamed() {
+    let mut along = crate::quick_sort::Along {
+        apart: Arc::new([PathBuf::from("/A/dog.txt")].into()),
+        ..Default::default()
+    };
+    let new = |p: &Path| Some(Path::new("/B").join(p.strip_prefix("/A").ok()?));
+    along.follow(new);
+    assert!(!along.takes(Path::new("/B/dog.txt")) && along.takes(Path::new("/B/dog.xmp")));
+}

@@ -477,7 +477,7 @@ pub struct Browse {
     /// What was last copied or cut here, to tell it from another program's files at a Paste.
     pub(crate) copied: Vec<PathBuf>,
     /// With All Files on, it's exactly those, also when the list shows something else at the Paste.
-    pub(crate) copied_exactly: bool,
+    pub(crate) copied_along: crate::quick_sort::Along,
     pub(crate) picks: crate::browse_picks::Picks,
     /// The viewer still shows what's in this archive, and it has been deleted from here. It has no row in the tree any more.
     pub(crate) lost_archive: Option<PathBuf>,
