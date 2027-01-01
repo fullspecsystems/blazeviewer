@@ -251,6 +251,14 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
   - A folder that can't be listed is an unknown for the photo library check, so its parent stays as it is.
   - **The owner's decision:** with All Files on, a command takes exactly what's selected. The rule behind it: **nothing goes along that has a row of its own**
     (`sees_all_files`). So whoever teaches Blaze to show a new type has to look at the lists of companions: a type with a row isn't one any more.
+- **2026-12-31 · Rowan · Late evening: dialogs of the system, and displays that change (found by the owner and Armin).**
+  - **Behind Open, Export and the choice of a folder** (`system_dialog.rs`, `save_dialog.rs`): on Windows the window says it's drawn while such a dialog is up, because winit asked for the same drawing
+    for ever. The dialog has an owner, and the viewer waits (`Waits`), also behind one that Settings opens. On Linux, what was clicked or typed meanwhile is thrown away (`behind`). Before, a click on
+    Trash took effect once the dialog was closed. Tried on ARM64 with real clicks, and on Linux. 0.11.2 has the drawing fault, too.
+  - **Full screen after a change of the displays:** on the Mac `fillScreenWhenSettled`, on Windows `screens.rs`. Tried with other resolutions in the macOS 27 test Mac, and with other scales on ARM64.
+    **Owed:** a real monitor plugged in and pulled out on the Mac (the owner), and another resolution on Windows with a real monitor.
+  - **Screen readers on Windows** press nothing behind a question (`viewer_waits`, `waits::any_open`). **Windows 10:** Browse's icons come from Segoe MDL2 Assets there. Nobody has tried a real Windows 10 yet.
+  - **Open:** the owner sees the title blink on a laptop when Browse's edge reaches the gap in the toolbar. Not seen in the test Mac, in thousands of pictures of the title. A recording is asked for.
 - **2026-12-30 · Rowan · #412, the shared part and the Mac.** The command for the whole Trash is gone, with its script, alert, bridge call and its clean-up of Undo.
   - `trashed.rs` has the list (in memory only), its words and what a look finds. `app_core_impl/trashed.rs` has the command: a thread looks at all of them, then comes the
     question about exactly those, and after Yes the file queue takes one after the other. Esc stops between two. `delete.rs` has the four functions that a system fills in
