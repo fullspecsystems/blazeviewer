@@ -90,6 +90,7 @@ pub mod rename_many;
 mod save_rotation;
 mod scad_watch;
 mod scene_art;
+mod scene_play;
 mod secret;
 mod selection;
 mod slide_motion;
@@ -872,6 +873,8 @@ impl AppCore {
             Action::SlideshowSlower if self.panels.export => self.export_step_quality(1),
             Action::SlideshowFaster => self.slideshow_menu_step(-1),
             Action::SlideshowSlower => self.slideshow_menu_step(1),
+            // A piece of scene art plays at a modem's speed (task #173).
+            Action::PlayPause if self.scene_play_pause() => {}
             Action::PlayPause => self.toggle_play_pause(),
             // A menu click is a single step; the keyboard's hold-to-scrub goes through
             // `frame_step_press` (the FrameStep press arm) instead.
@@ -879,6 +882,10 @@ impl AppCore {
             Action::FramePrev => self.frame_step(-1),
             Action::ChapterPrev => self.step_chapter(false),
             Action::ChapterNext => self.step_chapter(true),
+            // While a piece of scene art is played, the speed is the modem's.
+            Action::SpeedSlower if self.scene_play_speed(Some(-1)) => {}
+            Action::SpeedFaster if self.scene_play_speed(Some(1)) => {}
+            Action::SpeedNormal if self.scene_play_speed(None) => {}
             Action::SpeedSlower => self.step_playback_speed(false),
             Action::SpeedFaster => self.step_playback_speed(true),
             Action::SpeedNormal => self.set_playback_speed(1.0),
@@ -2356,6 +2363,7 @@ impl AppCore {
         let archive_wake = self.tick_archive_look(now);
         let karaoke_wake = self.tick_karaoke(now);
         let blink_wake = self.tick_scene_blink(now);
+        let modem_wake = self.tick_scene_play(now);
         let still_there_wake = self.tick_still_there(now);
         let file_news_wake = self.tick_file_news(now);
         let text_file_wake = self.tick_text_file(now);
@@ -2370,6 +2378,7 @@ impl AppCore {
             text_file_wake,
             karaoke_wake,
             blink_wake,
+            modem_wake,
             parked_wake,
             transcription_wake,
             transcript_wake,

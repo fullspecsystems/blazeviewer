@@ -149,6 +149,34 @@ fn chosen(file: Look, (look, ice): (SceneLook, SceneIce)) -> Look {
     }
 }
 
+/// What a file is read as: what its ending says. A piece saved under another ending is known
+/// by its record, which also says whether it's plain text (lines, as wide as its longest) or
+/// codes to play.
+fn format_of(name: &str, bytes: &[u8]) -> Format {
+    Format::from_extension(&crate::ext_of(name)).unwrap_or_else(|| {
+        let plain = |record: blaze_ansi::Sauce| {
+            record.data_type == blaze_ansi::sauce::CHARACTER && record.file_type == 0
+        };
+        match blaze_ansi::sauce::find(bytes).0.is_some_and(plain) {
+            true => Format::Text,
+            false => Format::Ansi,
+        }
+    })
+}
+
+/// A piece to play a few bytes at a time, as a modem delivered it, and the look to draw it in
+/// (the file's, with the viewer's choice over it). `None` for a piece with no order in time:
+/// a screen's memory (BinaryText, XBIN) and the drawing programs' files. Also for one that
+/// can't be opened or is over [`MAX_SCENE_BYTES`].
+pub fn scene_playback(name: &str, bytes: &[u8]) -> Option<(blaze_ansi::Playback, Look)> {
+    if bytes.len() > MAX_SCENE_BYTES {
+        return None;
+    }
+    let playback = blaze_ansi::Playback::new(format_of(name, bytes), bytes, &Limits::default())?;
+    let look = chosen(playback.whole().look(), scene_look());
+    Some((playback, look))
+}
+
 /// What Details shows for a scene file. Bounded: a record's fields and a few numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneInfo {
@@ -179,6 +207,9 @@ pub struct SceneInfo {
     pub ice: bool,
     /// Some of its text blinks.
     pub blinks: bool,
+    /// It's made of codes in the order they were sent, so it can be played at a modem's speed.
+    /// A screen's memory and a drawing program's file can't.
+    pub plays: bool,
     /// Not all of it is shown: it asks for more than Blaze allows, or the file ends early.
     pub cut_short: bool,
 }
@@ -199,18 +230,7 @@ impl ScenePicture {
         if bytes.len() > MAX_SCENE_BYTES {
             return Err(DecodeError::NothingToShow(SCENE_TOO_LARGE.into()));
         }
-        // A piece saved under another ending is known by its record, which also says whether
-        // it's plain text (lines, as wide as its longest) or codes to play.
-        let format = Format::from_extension(&crate::ext_of(name)).unwrap_or_else(|| {
-            let plain = |record: blaze_ansi::Sauce| {
-                record.data_type == blaze_ansi::sauce::CHARACTER && record.file_type == 0
-            };
-            match blaze_ansi::sauce::find(bytes).0.is_some_and(plain) {
-                true => Format::Text,
-                false => Format::Ansi,
-            }
-        });
-        match blaze_ansi::open(format, bytes, &Limits::default()) {
+        match blaze_ansi::open(format_of(name, bytes), bytes, &Limits::default()) {
             Ok(art) => Ok(ScenePicture {
                 art,
                 source_bytes: bytes.len() as u64,
@@ -265,6 +285,7 @@ impl ScenePicture {
             dos_aspect: look.dos_aspect,
             ice: look.ice,
             blinks: self.blinks(),
+            plays: art.kind == Kind::Ansi,
             cut_short: art.cut_short,
         }
     }

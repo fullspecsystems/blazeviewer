@@ -170,6 +170,7 @@ mod rights;
 pub mod save_rotation;
 pub mod scan;
 pub mod scene_art;
+pub mod scene_play;
 pub mod secret;
 pub mod selection;
 pub mod settings;

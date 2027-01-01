@@ -24,6 +24,9 @@ impl AppCore {
         if self.preview_resident.contains(&item) {
             return None; // not drawn from the drawing yet: a redraw wouldn't line up with it
         }
+        if self.scene_art_playing() {
+            return None; // the screen of a piece that's being played isn't the piece's picture
+        }
         if !matches!(
             crate::video::item_kind(self.source.as_ref(), item),
             crate::video::LibraryItemKind::Image

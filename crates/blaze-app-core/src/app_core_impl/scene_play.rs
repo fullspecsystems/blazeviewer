@@ -1,0 +1,533 @@
+//! The `AppCore` half of `crate::scene_play` (two-halves rule): P plays the piece on screen at a
+//! modem's speed, the speed keys choose the modem, and the tick puts up the worker's pictures.
+
+use super::*;
+use crate::scene_play::{name, Modem, Playing, BAUDS, USUAL};
+
+impl AppCore {
+    /// The piece on screen, if it's one that can be played: scene art made of codes in the
+    /// order they were sent, with nothing else on its way to the screen. That came with the
+    /// picture, so nothing is read for this.
+    fn playable_scene_art(&self) -> Option<usize> {
+        let item = self.displayed_item?;
+        let parked = self.target_item.is_none_or(|target| target == item);
+        if !parked || !self.item_is_scene_art(item) {
+            return None;
+        }
+        let facts = self.meta_cache.get(&item)?.model.as_ref()?;
+        facts.scene.as_ref()?.plays.then_some(item)
+    }
+
+    /// Whether P plays the piece on screen: for the menus and the hint that says so.
+    pub(crate) fn scene_art_plays(&self) -> bool {
+        self.playable_scene_art().is_some()
+    }
+
+    /// Whether a piece is being played, paused or at its end: its screen is what's shown.
+    pub(crate) fn scene_art_playing(&self) -> bool {
+        self.scene_art.play.is_some()
+    }
+
+    /// Whether bytes are arriving right now: the toolbar shows Pause then.
+    pub(crate) fn scene_art_play_runs(&self) -> bool {
+        let play = self.scene_art.play.as_ref();
+        play.is_some_and(|play| !play.paused && !play.done)
+    }
+
+    /// The speed chosen in this sitting, as a place in [`BAUDS`].
+    fn scene_baud(&self) -> usize {
+        self.scene_art.baud.unwrap_or(USUAL).min(BAUDS.len() - 1)
+    }
+
+    /// What a playing was started for. When it's another, the screen no longer fits.
+    fn scene_play_key(&self) -> (u64, u64, u64) {
+        (
+            self.content_gen,
+            self.epoch,
+            blaze_decode::look_generation(),
+        )
+    }
+
+    /// P on a piece of scene art: plays it at a modem's speed, pauses it, goes on, and at its
+    /// end plays it once more. `false` when what's on screen isn't a piece that plays, and the
+    /// key is somebody else's.
+    pub(super) fn scene_play_pause(&mut self) -> bool {
+        let Some(item) = self.playable_scene_art() else {
+            return false;
+        };
+        if let Some(play) = self.scene_art.play.as_mut().filter(|p| p.item == item) {
+            if play.done {
+                (play.done, play.paused) = (false, false);
+                play.modem.restart();
+            } else {
+                play.paused = !play.paused;
+                play.modem.set_paused(play.paused);
+            }
+            self.draw(); // the tick takes it from here
+            return true;
+        }
+        let Some(fit) = self.fit else {
+            return false;
+        };
+        let window = self.content_insets.content(fit.max_width, fit.max_height);
+        let baud = BAUDS[self.scene_baud()];
+        self.scene_art.play = Some(Playing {
+            item,
+            modem: Modem::start(Arc::clone(&self.source), item, window, baud),
+            paused: false,
+            done: false,
+            showing: false,
+            key: self.scene_play_key(),
+            over: self.last_present,
+        });
+        self.anim_hint_shown_for = Some(item); // the hint has done its work
+        self.show_toast(&format!("Playing at {}", name(baud)));
+        self.draw();
+        true
+    }
+
+    /// The speed keys while a piece is played: a slower or faster modem, or the usual one.
+    /// `false` when nothing is played, and the keys are somebody else's.
+    pub(super) fn scene_play_speed(&mut self, step: Option<i32>) -> bool {
+        if self.scene_art.play.is_none() {
+            return false;
+        }
+        let last = BAUDS.len() as i32 - 1;
+        let baud = match step {
+            Some(by) => (self.scene_baud() as i32 + by).clamp(0, last) as usize,
+            None => USUAL,
+        };
+        self.scene_art.baud = Some(baud);
+        if let Some(play) = &self.scene_art.play {
+            play.modem.set_baud(BAUDS[baud]);
+        }
+        self.show_toast(&name(BAUDS[baud]));
+        true
+    }
+
+    /// Puts up the newest picture of the screen a piece is played on. Returns when it wants to
+    /// be called next: at the next picture while bytes arrive, and not at all while it's
+    /// paused or at its end.
+    ///
+    /// The playing ends when what it was started for is no longer so: another item is on its
+    /// way, the window has another size, the look was changed, another still picture was put
+    /// up, or somebody zoomed or moved the view.
+    pub(super) fn tick_scene_play(&mut self, now: Instant) -> Option<Instant> {
+        let play = self.scene_art.play.as_ref()?;
+        let item = play.item;
+        let view = &self.view;
+        let untouched = view.mode == ScaleMode::Fit
+            && view.zoom == 1.0
+            && view.pan == [0.0, 0.0]
+            && view.room.is_none()
+            && view.rotation == Rotation::default();
+        let as_started = self.displayed_item == Some(item)
+            && self.target_item.is_none_or(|target| target == item)
+            && play.key == self.scene_play_key()
+            && play.over == self.last_present
+            && (untouched || !play.showing);
+        if !as_started {
+            self.stop_scene_play();
+            return None;
+        }
+        if play.modem.failed() {
+            self.scene_art.play = None;
+            return None;
+        }
+        if let Some(frame) = play.modem.take() {
+            let play = self.scene_art.play.as_mut()?;
+            let first = !play.showing;
+            (play.showing, play.done) = (true, frame.done);
+            if first {
+                // The screen's picture has a shape of its own. It's fitted whole, in the
+                // middle, and a long piece's room and place no longer apply.
+                self.stop_scene_blink();
+                self.view.room = None;
+                (self.view.zoom, self.view.pan) = (1.0, [0.0, 0.0]);
+                self.push_view();
+            }
+            let srgb = render_color(&blaze_decode::ColorTransform::srgb());
+            if let Some(r) = self.renderer.as_mut() {
+                r.set_image(&frame.rgba, frame.width, frame.height, srgb, false, 1.0);
+            }
+            self.draw();
+        }
+        let play = self.scene_art.play.as_ref()?;
+        (!play.paused && !play.done).then_some(now + self.frame_interval)
+    }
+
+    /// Ends the playing. The still picture comes back when the screen's picture is up and
+    /// nothing else is coming: another item brings its own, and so did another still picture.
+    pub(super) fn stop_scene_play(&mut self) {
+        let Some(play) = self.scene_art.play.take() else {
+            return;
+        };
+        let stays = self.displayed_item == Some(play.item)
+            && self.target_item.is_none_or(|target| target == play.item)
+            && play.over == self.last_present;
+        if play.showing && stays {
+            self.reland_current_still();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app_core_impl::test_support::test_core;
+    use crate::engine::meta_for;
+    use std::sync::Mutex;
+
+    use super::*;
+
+    const WINDOW: (u32, u32) = (640, 400);
+
+    /// One file in memory, by name.
+    struct One(&'static str, Vec<u8>);
+
+    impl ItemSource for One {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            self.0
+        }
+        fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+            Ok(self.1.clone())
+        }
+    }
+
+    /// What was put on screen outside the ring: each picture's size, and whether its first
+    /// row has anything in it.
+    #[derive(Default)]
+    struct Shown(Mutex<Vec<((u32, u32), bool)>>);
+
+    struct Screen(Arc<Shown>);
+
+    impl blaze_render::Renderer for Screen {
+        fn resize(&mut self, _: u32, _: u32) {}
+        fn set_image(
+            &mut self,
+            rgba: &[u8],
+            w: u32,
+            h: u32,
+            _: blaze_render::ColorTransform,
+            _: bool,
+            _: f32,
+        ) {
+            assert_eq!(rgba.len(), (w * h * 4) as usize);
+            let first_row = &rgba[..(w * 16 * 4) as usize];
+            let lit = first_row.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]);
+            self.0 .0.lock().unwrap().push(((w, h), lit));
+        }
+        fn clear_image(&mut self) {}
+        fn set_view(&mut self, _: blaze_render::ViewTransform) {}
+        fn set_overlay(&mut self, _: Option<(&[u8], u32, u32)>, _: u32, _: u32) {}
+        fn set_info_line(&mut self, _: Option<(&[u8], u32, u32)>, _: u32, _: blaze_render::HAlign) {
+        }
+        fn reserve_ring(&mut self, _: usize, _: u32, _: u32) {}
+        #[allow(clippy::too_many_arguments)]
+        fn upload_slot(
+            &mut self,
+            _: usize,
+            _: &[u8],
+            _: u32,
+            _: u32,
+            _: blaze_render::ColorTransform,
+            _: bool,
+            _: f32,
+            _: bool,
+            _: blaze_core::SlotIdentity,
+        ) -> bool {
+            true
+        }
+        fn present_slot(&mut self, _: usize, _: blaze_core::SlotIdentity) -> bool {
+            true
+        }
+        fn surface_size(&self) -> (u32, u32) {
+            WINDOW
+        }
+        fn set_letterbox(&mut self, _: [u8; 3]) {}
+        fn set_toast(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
+        fn set_pie(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
+        fn set_tree(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
+        fn set_subtitle_overlay(&mut self, _: Option<(&[u8], u32, u32)>, _: [f32; 4]) {}
+        fn device(&self) -> &blaze_render::wgpu::Device {
+            unreachable!("headless test double")
+        }
+        fn queue(&self) -> &blaze_render::wgpu::Queue {
+            unreachable!("headless test double")
+        }
+        fn set_egui_overlay(&mut self, _: Option<&blaze_render::wgpu::Texture>) {}
+        fn image_size(&self) -> (u32, u32) {
+            let shown = self.0 .0.lock().unwrap();
+            shown.last().map_or(WINDOW, |(size, _)| *size)
+        }
+        fn set_edr_headroom(&mut self, _: f32) {}
+        fn hdr_surface_wants_edr(&self) -> Option<bool> {
+            None
+        }
+        fn poll(&self) {}
+        fn render(&mut self) -> Result<bool, blaze_render::RenderError> {
+            Ok(true)
+        }
+    }
+
+    /// A piece of `rows` rows of 80 columns, a letter in each: three bytes a row. 8-pixel
+    /// cells and square pixels.
+    fn piece(rows: u32) -> Vec<u8> {
+        use blaze_decode::blaze_ansi::sauce;
+        let mut file = Vec::new();
+        for row in 0..rows {
+            file.push(b'a' + (row % 26) as u8);
+            if row + 1 < rows {
+                file.extend(b"\r\n");
+            }
+        }
+        file.push(0x1A);
+        file.extend(sauce::record(
+            sauce::CHARACTER,
+            1,
+            [80, rows as u16],
+            0b10010,
+            "",
+        ));
+        file
+    }
+
+    /// A core with `file` on screen in a window of 640 by 400, decoded as it would be.
+    fn core_showing(name: &'static str, file: Vec<u8>) -> (AppCore, Arc<Shown>) {
+        let shown = Arc::new(Shown::default());
+        let mut core = test_core();
+        core.fit = Some(blaze_decode::FitBox {
+            max_width: WINDOW.0,
+            max_height: WINDOW.1,
+        });
+        let img = blaze_decode::decode_named_bytes(name, &file, core.fit, false).unwrap();
+        core.source = Arc::new(One(name, file));
+        let meta = meta_for(core.source.as_ref(), 0, Path::new(""), &img);
+        core.meta_cache.insert(0, meta);
+        core.renderer = Some(Box::new(Screen(Arc::clone(&shown))));
+        core.native_toast = true; // a message is kept as its words
+        core.view_for(0);
+        core.displayed_item = Some(0);
+        (core, shown)
+    }
+
+    /// The last message on screen.
+    fn said(core: &AppCore) -> Option<&str> {
+        core.toast_native
+            .as_ref()
+            .map(|toast| toast.message.as_str())
+    }
+
+    /// Ticks until `done` says so. The worker is a real thread with a real clock.
+    fn until(core: &mut AppCore, mut done: impl FnMut(&AppCore) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done(core) {
+            assert!(Instant::now() < deadline, "it never got there");
+            let now = core.now;
+            core.tick_scene_play(now);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn played_out(core: &AppCore) -> bool {
+        core.scene_art.play.as_ref().is_some_and(|play| play.done)
+    }
+
+    /// P plays a piece from an empty screen to its end, and says at what speed. At the end
+    /// the whole piece is there, and the tick asks for nothing more.
+    #[test]
+    fn p_plays_a_piece_at_a_modems_speed() {
+        let (mut core, shown) = core_showing("a.ans", piece(25));
+        core.scene_art.baud = Some(2); // 73 bytes at 28,800 baud: a fortieth of a second
+                                       // The menus and the toolbar offer Play, and the hint says that P does something.
+        assert!(core.scene_art_plays() && core.current_has_motion() && !core.motion_playing());
+        assert_eq!(core.play_hint_kind(), 2);
+        core.dispatch_action(Action::PlayPause);
+        assert!(core.scene_art_playing() && core.motion_playing());
+        assert_eq!(core.play_hint_kind(), 0, "no hint while it plays");
+        assert_eq!(said(&core), Some("Playing at 28,800 baud"));
+        until(&mut core, played_out);
+        let pictures = shown.0.lock().unwrap().clone();
+        // Every picture is the screen's, 640 by 400, and the last one has the first row.
+        assert!(
+            pictures.iter().all(|(size, _)| *size == WINDOW),
+            "{pictures:?}"
+        );
+        assert_eq!(pictures.last().map(|(_, lit)| *lit), Some(true));
+        assert_eq!(
+            core.tick_scene_play(core.now),
+            None,
+            "nothing more to wait for"
+        );
+        assert!(core.scene_art_playing(), "its end stays on screen");
+        assert!(!core.motion_playing(), "and the toolbar offers Play again");
+    }
+
+    /// P again at the end plays it once more, from an empty screen.
+    #[test]
+    fn p_at_the_end_plays_it_once_more() {
+        let (mut core, shown) = core_showing("a.ans", piece(25));
+        core.scene_art.baud = Some(2);
+        core.dispatch_action(Action::PlayPause);
+        until(&mut core, played_out);
+        let before = shown.0.lock().unwrap().len();
+        core.dispatch_action(Action::PlayPause);
+        assert!(!played_out(&core));
+        until(&mut core, played_out);
+        let pictures = shown.0.lock().unwrap().clone();
+        assert!(pictures.len() > before);
+        // It began again with nothing on the screen.
+        assert!(
+            pictures[before..].iter().any(|(_, lit)| !lit),
+            "{pictures:?}"
+        );
+        assert_eq!(pictures.last().map(|(_, lit)| *lit), Some(true));
+    }
+
+    /// P while it plays holds the line, and P again lets it go on. The speed keys choose the
+    /// modem, say which, and stop at the slowest and the fastest.
+    #[test]
+    fn p_pauses_and_the_speed_keys_choose_the_modem() {
+        // 2,000 rows are 6,000 bytes: 25 seconds at 2,400 baud.
+        let (mut core, _) = core_showing("a.ans", piece(2000));
+        core.scene_art.baud = Some(0);
+        core.dispatch_action(Action::PlayPause);
+        assert_eq!(said(&core), Some("Playing at 2,400 baud"));
+        until(&mut core, |core| {
+            core.scene_art.play.as_ref().is_some_and(|p| p.showing)
+        });
+        assert!(
+            core.tick_scene_play(core.now).is_some(),
+            "bytes are arriving"
+        );
+        core.dispatch_action(Action::PlayPause);
+        assert!(core.scene_art.play.as_ref().unwrap().paused);
+        assert_eq!(
+            core.tick_scene_play(core.now),
+            None,
+            "paused: nothing to wait for"
+        );
+        core.dispatch_action(Action::PlayPause);
+        assert!(!core.scene_art.play.as_ref().unwrap().paused);
+        assert!(core.tick_scene_play(core.now).is_some());
+
+        core.dispatch_action(Action::SpeedFaster);
+        assert_eq!(
+            (core.scene_art.baud, said(&core)),
+            (Some(1), Some("14,400 baud"))
+        );
+        core.dispatch_action(Action::SpeedFaster);
+        core.dispatch_action(Action::SpeedFaster);
+        assert_eq!(
+            (core.scene_art.baud, said(&core)),
+            (Some(2), Some("28,800 baud"))
+        );
+        core.dispatch_action(Action::SpeedSlower);
+        core.dispatch_action(Action::SpeedSlower);
+        core.dispatch_action(Action::SpeedSlower);
+        assert_eq!(
+            (core.scene_art.baud, said(&core)),
+            (Some(0), Some("2,400 baud"))
+        );
+        core.dispatch_action(Action::SpeedNormal);
+        assert_eq!(
+            (core.scene_art.baud, said(&core)),
+            (Some(1), Some("14,400 baud"))
+        );
+        assert!(!played_out(&core));
+    }
+
+    /// A long piece is played on the rows the window holds, fitted whole, and not at the
+    /// place and width its still picture has. The Page keys don't leave the folder meanwhile.
+    #[test]
+    fn a_long_piece_is_played_on_a_screen_of_its_own() {
+        let (mut core, shown) = core_showing("a.ans", piece(200));
+        assert!(
+            core.long_art_on_screen(),
+            "as wide as the window, standing still"
+        );
+        core.scene_art.baud = Some(2);
+        core.dispatch_action(Action::PlayPause);
+        until(&mut core, played_out);
+        // 200 rows of 16 pixels in a window of 400: 25 rows at a time, 640 by 400.
+        let pictures = shown.0.lock().unwrap().clone();
+        assert!(
+            pictures.iter().all(|(size, _)| *size == WINDOW),
+            "{pictures:?}"
+        );
+        assert_eq!(core.view.room, None);
+        assert!(!core.long_art_on_screen());
+        assert!(core.page_long_art(1.0), "the key is used up");
+        assert!(core.scene_art_playing());
+    }
+
+    /// Whoever zooms, or goes to another item, ends the playing.
+    #[test]
+    fn zooming_or_leaving_ends_the_playing() {
+        let (mut core, _) = core_showing("a.ans", piece(2000));
+        core.dispatch_action(Action::PlayPause);
+        until(&mut core, |core| {
+            core.scene_art.play.as_ref().is_some_and(|p| p.showing)
+        });
+        core.view.zoom = 2.0;
+        assert_eq!(core.tick_scene_play(core.now), None);
+        assert!(!core.scene_art_playing());
+
+        let (mut core, _) = core_showing("a.ans", piece(2000));
+        core.dispatch_action(Action::PlayPause);
+        until(&mut core, |core| {
+            core.scene_art.play.as_ref().is_some_and(|p| p.showing)
+        });
+        core.target_item = Some(7);
+        assert_eq!(core.tick_scene_play(core.now), None);
+        assert!(!core.scene_art_playing());
+        assert_eq!(core.target_item, Some(7), "the other item is still coming");
+
+        // Another still picture, as after a change of the window, ends it as well.
+        let (mut core, _) = core_showing("a.ans", piece(2000));
+        core.dispatch_action(Action::PlayPause);
+        core.last_present = Some(core.now + Duration::from_secs(1));
+        assert_eq!(core.tick_scene_play(core.now), None);
+        assert!(!core.scene_art_playing());
+    }
+
+    /// A screen's memory has no order in time: P isn't taken, and the speed keys neither.
+    #[test]
+    fn what_has_no_order_in_time_isnt_played() {
+        let mut xbin = blaze_decode::blaze_ansi::xbin_header(2, 1, 16, 0);
+        xbin.extend(b"a\x07b\x07");
+        let (mut core, _) = core_showing("a.xb", xbin);
+        assert!(!core.scene_art_plays() && !core.current_has_motion());
+        assert!(!core.scene_play_pause());
+        assert!(!core.scene_play_speed(Some(1)));
+        assert!(!core.scene_art_playing());
+        // And a piece on its way off the screen isn't started.
+        let (mut core, _) = core_showing("a.ans", piece(25));
+        core.target_item = Some(3);
+        assert!(!core.scene_play_pause());
+    }
+
+    /// Blinking text stands still while its piece is played: the screen's picture has it.
+    #[test]
+    fn nothing_blinks_while_a_piece_is_played() {
+        let mut file = b"\x1b[5;1;37m\xdb\x1b[0m steady\x1b[25;80Hx".to_vec();
+        file.push(0x1A);
+        file.extend(blaze_decode::blaze_ansi::sauce::record(
+            1,
+            1,
+            [80, 25],
+            0b10010,
+            "",
+        ));
+        let (mut core, _) = core_showing("blink.ans", file);
+        assert!(
+            core.tick_scene_blink(core.now).is_some(),
+            "it blinks standing still"
+        );
+        core.dispatch_action(Action::PlayPause);
+        assert_eq!(core.tick_scene_blink(core.now), None);
+        assert!(core.scene_art.blink.is_none());
+    }
+}

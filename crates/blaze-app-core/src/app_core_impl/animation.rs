@@ -50,7 +50,9 @@ impl AppCore {
         }
         let burst = self.burst_size(item).is_some();
         let song = self.item_is_audio(item);
-        if motion || video || song || model || burst || self.pdf_openable(item) {
+        // A piece of scene art that P plays at a modem's speed (task #173).
+        let piece = self.scene_art_plays();
+        if motion || video || song || model || burst || piece || self.pdf_openable(item) {
             self.anim_hint_shown_for = Some(item);
             // Both shells present the play hint natively (the winit egui overlay / the macOS
             // SwiftUI pill): flash-signal it (bump the seq); the shell renders + fades the pill
@@ -532,6 +534,8 @@ impl AppCore {
     /// privacy #2).
     pub fn stop_playback(&mut self) {
         self.playback = None;
+        // A piece of scene art that's being played (task #173): its worker ends with it.
+        self.scene_art.play = None;
         self.anim_frame_shown_at = None;
         self.eager_prep_failed = None;
         self.live_reland = None;
@@ -802,6 +806,7 @@ impl AppCore {
                 || self.item_is_audio(i)
                 || self.library_live_photo(i)
         }) || self.live_model_ready() // P spins a 3D model (task #153)
+            || self.scene_art_plays() // and plays a piece of scene art at a modem's speed (task #173)
     }
 
     /// Whether an animation / Live Photo is actively playing — the toolbar lights its
@@ -818,6 +823,7 @@ impl AppCore {
             || self.video_shows_pause()
             || self.audio_playing()
             || self.live_model_spinning()
+            || self.scene_art_play_runs()
     }
 
     /// The **displayed** photo's 1-based position and total count, for the toolbar counter
