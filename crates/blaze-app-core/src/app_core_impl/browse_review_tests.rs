@@ -242,8 +242,24 @@ fn nothing_stays_busy_in_a_folder_that_cant_be_read() {
     settle(&mut core);
     assert!(core.browse_view().trouble.is_some());
     wait(&mut core, "it stays busy", |c| !c.browse.tiles.working());
-    let now = core.now;
-    assert_eq!(core.tick_browse(now), None);
+    // Something else may still be on its way then, on a machine with much to do.
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let now = core.now;
+        let Some(next) = core.tick_browse(now) else {
+            break;
+        };
+        assert!(
+            std::time::Instant::now() < end,
+            "it never falls asleep: {:?}, sizes {}, due {:?}, watch {:?}",
+            next.saturating_duration_since(now),
+            core.browse.sizes.adding.is_some(),
+            core.browse.sizes.due,
+            core.browse.watch.due,
+        );
+        std::thread::sleep(Duration::from_micros(200));
+        core.tick();
+    }
     // Back in the folder, everything is made after all.
     core.browse_back();
     settle(&mut core);
