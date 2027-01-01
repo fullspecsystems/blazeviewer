@@ -1,36 +1,35 @@
-# Browse in full screen, there and back. It takes the whole screen for about half a minute: tell whoever is using the PC first.
-# keys: F from the photo and F11 from the list, where a letter looks for a name, the arrows, a folder and a name while it's full. field: a name is being typed when it begins or ends.
-# turns: many times one after the other, while another program makes and deletes files.
-param([ValidateSet('keys','field','turns')][string]$Case='keys',[int]$Turns=12)
-. "$PSScriptRoot\common.ps1"
-Add-Type -AssemblyName System.Windows.Forms
-$c="$BF\c-full-$Case-$PID"; & "$PSScriptRoot\corpus.ps1" -At "$BF\src-full-$PID" -Big 0|Out-Null; $from=@(Get-ChildItem "$BF\src-full-$PID\bf_a\pic*.png"|ForEach-Object FullName)
-foreach($f in 'in\i1.png','in\i2.png','a.png','b.png','c.png','d.png','e.png'){ $null=New-Item -ItemType Directory -Force (Split-Path "$c\$f"); [IO.File]::Copy($from[$k++%$from.Count],"$c\$f") }; Mark-Files $c
-$o=@("== fullscreen $Case"); $checks=0; $bad=0
-function Expect($what,$got,$want){ $script:checks++; $g="$($got -join ' ')"; $w="$($want -join ' ')"; if([string]::Equals($g,$w,'Ordinal')){ $script:o+="   right: $what" }else{ $script:bad++; $script:o+="   WRONG: $what`n      got  $g`n      want $w" } }
-function Rect($h){ $r=New-Object B+RECT; [void][B]::GetWindowRect($h,[ref]$r); "$($r.L),$($r.T),$($r.R),$($r.B)" }
-function Is-Full { $r=New-Object B+RECT; [void][B]::GetWindowRect($Main,[ref]$r); $s=[Windows.Forms.Screen]::FromHandle($Main).Bounds; $r.L -le $s.Left -and $r.T -le $s.Top -and $r.R -ge $s.Right -and $r.B -ge $s.Bottom }
-function Turn($on,$vk=0x7A){ [B]::Key($Main,$vk); $ok=Wait-Until {(Is-Full) -eq $on} 3000; Start-Sleep -Milliseconds 700; $ok }
-function Title { ([B]::Text($Main) -split ' ')[0] }
-function Selected { $i=[int][B]::Send($List,0x100C,-1,2); if($i -lt 0){'nothing'}else{[B]::ItemText($List,$i,0)} }
-function Click-Row($name){ $i=[array]::IndexOf(@(Get-Rows),$name); if($i -lt 0){ $script:o+="   script: no row $name"; return }; $x,$y=RowPt $i; [B]::Click($List,$x,$y); Start-Sleep -Milliseconds 450 }
-function Say { "full $(Is-Full), window $(Rect $Main), pane in sight $([B]::IsWindowVisible($Pane)) at $(Rect $Pane), list $(Rect $List), selected $(Selected), photo $(Title)" }
-try{ Start-Bf $c "full-$Case-$PID" 1800 1200; Start-Sleep 1; $all='in','a.png','b.png','c.png','d.png','e.png'; $s0=Snap $c
- $win=Rect $Main; $lst=Rect $List; $o+="   $(Say)"
- switch($Case){
- 'keys'{
-  Click-Row 'b.png'; foreach($where in 'the photo','the list'){
-   if($where -eq 'the photo'){ [B]::Click($Main,1500,700) }else{ Click-Row 'b.png' }; Start-Sleep -Milliseconds 300; $ok=Turn $true $(if($where -eq "the photo"){0x46}else{0x7A}); Expect "full screen from ${where}" $ok $true; $o+="   $(Say)"; Pic $Main "full-$PID-$($where -replace ' ','-')"
-   $was=Title; [B]::Key($Main,0x27); Start-Sleep -Milliseconds 600; $o+="   Right: photo $was, then $(Title)"
-   if([B]::IsWindowVisible($Pane)){ Expect 'the rows in full screen' (Get-Rows) $all; Click-Row 'd.png'; Expect 'a click on d there' (Title) 'd.png'; Expect 'F2 opens the field there' (Start-Rename 'd.png') $true; Pic $Main "full-$PID-field"; [B]::Key((Field $List),0x1B); Start-Sleep -Milliseconds 400 }
-   $ok=Turn $false; Expect 'F11 again: a window' $ok $true; Expect 'the window is where it was' (Rect $Main) $win; Expect 'the list is where it was' (Rect $List) $lst; Expect 'the rows' (Get-Rows) $all; Click-Row 'b.png'; Expect 'a click on b' (Title) 'b.png' } }
- 'field'{
-  foreach($n in 1,2){ $full=$n -eq 2; if($full){ $null=Turn $true }; if(-not [B]::IsWindowVisible($Pane)){ $o+='   no Browse in full screen'; $null=Turn $false; break }
-   Expect "$(if($full){'in full screen'}else{'in the window'}): the field opens" (Start-Rename 'c.png') $true; $f=Field $List; [B]::SetText($f,'xyz.png'); $null=[B]::Send($f,0xB1,3,3); [B]::Key($f,0x46); Start-Sleep -Milliseconds 500; $o+="   F in the field: full $(Is-Full), its text '$(if((Field $List) -ne [IntPtr]::Zero){[B]::Text((Field $List))}else{'(closed)'})'"
-   $o+="   $(Cmd '*>*Full Screen*')"; $now=Is-Full; $fl=Field $List; $o+="   the menu's Full Screen: full $now, field $(if($fl -ne [IntPtr]::Zero){"open with '$([B]::Text($fl))'"}else{'closed'}); $(Changed $s0 (Snap $c)); rows $(@(Get-Rows) -join ' ')"; Pic $Main "full-$PID-with-field-$n"
-   if($fl -ne [IntPtr]::Zero){ [B]::Key($fl,0x1B); Start-Sleep -Milliseconds 500 }; if((Changed $s0 (Snap $c)) -notlike 'gone: `[`] new: `[`]*'){ $o+="   $(Cmd 'Edit>Undo*')" }; if(Is-Full){ $null=Turn $false }; Expect 'the disk is as before' (Changed $s0 (Snap $c)) 'gone: [] new: [] other content: []'; Expect 'the window is where it was' (Rect $Main) $win } }
- 'turns'{
-  $slow=0; for($n=1;$n -le $Turns;$n++){ $on=$n%2 -eq 1; $f="$c\new$n.png"; if($n%3 -eq 0){ [IO.File]::Delete("$c\new$($n-1).png") }else{ [IO.File]::Copy($from[$n%$from.Count],$f) }; $t=[Environment]::TickCount64; [B]::Key($Main,0x7A); if(-not (Wait-Until {(Is-Full) -eq $on} 3000)){ $o+="   turn ${n}: still full $(Is-Full)"; $bad++ }; $slow=[Math]::Max($slow,[Environment]::TickCount64-$t); Start-Sleep -Milliseconds (60,250,500)[$n%3]; if([B]::Send($Main,0,0,0,2000) -eq [long]::MinValue){ $o+="   HANG at turn $n"; break } }
-  if(Is-Full){ $null=Turn $false }; Start-Sleep 1; $o+="   $Turns turns, the slowest $slow ms"; Expect 'the window is where it was' (Rect $Main) $win; Expect 'the list is where it was' (Rect $List) $lst; $files=@(Get-ChildItem $c -Filter *.png|ForEach-Object Name)
-  $null=Wait-Until {@(Get-Rows).Count -eq $files.Count+1} 4000; Expect 'the rows are the files' (@(Get-Rows)|Sort-Object) (@('in')+$files|Sort-Object) } }
-}catch{ $o+="   script: line $($_.InvocationInfo.ScriptLineNumber) $_" }finally{ $o; "$checks checks, $bad wrong"; if($P -and (Is-Full)){ [B]::Key($Main,0x7A); Start-Sleep 1 }; "stop: $(Stop-Bf)"; Get-Content "$BF\full-$Case-$PID.err" -EA SilentlyContinue|Select-Object -Last 6; "pictures: full-$PID-*" }
+# Blaze in full screen while the display's resolution or scale changes: does the window still fill the screen, is the photo as sharp as after going full screen anew, and does F lead back to a window that's wholly on the screen? The display is put back, by a second process too if this one gets killed. Real keys, a made-up photo.
+#   -Steps 3840x2160,1920x1200,1280x800,200%,100%: one after the other, and back to where it was in between      -Chain: without going back, and without F in between
+#   -Size 2100x1300: the window before it goes full screen; one that's larger than the new screen is worth a try      -Window: it stays a window all the time
+#   -Minimized: it's minimized while the display changes, and brought back after 3.5 s
+#   -HalfOff: no change at all. The window is half off the screen on purpose, and F and F again have to lead back to just that place; with a scale in -Steps, also wholly onto the screen after that change
+#   Resolutions are refused in a virtual machine: the program that shows it may put in one of its own, save that, and the old one is gone.
+#   -Fresh: at the end, a new Blaze goes full screen in the first step's resolution, and is compared too
+param([string]$Steps='3840x2160,1920x1200,1280x800',[string]$Size='2100x1300',[switch]$Chain,[switch]$Window,[switch]$Fresh,[switch]$Minimized,[switch]$HalfOff,[int]$PutBack=0)
+Add-Type -TypeDefinition (Get-Content "$PSScriptRoot\display.cs" -Raw)
+Add-Type -TypeDefinition (Get-Content "$PSScriptRoot\scale.cs" -Raw); function Scale-Now { [int]([Sc]::Get() -replace ' %.*$','') }
+if($PutBack){ $was=$Size; Start-Sleep -Seconds $PutBack; $null=[Md]::Back(); if((Scale-Now) -ne [int]$was){ $null=[Sc]::Set([int]$was) }; return }
+. "$PSScriptRoot\common.ps1"; . "$PSScriptRoot\real.ps1"; $name="full-$PID"; $made="$BF\c-$name"; $null=New-Item -ItemType Directory $made; $o=@("== full screen: $Steps, window $Size$(if($Chain){', chain'})$(if($Window){', always a window'})"); $home0=Scale-Now; $at0=[B]::Mouse().Split(',')
+if([Md]::Now() -ne [Md]::Saved()){ throw "the display is at $([Md]::Now()), not at its saved $([Md]::Saved())" }
+if($Steps -match '\dx\d' -and -not $HalfOff -and (Get-CimInstance Win32_ComputerSystem).Model -match 'virtual'){ throw 'a resolution in a virtual machine: not from in here' }
+$p=[Md]::Photo(4096,2382); $b=New-Object Drawing.Bitmap 4096,2382,([Drawing.Imaging.PixelFormat]::Format32bppRgb); $d=$b.LockBits((New-Object Drawing.Rectangle 0,0,4096,2382),'WriteOnly',$b.PixelFormat); [Runtime.InteropServices.Marshal]::Copy($p,0,$d.Scan0,$p.Length); $b.UnlockBits($d); $b.Save("$made\p.png"); $b.Dispose(); $i=New-Object Diagnostics.ProcessStartInfo (Get-Process -Id $PID).Path,"-NoProfile -File `"$PSCommandPath`" -PutBack 100 -Size $home0"; $i.UseShellExecute=$false; $i.CreateNoWindow=$true; $guard=[Diagnostics.Process]::Start($i)
+function Pix($b){ $d=$b.LockBits((New-Object Drawing.Rectangle 0,0,$b.Width,$b.Height),'ReadOnly',[Drawing.Imaging.PixelFormat]::Format32bppRgb); $q=[int[]]::new($b.Width*$b.Height); [Runtime.InteropServices.Marshal]::Copy($d.Scan0,$q,0,$q.Length); $b.UnlockBits($d); ,$q }
+function Shot { $m=[Md]::Screen($Main,$false); $b=New-Object Drawing.Bitmap ($m.R-$m.L),($m.B-$m.T); $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($m.L,$m.T,0,0,$b.Size); $g.Dispose(); $b }
+function Go-To($s){ $null=[Sc]::SetThreadDpiAwarenessContext([IntPtr](-4)); if($s -like '*%'){ $e=[Sc]::Set([int]($s -replace '%','')); if($e -ne 'set'){ throw "scale ${s}: $e" } }else{ $w,$h=$s.Split('x'); $e=[Md]::Set($w,$h); if($e){ throw "resolution ${s}: $e" } }; $script:input0=[B]::LastInput(); $null=[Sc]::SetThreadDpiAwarenessContext([IntPtr](-4)); $q=[Diagnostics.Stopwatch]::StartNew(); $script:late=0; while($q.ElapsedMilliseconds -lt 3300){ Pump 15; if(-not [Md]::Same([Md]::Frame($Main),[Md]::Screen($Main,$false))){ $script:late=[int]$q.ElapsedMilliseconds } }; $null=[Sc]::SetThreadDpiAwarenessContext([IntPtr](-4)) }
+function Go-Home { $null=[Md]::Back(); if((Scale-Now) -ne $home0){ $null=[Sc]::Set($home0) }; $script:input0=[B]::LastInput(); Pump 1800 }
+function Press-F { if((Who) -ne 'Blaze'){ [void][B]::SetForegroundWindow($Main); Pump 200 }; $w=Who; if($w -ne 'Blaze'){ throw "in front: $w" }; $null=Tap-Key @() 0x46; Pump 1500 }
+function Place { $w,$h=$Size.Split('x'); [void][B]::SetWindowPos($Main,[IntPtr]::Zero,60,40,[int]$w,[int]$h,0x14); Pump 700 }
+function Verdict($ok){ if($ok){'right'}else{$script:bad++;'WRONG'} }; $bad=0; $first=$null
+function Full($s){ $f=[Md]::Frame($Main); $m=[Md]::Screen($Main,$false); $b=Shot; "$(Verdict ([Md]::Same($f,$m))): ${s}: window $f, screen $m, photo at $([Md]::Edges((Pix $b),$b.Width,$b.Height)), $([Md]::GetDpiForWindow($Main)) dpi$(if([Md]::IsZoomed($Main)){', maximized'}), style $('{0:X8}' -f [Md]::Style($Main,-16))"; $script:shot=$b }
+Start-Bf "$made\p.png" $name; [B]::Limit(90000,$P.Id)
+try{ if([B]::IsWindowVisible($Pane)){ $null=Cmd 'View>Browse'; Pump 700 }; Raise $Main; Click-Title $Main; Place; $r=[Md]::Screen($Main,$false); To ([int]($r.R/2)) ([int]($r.B/2)); if(-not $Window){ Press-F; Pump 700; $o+="   "+(Full "before"); $shot.Dispose() }
+ if($HalfOff){ $c0=$P.TotalProcessorTime; Pump 3000; $P.Refresh(); $o+="   at rest in full screen: $([int]($P.TotalProcessorTime-$c0).TotalMilliseconds) ms of processor in 3 s"; Press-F; $m=[Md]::Screen($Main,$false); foreach($at in @(($m.R-500),300),@(-600,200),@(300,($m.B-250))){ [void][B]::SetWindowPos($Main,[IntPtr]::Zero,$at[0],$at[1],1100,700,0x14); Pump 700; $f=[Md]::Frame($Main); Press-F; $y=[Md]::Same([Md]::Frame($Main),$m); Press-F; $g=[Md]::Frame($Main); $o+="   $(Verdict ($y -and [Md]::Same($f,$g))): half off: $f, full screen $y, back at $g" }
+  # With a change of scale in between it has to come back wholly on the screen, but for its thin border.
+  foreach($s in @($Steps.Split(',')|Where-Object{$_ -like '*%'})){ [void][B]::SetWindowPos($Main,[IntPtr]::Zero,($m.R-500),($m.B-250),1100,700,0x14); Pump 700; $f=[Md]::Frame($Main); Press-F; Go-To $s; Press-F; $g=[Md]::Frame($Main); $k=[Md]::Screen($Main,$true); $near=$k; $near.R+=2; $near.B+=2; $o+="   $(Verdict ([Md]::Inside($g,$near))): ${s} in between: $f, back at $g, free part of the screen $k"; Go-Home } }
+ foreach($s in $Steps.Split(',')){ if($HalfOff){ break }; if($Minimized){ [void][B]::ShowWindow($Main,6); Pump 700 }; Go-To $s
+  if($Window){ $f=[Md]::Frame($Main); $k=[Md]::Screen($Main,$true); $o+="   $(Verdict ([Md]::Inside($f,$k))): ${s}: window $f, free part of the screen $k" }
+  else{ if($Minimized){ [void][B]::ShowWindow($Main,9); Pump 1500 }else{ $c0=$P.TotalProcessorTime; Pump 3000; $P.Refresh(); $cpu=[int]($P.TotalProcessorTime-$c0).TotalMilliseconds; $o+="   ${s}: wrong for the last time after $late ms; then $cpu ms of processor in 3 s" }; $o+="   "+(Full $s); $a=$shot; if(-not $Chain){ Press-F; $f=[Md]::Frame($Main); $k=[Md]::Screen($Main,$true); $o+="      $(Verdict ([Md]::Inside($f,$k))): F: window $f, free part of the screen $k"; Press-F; Pump 900; $o+="      full again: $((Full $s) -replace '^\w+: ')"; $o+="      before and after that: $([Md]::Compare((Pix $a),(Pix $shot)))"; $a.Save("$BF\full-$($s -replace '%','pc')-1.png"); $shot.Save("$BF\full-$($s -replace '%','pc')-2.png") }; if($Fresh -and -not $first){ $first=$shot; $firstAt=$s } }
+  if(-not $Chain){ if(-not $Window){ Press-F }; Go-Home; Place; if(-not $Window){ Press-F } } }
+ if($Fresh){ $null=Stop-Bf; Go-To $firstAt; Start-Bf "$made\p.png" "$name-2"; if([B]::IsWindowVisible($Pane)){ $null=Cmd 'View>Browse'; Pump 700 }; Raise $Main; Click-Title $Main; Press-F; Pump 1200; $o+="   a new Blaze: $((Full $firstAt) -replace '^\w+: ')"; $o+="      and the first one: $([Md]::Compare((Pix $first),(Pix $shot)))" }
+}catch{ $o+="script: line $($_.InvocationInfo.ScriptLineNumber) $($_.Exception.Message)" }
+finally{ [B]::LetGo(); $o+=(Stop-Bf) -join ' '; $null=[Md]::Back(); if((Scale-Now) -ne $home0){ $null=[Sc]::Set($home0) }; Start-Sleep -Milliseconds 1500; if(-not $guard.HasExited){ $guard.Kill() }; $o+="$bad wrong; the display is at $([Md]::Now()), $(Scale-Now) %"; $o -join "`n" }

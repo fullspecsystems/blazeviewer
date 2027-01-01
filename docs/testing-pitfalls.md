@@ -138,6 +138,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **Delete sent with `SendInput` or `keybd_event` arrives as the number pad's key** unless it's marked as
   extended (`KEYEVENTF_EXTENDEDKEY`). With it, Shift+Delete brings its question; without it, it didn't. By Windows'
   documentation the arrows, Home, End, Page Up and Page Down are extended keys too. (Hit 2026-12-31.)
+- **A virtual machine's resolution belongs to the program that shows it.** A test asked Windows for 1920 x 1200 without
+  saving it. The program put in a size of its own, saved that, and the old resolution was gone from the list, so nothing
+  inside the machine could bring it back. Change only the scale there, and try resolutions on a real PC. (Hit 2026-12-31.)
+- **After a change of scale, a script may measure the screen in scaled units.** The screen seemed to be 1067 pixels wide
+  instead of 1600 while the window was measured in real ones. `SetThreadDpiAwarenessContext(-4)` once more after the
+  change puts that right. (Hit 2026-12-31.)
 - **A test window outside the screen isn't asked to draw when it's shown.** On the screen, `ShowWindow` brings a
   `WM_PAINT`. Far outside it brings none, so a test that counts them gets 0. `InvalidateRect`, or `RedrawWindow` with
   `RDW_INTERNALPAINT`, brings one there too. (Hit 2026-12-31.)
