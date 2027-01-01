@@ -561,6 +561,10 @@ pub struct Browse {
     pub(crate) looking: Option<crate::text_file::proven::Looking>,
     /// Somebody has just come to a file whose name says nothing, and since when. It's looked into if they stay.
     pub(crate) lands: Option<(PathBuf, std::time::Instant)>,
+    /// What Space comes to next.
+    pub(crate) ahead: Option<crate::app_core_impl::browse_ahead::Ahead>,
+    /// Backspace was pressed last, and not Space.
+    pub(crate) goes_back: bool,
     pub(crate) watch: crate::app_core_impl::browse_watch::Watch,
     pub(crate) has_keys: bool,
     /// How many tiles there are side by side in the grid.

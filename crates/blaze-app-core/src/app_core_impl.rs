@@ -23,6 +23,7 @@ mod background;
 mod batch;
 mod browse;
 pub mod browse_address;
+pub(crate) mod browse_ahead;
 pub mod browse_checked;
 pub mod browse_counts;
 mod browse_keys;

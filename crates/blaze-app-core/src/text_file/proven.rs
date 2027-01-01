@@ -135,6 +135,17 @@ pub fn known(path: &Path) -> Option<LibraryItemKind> {
     said_of(path).map(|said| said.kind)
 }
 
+/// Whether a look has found a text in it. Asks no disk.
+pub fn is_a_text(path: &Path) -> bool {
+    matches!(known(path), Some(LibraryItemKind::Text(_)))
+}
+
+/// Whether only a look has said so, and its name says nothing. Asks no disk.
+pub fn is_an_unnamed_text(path: &Path) -> bool {
+    let name = || path.file_name().and_then(|n| n.to_str());
+    is_a_text(path) && name().and_then(super::kind_of).is_none()
+}
+
 /// `.mts` is a camera's recording or TypeScript, and nobody has looked into this one. Asks no disk.
 pub fn is_unsure(path: &Path) -> bool {
     path.extension()

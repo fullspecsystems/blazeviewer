@@ -49,6 +49,7 @@ impl AppCore {
         } else {
             self.browse.has_keys = false;
             (self.browse.looking, self.browse.lands) = (None, None);
+            self.browse.ahead = None;
             self.share_tile_memory();
             self.browse.rest();
         }
@@ -1169,6 +1170,7 @@ impl AppCore {
             }
         }
         self.play_whats_opened();
+        self.tick_browse_ahead();
         self.look_into_where_they_stay();
         self.open_whats_looked_into();
         // The row on screen is marked. While somebody holds a key and photos go by, only that moves ([`Follow`]), and the
@@ -1210,6 +1212,7 @@ impl AppCore {
             b.address.going.as_ref().map(|a| a.asked),
             b.looking.as_ref().map(|_| self.now),
             b.lands.as_ref().map(|l| l.1),
+            b.ahead.as_ref().and_then(|a| a.waits()),
             self.browse_tree_waits(),
         ];
         let soon = b.arranging() || tiles.working();
