@@ -189,6 +189,31 @@ fn a_folder_thats_gone_takes_nothing() {
     assert!(core.undo_stack.is_empty());
 }
 
+/// A drag to Finder or File Explorer, and Cut: whoever takes the files may move them, but nothing out of a photo library, of any kind. No drive is asked: none
+/// of these is there.
+#[test]
+fn what_is_in_a_photo_library_is_only_copied_away() {
+    let root = std::env::temp_dir().join("nobody");
+    let here = root.join("trip/a.jpg");
+    for library in [
+        "Old.photoslibrary",
+        "iPhoto Library.photolibrary",
+        "Then.migratedphotolibrary",
+        "Aperture Library.aplibrary",
+        "Then.migratedaplibrary",
+    ] {
+        let photo = root.join(library).join("Masters/2009/p.jpg");
+        let both = [here.clone(), photo.clone()];
+        assert!(!AppCore::may_be_moved_away(&[photo]), "{library}");
+        assert!(!AppCore::may_be_moved_away(&both), "one is enough");
+        let folder = root.join(library).join("Masters");
+        assert!(!AppCore::may_be_moved_away(&[folder]), "a folder in it");
+        assert!(!AppCore::may_be_moved_away(&[root.join(library)]));
+    }
+    assert!(AppCore::may_be_moved_away(&[here, root.join("trip")]));
+    assert!(AppCore::may_be_moved_away::<PathBuf>(&[]));
+}
+
 #[test]
 fn a_librarys_photo_stays() {
     let (_dir, root, mut core) = start();

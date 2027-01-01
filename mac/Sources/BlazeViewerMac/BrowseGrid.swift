@@ -303,7 +303,7 @@ final class BrowseTile: NSView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        BrowseDrop.offers
+        BrowseDrop.offers(session)
     }
 }
 

@@ -8,7 +8,8 @@
 //! Whoever takes files from the list decides what becomes of them, as with File Explorer's own: on the same drive it moves
 //! them, and to another one it copies. Ctrl asks for a copy and Shift for a move (the owner, 2026-12-31). **Blaze never
 //! deletes the originals**, whatever the drop answers: File Explorer moves them by itself, and a program that says Move
-//! without doing it leaves them where they were. A folder from the sidebar can only be copied or linked.
+//! without doing it leaves them where they were. A folder from the sidebar can only be copied or linked, and so can
+//! whatever is in a photo library (`may_move`).
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -64,6 +65,13 @@ pub(crate) fn drop_files(paths: &[PathBuf]) -> Vec<u8> {
     }
     out.extend_from_slice(&0u16.to_le_bytes());
     out
+}
+
+/// Whether whoever takes these may move them. Never a folder of the sidebar, and nothing out of a photo library: its app
+/// would lose track of a photo that File Explorer moves away, and Blaze's own commands move nothing out of one either
+/// (task #256). The core decides that for the Mac as well, by the paths alone.
+pub(super) fn may_move(from_tree: bool, paths: &[PathBuf]) -> bool {
+    !from_tree && blaze_app_core::AppCore::may_be_moved_away(paths)
 }
 
 /// What whoever takes the files may do with them.
@@ -395,6 +403,27 @@ mod tests {
             let both = DROPEFFECT_COPY | DROPEFFECT_LINK;
             assert_eq!(offers(may_move).0 & both.0, both.0);
         }
+    }
+
+    /// File Explorer moves what it may on the same drive. Out of a photo library that would be a photo its app can't find any more.
+    #[test]
+    fn nothing_is_moved_out_of_a_photo_library() {
+        let (plain, photo) = (
+            r"C:\made up\Trip\a.jpg",
+            r"C:\made up\Old.photoslibrary\originals\p.jpg",
+        );
+        let offered = |from_tree, paths: &[&str]| {
+            let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+            offers(may_move(from_tree, &paths))
+        };
+        let moves =
+            |from_tree, paths: &[&str]| offered(from_tree, paths).0 & DROPEFFECT_MOVE.0 != 0;
+        assert!(moves(false, &[plain]));
+        assert!(!moves(true, &[plain]), "a folder of the sidebar");
+        assert!(!moves(false, &[photo]));
+        assert!(!moves(false, &[plain, photo]), "one of them is enough");
+        let copies = offered(false, &[r"D:\Aperture.aplibrary\Masters"]);
+        assert_eq!(copies, DROPEFFECT_COPY | DROPEFFECT_LINK, "still copied");
     }
 
     #[test]

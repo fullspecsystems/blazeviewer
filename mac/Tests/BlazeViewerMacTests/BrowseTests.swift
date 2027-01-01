@@ -3352,6 +3352,76 @@ final class BrowseTests: XCTestCase {
         return table.dataSource?.tableView?(table, acceptDrop: drag, row: row, dropOperation: operation) ?? false
     }
 
+    /// A drag that has begun, as the list and the grid are asked about it: all there is to it here is what it carries, and which drag it is.
+    private final class Dragging: NSDraggingSession {
+        private static var drags = 1_000_000
+        private let board: NSPasteboard
+        private let number: Int
+        init(_ board: NSPasteboard) {
+            self.board = board
+            Self.drags += 1
+            number = Self.drags
+            super.init()
+        }
+        override var draggingPasteboard: NSPasteboard { board }
+        override var draggingSequenceNumber: Int { number }
+    }
+
+    /// Nothing leaves a photo library by a drag to Finder: its app would lose track of a photo that Finder moves away, and Blaze itself moves nothing out of one (task #256). A folder in
+    /// one is listed like any other, so its rows can be dragged, and they're copied.
+    func testADragOutOfAPhotoLibraryOnlyCopies() throws {
+        let inside = root.appending(path: "Old.photoslibrary/originals")
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        for (i, name) in ["p.jpg", "q.jpg"].enumerated() { try picture(i).write(to: inside.appending(path: name)) }
+        let (photo, fountain) = (inside.appending(path: "p.jpg").path, file("Rome/Fountain.jpg").path)
+
+        // By the paths alone: none of the made-up ones is there.
+        XCTAssertEqual(BrowseDrop.offers([fountain]), [.copy, .move, .generic])
+        XCTAssertEqual(BrowseDrop.offers([photo]), .copy)
+        XCTAssertEqual(BrowseDrop.offers([fountain, photo]), .copy, "one of them is enough")
+        XCTAssertEqual(BrowseDrop.offers(["/made up/iPhoto Library.photolibrary/Masters/2009"]), .copy, "a folder in an older one")
+        XCTAssertEqual(BrowseDrop.offers(["/made up/Aperture Library.aplibrary/Masters/a.jpg"]), .copy)
+
+        // As the list answers a drag of its rows: by what it has written for them.
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        func offered(by table: NSTableView, _ list: BrowseList.Coordinator, rows: [Int]) throws -> [NSDragOperation] {
+            board.clearContents()
+            XCTAssertTrue(board.writeObjects(try rows.map { try XCTUnwrap(list.tableView(table, pasteboardWriterForRow: $0)) }))
+            return [.outsideApplication, .withinApplication].map { table.draggingSession(Dragging(board), sourceOperationMaskFor: $0) }
+        }
+        core.browse_show(true)
+        core.browse_to(inside.path)
+        wait("the folder in the library is listed") { names() == ["p.jpg", "q.jpg"] }
+        XCTAssertEqual(browse.url(BrowseAt(row: 0, version: browse.state.version), isFolder: false)?.path, photo, "a file on the disk")
+        var (list, table, _) = try aList()
+        XCTAssertEqual(BrowseDrop.paths(on: { board.clearContents(); board.writeObjects([URL(fileURLWithPath: photo) as NSURL]); return board }()), [photo])
+        XCTAssertEqual(try offered(by: table, list, rows: [0, 1]), [.copy, .copy], "to Finder, and within Blaze")
+        XCTAssertEqual(try offered(by: table, list, rows: [1]), [.copy, .copy])
+        XCTAssertEqual(BrowseDrop.offers(Dragging(board)), .copy, "as the grid's tiles ask")
+        // Into another folder of Browse they don't go at all, as before.
+        XCTAssertNil(BrowseDrop.plan(browse, [photo], into: root.appending(path: "Rome").path, allowed: .every, keys: []))
+        XCTAssertFalse(browse.put([photo], into: root.appending(path: "Rome").path, .copy))
+
+        // Any other folder's files may be moved by whoever takes them.
+        open("Iceland")
+        (list, table, _) = try aList()
+        XCTAssertEqual(try offered(by: table, list, rows: [1, 2]), [[.copy, .move, .generic], [.copy, .move, .generic]])
+        XCTAssertEqual(BrowseDrop.offers(Dragging(board)), [.copy, .move, .generic])
+        // It's read once for a drag, and asked again while that goes on.
+        let drag = Dragging(board)
+        XCTAssertEqual(BrowseDrop.offers(drag), [.copy, .move, .generic])
+        board.clearContents()
+        XCTAssertEqual(BrowseDrop.offers(drag), [.copy, .move, .generic], "the same drag")
+        // A drag that carries nothing readable moves nothing.
+        let early = Dragging(board)
+        XCTAssertEqual(BrowseDrop.offers(early), .copy)
+        // Asked before the files were there, it's asked again.
+        board.writeObjects([URL(fileURLWithPath: fountain) as NSURL])
+        XCTAssertEqual(BrowseDrop.offers(early), [.copy, .move, .generic], "the same drag, with its files")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: photo))
+    }
+
     /// What a drop does goes by the keys and by what the drag's source allows: moved on the same drive, Option copies,
     /// Command moves, and a source that lets its files be copied only gets a copy. Nothing for what's there already and
     /// for a folder into itself. A drag out of Browse may move within Blaze and only copies to another program.
@@ -3377,7 +3447,7 @@ final class BrowseTests: XCTestCase {
         XCTAssertNil(BrowseDrop.plan(browse, [], into: day2, allowed: .every, keys: []))
 
         // Finder gets the same as Browse itself, and moves them on the same drive (the owner, 2026-12-31). Nobody is told that they may be deleted.
-        XCTAssertEqual(BrowseDrop.offers, [.move, .copy, .generic])
+        XCTAssertEqual(BrowseDrop.offers([fountain]), [.move, .copy, .generic])
 
         // What a drag carries: a folder has a slash at its end, also when Finder names it by a number.
         let (_, table, _) = try aList()

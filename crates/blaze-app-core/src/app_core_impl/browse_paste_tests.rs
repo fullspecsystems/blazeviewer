@@ -129,6 +129,33 @@ fn pasted_where_it_is_makes_a_second_one() {
     assert!(said(&core).starts_with("Already in"), "{}", said(&core));
 }
 
+/// Cut and a paste in File Explorer would move a photo out of its library, which Blaze itself never does (task #256). Copied, it stays where it is.
+#[test]
+fn what_is_in_a_photo_library_isnt_cut() {
+    let inside = "Old.photoslibrary/originals";
+    let (_dir, root) = tree(&[
+        "Old.photoslibrary/originals/p.jpg",
+        "Old.photoslibrary/originals/q.jpg",
+        "other/a.jpg",
+    ]);
+    let mut core = viewing(&root, "other", 0);
+    core.native_toast = true;
+    core.browse_take_keys(true);
+    // A folder in a library is listed like any other, with its files where they are on the disk.
+    core.browse_to(root.join(inside));
+    settle(&mut core);
+    assert_eq!(rows(&core), ["p.jpg", "q.jpg"]);
+    assert_eq!(core.browse_path(0), Some(&*root.join(inside).join("p.jpg")));
+    core.browse_pick_all();
+    core.effects.clear();
+    core.browse_copy_picked(true);
+    assert_eq!(copied(&mut core), None, "nothing is on its way out");
+    assert_eq!(said(&core), crate::delete::IN_PHOTO_LIBRARY);
+    core.browse_copy_picked(false);
+    let (files, cut, toast) = copied(&mut core).unwrap();
+    assert_eq!((files.len(), cut, &*toast), (2, false, "Copied 2 photos"));
+}
+
 /// Cut, or Option-Command-V: they leave where they were.
 #[test]
 fn cut_files_are_moved() {
