@@ -94,6 +94,10 @@ pub(crate) struct Listing {
     pub whole: bool,
     /// `files` once more, for a folder in the archive that's open (task #422).
     pub packed: Option<Arc<crate::packed_folder::View>>,
+    /// The listed files that are only about the file beside them, such as a photo's caption. Said by whoever read the folder, with all of it in
+    /// view: the photo may not be listed, and then nobody could tell from the list. `None`: nobody has said, and whoever asks goes by the names
+    /// that are listed.
+    pub theirs: Option<Arc<HashSet<PathBuf>>>,
 }
 
 /// What a row was when the listing was read, which is what somebody saw.
@@ -138,6 +142,7 @@ impl Listing {
             code_fits: false,
             whole: false,
             packed: None,
+            theirs: None,
         }
     }
 
@@ -153,6 +158,7 @@ impl Listing {
             code_fits: false,
             whole: true,
             packed: None,
+            theirs: None,
         }
     }
 
@@ -176,6 +182,7 @@ impl Listing {
             code_fits: false,
             whole: true,
             packed: Some(view),
+            theirs: None,
         }
     }
 
@@ -201,6 +208,12 @@ impl Listing {
             Some((path.to_path_buf(), seen))
         });
         entries.collect()
+    }
+
+    /// Whether it's a file that's only about the one beside it, if whoever read the folder has said ([`Self::theirs`]).
+    pub fn is_theirs(&self, entry: usize) -> Option<bool> {
+        let theirs = self.theirs.as_ref()?;
+        Some(self.path(entry).is_some_and(|path| theirs.contains(path)))
     }
 
     /// Whether it's a file that Blaze can't show. By its name, as for all others.
@@ -459,6 +472,7 @@ fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
         false => crate::scan::lets_in_as_known,
     };
     let (mut folders, mut files, mut songs) = (Vec::new(), Vec::new(), Vec::new());
+    let mut theirs = HashSet::new();
     let mut left_out = 0;
     let (mut here, mut code_fits) = (Counts::default(), false);
     for (entry, facts) in entries {
@@ -481,8 +495,15 @@ fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
                 left_out += usize::from(!entry.is_hidden());
                 songs.push((entry.into_path(), facts));
             } else if entry.is_file() && !entry.is_hidden() {
+                let its = entry.here() == Here::Sidecar;
                 match shown.others {
-                    true => files.push((entry.into_path(), facts)),
+                    true => {
+                        let path = entry.into_path();
+                        if its {
+                            theirs.insert(path.clone());
+                        }
+                        files.push((path, facts));
+                    }
                     false => left_out += 1,
                 }
             }
@@ -537,6 +558,7 @@ fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
         code_fits,
         whole: true,
         packed: None,
+        theirs: Some(Arc::new(theirs)),
     })
 }
 
@@ -598,6 +620,7 @@ pub(crate) fn read_together(together: &[PathBuf]) -> Read {
         code_fits: false,
         whole: true,
         packed: None,
+        theirs: None,
     })
 }
 
@@ -671,6 +694,12 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
             .copied()
             .collect()
     });
+    // Every folder that's open in the list was read by itself, and said it for its own files.
+    let said: Vec<_> = parts.iter().filter_map(|p| p.theirs.as_ref()).collect();
+    let theirs = (said.len() == parts.len() && !said.is_empty()).then(|| {
+        let all = said.iter().flat_map(|theirs| theirs.iter().cloned());
+        Arc::new(all.collect::<HashSet<PathBuf>>())
+    });
     Listing {
         files: match &packed {
             Some(view) => view.clone(),
@@ -686,6 +715,7 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
         code_fits: parts.first().is_some_and(|p| p.code_fits),
         whole: true,
         packed,
+        theirs,
     }
 }
 

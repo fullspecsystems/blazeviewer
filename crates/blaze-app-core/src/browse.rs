@@ -1154,7 +1154,8 @@ impl Names {
         self.counts = Counts::default();
         // A caption in the list is there as one of the other files, whatever its ending.
         let files = || (0..listing.len()).filter(|&e| listing.item(e).is_some());
-        let texts = match listing.others {
+        // Whoever read the folder has said whose they are, with all of it in view. Where nobody has, it's by the names that are listed.
+        let texts = match listing.others && listing.theirs.is_none() {
             true => {
                 let folder = |e: usize| listing.above.as_ref().and_then(|above| above[e]);
                 in_their_folders(files().map(|e| (e, folder(e), listing.name(e))))
@@ -1163,7 +1164,8 @@ impl Names {
         };
         for entry in 0..listing.len() {
             let item = listing.item(entry);
-            let aside = texts.get(&entry) == Some(&Here::Sidecar);
+            let by_names = || texts.get(&entry) == Some(&Here::Sidecar);
+            let aside = listing.is_theirs(entry).unwrap_or_else(by_names);
             let media = item.map(|i| match aside || listing.is_other(entry) {
                 true => Media::Other,
                 false => Media::of(listing.files.as_ref(), i),

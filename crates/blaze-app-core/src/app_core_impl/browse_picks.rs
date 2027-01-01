@@ -574,6 +574,10 @@ impl AppCore {
         if rows.others == 0 {
             return found;
         }
+        // Whoever read the folder has said whose they are: then nobody goes through the folder again for it, on the window's thread.
+        if let Some(theirs) = &listing.theirs {
+            return found.into_iter().filter(|p| !theirs.contains(p)).collect();
+        }
         // As the rows were made: by all that's in the folder, whatever the filter has left.
         let files = (0..listing.len()).filter_map(|e| Some((e, listing.path(e)?)));
         let files = files.filter(|&(e, _)| listing.folder(e).is_none());
