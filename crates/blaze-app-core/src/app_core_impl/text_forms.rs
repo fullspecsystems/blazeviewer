@@ -29,8 +29,6 @@ pub(super) enum Form {
     Markdown,
     /// A picture for a text screen that has a text's ending.
     Art,
-    /// The source of an `.svg` or a `.scad`.
-    Drawing,
 }
 
 /// What somebody did with the last file of each kind. It isn't kept.
@@ -52,14 +50,12 @@ impl Default for Opens {
 }
 
 impl Opens {
-    /// `None`: for drawings, `text_file::drawing` knows it.
-    fn of(&mut self, form: Form) -> Option<&mut bool> {
-        Some(match form {
+    fn of(&mut self, form: Form) -> &mut bool {
+        match form {
             Form::Json | Form::JsonLines => &mut self.json,
             Form::Markdown => &mut self.markdown,
             Form::Art => &mut self.art,
-            Form::Drawing => return None,
-        })
+        }
     }
 
     /// Whether a text that's art opens as its picture.
@@ -93,14 +89,8 @@ impl Form {
             "jsonl" | "ndjson" => Form::JsonLines,
             "md" | "markdown" | "mdown" | "mkd" | "mkdn" => Form::Markdown,
             "nfo" | "diz" | "asc" => Form::Art,
-            "svg" | "scad" => Form::Drawing,
             _ => return None,
         })
-    }
-
-    /// It's made from the text, and isn't a picture that Blaze draws from the file.
-    fn is_made(&self) -> bool {
-        !matches!(self, Form::Art | Form::Drawing)
     }
 }
 
@@ -126,7 +116,7 @@ fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
     if form == Form::Markdown {
         return markdown::page(&text).map(Made::Page).ok_or(Not::TooMuch);
     }
-    if !form.is_made() {
+    if form == Form::Art {
         return Err(Not::Unread); // never asked for: its picture isn't made from the text
     }
     let made = json::formatted(&text, form == Form::JsonLines);
@@ -147,8 +137,11 @@ impl AppCore {
     /// Whether the source is on the screen. `None`: the file has nothing else to show here.
     pub fn text_shows_source(&self) -> Option<bool> {
         // A picture that's a text with colour codes has its source too, and it isn't on the screen.
-        if self.art_picture_on_screen() || self.drawing_on_screen().is_some() {
+        if self.art_picture_on_screen() {
             return Some(false);
+        }
+        if self.drawing_on_screen().is_some() {
+            return Some(crate::text_file::drawing::as_source());
         }
         let open = self.open_text()?;
         self.text_form().map(|_| !open.made)
@@ -242,11 +235,11 @@ impl AppCore {
     pub(super) fn toggle_text_source(&mut self) {
         // The picture of a text with colour codes goes back to its text, and the next one opens as text.
         if self.art_picture_on_screen() {
-            self.text_view.opens.art = false;
+            *self.text_view.opens.of(Form::Art) = false;
             return self.show_art_as(false);
         }
         if self.drawing_on_screen().is_some() {
-            return self.show_drawings(true);
+            return self.show_drawings(!crate::text_file::drawing::as_source());
         }
         let Some(source) = self.text_shows_source() else {
             if self.text_presented() {
@@ -254,14 +247,11 @@ impl AppCore {
             }
             return;
         };
-        let form = self.text_form();
-        if let Some(opens) = form.and_then(|f| self.text_view.opens.of(f)) {
-            *opens = source;
+        if let Some(form) = self.text_form() {
+            *self.text_view.opens.of(form) = source;
         }
-        match form {
-            Some(Form::Art) => return self.show_art_as(true),
-            Some(Form::Drawing) => return self.show_drawings(false),
-            _ => {}
+        if self.text_form() == Some(Form::Art) {
+            return self.show_art_as(true);
         }
         if source {
             self.make_text(false);
@@ -282,23 +272,25 @@ impl AppCore {
         }
         // Whether a text with one of scene art's endings is a picture, only a look into it says. Its answer turns it.
         self.look_for_art();
-        let form = self.text_form().filter(Form::is_made);
-        let opens = form.and_then(|f| self.text_view.opens.of(f));
-        if opens.is_some_and(|o| *o) {
+        let form = self.text_form().filter(|f| *f != Form::Art);
+        if form.is_some_and(|f| *self.text_view.opens.of(f)) {
             self.make_text(true);
         }
     }
 
-    /// The item on the screen, if it's the picture of a drawing that has a source to show, also if it couldn't be drawn.
+    /// The item on the screen, if it's a drawing with a source to show, whichever of the two it shows. Also one that couldn't be drawn.
     fn drawing_on_screen(&self) -> Option<usize> {
         let item = self.displayed_item?;
         let parked = self.target_item.is_none_or(|target| target == item);
-        let drawing = crate::text_file::drawing::is_drawing(self.source.name(item));
-        let picture = || {
-            let kind = crate::video::item_kind(self.source.as_ref(), item);
-            kind == crate::video::LibraryItemKind::Image
-        };
-        (parked && drawing && picture()).then_some(item)
+        let one = crate::text_file::drawing::is_drawing(self.source.name(item));
+        (parked && one).then_some(item)
+    }
+
+    /// What's there beside the source is a picture, and not a page or a text that was put in order. For the sign that a host has for it.
+    pub fn preview_is_a_picture(&self) -> bool {
+        self.art_picture_on_screen()
+            || self.drawing_on_screen().is_some()
+            || self.text_form() == Some(Form::Art)
     }
 
     /// From now on, all drawings show as their source, or as pictures again. The one on the screen is read anew, and what was decoded ahead of it
@@ -333,7 +325,7 @@ impl AppCore {
         if open.other.is_some() || open.page.is_some() {
             return self.turn_text();
         }
-        let form = Form::of(self.source.name(open.item)).filter(Form::is_made);
+        let form = Form::of(self.source.name(open.item)).filter(|f| *f != Form::Art);
         let (Some(window), Some(form)) = (open.view.window(), form) else {
             return;
         };

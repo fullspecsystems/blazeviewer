@@ -138,6 +138,12 @@ fn a_drawing_has_its_source_too() {
     let before = b.core.content_gen;
     b.core.dispatch_action(Action::ShowSource);
     assert!(b.core.content_gen > before, "it's read anew");
+    assert!(b.core.preview_is_a_picture());
+    assert_eq!(
+        b.core.text_shows_source(),
+        Some(true),
+        "also before the text is there, so that a host's switch stays where it is"
+    );
     land(&mut b, 0);
     assert!(b.core.text_presented());
     assert_eq!(b.texts()[1], "  <rect width=\"4\" height=\"4\"/>");
