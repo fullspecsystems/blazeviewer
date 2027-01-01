@@ -521,6 +521,7 @@ mod tests {
             lines: vec!["Pier 4".into()],
             ocr_error: None,
             frame: Default::default(),
+            whole: None,
         };
         h.core.recognized_text.insert(0, read);
         h.tools_present(1 << TEXT | 1 << DESCRIBE, 0);
@@ -637,6 +638,7 @@ mod tests {
             lines: vec!["Pier 4".into()],
             ocr_error: None,
             frame: Default::default(),
+            whole: None,
         };
         h.core.recognized_text.insert(0, read);
         h.core.panels.open_inspector(InspectorTab::Text);
@@ -730,6 +732,7 @@ mod tests {
             lines: vec!["Pier 4".into(), "Closes at nine".into()],
             ocr_error: None,
             frame: Default::default(),
+            whole: None,
         };
         h.core.recognized_text.insert(0, read);
         h.inspector_refresh();
