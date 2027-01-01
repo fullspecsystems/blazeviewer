@@ -120,6 +120,8 @@ mod tests {
 
     #[test]
     fn only_a_design_on_disk_is_watched() {
+        // Without OpenSCAD a design is a text, and nothing builds it anew.
+        crate::text_file::drawing::tests::OPENSCAD.set(Some(true));
         let dir = std::env::temp_dir().join(format!("blaze-scad-wanted-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (design, photo) = (dir.join("box.scad"), dir.join("a.jpg"));

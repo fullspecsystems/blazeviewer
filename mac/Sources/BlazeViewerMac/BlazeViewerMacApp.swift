@@ -484,7 +484,7 @@ struct ContentView: View {
                 }
             }
             .overlay(alignment: .top) {
-                SourceSwitchLayer(model: model, edge: edge, aside: model.textFinder.shown && contentSize.width < 1100)
+                SourceSwitchLayer(model: model, edge: edge, aside: model.textFinder.shown && contentSize.width < SourceSwitchLayer.besideFind(model.fileSides))
                     .ignoresSafeArea()
             }
             .overlay(alignment: .topTrailing) {

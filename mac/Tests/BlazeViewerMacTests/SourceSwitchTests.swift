@@ -6,19 +6,25 @@ import XCTest
 @testable import BlazeViewerMac
 
 @MainActor final class SourceSwitchTests: XCTestCase {
-    func testOnlyAFileWithTwoSidesHasASwitch() {
-        XCTAssertNil(SourceSide(shown: 0, picture: false))
-        XCTAssertEqual(SourceSide(shown: 1, picture: true)?.source, true)
-        XCTAssertEqual(SourceSide(shown: 2, picture: true)?.source, false)
+    func testTheCoresNumberSaysTheSides() throws {
+        XCTAssertNil(FileSides(0))
+        let drawing = try XCTUnwrap(FileSides(1 | 2 | 4 | 2 << 4))
+        XCTAssertEqual(drawing.all, [.preview, .formatted, .source])
+        XCTAssertEqual(drawing.now, .formatted)
+        XCTAssertEqual(drawing.symbol(of: .preview), "photo")
+        let page = try XCTUnwrap(FileSides(1 | 1 << 4))
+        XCTAssertEqual(page.all, [.preview, .source])
+        XCTAssertNotEqual(page.symbol(of: .preview), "photo")
+        XCTAssertEqual(try XCTUnwrap(FileSides(2 | 3 << 4)).all, [.formatted, .source])
     }
 
     /// Over a picture it would be in the way, so there only the pointer brings it. Everywhere else it has room of its own.
     func testItStaysOnlyWhereItCoversNothing() throws {
-        let picture = try XCTUnwrap(SourceSide(shown: 2, picture: true))
+        let picture = try XCTUnwrap(FileSides(1 | 4 | 1 << 4))
         XCTAssertFalse(SourceSwitchLayer.stays(picture, text: false))
-        let source = try XCTUnwrap(SourceSide(shown: 1, picture: true))
+        let source = try XCTUnwrap(FileSides(1 | 4 | 3 << 4))
         XCTAssertTrue(SourceSwitchLayer.stays(source, text: false), "its text is on the way")
-        let page = try XCTUnwrap(SourceSide(shown: 2, picture: false))
+        let page = try XCTUnwrap(FileSides(1 | 1 << 4))
         XCTAssertTrue(SourceSwitchLayer.stays(page, text: true))
     }
 
@@ -44,8 +50,8 @@ import XCTest
     func testDrawsTheSwitch() throws {
         guard let folder = ProcessInfo.processInfo.environment["BLAZE_TEXT_SHOTS"] else { throw XCTSkip("only for a look") }
         for dark in [false, true] {
-            let sides = [(1, true), (2, true), (1, false), (2, false)].compactMap { SourceSide(shown: $0.0, picture: $0.1) }
-            let all = VStack(spacing: 14) { ForEach(0..<4, id: \.self) { SourceSwitch(side: sides[$0]) {} } }
+            let sides = [1 | 4 | 1 << 4, 1 | 1 << 4, 2 | 3 << 4, 7 | 1 << 4, 7 | 2 << 4, 7 | 3 << 4].compactMap { FileSides($0) }
+            let all = VStack(spacing: 14) { ForEach(0..<sides.count, id: \.self) { SourceSwitch(sides: sides[$0]) { _ in } } }
                 .padding(20)
                 .background(LinearGradient(colors: [.indigo, .orange], startPoint: .leading, endPoint: .trailing))
             let view = NSHostingView(rootView: all)

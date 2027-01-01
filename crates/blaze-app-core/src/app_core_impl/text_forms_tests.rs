@@ -139,7 +139,7 @@ fn a_drawing_has_its_source_too() {
     let before = b.core.content_gen;
     b.core.dispatch_action(Action::ShowSource);
     assert!(b.core.content_gen > before, "it's read anew");
-    assert!(b.core.preview_is_a_picture());
+    assert!(b.core.text_sides().unwrap().picture);
     assert_eq!(
         b.core.text_shows_source(),
         Some(true),
@@ -192,4 +192,152 @@ fn a_slideshow_shows_drawings_as_pictures() {
     assert!(b.core.item_is_text(1));
     b.core.toggle_slideshow();
     assert!(!b.core.item_is_text(1));
+}
+
+fn land(b: &mut super::super::text_file::tests::Bench, item: usize) {
+    b.core.playlist.jump_to(item);
+    b.core.target_item = Some(item);
+    b.core.mark_resolved(item);
+    b.settle();
+}
+
+fn squeezed_json() -> String {
+    let values: Vec<String> = (0..90)
+        .map(|n| format!("{{\"id\":{n},\"on\":true}}"))
+        .collect();
+    format!("[{}]", values.join(","))
+}
+
+/// Nobody wants to read one endless line. So it opens with a line for each value, until somebody chooses the source.
+#[test]
+fn a_squeezed_file_opens_formatted() {
+    let json = squeezed_json();
+    let css = ".a{color:red;margin:0}".repeat(40);
+    let xml = "<a><b/><c><d/></c></a>";
+    let mut b = files(&[
+        ("a.json", &json),
+        ("b.css", &css),
+        ("c.xml", xml),
+        ("d.xml", "<a>\n  <b/>\n</a>"),
+        ("e.json", &json),
+        ("f.json", SMALL),
+        ("g.xml", "<a><b/><c></a>"),
+    ]);
+    let sides = |b: &super::super::text_file::tests::Bench| {
+        let all = b.core.text_sides()?;
+        assert!(!all.preview && all.formatted && !all.picture);
+        Some(all.now)
+    };
+    assert_eq!(b.texts()[..3], ["[", "  {", "    \"id\": 0,"]);
+    assert_eq!(sides(&b), Some(Side::Formatted));
+    land(&mut b, 1);
+    assert_eq!(b.texts()[..2], [".a {", "  color: red;"]);
+    land(&mut b, 2);
+    assert_eq!(
+        b.texts(),
+        ["<a>", "  <b/>", "  <c>", "    <d/>", "  </c>", "</a>"]
+    );
+    land(&mut b, 3);
+    assert_eq!(b.core.text_sides(), None, "a tidy one has nothing to gain");
+    land(&mut b, 5);
+    assert_eq!(
+        (b.texts(), sides(&b)),
+        (vec![SMALL.to_string()], Some(Side::Source))
+    );
+
+    // One that's broken stays as it is, without a word, and says where once somebody asks.
+    land(&mut b, 6);
+    assert_eq!(b.texts(), ["<a><b/><c></a>"]);
+    assert!(b.core.toast_native.is_none());
+    b.core.show_side(Side::Formatted);
+    b.settle();
+    let said = b.core.toast_native.as_ref().unwrap();
+    assert_eq!(said.message, "Line 1 isn't valid XML");
+
+    // The source, and for the next one, too.
+    land(&mut b, 0);
+    b.core.show_side(Side::Source);
+    b.settle();
+    assert_eq!((b.texts().len(), sides(&b)), (1, Some(Side::Source)));
+    land(&mut b, 4);
+    assert_eq!(sides(&b), Some(Side::Source));
+    land(&mut b, 2);
+    assert_eq!(sides(&b), Some(Side::Formatted), "each kind by itself");
+}
+
+/// A squeezed drawing has three sides. What's known about it comes from a look, so the switch has all three while the picture is there.
+#[test]
+fn a_squeezed_drawing_has_three_sides() {
+    let tidy = DRAWING;
+    let small = "<svg viewBox=\"0 0 4 4\"><g><rect width=\"4\" height=\"4\"/></g></svg>";
+    let mut b = files(&[("a.svg", small), ("b.svg", small), ("c.svg", tidy)]);
+    let look = |b: &mut super::super::text_file::tests::Bench| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while b.core.tick_drawing_look(Instant::now(), false).is_some() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let now = |b: &super::super::text_file::tests::Bench| {
+        let s = b.core.text_sides().unwrap();
+        assert!(s.preview && s.picture);
+        (s.now, s.formatted)
+    };
+    land(&mut b, 0);
+    assert_eq!(b.core.tick_drawing_look(Instant::now(), true), None);
+    assert_eq!(
+        now(&b),
+        (Side::Preview, false),
+        "nothing is read while going past"
+    );
+    look(&mut b);
+    assert_eq!(now(&b), (Side::Preview, true));
+
+    // The key leads to the text in the form that's easier to read, and the switch is there before the text is.
+    b.core.dispatch_action(Action::ShowSource);
+    assert_eq!(
+        now(&b).0,
+        Side::Source,
+        "nobody has looked at this reading yet"
+    );
+    land(&mut b, 0);
+    assert_eq!((now(&b), b.texts().len()), ((Side::Formatted, true), 5));
+    b.core.show_side(Side::Source);
+    b.settle();
+    assert_eq!((now(&b), b.texts().len()), ((Side::Source, true), 1));
+    b.core.show_side(Side::Preview);
+    land(&mut b, 0);
+    look(&mut b);
+    assert_eq!(now(&b), (Side::Preview, true));
+
+    // Each by a click, from the picture, and the next one is the same.
+    b.core.show_side(Side::Formatted);
+    land(&mut b, 0);
+    assert_eq!((now(&b), b.texts().len()), ((Side::Formatted, true), 5));
+    land(&mut b, 1);
+    assert_eq!(now(&b), (Side::Formatted, true));
+    land(&mut b, 2);
+    assert_eq!(now(&b), (Side::Source, false), "a tidy one has two sides");
+    b.core.show_side(Side::Formatted);
+    assert_eq!(now(&b), (Side::Source, false));
+    b.core.show_side(Side::Preview);
+    land(&mut b, 2);
+    look(&mut b);
+    assert_eq!(now(&b), (Side::Preview, false));
+}
+
+/// Another encoding is read anew, from whichever side.
+#[test]
+fn a_squeezed_drawing_in_another_encoding_shows_its_source() {
+    let small = "<svg viewBox=\"0 0 4 4\"><g id=\"é\"><rect width=\"4\" height=\"4\"/></g></svg>";
+    let mut b = files(&[("a.svg", small)]);
+    land(&mut b, 0);
+    b.core.dispatch_action(Action::ShowSource);
+    land(&mut b, 0);
+    assert_eq!(b.texts().len(), 5);
+    b.core
+        .choose_text_encoding(Some(crate::text_file::encoding::Encoding::Windows1252));
+    b.settle();
+    assert!(b.texts()[0].contains("Ã©"), "{:?}", b.texts());
+    assert_eq!(b.core.text_sides().unwrap().now, Side::Source);
 }

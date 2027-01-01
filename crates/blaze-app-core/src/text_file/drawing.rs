@@ -34,6 +34,23 @@ pub(crate) fn source_of(name: &str) -> Option<TextKind> {
     (as_source() && !AS_FILES.get() && is_drawing(name)).then_some(TextKind::Code)
 }
 
+/// Whether a program has squeezed this `.svg` into a few endless lines. Asks the disk, so only on a worker. Nothing is downloaded for it.
+pub(crate) fn is_squeezed(path: &std::path::Path) -> bool {
+    use super::pretty::{self, Kind, BEGINNING};
+    use std::io::Read;
+    let read = || -> std::io::Result<Vec<u8>> {
+        let about = std::fs::metadata(path)?;
+        if !about.is_file() || crate::browse_counts::in_the_cloud(&about) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(path)?;
+        file.take(BEGINNING as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().is_ok_and(|bytes| pretty::is_squeezed(Kind::Markup, &String::from_utf8_lossy(&bytes)))
+}
+
 #[cfg(not(test))]
 mod choice {
     use std::sync::atomic::{AtomicBool, Ordering};

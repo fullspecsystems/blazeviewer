@@ -2375,6 +2375,7 @@ impl AppCore {
         let text_file_wake = self.tick_text_file(now);
         // After the text's: a text that has just opened is looked into, and this waits for the answer.
         let art_form_wake = self.tick_art_form(now);
+        let drawing_wake = self.tick_drawing_look(now, blazing);
         // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
         let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
         let browse_wake = self.tick_browse(now);
@@ -2382,6 +2383,7 @@ impl AppCore {
             model_list_wake,
             art_wake,
             archive_wake,
+            drawing_wake,
             file_news_wake,
             text_file_wake,
             karaoke_wake,

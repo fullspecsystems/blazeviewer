@@ -51,6 +51,7 @@ pub struct TextViewing {
     numbers: [Option<bool>; 2],
     /// Which files open as they're meant to be read.
     pub(super) opens: super::text_forms::Opens,
+    pub(super) drawing: super::text_forms::DrawingLook,
     pub(super) moves: Vec<super::text_forms::PageMove>,
     /// How many pages were made.
     pub(super) pages: u64,
@@ -80,6 +81,8 @@ pub(super) struct Open {
     looks_again: Option<String>,
     /// Whether it should open formatted has been looked at.
     pub(super) asked_form: bool,
+    /// A program has put it into a few endless lines.
+    pub(super) squeezed: bool,
 }
 
 /// A text with its place, its selection and what was looked for in it.
@@ -450,6 +453,7 @@ impl AppCore {
             making: None,
             looks_again: None,
             asked_form: false,
+            squeezed: false,
         });
         self.fit_text();
         self.go_on_reading(false);
@@ -837,9 +841,7 @@ impl AppCore {
     /// Read the file in this encoding. `None`: as its beginning says.
     pub fn choose_text_encoding(&mut self, encoding: Option<Encoding>) {
         // It's about the file, so that's what's shown. What was made from it was made in the old one.
-        if self.text_shows_source() == Some(false) {
-            self.toggle_text_source();
-        }
+        self.show_the_source();
         if let Some(open) = &mut self.text_view.open {
             (open.other, open.page, open.making) = (None, None, None);
             // Its places were in the old encoding. It looks for the same words again once the file is read anew.
