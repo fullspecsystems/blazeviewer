@@ -1839,10 +1839,25 @@ pub const MAX_SCENE_ENTRY_BYTES: u64 = 16 << 20;
 pub fn entry_ceiling(name: &str) -> u64 {
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
     let scene = ["ans", "ice", "xb", "idf", "tnd"];
-    match scene.iter().any(|e| e.eq_ignore_ascii_case(ending)) {
-        true => MAX_SCENE_ENTRY_BYTES,
-        false => MAX_ENTRY_BYTES,
+    if scene.iter().any(|e| e.eq_ignore_ascii_case(ending)) {
+        return MAX_SCENE_ENTRY_BYTES;
     }
+    let apps = APPS_CEILINGS.get().and_then(|ceiling| ceiling(name));
+    apps.map_or(MAX_ENTRY_BYTES, |most| most.min(MAX_ENTRY_BYTES))
+}
+
+/// What the app knows about entries that this crate doesn't: see [`entry_ceilings_of_the_app`].
+static APPS_CEILINGS: std::sync::OnceLock<fn(&str) -> Option<u64>> = std::sync::OnceLock::new();
+
+/// The app says which entries can't be larger than [`MAX_ENTRY_BYTES`] allows, by their names: the
+/// most such an entry may have, or `None` where it has nothing to say. A text is one: its view
+/// reads no more than so much of a file in an archive, and this crate doesn't know which endings
+/// are texts. An entry over its ceiling is passed over by every kind of archive, so one that's
+/// unpacked as a whole never keeps it and never counts it in what opening will take.
+///
+/// Said once, before the first archive is opened. Saying it again changes nothing.
+pub fn entry_ceilings_of_the_app(ceiling: fn(&str) -> Option<u64>) {
+    let _ = APPS_CEILINGS.set(ceiling);
 }
 
 /// Read up to `size` bytes from `rd` into `out` in chunks, checking `cancel` between
