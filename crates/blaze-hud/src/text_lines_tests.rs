@@ -45,6 +45,33 @@ fn every_letter_has_its_column() {
     assert!(line.parts(4, 4).is_empty());
 }
 
+/// A comma after a bold word is an ordinary comma. The text library overlooks a change back to the line's own font in the middle of
+/// a word.
+#[test]
+fn a_word_s_kind_ends_with_it() {
+    let slanted = Styled {
+        from: 0,
+        to: 3,
+        bold: true,
+        italic: true,
+    };
+    // One with a file of its own for bold, where there is one.
+    let Some(mut font) = TextFont::open("Consolas") else {
+        return;
+    };
+    let mut letters = |styles: &[Styled]| {
+        let line = font.line("u64,", styles, 26.0, true);
+        line.glyphs.iter().map(|g| g.key).collect::<Vec<_>>()
+    };
+    let both = (letters(&[]), letters(&[slanted]));
+    assert_ne!(
+        both.0[0].font_weight, both.1[0].font_weight,
+        "the word is bold"
+    );
+    assert_eq!(both.0[3].font_id, both.1[3].font_id);
+    assert_eq!(both.0[3].font_weight, both.1[3].font_weight);
+}
+
 /// Many matches are found in one go, and each is where it would be by itself.
 #[test]
 fn many_places_are_where_each_of_them_is() {

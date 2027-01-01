@@ -26,6 +26,14 @@ pub struct Styled {
     pub italic: bool,
 }
 
+/// The attributes of a line, before some of its letters get others. The line's own are said for all of it: what has none counts for
+/// nothing when a word is looked at, and then the end of a word gets the font of its beginning (cosmic-text 0.19, `ShapeWord::build`).
+fn all_of(text: &str, plain: &Attrs) -> AttrsList {
+    let mut list = AttrsList::new(plain);
+    list.add_span(0..text.len(), plain);
+    list
+}
+
 /// A letter to draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glyph {
@@ -290,7 +298,7 @@ impl TextFont {
                 .disable(FeatureTag::CONTEXTUAL_ALTERNATES);
             plain = plain.font_features(off);
         }
-        let mut attrs = AttrsList::new(&plain);
+        let mut attrs = all_of(text, &plain);
         for s in styles.iter().filter(|s| s.from < s.to) {
             let mut own = plain.clone();
             if s.bold {
