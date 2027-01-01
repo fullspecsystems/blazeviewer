@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 use blaze_decode::blaze_ansi::{Look, Playback};
 use blaze_source::ItemSource;
 
+use crate::readers::{Place, Readers};
+
 /// The speeds, in bits a second, slowest first: the modems of 1987, 1991 and 1994.
 pub const BAUDS: [u32; 3] = [2_400, 14_400, 28_800];
 
@@ -47,12 +49,30 @@ pub struct Screen {
 /// ([`crate::scene_art::long_room`]) is played as wide as its still picture is, on as many
 /// rows as the window holds, and the screen scrolls as a terminal's did.
 pub fn screen(size: (u32, u32), columns: u32, rows: u32, window: (u32, u32)) -> Option<Screen> {
+    screen_at(size, columns, rows, window, false)
+}
+
+/// [`screen`], or with `own_size` the screen for a piece that's shown at its own size
+/// (Original): as wide as the piece is, and as many of its rows as the window holds.
+pub fn screen_at(
+    size: (u32, u32),
+    columns: u32,
+    rows: u32,
+    window: (u32, u32),
+    own_size: bool,
+) -> Option<Screen> {
     let (width, height) = (size.0 as f64, size.1 as f64);
     let (window_width, window_height) = (window.0 as f64, window.1 as f64);
     if size.0 == 0 || size.1 == 0 || window.0 == 0 || window.1 == 0 || rows == 0 {
         return None;
     }
     let pixels = |side: f64, most: u32| (side.round() as u32).clamp(1, most);
+    if own_size {
+        let row = height / rows as f64;
+        let shown = ((window_height / row).floor() as u32).clamp(1, rows);
+        let size = (size.0, pixels(shown as f64 * row, size.1));
+        return Some(Screen { rows: shown, size });
+    }
     let Some(room) = crate::scene_art::long_room(size, columns, window) else {
         let scale = (window_width / width).min(window_height / height);
         let size = (
@@ -69,6 +89,14 @@ pub fn screen(size: (u32, u32), columns: u32, rows: u32, window: (u32, u32)) -> 
         rows: shown,
         size: (pixels(wide, window.0), pixels(shown as f64 * row, window.1)),
     })
+}
+
+/// Where a piece is played: the window's room for pictures, in pixels, and whether pictures
+/// are shown at their own size there (Original) and not fitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stage {
+    pub window: (u32, u32),
+    pub own_size: bool,
 }
 
 /// One picture of the screen: RGBA, opaque.
@@ -102,9 +130,23 @@ pub struct Screening {
 impl Screening {
     /// `None` when the window has no room at all.
     pub fn new(playback: Playback, look: Look, window: (u32, u32), baud: u32) -> Option<Self> {
+        Self::on(
+            playback,
+            look,
+            Stage {
+                window,
+                own_size: false,
+            },
+            baud,
+        )
+    }
+
+    /// The same, on a stage that may ask for the piece's own size.
+    pub fn on(playback: Playback, look: Look, stage: Stage, baud: u32) -> Option<Self> {
         let whole = playback.whole();
         let grid = &whole.grid;
-        let screen = screen(whole.size(look), grid.width(), grid.height(), window)?;
+        let (size, window) = (whole.size(look), stage.window);
+        let screen = screen_at(size, grid.width(), grid.height(), window, stage.own_size)?;
         Some(Screening {
             playback,
             look,
@@ -216,6 +258,11 @@ pub struct Playing {
     pub done: bool,
     /// A picture of its screen is up, in place of the still one.
     pub showing: bool,
+    /// The view its screen is shown in, once it's up: the scale and the turn as they were
+    /// chosen, with nothing zoomed or moved. Any other view ends the playing.
+    pub view: blaze_render::ViewTransform,
+    /// The view the still picture had, which comes back with it.
+    pub before: blaze_render::ViewTransform,
     /// What it was started for: the folder's contents, the window's size and the look. When
     /// one of them changes, the playing ends.
     pub key: (u64, u64, u64),
@@ -233,38 +280,73 @@ enum Ask {
 
 /// How often the screen is drawn while bytes arrive: sixty times a second at most.
 const PICTURE: Duration = Duration::from_micros(16_667);
-/// How long the worker sleeps when nothing arrives: it wakes for what it's asked.
-const IDLE: Duration = Duration::from_millis(500);
-
-/// A piece being played on a worker. Dropping it ends the worker.
+/// A piece being played on a worker. Dropping it ends the worker, and calls off the reading
+/// if that hasn't begun or is still under way.
 pub struct Modem {
     asks: Sender<Ask>,
     newest: Arc<Mutex<Option<Frame>>>,
     failed: Arc<AtomicBool>,
+    /// Nobody wants it any more.
+    off: Arc<AtomicBool>,
+}
+
+impl Drop for Modem {
+    fn drop(&mut self) {
+        self.off.store(true, Ordering::Release);
+    }
 }
 
 impl Modem {
-    /// Reads item `item` and plays it from an empty screen at `baud`, for a window of
-    /// `window` pixels. The file is read on the worker, and never more than a piece has.
-    pub fn start(source: Arc<dyn ItemSource>, item: usize, window: (u32, u32), baud: u32) -> Modem {
+    /// Reads item `item` and plays it from an empty screen at `baud`, on `stage`. Never more
+    /// of the file is read than a piece has.
+    ///
+    /// The reading and the first playing through are one of `readers`' jobs: there are only a
+    /// few of those threads, a drive that has stopped answering holds on to no more than its
+    /// share of them, and a job whose modem is gone by the time a thread is free isn't begun.
+    /// One that has begun looks whether it's still wanted after reading and after playing
+    /// through. Only a piece that's ready gets a thread of its own, which draws until the
+    /// modem is dropped.
+    pub fn start(
+        readers: &Readers,
+        source: Arc<dyn ItemSource>,
+        item: usize,
+        stage: Stage,
+        baud: u32,
+    ) -> Modem {
         let (asks, asked) = channel();
         let newest = Arc::new(Mutex::new(None));
         let failed = Arc::new(AtomicBool::new(false));
-        let (slot, flag) = (Arc::clone(&newest), Arc::clone(&failed));
-        std::thread::spawn(move || {
-            let opened = crate::scene_art::bytes(source.as_ref(), item)
-                .ok()
-                .and_then(|bytes| blaze_decode::scene_playback(source.name(item), &bytes))
-                .and_then(|(playback, look)| Screening::new(playback, look, window, baud));
-            match opened {
-                Some(screening) => run(screening, asked, slot),
-                None => flag.store(true, Ordering::Release),
+        let off = Arc::new(AtomicBool::new(false));
+        let (slot, flag, gone) = (Arc::clone(&newest), Arc::clone(&failed), Arc::clone(&off));
+        let place = Place::of_item(&source, item);
+        readers.run(place, Arc::clone(&off), move || {
+            let wanted = || !gone.load(Ordering::Acquire);
+            let open = || {
+                let bytes = crate::scene_art::bytes(source.as_ref(), item).ok()?;
+                let (playback, look) = wanted()
+                    .then(|| blaze_decode::scene_playback(source.name(item), &bytes))
+                    .flatten()?;
+                Screening::on(playback, look, stage, baud)
+            };
+            let Some(screening) = wanted().then(open).flatten() else {
+                // Called off, it has failed for nobody.
+                flag.store(wanted(), Ordering::Release);
+                return;
+            };
+            if !wanted() {
+                return;
+            }
+            // Playing takes as long as somebody watches, so it isn't a reader's job.
+            let playing = std::thread::Builder::new().name("blaze-modem".into());
+            if playing.spawn(move || run(screening, asked, slot)).is_err() {
+                flag.store(true, Ordering::Release);
             }
         });
         Modem {
             asks,
             newest,
             failed,
+            off,
         }
     }
 
@@ -321,13 +403,16 @@ fn run(mut screening: Screening, asked: Receiver<Ask>, newest: Arc<Mutex<Option<
         if let Some(frame) = screening.frame(started.elapsed()) {
             *newest.lock().unwrap_or_else(|e| e.into_inner()) = Some(frame);
         }
-        let wait = match screening.runs() {
-            true => PICTURE
-                .saturating_sub(drawing.elapsed())
-                .max(Duration::from_millis(1)),
-            false => IDLE,
+        // While bytes arrive, until the next picture. Paused or at its end there's nothing to
+        // wake up for but being asked, however long that takes.
+        let asked_for = match screening.runs() {
+            true => {
+                let wait = PICTURE.saturating_sub(drawing.elapsed());
+                asked.recv_timeout(wait.max(Duration::from_millis(1)))
+            }
+            false => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
-        match asked.recv_timeout(wait) {
+        match asked_for {
             Ok(ask) => does(&mut screening, ask),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
@@ -340,6 +425,10 @@ mod tests {
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
+    const STAGE: Stage = Stage {
+        window: (640, 400),
+        own_size: false,
+    };
 
     /// A piece of `rows` rows of 80 columns, each a letter and a line break: three bytes a
     /// row. 8-pixel cells and square pixels, so a row is 16 pixels of 640.
@@ -443,6 +532,40 @@ mod tests {
                 size: (1280, 1408)
             }
         );
+    }
+
+    /// With Original, pictures are shown at their own size: the screen is as wide as the piece
+    /// is, and has as many of its rows as the window holds.
+    #[test]
+    fn at_its_own_size_the_screen_is_the_pieces_width() {
+        // 25 rows of 16 pixels fit in 1,440: the whole screen of 640 by 400.
+        let whole = screen_at((640, 400), 80, 25, (2560, 1440), true).unwrap();
+        assert_eq!(
+            whole,
+            Screen {
+                rows: 25,
+                size: (640, 400)
+            }
+        );
+        // Of 200 rows, 90 fit.
+        let long = screen_at((640, 3200), 80, 200, (2560, 1440), true).unwrap();
+        assert_eq!(
+            long,
+            Screen {
+                rows: 90,
+                size: (640, 1440)
+            }
+        );
+        // A DOS screen's taller pixels: 25 rows are 540, so a row is 21.6, and 400 hold 18.
+        let dos = screen_at((720, 540), 80, 25, (2560, 400), true).unwrap();
+        assert_eq!(
+            dos,
+            Screen {
+                rows: 18,
+                size: (720, 389)
+            }
+        );
+        assert_eq!(screen_at((640, 400), 80, 25, (0, 0), true), None);
     }
 
     /// At 2,400 baud, 240 bytes arrive in a second: 80 rows of three bytes each.
@@ -585,7 +708,7 @@ mod tests {
     #[test]
     fn the_worker_plays_a_piece_to_its_end() {
         let source: Arc<dyn ItemSource> = Arc::new(One("a.ans", piece(25)));
-        let modem = Modem::start(source, 0, (640, 400), 28_800);
+        let modem = Modem::start(&Readers::default(), source, 0, STAGE, 28_800);
         // 73 bytes take a fortieth of a second.
         let last = until(|| modem.take().filter(|frame| frame.done));
         assert_eq!((last.width, last.height), (640, 400));
@@ -599,12 +722,68 @@ mod tests {
         assert_eq!(lit_rows(&again, 25), [true; 25]);
     }
 
+    /// A source whose reads wait until they're let through, and count.
+    struct Slow {
+        file: Vec<u8>,
+        reads: std::sync::atomic::AtomicUsize,
+        open: (Mutex<bool>, std::sync::Condvar),
+    }
+
+    impl ItemSource for Slow {
+        fn len(&self) -> usize {
+            9
+        }
+        fn name(&self, _: usize) -> &str {
+            "a.ans"
+        }
+        fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let mut open = self.open.0.lock().unwrap();
+            while !*open {
+                open = self.open.1.wait(open).unwrap();
+            }
+            Ok(self.file.clone())
+        }
+    }
+
+    /// On a drive that takes its time, P and Next over and over mustn't leave a thread behind
+    /// for each piece. The readers have a few threads, and no more than two for one place: a
+    /// piece that's left before its turn is never read, and one that's left while it's read
+    /// isn't played through. (Codex's finding, 2027-01-01.)
+    #[test]
+    fn pieces_that_are_left_dont_pile_up() {
+        let slow = Arc::new(Slow {
+            file: piece(25),
+            reads: Default::default(),
+            open: Default::default(),
+        });
+        let source: Arc<dyn ItemSource> = slow.clone();
+        let readers = Readers::default();
+        let play = |item| Modem::start(&readers, Arc::clone(&source), item, STAGE, 28_800);
+        // Two are being read, and that's all this place gets. Six more wait.
+        let modems: Vec<Modem> = (0..8).map(play).collect();
+        until(|| (slow.reads.load(Ordering::SeqCst) == 2).then_some(()));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(slow.reads.load(Ordering::SeqCst), 2);
+        // All are left but the last one, and then the drive answers.
+        let mut modems = modems;
+        let kept = modems.pop().unwrap();
+        drop(modems);
+        *slow.open.0.lock().unwrap() = true;
+        slow.open.1.notify_all();
+        // The last one plays. The two that were being read give nothing, and the five that
+        // waited were never read.
+        assert!(until(|| kept.take().filter(|frame| frame.done)).done);
+        assert_eq!(slow.reads.load(Ordering::SeqCst), 3);
+        assert!(!kept.failed());
+    }
+
     /// Paused, nothing arrives, however long it takes. A screen's memory has no order in
     /// time, and a file that isn't there can't be played.
     #[test]
     fn the_worker_pauses_and_says_what_it_cant_play() {
         let source: Arc<dyn ItemSource> = Arc::new(One("a.ans", piece(25)));
-        let modem = Modem::start(source, 0, (640, 400), 2_400);
+        let modem = Modem::start(&Readers::default(), source, 0, STAGE, 2_400);
         modem.set_paused(true);
         let first = until(|| modem.take());
         assert!(!first.done);
@@ -618,11 +797,11 @@ mod tests {
         let mut xbin = blaze_decode::blaze_ansi::xbin_header(2, 1, 16, 0);
         xbin.extend(b"a\x07b\x07");
         let memory: Arc<dyn ItemSource> = Arc::new(One("a.xb", xbin));
-        let modem = Modem::start(memory, 0, (640, 400), 2_400);
+        let modem = Modem::start(&Readers::default(), memory, 0, STAGE, 2_400);
         until(|| modem.failed().then_some(()));
         assert!(modem.take().is_none());
         let nowhere: Arc<dyn ItemSource> = Arc::new(One("a.ans", Vec::new()));
-        let modem = Modem::start(nowhere, 0, (640, 400), 2_400);
+        let modem = Modem::start(&Readers::default(), nowhere, 0, STAGE, 2_400);
         until(|| modem.failed().then_some(()));
     }
 }

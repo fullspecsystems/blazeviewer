@@ -54,6 +54,9 @@ pub struct State {
     /// The speed chosen in this sitting, as a place in `scene_play::BAUDS`. The usual one
     /// until somebody chooses.
     pub baud: Option<usize>,
+    /// The few threads that read a piece again, for blinking and for playing. A drive that
+    /// has stopped answering holds on to no more than its share of them.
+    pub readers: crate::readers::Readers,
 }
 
 /// One of blinking's two halves, as a picture at the size on screen.
@@ -88,6 +91,14 @@ pub struct Blink {
     /// The still picture it was last drawn over: when another one is put up, that's the half
     /// with the text again.
     pub over: Option<std::time::Instant>,
+    /// Nobody wants the halves any more: making them isn't begun, or gives up.
+    pub off: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for Blink {
+    fn drop(&mut self) {
+        self.off.store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// Makes both halves of a piece, at the size within `fit`. For a worker: it reads the file
@@ -97,7 +108,20 @@ pub fn halves(
     item: usize,
     fit: Option<blaze_decode::FitBox>,
 ) -> Option<[Half; 2]> {
+    halves_unless(source, item, fit, &Default::default())
+}
+
+/// [`halves`], given up after the reading when `off` says nobody wants them any more.
+pub fn halves_unless(
+    source: &dyn blaze_source::ItemSource,
+    item: usize,
+    fit: Option<blaze_decode::FitBox>,
+    off: &std::sync::atomic::AtomicBool,
+) -> Option<[Half; 2]> {
     let bytes = bytes(source, item).ok()?;
+    if off.load(std::sync::atomic::Ordering::Acquire) {
+        return None;
+    }
     let picture = blaze_decode::ScenePicture::open(source.name(item), &bytes).ok()?;
     if !picture.blinks() {
         return None;
@@ -312,8 +336,9 @@ const LARGEST: u64 = 16 << 20;
 /// So many files' answers are kept.
 const MOST: usize = 4096;
 
-/// What looks have said, also "no", so that a folder of other `.bin` files is read once.
-static LOOKED: Mutex<Option<HashMap<PathBuf, bool>>> = Mutex::new(None);
+/// What looks have said, also "no", and of which version of the file: a folder of other `.bin`
+/// files is read once, and a file that has changed since is looked into again.
+static LOOKED: Mutex<Option<HashMap<PathBuf, (blaze_source::Revision, bool)>>> = Mutex::new(None);
 
 /// Looks into a `.bin` that's neither a karaoke song nor a disc, whether it's scene art: its
 /// record says so, it begins as an XBIN, or it's a screen's memory. If so it's a picture from
@@ -321,7 +346,8 @@ static LOOKED: Mutex<Option<HashMap<PathBuf, bool>>> = Mutex::new(None);
 pub fn look_into_bin(path: &Path) {
     if enabled() {
         look(path, || {
-            sample(path).is_some_and(|bytes| blaze_decode::is_scene_file("a.bin", &bytes))
+            let bytes = sample(path)?;
+            Some(blaze_decode::is_scene_file("a.bin", &bytes))
         });
     }
 }
@@ -338,26 +364,39 @@ pub fn look_into_adf(path: &Path) {
     }
     look(path, || {
         let mut head = Vec::with_capacity(ADF_HEAD as usize);
-        let read =
-            std::fs::File::open(path).and_then(|file| file.take(ADF_HEAD).read_to_end(&mut head));
-        read.is_ok() && blaze_decode::is_scene_file("a.adf", &head)
+        let file = std::fs::File::open(path).ok()?;
+        file.take(ADF_HEAD).read_to_end(&mut head).ok()?;
+        // With less than that it can't be told yet: it may still be on its way here.
+        (head.len() as u64 == ADF_HEAD).then(|| blaze_decode::is_scene_file("a.adf", &head))
     });
 }
 
 /// What of an `.adf` says whether it's Artworx: its version and its 64 colours.
 const ADF_HEAD: u64 = 193;
 
-/// Asks `is_art` about a file once, and says so if it's a picture. The answer is kept, also
-/// "no".
-fn look(path: &Path, is_art: impl FnOnce() -> bool) {
+/// Asks `is_art` about a file, and says so if it's a picture. The answer is kept with the
+/// version of the file it's about, also "no", so that nobody reads the file again until it's
+/// another one by its size or its dates.
+///
+/// `None` from `is_art` means it couldn't be told: the file can't be read just now, or is too
+/// short so far. Nothing is remembered then, as a file that's being copied here is like that
+/// for a moment, and was never looked into again afterwards (Codex's finding, 2027-01-01).
+fn look(path: &Path, is_art: impl FnOnce() -> Option<bool>) {
     let lock = || LOOKED.lock().unwrap_or_else(|e| e.into_inner());
-    if lock()
-        .as_ref()
-        .is_some_and(|looked| looked.contains_key(path))
-    {
+    // What it is before it's read: a file that changes meanwhile is looked into once more.
+    let Ok(now) = blaze_source::Revision::at(path) else {
+        return;
+    };
+    let same = |known: &(blaze_source::Revision, bool)| known.0.holds(&now);
+    if lock().as_ref().and_then(|l| l.get(path)).is_some_and(same) {
         return;
     }
-    let is_art = is_art();
+    let Some(is_art) = is_art() else {
+        if let Some(looked) = lock().as_mut() {
+            looked.remove(path);
+        }
+        return;
+    };
     if is_art {
         crate::text_file::proven::say(path, LibraryItemKind::Image);
     }
@@ -366,7 +405,7 @@ fn look(path: &Path, is_art: impl FnOnce() -> bool) {
     if looked.len() >= MOST {
         looked.clear();
     }
-    looked.insert(path.to_path_buf(), is_art);
+    looked.insert(path.to_path_buf(), (now, is_art));
 }
 
 /// What says whether a `.bin` is scene art: all of a file small enough to be a screen's memory,
@@ -375,8 +414,12 @@ fn sample(path: &Path) -> Option<Vec<u8>> {
     let mut file = std::fs::File::open(path).ok()?;
     let about = file.metadata().ok()?;
     let len = about.len();
-    if !about.is_file() || len == 0 || len > LARGEST {
+    if !about.is_file() || len == 0 {
         return None;
+    }
+    if len > LARGEST {
+        // No piece is that large: nothing of it is read, and the answer is no.
+        return Some(Vec::new());
     }
     if len <= WHOLE {
         let mut all = Vec::with_capacity(len as usize);
@@ -662,6 +705,22 @@ mod tests {
         }
     }
 
+    /// The source crate has its own copy of the limit and of the endings, as it can't see
+    /// this one's. They say the same: every ending that's a picture by its name has the
+    /// limit, in an archive too, and nothing else has.
+    #[test]
+    fn archives_know_the_limit_of_a_piece() {
+        assert_eq!(blaze_source::MAX_SCENE_ENTRY_BYTES, MOST_BYTES as u64);
+        for ending in [
+            "ans", "ice", "xb", "idf", "tnd", "jpg", "bin", "adf", "nfo", "txt", "mkv",
+        ] {
+            let by_name = is_picture_ending(ending);
+            let ceiling = blaze_source::entry_ceiling(&format!("pack/a.{ending}"));
+            assert_eq!(ceiling == MOST_BYTES as u64, by_name, "{ending}");
+            assert!(ceiling >= MOST_BYTES as u64);
+        }
+    }
+
     /// An archive says how large an entry is. One that's too large isn't unpacked at all.
     #[test]
     fn a_huge_entry_of_an_archive_isnt_unpacked() {
@@ -865,17 +924,44 @@ mod tests {
         assert_eq!((facts.columns, facts.rows, facts.own_font), (80, 1, true));
     }
 
-    /// The answer is kept, "no" too: a second look doesn't open the file again.
+    /// A file that's still being copied here is short, or not what it will be. Once it's all
+    /// there it's looked into again and found: an answer is about one version of a file, and
+    /// a read that couldn't tell is no answer. (It stayed unknown until Blaze was started
+    /// again: Codex's finding, 2027-01-01.)
     #[test]
-    fn a_file_is_looked_into_once() {
+    fn a_file_thats_still_being_copied_is_looked_into_again() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("later.bin");
-        std::fs::write(&path, [0u8; 640]).unwrap();
-        look_into_bin(&path);
-        // Now it would be art, but nobody looks again.
-        std::fs::write(&path, [0xDB, 0x1F].repeat(320)).unwrap();
-        look_into_bin(&path);
-        assert_eq!(classify_library_file(&path), None);
+        // An Artworx file with only its first hundred bytes here so far.
+        let mut artworx = vec![1u8];
+        artworx.extend([42u8; 192]);
+        artworx.extend([0u8; 4096]);
+        artworx.extend([0xDB, 0x1F].repeat(80));
+        let adf = dir.path().join("piece.adf");
+        std::fs::write(&adf, &artworx[..100]).unwrap();
+        look_into_adf(&adf);
+        assert_eq!(classify_library_file(&adf), None);
+        std::fs::write(&adf, &artworx).unwrap();
+        look_into_adf(&adf);
+        assert_eq!(classify_library_file(&adf), Some(LibraryItemKind::Image));
+
+        // A screen's memory of which half a row is here, then all of it.
+        let screen = [0xDB, 0x1F].repeat(320);
+        let bin = dir.path().join("later.bin");
+        std::fs::write(&bin, &screen[..100]).unwrap();
+        look_into_bin(&bin);
+        assert_eq!(classify_library_file(&bin), None);
+        std::fs::write(&bin, &screen).unwrap();
+        look_into_bin(&bin);
+        assert_eq!(classify_library_file(&bin), Some(LibraryItemKind::Image));
+
+        // Empty, or not there yet: nothing is remembered about it either.
+        let empty = dir.path().join("empty.bin");
+        std::fs::write(&empty, b"").unwrap();
+        look_into_bin(&empty);
+        look_into_bin(&dir.path().join("not-yet.bin"));
+        std::fs::write(&empty, &screen).unwrap();
+        look_into_bin(&empty);
+        assert_eq!(classify_library_file(&empty), Some(LibraryItemKind::Image));
     }
 
     #[test]

@@ -33,12 +33,34 @@ fuzz_target!(|data: &[u8]| {
         assert!(grid.width() <= limits.max_columns);
         assert!(grid.width() as usize * grid.height() as usize <= limits.max_cells);
         let _ = grid.text();
-        // Played a few bytes at a time, it must end as the same picture.
+        // Played a few bytes at a time, it must end as the same picture. On the way, a screen
+        // of a few rows that follows the cursor is what modem speed shows: every such window
+        // is a piece that can be drawn. Started over, it ends the same once more.
         if let Some(mut playback) = Playback::new(format, data, &limits) {
             let step = 1 + data.len() % 13;
-            while playback.advance(step) {}
-            assert_eq!(playback.so_far().grid, art.grid);
-            assert_eq!(playback.so_far().ice, art.ice);
+            let rows = 1 + data.len() as u32 % 7;
+            for round in 0..2 {
+                let (mut steps, mut drawn) = (0, 0);
+                while playback.advance(step) {
+                    steps += 1;
+                    // A few screens a round: drawing is most of what an input costs.
+                    if steps % 5 == round && drawn < 3 {
+                        drawn += 1;
+                        let (_, row) = playback.cursor();
+                        let screen = playback.so_far().window(row.saturating_sub(rows - 1), rows);
+                        assert_eq!(screen.grid.height(), rows);
+                        assert_eq!(screen.grid.width(), playback.so_far().grid.width());
+                        let look = screen.look();
+                        let size = screen.size_within(look, (24, 24));
+                        let drawn = screen.draw(look, [0.0, 0.0, 1.0, 1.0], size).unwrap();
+                        assert_eq!(drawn.len(), (size.0 * size.1 * 4) as usize);
+                    }
+                }
+                assert_eq!(playback.so_far().grid, art.grid);
+                assert_eq!(playback.so_far().ice, art.ice);
+                playback.rewind();
+                assert_eq!(playback.position(), 0);
+            }
         }
         let mut look = art.look();
         let cells = grid.width() as usize * grid.height() as usize;
