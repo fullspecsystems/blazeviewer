@@ -151,6 +151,8 @@ Folder, Undo, deleting or moving files.
   (Option-Command-V moves on the Mac, which has no Cut for files, like Finder; Windows and Linux have Cut), Command-Delete or Delete. With more than one, deleting asks first. Undo brings all of it back, step by step.
   Nothing is replaced or merged: a file whose name is taken becomes `Canoe-1.jpg`, a folder `Trip 2`.
 - **On the Mac,** the icon in the title bar can be dragged onto a folder in Browse.
+- **Dragging files from Browse to Finder or File Explorer** moves them on the same drive and copies them to another one, as Finder and File Explorer do with their own. Option on the Mac and Ctrl on Windows copy
+  instead, and Shift moves on Windows. Bringing them back is up to Finder's or File Explorer's own Undo, not Blaze's. A folder dragged from the sidebar is always copied.
 - **Limits to mention:** what other programs change shows up when you come back to Blaze. No Redo yet.
 - **Privacy:** which folder Browse was in is not remembered. Your pins, the sidebar, the layout, its sizes and columns, and the order are.
 - **Pictures:** on the Mac with macOS 27 in both themes, and on Windows (`PB_SHOT_BROWSE=1` draws the welcome screen with Browse). Made-up files only.

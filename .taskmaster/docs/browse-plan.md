@@ -266,7 +266,11 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
     `CoreModel.panelAction` on the Mac, as `DispatchAction` on Windows and Linux. The toolbar, the menus and the keys go by where somebody is (`browse_command`). A test keeps the panels from `menuAction`.
   - **Files dragged to Finder are moved on the same drive and copied to another one** (the owner, Mac): `BrowseDrop.offers` is the same for other programs as within Browse. They decide, as with Finder's own
     files, and Finder's Undo brings back what it moved. Only copies were offered before, and a copy left
-    behind without anybody noticing is worse than a move that Undo takes back, for privacy, too (the owner). The keys are the system's own: whoever takes the files goes by them. A folder dragged out of the sidebar is still copied. Windows still offers Copy and Link only: open, see #441.
+    behind without anybody noticing is worse than a move that Undo takes back, for privacy, too (the owner). The keys are the system's own: whoever takes the files goes by them. A folder dragged out of the sidebar is still copied.
+    **Windows does the same since 2027-01-01** (#441, `browse_native/drag.rs`; Armin, in the ARM64 VM with real drags). Blaze offers Move and never deletes an original itself. Two older faults went with it.
+    Blaze stood still until Explorer had copied the last file, as the shell's data object takes `SetAsyncMode(true)` and goes on saying no: a small object around it (`WorksOn`) says yes. And the picture of what's
+    dragged was far from the pointer, as the list placed it as if the drag had begun in its corner: Blaze takes the picture itself now, with "Move to Trip" below it. Closing Blaze halfway doesn't stop Explorer, and
+    nothing was lost when files were renamed or deleted in Blaze meanwhile. Owed: x64 (Ember), a real second drive or USB stick, Directory Opus.
   - **The cards have real pictures** (the owner, Mac): macOS's own icon for a Photos library, and its PDF page with a padlock for a locked PDF (`CardArt`, asked for when it's drawn, so none of Apple's artwork
     is in the repository). The same padlock lies on the folder of an archive with something encrypted, on every system (`Contents::is_locked`); RAR and 7z with their names in the open are #440. The owner
     supplied the padlock (`assets/padlock.webp`, made with Gemini, 2026-12-31).
@@ -501,7 +505,7 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
   - **Marks**: a dot on the icon of the photo on screen, a check on one that's checked, in the accent, as Explorer badges an icon.
     Ctrl+click checks, Shift+click checks through.
   - **Dragging out**: a row, the checked rows when it's one of them, or a folder of the tree, as files (`CF_HDROP` in the shell's own data object,
-    its drag image, `SHDoDragDrop`). Copy and Link only, never Move. The picture takes them as a drop from Explorer.
+    `SHDoDragDrop`). Copy, Link and Move for the list, Copy and Link for the tree (#441, above). The picture takes them as a drop from Explorer.
   - **Right-click**: Open, View folder, Pin or Unpin, Show in File Explorer (Explorer is started with `/select`, so it's Explorer that asks the
     drive), Copy as path. An empty folder, a filter that matches nothing, reading and trouble are said in the list (`LVN_GETEMPTYMARKUP`).
   - **Foot**: the count as Explorer's status bar has it, and Show current photo while the viewer is elsewhere.
