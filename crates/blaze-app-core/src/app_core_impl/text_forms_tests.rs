@@ -113,3 +113,76 @@ fn a_link_in_a_page_opens_a_file_in_its_folder() {
     };
     assert_eq!(to.file_name().unwrap(), "b c.md");
 }
+
+const DRAWING: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4 4\">\n  <rect width=\"4\" height=\"4\"/>\n</svg>";
+
+/// The picture comes first. Its source is a text like any other, and the next drawing opens as its source as well, in the viewer alone.
+#[test]
+fn a_drawing_has_its_source_too() {
+    use crate::media::Media;
+    use crate::video::{classify_library_file, file_kind, item_kind, LibraryItemKind};
+    let mut b = files(&[
+        ("a.svg", DRAWING),
+        ("b.SCAD", "// a box\ncube(3);"),
+        ("c.txt", "words"),
+    ]);
+    let land = |b: &mut super::super::text_file::tests::Bench, item: usize| {
+        b.core.playlist.jump_to(item);
+        b.core.target_item = Some(item);
+        b.core.mark_resolved(item);
+        b.settle();
+    };
+    land(&mut b, 0);
+    assert!(!b.core.text_presented());
+    assert_eq!(b.core.text_shows_source(), Some(false));
+    let before = b.core.content_gen;
+    b.core.dispatch_action(Action::ShowSource);
+    assert!(b.core.content_gen > before, "it's read anew");
+    land(&mut b, 0);
+    assert!(b.core.text_presented());
+    assert_eq!(b.texts()[1], "  <rect width=\"4\" height=\"4\"/>");
+    assert_eq!(b.core.text_shows_source(), Some(true));
+    assert!(b.core.text_margin() > 0, "code has line numbers");
+    land(&mut b, 1);
+    assert_eq!(b.texts(), ["// a box", "cube(3);"]);
+
+    // For everybody but the viewer it's still a drawing.
+    let source = Arc::clone(&b.core.source);
+    assert!(matches!(
+        item_kind(source.as_ref(), 0),
+        LibraryItemKind::Text(_)
+    ));
+    assert_eq!(file_kind(source.as_ref(), 0), LibraryItemKind::Image);
+    assert_eq!(Media::of(source.as_ref(), 0), Media::Drawing);
+    let path = source.path(0).unwrap();
+    assert_eq!(classify_library_file(path), Some(LibraryItemKind::Image));
+    let go = std::sync::atomic::AtomicBool::new(false);
+    let wide = |purpose| {
+        let img = crate::engine::decode_item_for(source.as_ref(), 0, None, true, purpose, &go);
+        img.unwrap().width
+    };
+    assert_eq!(wide(crate::decode_pool::Purpose::Display), 1);
+    assert!(
+        wide(crate::decode_pool::Purpose::Thumb) > 1,
+        "its small picture"
+    );
+
+    // And back.
+    b.core.dispatch_action(Action::ShowSource);
+    land(&mut b, 1);
+    assert!(!b.core.text_presented());
+    assert_eq!(b.core.text_shows_source(), Some(false));
+    land(&mut b, 2);
+    assert_eq!(b.core.text_shows_source(), None);
+}
+
+/// It passes over texts, and a folder of drawings would have nothing to show.
+#[test]
+fn a_slideshow_shows_drawings_as_pictures() {
+    let mut b = files(&[("a.svg", DRAWING), ("b.svg", DRAWING)]);
+    b.core.target_item = Some(0);
+    b.core.dispatch_action(Action::ShowSource);
+    assert!(b.core.item_is_text(1));
+    b.core.toggle_slideshow();
+    assert!(!b.core.item_is_text(1));
+}

@@ -827,6 +827,7 @@ pub fn decode_item_for(
 ) -> Result<DecodedImage, DecodeError> {
     use crate::video::LibraryItemKind::Audio;
     let on_screen = purpose == crate::decode_pool::Purpose::Display;
+    let _pictures = (!on_screen).then(crate::text_file::drawing::AsFiles::now);
     is_packed_song(source, item);
     let kind = crate::video::item_kind(source, item);
     let mut img = match kind {

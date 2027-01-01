@@ -3,6 +3,8 @@
 //! - **JSON** with a line for each value. That's a text of its own, in memory, so that it scrolls, wraps, selects and is searched like any
 //!   other. The source comes first, as the plan says.
 //! - **Markdown** as a page. The host draws it with its system's own letters, and the page comes first.
+//! - **Drawings**, an `.svg` or a `.scad`: the picture, and the source that somebody wrote. The picture comes first, and for the viewer the
+//!   file is one or the other (`text_file/drawing.rs`).
 //! - **Art** (task #173): an `.nfo`, `.diz` or `.asc` with colour codes, or with a record that says it's a picture for a text screen. Its other
 //!   form isn't made here: the file becomes a picture to the whole of Blaze, and a text again (`app_core_impl/scene_form.rs`). The picture
 //!   comes first.
@@ -27,6 +29,8 @@ pub(super) enum Form {
     Markdown,
     /// A picture for a text screen that has a text's ending.
     Art,
+    /// The source of an `.svg` or a `.scad`.
+    Drawing,
 }
 
 /// What somebody did with the last file of each kind. It isn't kept.
@@ -48,12 +52,14 @@ impl Default for Opens {
 }
 
 impl Opens {
-    fn of(&mut self, form: Form) -> &mut bool {
-        match form {
+    /// `None`: for drawings, `text_file::drawing` knows it.
+    fn of(&mut self, form: Form) -> Option<&mut bool> {
+        Some(match form {
             Form::Json | Form::JsonLines => &mut self.json,
             Form::Markdown => &mut self.markdown,
             Form::Art => &mut self.art,
-        }
+            Form::Drawing => return None,
+        })
     }
 
     /// Whether a text that's art opens as its picture.
@@ -87,8 +93,14 @@ impl Form {
             "jsonl" | "ndjson" => Form::JsonLines,
             "md" | "markdown" | "mdown" | "mkd" | "mkdn" => Form::Markdown,
             "nfo" | "diz" | "asc" => Form::Art,
+            "svg" | "scad" => Form::Drawing,
             _ => return None,
         })
+    }
+
+    /// It's made from the text, and isn't a picture that Blaze draws from the file.
+    fn is_made(&self) -> bool {
+        !matches!(self, Form::Art | Form::Drawing)
     }
 }
 
@@ -114,7 +126,7 @@ fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
     if form == Form::Markdown {
         return markdown::page(&text).map(Made::Page).ok_or(Not::TooMuch);
     }
-    if form == Form::Art {
+    if !form.is_made() {
         return Err(Not::Unread); // never asked for: its picture isn't made from the text
     }
     let made = json::formatted(&text, form == Form::JsonLines);
@@ -135,7 +147,7 @@ impl AppCore {
     /// Whether the source is on the screen. `None`: the file has nothing else to show here.
     pub fn text_shows_source(&self) -> Option<bool> {
         // A picture that's a text with colour codes has its source too, and it isn't on the screen.
-        if self.art_picture_on_screen() {
+        if self.art_picture_on_screen() || self.drawing_on_screen().is_some() {
             return Some(false);
         }
         let open = self.open_text()?;
@@ -230,8 +242,11 @@ impl AppCore {
     pub(super) fn toggle_text_source(&mut self) {
         // The picture of a text with colour codes goes back to its text, and the next one opens as text.
         if self.art_picture_on_screen() {
-            *self.text_view.opens.of(Form::Art) = false;
+            self.text_view.opens.art = false;
             return self.show_art_as(false);
+        }
+        if self.drawing_on_screen().is_some() {
+            return self.show_drawings(true);
         }
         let Some(source) = self.text_shows_source() else {
             if self.text_presented() {
@@ -239,11 +254,14 @@ impl AppCore {
             }
             return;
         };
-        if let Some(form) = self.text_form() {
-            *self.text_view.opens.of(form) = source;
+        let form = self.text_form();
+        if let Some(opens) = form.and_then(|f| self.text_view.opens.of(f)) {
+            *opens = source;
         }
-        if self.text_form() == Some(Form::Art) {
-            return self.show_art_as(true);
+        match form {
+            Some(Form::Art) => return self.show_art_as(true),
+            Some(Form::Drawing) => return self.show_drawings(false),
+            _ => {}
         }
         if source {
             self.make_text(false);
@@ -264,9 +282,46 @@ impl AppCore {
         }
         // Whether a text with one of scene art's endings is a picture, only a look into it says. Its answer turns it.
         self.look_for_art();
-        let form = self.text_form().filter(|f| *f != Form::Art);
-        if form.is_some_and(|f| *self.text_view.opens.of(f)) {
+        let form = self.text_form().filter(Form::is_made);
+        let opens = form.and_then(|f| self.text_view.opens.of(f));
+        if opens.is_some_and(|o| *o) {
             self.make_text(true);
+        }
+    }
+
+    /// The item on the screen, if it's the picture of a drawing that has a source to show, also if it couldn't be drawn.
+    fn drawing_on_screen(&self) -> Option<usize> {
+        let item = self.displayed_item?;
+        let parked = self.target_item.is_none_or(|target| target == item);
+        let drawing = crate::text_file::drawing::is_drawing(self.source.name(item));
+        let picture = || {
+            let kind = crate::video::item_kind(self.source.as_ref(), item);
+            kind == crate::video::LibraryItemKind::Image
+        };
+        (parked && drawing && picture()).then_some(item)
+    }
+
+    /// From now on, all drawings show as their source, or as pictures again. The one on the screen is read anew, and what was decoded ahead of it
+    /// goes with that.
+    pub(super) fn show_drawings(&mut self, source: bool) {
+        use crate::text_file::drawing;
+        if drawing::as_source() == source {
+            return;
+        }
+        drawing::show_source(source);
+        let is_one = |core: &Self, item: usize| drawing::is_drawing(core.source.name(item));
+        let known = self.meta_cache.keys().chain(self.failed.iter()).copied();
+        for item in known.collect::<Vec<_>>() {
+            if is_one(self, item) {
+                self.meta_cache.remove(&item);
+                self.failed.remove(&item);
+                self.failed_reason.remove(&item);
+                self.forget_details(item);
+            }
+        }
+        if let Some(item) = self.displayed_item.filter(|&i| is_one(self, i)) {
+            self.leave_live_model();
+            self.read_again(item, None);
         }
     }
 
@@ -278,7 +333,7 @@ impl AppCore {
         if open.other.is_some() || open.page.is_some() {
             return self.turn_text();
         }
-        let form = Form::of(self.source.name(open.item)).filter(|f| *f != Form::Art);
+        let form = Form::of(self.source.name(open.item)).filter(Form::is_made);
         let (Some(window), Some(form)) = (open.view.window(), form) else {
             return;
         };

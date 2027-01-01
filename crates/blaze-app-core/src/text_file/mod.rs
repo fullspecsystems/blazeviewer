@@ -4,6 +4,7 @@
 //! away, touching it ends the process.
 
 pub mod beside;
+pub mod drawing;
 pub mod encoding;
 pub mod find;
 pub mod grammar;

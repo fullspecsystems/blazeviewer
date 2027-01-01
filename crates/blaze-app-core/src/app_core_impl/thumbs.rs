@@ -180,6 +180,10 @@ impl AppCore {
             return;
         }
         let item = o.key.item;
+        // Its source is on the screen, and its small picture is made from the file.
+        if crate::text_file::drawing::source_of(self.source.name(item)).is_some() {
+            return;
+        }
         // A VIDEO's displayed image IS its poster — the product of a multi-second scored
         // walk (300–1600 ms over SMB). Retain it even when the strip has never been opened,
         // exactly like the Windows selection path does (`land_selection_tile`): the walk is

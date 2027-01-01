@@ -295,6 +295,14 @@ pub(crate) fn why_it_cant_play(input: &VideoInput) -> Option<&'static str> {
 /// covers both worlds — a filesystem item's file name and an archive entry's
 /// archive-relative name both end in the real extension (a `ItemSource` contract).
 pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
+    if let Some(kind) = crate::text_file::drawing::source_of(source.name(item)) {
+        return LibraryItemKind::Text(kind);
+    }
+    file_kind(source, item)
+}
+
+/// What the file is, also while the viewer shows the source of a drawing instead of its picture ([`item_kind`]).
+pub fn file_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
     if let Some(said) = source.path(item).and_then(crate::text_file::proven::known) {
         return said;
     }
