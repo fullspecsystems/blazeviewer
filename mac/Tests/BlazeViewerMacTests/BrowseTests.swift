@@ -211,24 +211,84 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(dragged?.path, root.appending(path: "Iceland/Day 2").path)
     }
 
-    /// The menu of types has what the core says, with how many there are, and picks one or several.
-    func testFilesByType() throws {
+    /// The menu of kinds has what the folder has, with a check for the list and an eye for the viewer.
+    func testKindsOfFiles() throws {
+        try Data("x".utf8).write(to: root.appending(path: "Iceland/Lake.mp4"))
         open("Iceland")
-        let photos = try XCTUnwrap(browse.types.first)
-        XCTAssertEqual([photos.name, "\(photos.count)", "\(photos.on)"], ["Photos", "5", "false"])
-        XCTAssertGreaterThan(browse.types.count, 4)
-        let videos = browse.types[1]
-        browse.setTypes([videos])
-        wait("only videos") { !browse.state.pending && browse.state.rows == 1 }
+        XCTAssertEqual(browse.kinds.prefix(2).map { "\($0.name) \($0.count) \($0.listed) \($0.viewed == true)" }, ["Photos 5 true true", "Videos 1 true true"])
+        let (photos, videos) = (browse.kinds[0], browse.kinds[1])
+        browse.listOnly(videos)
+        wait("only videos") { !browse.state.pending && browse.state.rows == 2 }
         XCTAssertTrue(browse.row(0).isFolder, "somebody has to be able to go on")
-        XCTAssertEqual(browse.types.filter(\.on).map(\.name), ["Videos"])
-        XCTAssertEqual(browse.types[0].count, 5, "as many as there are, not as are listed")
-        XCTAssertEqual(BrowsePane.count(browse.state), "1 of 6 items")
-        browse.setTypes([videos, photos])
-        wait("both") { !browse.state.pending && browse.state.rows == 6 }
-        XCTAssertEqual(browse.types.filter(\.on).map(\.name), ["Photos", "Videos"])
-        browse.setTypes([])
-        wait("all") { !browse.state.pending && browse.types.allSatisfy { !$0.on } }
+        XCTAssertEqual(browse.onlyKind?.name, "Videos")
+        XCTAssertEqual(browse.kinds.map(\.listed), [false, true])
+        XCTAssertEqual(browse.kinds[0].count, 5, "as many as there are, not as are listed")
+        XCTAssertEqual(BrowsePane.count(browse.state), "2 of 7 items")
+        browse.listOnly(videos)
+        wait("all") { !browse.state.pending && browse.state.rows == 7 && browse.onlyKind == nil }
+        // Photos stay out of the list until somebody checks them again, and the button says so.
+        XCTAssertFalse(browse.hidesSome)
+        browse.list(photos, false)
+        wait("no photos") { !browse.state.pending && browse.state.rows == 2 }
+        XCTAssertTrue(browse.hidesSome)
+        XCTAssertEqual(browse.kinds[0].viewed, false, "the viewer stops on nothing that isn't listed")
+        browse.list(photos, true)
+        wait("photos") { !browse.state.pending && browse.state.rows == 7 }
+        XCTAssertEqual(browse.kinds[0].viewed, true)
+        browse.view(videos, false)
+        wait("the eye") { browse.kinds[1].viewed == false }
+        XCTAssertEqual(browse.state.rows, 7, "they're still listed")
+        browse.view(videos, true)
+        wait("the eye again") { browse.kinds[1].viewed == true }
+    }
+
+    /// Pictures of that menu, with `BLAZE_BROWSE_SHOTS`.
+    func testKindsToLookAt() throws {
+        guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else { throw XCTSkip("no folder") }
+        text_switch(true)
+        defer { text_switch(false) }
+        for name in ["Lake.mp4", "how-we-got-here.txt", "places.json", "old.zip", "plan.pdf", "x.docx"] {
+            try Data("x".utf8).write(to: root.appending(path: "Iceland/\(name)"))
+        }
+        open("Iceland")
+        wait("the kinds") { browse.kinds.count >= 6 }
+        browse.view(browse.kinds[1], false)
+        wait("the eye") { browse.kinds[1].viewed == false }
+        for dark in [true, false] {
+            let list = BrowseKindsList(browse: browse, at: BrowseKindsPlace(row: 3)) {}
+            let host = NSHostingView(rootView: list.background(Color(nsColor: .windowBackgroundColor)))
+            host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+            let it = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: it)
+            let png = try XCTUnwrap(it.representation(using: .png, properties: [:]))
+            try png.write(to: URL(filePath: to).appending(path: "kinds-\(dark ? "dark" : "light").png"))
+        }
+    }
+
+    /// The arrows go through that list as through a menu, and letters find a kind.
+    func testTheKeysInTheListOfKinds() {
+        let eyes = [false, true, true, false]
+        var at = BrowseKindsPlace()
+        at.go(.up, eyes)
+        XCTAssertEqual(at, .init(row: 3), "around the end")
+        at.go(.right, eyes)
+        XCTAssertEqual(at, .init(row: 3), "the other files have no eye")
+        at.go(.first, eyes)
+        at.go(.down, eyes)
+        at.go(.right, eyes)
+        at.go(.down, eyes)
+        XCTAssertEqual(at, .init(row: 2, eye: true))
+        at.go(.down, eyes)
+        XCTAssertEqual(at, .init(row: 3))
+        at.find("vi", ["All Files", "Photos", "Videos", "Other Files"])
+        XCTAssertEqual(at, .init(row: 2))
+        at.find("x", ["All Files"])
+        XCTAssertEqual(at, .init(row: 2))
     }
 
     /// Files that Blaze can't show are listed when somebody wants all of them, and a folder with nothing else says that they're there.
@@ -251,8 +311,8 @@ final class BrowseTests: XCTestCase {
         wait("all of it") { names() == ["one.txt", "two.docx"] }
         XCTAssertEqual(browse.state.allFiles, true)
         XCTAssertEqual(browse.state.empty, "")
-        XCTAssertEqual(browse.types.last?.name, "Other Files")
-        XCTAssertEqual(browse.types.last?.count, 2)
+        XCTAssertEqual(browse.kinds.last?.name, "Other Files")
+        XCTAssertEqual(browse.kinds.last?.count, 2)
         browse.back()
         wait("back") { names() == ["Papers", "Fountain.jpg", "notes.txt"] }
         browse.setAllFiles(false)
@@ -1811,7 +1871,7 @@ final class BrowseTests: XCTestCase {
         for (name, act) in [
             ("up", { self.browse.up() }), ("back", { self.browse.back() }), ("size", { self.browse.setSize(40) }),
             ("order", { self.browse.setSort(2, reversed: false) }), ("grid", { self.browse.setGrid(true) }),
-            ("types", { self.browse.setTypes([]) }),
+            ("kinds", { self.browse.listAll(false) }),
         ] as [(String, () -> Void)] {
             browse.leave()
             XCTAssertFalse(browse.state.hasKeys)

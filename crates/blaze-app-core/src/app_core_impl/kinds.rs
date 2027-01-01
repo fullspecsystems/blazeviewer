@@ -143,18 +143,21 @@ impl AppCore {
         self.kinds_changed(before, Some((media, on)));
     }
 
-    /// For View > Show: whether it has the check mark. For code it's what happens in the folder on the screen.
-    pub fn views_kind(&self, media: Media) -> bool {
-        let here = || {
-            let items = 0..self.source.len().min(5000);
-            items
-                .into_iter()
-                .any(|i| Media::of(self.source.as_ref(), i) == Media::Code)
-        };
-        match self.settings.viewer_has(media) {
-            AsFits::Automatic => here(),
-            chosen => chosen.or(false),
-        }
+    /// For View > Show: the kinds with a check mark, and whether code goes by the folder, which is neither on nor off.
+    pub fn viewed_kinds(&self) -> (Types, bool) {
+        let has = |m: &Media| self.settings.viewer_has(*m) == AsFits::Always;
+        let on = Media::ALL.into_iter().filter(has);
+        let on = on.fold(Types::default(), |all, m| all.with(m, true));
+        let by_folder = self.settings.viewer_has(Media::Code) == AsFits::Automatic;
+        (on, by_folder)
+    }
+
+    /// Settings: code and data by the folder, always or never, in the viewer and in Browse.
+    pub fn set_code_shown(&mut self, code: AsFits) {
+        let before = self.settings.shown();
+        self.settings.code_in_viewer = code;
+        self.settings.code_in_browse = code;
+        self.kinds_changed(before, None);
     }
 
     fn kinds_changed(&mut self, before: crate::scan::Shown, said: Option<(Media, bool)>) {
