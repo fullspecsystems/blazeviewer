@@ -1,0 +1,114 @@
+import AppKit
+
+/// The scroll bar of a text. The text isn't in a scroll view, because nobody knows how high a file of gigabytes is, and a scroller by itself never shows its
+/// knob where bars lie over what they scroll: that's the scroll view's doing. So there the knob is drawn here, as the system's looks and behaves:
+/// it comes with each scroll and when the pointer is at the edge, gets wider under it, and goes when nothing moves (the owner, 2027-01-01).
+final class TextBar: NSScroller {
+    private(set) var lies = NSScroller.preferredScrollerStyle == .overlay
+    private var rest: Timer?
+    private var pointed = false { didSet { if pointed != oldValue { needsDisplay = true } } }
+    private var held = false
+    /// For tests: how long it stays.
+    var stays: TimeInterval = 1.2
+
+    /// Another knob than this can't be grabbed.
+    private static let least: CGFloat = 36
+
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // A style of its own, so that it answers the mouse in both ways. How it looks is decided below.
+        scrollerStyle = .legacy
+        alphaValue = lies ? 0 : 1
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(styleChanged), name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    /// Somebody has plugged in a mouse, or has changed it in System Settings.
+    @objc private func styleChanged() { lie(NSScroller.preferredScrollerStyle == .overlay) }
+
+    func lie(_ over: Bool) {
+        guard over != lies else { return }
+        (lies, scrollerStyle) = (over, .legacy)
+        rest?.invalidate()
+        alphaValue = over ? 0 : 1
+        needsDisplay = true
+        superview?.needsLayout = true
+    }
+
+    /// So much of the text is on the screen, and so far down. Both go from 0 to 1.
+    func set(part: CGFloat, at: Double) {
+        let part = max(part, min(Self.least / max(bounds.height, 1), 1))
+        guard part != knobProportion || at != doubleValue else { return }
+        (knobProportion, doubleValue) = (part, at)
+        needsDisplay = true
+    }
+
+    /// Something has moved.
+    func show() {
+        rest?.invalidate()
+        guard lies else { return }
+        // At once, also while it's on its way out.
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0
+            animator().alphaValue = 1
+        }
+        rest = .scheduledTimer(withTimeInterval: stays, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.leave() }
+        }
+    }
+
+    private func leave() {
+        guard lies, !pointed, !held else { return }
+        animator().alphaValue = 0
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { rest?.invalidate() }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        pointed = true
+        show()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        pointed = false
+        show()
+    }
+
+    /// It comes back when the button is let go.
+    override func mouseDown(with event: NSEvent) {
+        held = true
+        show()
+        super.mouseDown(with: event)
+        held = false
+        show()
+    }
+
+    override func draw(_ dirty: NSRect) {
+        guard lies else { return super.draw(dirty) }
+        let light = knobStyle == .light
+        let ink: NSColor = light ? .white : .black
+        let wide = pointed || held
+        if wide {
+            ink.withAlphaComponent(0.1).setFill()
+            bounds.fill()
+        }
+        let width: CGFloat = wide ? 11 : 7
+        var knob = rect(for: .knob)
+        knob = NSRect(x: bounds.maxX - width - 2, y: knob.minY + 2, width: width, height: max(knob.height - 4, width))
+        ink.withAlphaComponent(light ? 0.55 : 0.5).setFill()
+        NSBezierPath(roundedRect: knob, xRadius: width / 2, yRadius: width / 2).fill()
+    }
+}

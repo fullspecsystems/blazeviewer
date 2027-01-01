@@ -326,6 +326,11 @@ fn what_no_host_could_lay_out_is_only_its_source() {
             format!("<div>\n{}</div>", "x\n".repeat(51_000)),
         ),
         ("blocks", "a\n\n".repeat(49_000), "a\n\n".repeat(51_000)),
+        (
+            "words in a row",
+            row("x", 2) + &row("---", 2) + &row(&"word ".repeat(6_000), 2).repeat(3),
+            row("x", 2) + &row("---", 2) + &row(&"word ".repeat(7_000), 2),
+        ),
     ] {
         assert!(page(&fits).is_some(), "{what}");
         assert!(page(&never).is_none(), "{what}");

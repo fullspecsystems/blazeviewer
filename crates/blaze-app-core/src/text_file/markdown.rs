@@ -210,6 +210,8 @@ const MOST_PIECES: usize = 50_000;
 const MOST_PICTURES: usize = 2_000;
 /// In one paragraph or cell.
 const MOST_PICTURES_HERE: usize = 100;
+/// Bytes of text in one row of a table. A paragraph can be laid out in parts, and a cell can't.
+const MOST_IN_A_ROW: usize = 64 << 10;
 
 #[derive(Default)]
 struct Counts {
@@ -218,6 +220,7 @@ struct Counts {
     pieces: usize,
     pictures: usize,
     pictures_here: usize,
+    in_the_row: usize,
     runs: usize,
 }
 
@@ -229,6 +232,7 @@ impl Counts {
             || self.pieces > MOST_PIECES
             || self.pictures > MOST_PICTURES
             || self.pictures_here > MOST_PICTURES_HERE
+            || self.in_the_row > MOST_IN_A_ROW
     }
 
     fn lines(&mut self, text: &str) {
@@ -395,6 +399,9 @@ impl Maker {
     }
 
     fn add(&mut self, run: Run) {
+        if self.cell.is_some() {
+            self.counts.in_the_row += run.text.len();
+        }
         let words = match &mut self.cell {
             Some(words) => words,
             None => {
@@ -503,6 +510,7 @@ impl Maker {
             }
             Tag::TableHead | Tag::TableRow => {
                 self.counts.pieces += 1;
+                self.counts.in_the_row = 0;
                 if let Some(block) = &mut self.open {
                     block.rows.push(Vec::new());
                 }

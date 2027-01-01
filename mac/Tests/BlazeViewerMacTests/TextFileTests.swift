@@ -443,4 +443,53 @@ import XCTest
             }
         }
     }
+
+    /// A scroller by itself never shows its knob where bars lie over the text, as with a trackpad. Nobody with a mouse saw that.
+    func testTheBarCanBeSeenWithATrackpad() throws {
+        let dark = { (bar: TextBar) throws -> Int in
+            let picture = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
+            bar.cacheDisplay(in: bar.bounds, to: picture)
+            return (0..<picture.pixelsHigh).filter { (picture.colorAt(x: picture.pixelsWide - 12, y: $0)?.alphaComponent ?? 0) > 0.3 }.count * 400 / picture.pixelsHigh
+        }
+        let bar = TextBar(frame: NSRect(x: 0, y: 0, width: 16, height: 400))
+        bar.isEnabled = true
+        bar.stays = 0.05
+        bar.lie(false)
+        XCTAssertEqual(bar.alphaValue, 1)
+        bar.lie(true)
+        XCTAssertEqual(bar.alphaValue, 0)
+        // A file of gigabytes: a knob of its true size would be too small to see.
+        bar.set(part: 0.000001, at: 0.5)
+        bar.show()
+        XCTAssertEqual(bar.alphaValue, 1)
+        XCTAssertGreaterThan(try dark(bar), 25)
+        XCTAssertLessThan(try dark(bar), 60)
+        bar.set(part: 0.5, at: 0)
+        XCTAssertGreaterThan(try dark(bar), 150)
+        if let shots = ProcessInfo.processInfo.environment["BLAZE_SHOTS"] {
+            for (name, over, style) in [("light", NSColor.black, NSScroller.KnobStyle.light), ("dark", .white, .dark)] {
+                bar.knobStyle = style
+                let whole = NSImage(size: bar.bounds.size, flipped: false) { all in
+                    over.setFill()
+                    all.fill()
+                    guard let picture = bar.bitmapImageRepForCachingDisplay(in: bar.bounds) else { return false }
+                    bar.cacheDisplay(in: bar.bounds, to: picture)
+                    return picture.draw(in: all)
+                }
+                try whole.tiffRepresentation?.write(to: URL(fileURLWithPath: shots).appendingPathComponent("bar-\(name).tiff"))
+            }
+            bar.knobStyle = .default
+        }
+        RunLoop.main.run(until: Date() + 0.6)
+        XCTAssertEqual(bar.alphaValue, 0, accuracy: 0.01)
+        // The pointer comes to the edge, and it stays as long as it's there.
+        let event = try XCTUnwrap(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        bar.mouseEntered(with: event)
+        RunLoop.main.run(until: Date() + 0.4)
+        XCTAssertEqual(bar.alphaValue, 1)
+        bar.mouseExited(with: event)
+        RunLoop.main.run(until: Date() + 0.6)
+        XCTAssertEqual(bar.alphaValue, 0, accuracy: 0.01)
+    }
 }

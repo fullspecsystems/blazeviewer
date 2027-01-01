@@ -43,7 +43,8 @@ with any pre-release suffix carried only by the tag.
 ### Changed
 
 - **View > Show** has every kind of file now, not only archives and audio files.
-- In the file browser, a file without an extension opens in Blaze if it's a text.
+- In the file browser with All Files on, a text shows as soon as you stop at it, whatever its extension is, and also
+  without one.
 - Slideshows pass over text files.
 
 ### Fixed

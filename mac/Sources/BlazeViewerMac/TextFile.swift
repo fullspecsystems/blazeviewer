@@ -275,8 +275,9 @@ final class TextFileView: NSView {
     private let paper = CALayer()
     private var drawn: [TextLine.Name: TextLineLayer] = [:]
     private var free: [TextLineLayer] = []
-    private let bar = NSScroller(frame: NSRect(x: 0, y: 0, width: 16, height: 100))
-    private var barRest: Timer?
+    let bar = TextBar(frame: NSRect(x: 0, y: 0, width: 16, height: 100))
+    /// The line on top, and how much of it is above the edge. In a file of gigabytes, the bar doesn't move for a line.
+    private var onTop: (TextLine.Name, Float)?
     private let trouble = TextTroubleView()
     /// How far the lines are scrolled to the left, in points.
     private var sideways: CGFloat = 0
@@ -299,7 +300,6 @@ final class TextFileView: NSView {
         paper.masksToBounds = true
         bar.target = self
         bar.action = #selector(barMoved)
-        bar.scrollerStyle = NSScroller.preferredScrollerStyle
         addSubview(bar)
         addSubview(trouble)
         setAccessibilityElement(true)
@@ -426,7 +426,7 @@ final class TextFileView: NSView {
     // MARK: Scrolling
 
     private func placeBar(_ page: TextPageFfi) {
-        let width = NSScroller.scrollerWidth(for: .regular, scrollerStyle: bar.scrollerStyle)
+        let width = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
         bar.frame = CGRect(x: bounds.width - width, y: top, width: width, height: bounds.height - top)
         let all = page.thumb_size >= 1
         if bar.isHidden != all {
@@ -435,28 +435,18 @@ final class TextFileView: NSView {
         }
         bar.isEnabled = !all
         bar.knobStyle = style.map { $0.background.brightnessComponent < 0.5 ? .light : .dark } ?? .default
-        bar.knobProportion = max(CGFloat(page.thumb_size), 0.02)
         let way = 1 - page.thumb_size
-        let at = way > 0 ? min(page.thumb_at / way, 1) : 0
-        if abs(bar.doubleValue - at) > 1e-7 {
-            bar.doubleValue = at
-            showBar()
-        }
-    }
-
-    /// One that lies over the text goes away when nothing moves.
-    private func showBar() {
-        bar.alphaValue = 1
-        barRest?.invalidate()
-        guard bar.scrollerStyle == .overlay else { return }
-        barRest = .scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.bar.animator().alphaValue = 0 }
+        bar.set(part: CGFloat(page.thumb_size), at: way > 0 ? min(page.thumb_at / way, 1) : 0)
+        let now = lines.first.map { ($0.name, page.off) }
+        if let now, onTop.map({ $0 == now }) != true {
+            onTop = now
+            bar.show()
         }
     }
 
     @objc private func barMoved() {
         guard let page else { return }
-        showBar()
+        bar.show()
         switch bar.hitPart {
         case .decrementPage: source.textScroll(lines: -pageOfLines)
         case .incrementPage: source.textScroll(lines: pageOfLines)
@@ -553,7 +543,6 @@ final class TextFileView: NSView {
         super.viewDidMoveToWindow()
         if window == nil {
             mouseUp(with: NSEvent())
-            barRest?.invalidate()
         }
     }
 }

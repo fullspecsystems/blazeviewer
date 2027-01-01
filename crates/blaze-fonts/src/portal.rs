@@ -99,7 +99,7 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::sync::mpsc::{self, Receiver};
     use std::time::Duration;
-    use zbus::fdo;
+    use zbus::{fdo, AuthMechanism};
 
     /// The name that a bus has given the portal.
     const PORTAL: &str = ":1.7";
@@ -139,6 +139,7 @@ mod tests {
         let (tell, told) = mpsc::channel();
         std::thread::spawn(move || {
             let bus = zbus::blocking::connection::Builder::tcp_stream(ours);
+            let bus = bus.auth_mechanism(AuthMechanism::Anonymous);
             let bus = bus.p2p().build().unwrap();
             let tell = move |less| tell.send(less).unwrap_or_default();
             follow(&settings(&bus).unwrap(), tell)
@@ -146,6 +147,8 @@ mod tests {
         let desktop = zbus::blocking::connection::Builder::tcp_stream(theirs)
             .server(zbus::Guid::generate())
             .unwrap()
+            // Otherwise the two go by a file in the home folder, and sometimes one has read it before the other has written it.
+            .auth_mechanism(AuthMechanism::Anonymous)
             .p2p()
             .serve_at("/org/freedesktop/DBus", Bus)
             .unwrap()
