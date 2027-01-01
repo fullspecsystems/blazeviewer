@@ -115,6 +115,7 @@ mod stall_watch;
 #[cfg(windows)]
 mod system_dialog;
 mod text_page;
+mod text_tab;
 mod toolbar;
 #[cfg(windows)]
 mod toolbar_native;
@@ -4948,6 +4949,7 @@ impl App {
                     // The speech models' list as it is now (task #305), and what was clicked in it.
                     if d.kind() == dialog::DialogKind::Settings {
                         d.speech_rows = core.speech_model_rows();
+                        d.follow_text(&core.settings);
                     }
                     // The rename dialog (task #369): what was typed goes to the core, what it has comes back, and the dialog
                     // is lent to the frame.
@@ -5043,7 +5045,11 @@ impl App {
             self.apply_hide_archives(hide);
         }
         // Apply + persist a live Settings edit (the auto-save path — window stays open).
-        if let Some((settings, keymap)) = live_edit {
+        if let Some((mut settings, keymap)) = live_edit {
+            let text = text_tab::Look::of(&self.core.settings).text;
+            let code = settings
+                .as_mut()
+                .and_then(|new| text_tab::code_apart(new, &self.core.settings));
             let prev_shown = (
                 self.core.settings.show_archives,
                 self.core.settings.show_audio,
@@ -5062,6 +5068,12 @@ impl App {
             );
             if shown != prev_shown {
                 self.core.rescan_current_folder();
+            }
+            if text_tab::Look::of(&self.core.settings).text != text {
+                self.core.text_settings_changed();
+            }
+            if let Some(code) = code {
+                self.core.set_code_shown(code);
             }
         }
         // Rename for the file on screen (task #369): the core tries the name; what's wrong with it stays in the dialog, and a

@@ -4,7 +4,7 @@
 //! texture of its own, and tells the core where the mouse is in the text. The renderer puts the texture under every other layer, so
 //! that messages and panels are over the text as they're over a photo.
 
-mod atlas;
+pub mod atlas;
 pub mod find;
 mod place;
 mod window;
