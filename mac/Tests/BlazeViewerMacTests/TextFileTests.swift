@@ -348,6 +348,10 @@ import XCTest
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
                 let top = page.text.characterIndexForInsertion(at: NSPoint(x: page.text.textContainerInset.width, y: clip.bounds.minY + 4))
                 XCTAssertEqual(Double(top), Double(place), accuracy: 12, "\(size)")
+                // And the picture is as wide as the column.
+                let shown = page.text.textStorage!.attribute(.attachment, at: page.pictures[0].range.location, effectiveRange: nil) as? NSTextAttachment
+                let column = size.width - 2 * page.text.textContainerInset.width
+                XCTAssertEqual(try XCTUnwrap(shown).bounds.width, min(600, column - 10), accuracy: 20, "\(size)")
             }
         }
     }

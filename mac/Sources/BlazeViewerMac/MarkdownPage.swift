@@ -119,6 +119,7 @@ struct MarkdownPage: NSViewRepresentable {
         keepingPlace {
             scroll.frame = frame
             text.textContainerInset = NSSize(width: side, height: 20)
+            fitPictures()
         }
     }
 
@@ -345,12 +346,11 @@ struct MarkdownPage: NSViewRepresentable {
         guard let storage = text.textStorage, NSMaxRange(range) <= storage.length else { return }
         pictures[n].state = .here(image.bytesPerRow * image.height)
         let scale = window?.backingScaleFactor ?? 2
-        let room = max(text.frame.width - 2 * text.textContainerInset.width - 10, 100)
         let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-        let fit = min(1, room / size.width)
+        pictures[n].size = size
         let shown = NSTextAttachment()
         shown.image = NSImage(cgImage: image, size: size)
-        shown.bounds = CGRect(x: 0, y: 0, width: size.width * fit, height: size.height * fit)
+        shown.bounds = fitted(size)
         settles = true
         storage.beginEditing()
         storage.addAttribute(.attachment, value: shown, range: NSRange(location: range.location, length: 1))
@@ -361,12 +361,31 @@ struct MarkdownPage: NSViewRepresentable {
         if onTop > range.location { keepingPlace {} }
     }
 
+    /// As wide as the column at most.
+    private func fitted(_ size: CGSize) -> CGRect {
+        let room = max(text.frame.width - 2 * text.textContainerInset.width - 10, 100)
+        let fit = min(1, room / max(size.width, 1))
+        return CGRect(x: 0, y: 0, width: size.width * fit, height: size.height * fit)
+    }
+
+    private func attachment(_ n: Int) -> NSTextAttachment? {
+        text.textStorage?.attribute(.attachment, at: pictures[n].range.location, effectiveRange: nil) as? NSTextAttachment
+    }
+
+    /// The column has another width.
+    private func fitPictures() {
+        for n in pictures.indices {
+            guard let size = pictures[n].size, let shown = attachment(n), shown.bounds != fitted(size) else { continue }
+            shown.bounds = fitted(size)
+            text.layoutManager?.invalidateLayout(forCharacterRange: pictures[n].range, actualCharacterRange: nil)
+        }
+    }
+
     /// Far from the screen, a picture leaves only its room.
     private func drop(_ n: Int) {
         guard case .here(let bytes) = pictures[n].state else { return }
         pictures[n].state = .gone(bytes)
-        let was = text.textStorage?.attribute(.attachment, at: pictures[n].range.location, effectiveRange: nil) as? NSTextAttachment
-        was?.image = NSImage(size: was?.bounds.size ?? .zero)
+        attachment(n)?.image = NSImage(size: pictures[n].size ?? .zero)
     }
 }
 
@@ -382,6 +401,8 @@ struct MarkdownPicture {
 
     let range: NSRange
     let path: String
+    /// Its own, once it has been here.
+    var size: CGSize?
     var state = State.new
 
     static let most = 256 << 20
