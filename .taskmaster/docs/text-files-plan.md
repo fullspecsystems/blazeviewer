@@ -20,10 +20,12 @@ Everything else below is a recommendation. Change it where the code or a measure
 
 From JD, 1 January 2027. The idea is to separate files written for a person from files written for a program. Everything here is judged by file name alone, because listing a folder must not open its files.
 
-- **Documents always show:** `.txt`, `.md`, `.nfo`, `.diz` and the like. Next and Previous stop on them among pictures too. A `how-we-got-here.txt` belongs with the trip's photos.
+- **Documents always show:** `.txt`, `.md`, `.nfo`, `.diz` and the others listed below. Next and Previous stop on them among pictures too. A `how-we-got-here.txt` belongs with the trip's photos.
 - **Code and data** (`.rs`, `.json`, `.xml`, `.yml` and the rest) show when the folder has more text files, documents included, than pictures, films, songs and PDFs together. So a code folder with a picture or two shows everything, and a photo folder skips its metadata.
 - **Opening a code or data file that is being skipped** brings the folder's other text files along, as opening a song does when songs are hidden (`Shown::opened_at`).
-- **Sidecars are skipped,** and don't count towards the majority. A sidecar is a text file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`.
+- **Sidecars are skipped,** and don't count towards the majority. A sidecar is a text file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`. Test this with a folder for training an image model: thousands of pairs like `0001.png` and `0001.txt`, where no `.txt` may show.
+- **Each folder decides for itself.** With Include Subfolders on, a majority over the whole tree would be known only at the end, and files would appear or vanish late.
+- **Slideshows leave all text out,** documents too. Rowan's suggestion, for JD to confirm.
 - **View > Show > Text Files,** off at first, shows every text file, sidecars included.
 - Opening any text file opens it in Blaze, without the question about another app. The browser's All Files list shows text files either way, as it has since 0.12.0.
 
@@ -31,7 +33,20 @@ The folder's count follows what the folder shows by itself. The viewer's "3 / 41
 
 The majority rule was tried on the tracked files of 66 repositories on JD's Mac: of 1,689 folders holding code or data, it would skip those files in 34. The ten of those that were looked at hold mostly pictures or films, such as test fixtures. Leaving PNG and SVG out of the count lowers 34 to 13, but then one `.json` would show in a folder of 400 screenshots, so they count as pictures.
 
-Still to settle: the full list of document extensions, and what a name without an extension is (`README` and `LICENSE` are documents, `Makefile` is code).
+### Which names are documents
+
+By extension, whatever the case:
+
+- **Documents:** `txt`, `text`, `md`, `markdown`, `mdown`, `mkd`, `rst`, `adoc`, `asciidoc`, `org`, `nfo`, `diz`, `asc`, `1st` and `me` (`README.1ST`, `READ.ME`).
+- **Data:** `log`, `csv`, `tsv`, `ini`, `cfg` and `conf`. So are `srt`, `vtt`, `ass` and `lrc`, unless they have the name of a film or song beside them, which makes them sidecars.
+- **Code:** `tex`, with the programming languages.
+- **Neither:** `rtf` belongs to a word processor. `ans`, `ice` and `xb` become pictures in Phase 7 and show as pictures do.
+
+Without an extension, whatever the case:
+
+- **Documents:** `README`, `LICENSE`, `LICENCE`, `COPYING`, `NOTICE`, `CHANGELOG`, `CHANGES`, `NEWS`, `HISTORY`, `AUTHORS`, `CONTRIBUTORS`, `CREDITS`, `INSTALL`, `TODO` and `FAQ`, also with a suffix after a dash or an underscore (`README-de`, `LICENSE-MIT`).
+- **Code:** `Makefile`, `GNUmakefile`, `Dockerfile`, `Containerfile`, `Gemfile`, `Rakefile`, `Vagrantfile`, `Jenkinsfile`, `Justfile`, `Procfile`, `BUILD`, `WORKSPACE`, and dot files such as `.gitignore` and `.editorconfig`.
+- **Anything else** is unknown and shows only in All Files. Opening it looks inside, and it may turn out to be text.
 
 ## Rules for every phase
 
@@ -163,6 +178,7 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 ## Open questions for JD
 
 1. Where does **View Source** live for `.scad` and SVG?
+2. Do slideshows leave out all text, documents too?
 
 ## Handoff
 
