@@ -376,7 +376,8 @@ mod tests {
 
     /// Files that somebody opens together, by themselves: no folder is listed for those, so nobody asked whether a file that
     /// was looked into once is still that one, and a `clip.mts` that had been a recording stayed one (the third look at the
-    /// repairs, 2027-01-01). Each of them is looked into as the one file that somebody opens is.
+    /// repairs, 2027-01-01). One that was looked into is asked again. One that never was isn't looked into for being in a
+    /// list, and stays what its name says.
     #[test]
     fn files_chosen_by_themselves_are_what_they_are_now() {
         let _on = crate::text_file::force(true);
@@ -396,9 +397,11 @@ mod tests {
         let first = blaze_core::open::Cursor::First;
         let deck = crate::scan::resolve_scan(&chosen, &first, crate::scan::Shown::ALL, None);
         assert!(matches!(known(&clip), Some(LibraryItemKind::Text(_))));
-        // And one whose name says nothing is a text once it's been looked into, so it's in the deck.
-        assert!(matches!(known(&notes), Some(LibraryItemKind::Text(_))));
-        assert_eq!(deck.source.len(), 3);
+        assert_eq!(known(&notes), None);
+        let names: Vec<&str> = (0..deck.source.len())
+            .map(|i| deck.source.name(i))
+            .collect();
+        assert_eq!(names, ["clip.mts", "photo.jpg"]);
     }
 
     /// Somebody replaces a TypeScript file with a recording of that name, and opens the folder again.

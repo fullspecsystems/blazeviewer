@@ -817,13 +817,13 @@ pub fn resolve_source(
             (paths, root, scan_root, *recursive)
         }
         Source::Explicit(files) => {
-            // Somebody has chosen each of them: one whose name doesn't say what it is is looked into, and one that was looked into once is
-            // asked whether it's still that file. No folder is listed for these, so nobody else asks.
+            // No folder is listed for these, so nobody else asks: one that somebody once looked into is asked whether it's still that file.
+            // One that nobody has looked into isn't looked into for being in a list: that's for the single file somebody opens.
             for file in files {
                 if progress.is_some_and(|p| p.is_cancelled()) {
                     break;
                 }
-                text_file::proven::look(file);
+                text_file::proven::look_again(file);
             }
             let paths: Vec<PathBuf> = files
                 .iter()
