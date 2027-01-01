@@ -50,6 +50,9 @@ pub struct TextViewing {
     /// Which files open as they're meant to be read.
     pub(super) opens: super::text_forms::Opens,
     pub(super) moves: Vec<super::text_forms::PageMove>,
+    /// How many pages were made.
+    pub(super) pages: u64,
+    pub(super) page_selected: bool,
 }
 
 pub(super) struct Open {
@@ -453,6 +456,9 @@ impl AppCore {
     }
 
     pub fn text_has_selection(&self) -> bool {
+        if self.text_page().is_some() {
+            return self.text_view.page_selected;
+        }
         self.open_text()
             .is_some_and(|o| o.view.selected().is_some())
     }
@@ -499,6 +505,10 @@ impl AppCore {
             match action {
                 Action::SelectAll => {
                     self.move_page(PageMove::SelectAll);
+                    return true;
+                }
+                Action::Copy if self.text_view.page_selected => {
+                    self.move_page(PageMove::Copy);
                     return true;
                 }
                 Action::Copy | Action::DeselectAll => return false,

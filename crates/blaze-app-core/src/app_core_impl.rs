@@ -99,7 +99,7 @@ pub mod speakers;
 pub(crate) mod still_there;
 mod subtitles;
 pub mod text_file;
-mod text_forms;
+pub mod text_forms;
 mod thumbs;
 mod toast;
 mod tools;

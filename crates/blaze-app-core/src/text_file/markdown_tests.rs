@@ -77,10 +77,18 @@ fn html_is_text_and_a_picture_its_name() {
     let b = &runs("a <b>x</b>")[1];
     assert_eq!((b.text.as_str(), b.code), ("<b>", true));
     let picture = &runs("![a cat](https://example.invalid/cat.png)")[0];
-    assert!(picture.picture && picture.text == "a cat" && picture.link.ends_with("cat.png"));
+    assert_eq!(
+        (picture.text.as_str(), picture.picture.as_str()),
+        ("a cat", "https://example.invalid/cat.png")
+    );
+    assert_eq!(
+        picture.link, picture.picture,
+        "a click shows it in the browser"
+    );
     assert_eq!(runs("![](img/dog.png)")[0].text, "dog.png");
     let badge = &runs("[![build](https://example.invalid/b.svg)](https://example.invalid/ci)")[0];
-    assert!(badge.picture && badge.link.ends_with("/ci"));
+    assert!(badge.picture.ends_with("b.svg") && badge.link.ends_with("/ci"));
+    assert_eq!(runs("[x](javascript:alert)")[0].link, "", "only words");
 }
 
 #[test]

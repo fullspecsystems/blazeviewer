@@ -11,12 +11,16 @@ struct TextFile: NSViewRepresentable {
     func makeNSView(context: Context) -> TextFileView {
         let view = TextFileView(source: model.text)
         model.textFile = view
-        view.changed = { [weak model] in model?.textFinder.follow() }
+        view.changed = { [weak model] in
+            guard let model else { return }
+            if model.textPageNumber != 0 { model.markdown.follow() }
+            model.textFinder.follow()
+        }
         return view
     }
 
     func updateNSView(_ view: TextFileView, context: Context) {
-        view.top = model.glassTopInsetPoints
+        view.top = model.textTop
     }
 }
 
@@ -604,7 +608,7 @@ final class TextTroubleView: NSView {
         model?.kick()
     }
 
-    private func moved() {
+    func moved() {
         model?.kick()
         model?.textFile?.follow()
     }
@@ -647,17 +651,23 @@ final class TextTroubleView: NSView {
         }
     }
 
+    /// The page that's on the screen instead of the source. It looks for words by itself.
+    private var page: MarkdownView? { core.text_page_number() == 0 ? nil : model?.markdown }
+
     var search: Search? {
+        if let page { return page.search }
         let it = core.text_search()
         return it.looks ? Search(at: Int(it.at), count: Int(it.count), more: it.more, done: it.done, covered: it.covered) : nil
     }
 
     func find(_ what: String) {
+        if let page { return page.find(what) }
         core.text_find(what)
         moved()
     }
 
     func findNext(back: Bool) {
+        if let page { return page.findNext(back: back) }
         core.text_find_next(back)
         moved()
     }

@@ -8503,6 +8503,16 @@ mod ffi {
         fn text_find_next(&mut self, back: bool);
         fn text_search(&self) -> TextSearchFfi;
         // The menus: what the text on the screen does, and its encodings. Number 0 is Automatic.
+        // A page that was made from the file, such as Markdown's. 0: there's none on the screen.
+        fn text_page_number(&self) -> u64;
+        fn text_page_key(&self) -> String;
+        fn text_page_json(&self) -> String;
+        // What the keys want, two numbers for each: 0 lines, 1 pages, 2 the top, 3 the end, 4 select all, 5 copy.
+        fn text_page_moves(&mut self) -> Vec<i32>;
+        fn text_page_selected(&mut self, something: bool);
+        // Where the host goes: "#heading", an address, or "" for nowhere.
+        fn text_follow_link(&mut self, link: &str) -> String;
+        fn text_page_picture(&self, link: &str) -> String;
         // 0: the file only has its source, which is on the screen, 1, or not, 2.
         fn text_shows_source(&self) -> u8;
         fn text_wraps(&self) -> bool;

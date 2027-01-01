@@ -67,9 +67,9 @@ pub struct Run {
     pub struck: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub code: bool,
-    /// It stands for a picture.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub picture: bool,
+    /// It stands for a picture, and that's where it is.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub picture: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub link: String,
     /// In program code: for a light page and for a dark one, 0xRRGGBBAA.
@@ -79,8 +79,10 @@ pub struct Run {
 
 impl Run {
     fn looks_like(&self, other: &Run) -> bool {
-        let of = |r: &Run| (r.bold, r.italic, r.struck, r.code, r.picture, r.colours);
-        of(self) == of(other) && self.link == other.link
+        let of = |r: &Run| (r.bold, r.italic, r.struck, r.code, r.colours);
+        let same = of(self) == of(other) && self.link == other.link;
+        // Two pictures are two.
+        same && self.picture.is_empty() && other.picture.is_empty()
     }
 }
 
@@ -159,6 +161,13 @@ struct Maker {
     anchors: HashMap<String, usize>,
 }
 
+impl Page {
+    /// For a host that isn't written in Rust.
+    pub fn json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+}
+
 pub fn page(text: &str) -> Page {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
@@ -190,6 +199,9 @@ impl Maker {
         let Some(mut block) = self.open.take() else {
             return;
         };
+        if let (Kind::Raw, Some(last)) = (block.kind, block.words.last_mut()) {
+            last.text.truncate(last.text.trim_end_matches('\n').len());
+        }
         if block.kind == Kind::Heading {
             block.anchor = self.anchor(&block.words);
         }
@@ -335,7 +347,11 @@ impl Maker {
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.struck += 1,
-            Tag::Link { dest_url, .. } => self.links.push(dest_url.to_string()),
+            // One that leads nowhere is only words.
+            Tag::Link { dest_url, .. } => self.links.push(match leads(&dest_url) {
+                Leads::Nowhere => String::new(),
+                _ => dest_url.to_string(),
+            }),
             Tag::Image { dest_url, .. } => {
                 self.picture = Some((dest_url.to_string(), String::new()))
             }
@@ -389,11 +405,15 @@ impl Maker {
                 let name = || link.rsplit('/').next().unwrap_or_default().to_string();
                 let text = if alt.trim().is_empty() { name() } else { alt };
                 // A badge is a picture in a link, and that's where a click leads.
-                let link = self.links.last().cloned().unwrap_or(link);
+                let own = match leads(&link) {
+                    Leads::Out(link) => link,
+                    _ => String::new(),
+                };
+                let to = self.links.last().cloned().unwrap_or(own);
                 self.add(Run {
                     text,
-                    picture: true,
-                    link,
+                    picture: link,
+                    link: to,
                     ..Run::default()
                 });
             }

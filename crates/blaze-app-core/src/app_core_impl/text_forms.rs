@@ -57,6 +57,7 @@ pub enum PageMove {
     Top,
     End,
     SelectAll,
+    Copy,
 }
 
 /// A page that was made from the file.
@@ -127,6 +128,40 @@ impl AppCore {
     pub fn text_page(&self) -> Option<&Arc<Page>> {
         let open = self.open_text().filter(|o| o.made)?;
         open.page.as_ref()
+    }
+
+    /// Another one for each page that was made. 0: none is on the screen.
+    pub fn text_page_number(&self) -> u64 {
+        match self.text_page() {
+            Some(_) => self.text_view.pages,
+            None => 0,
+        }
+    }
+
+    /// The same for a file whenever it's opened again in this folder, so that the host finds its place in it.
+    pub fn text_page_key(&self) -> String {
+        let open = self.open_text();
+        open.map_or(String::new(), |o| {
+            format!("{}:{}", self.content_gen, o.item)
+        })
+    }
+
+    /// The host says whether something is selected in the page. Copy means that, or the file.
+    pub fn page_selected(&mut self, something: bool) {
+        self.text_view.page_selected = something;
+    }
+
+    /// The file on a disk that a picture in the page is. Only from the file's folder or one in it, and never from anywhere else: a page
+    /// that's looked at fetches nothing.
+    pub fn page_picture(&self, link: &str) -> Option<PathBuf> {
+        let Leads::File(to) = markdown::leads(link) else {
+            return None;
+        };
+        let inside = !to
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+        let folder = self.source.beside(self.open_text()?.item)?;
+        inside.then(|| folder.join(to))
     }
 
     /// Where the keys have gone in it since the host last asked.
@@ -245,6 +280,8 @@ impl AppCore {
         match made {
             Ok(Made::Page(page)) => {
                 open.page = Some(Arc::new(page));
+                self.text_view.pages += 1;
+                self.text_view.page_selected = false;
                 self.turn_text();
             }
             Ok(Made::Text(bytes)) => {

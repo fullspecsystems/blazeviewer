@@ -4,8 +4,10 @@
 use std::time::Instant;
 
 use blaze_app_core::app_core_impl::text_file::{TextSettings, MEASURE};
+use blaze_app_core::app_core_impl::text_forms::PageMove;
 use blaze_app_core::settings::AsFits;
 use blaze_app_core::text_file::encoding::Encoding;
+use blaze_app_core::text_file::markdown::Leads;
 use blaze_app_core::text_file::shown::Stands;
 use blaze_app_core::text_file::theme;
 
@@ -190,6 +192,53 @@ impl AppCoreHandle {
             done: search.done,
             covered: search.covered,
         }
+    }
+
+    pub(crate) fn text_page_number(&self) -> u64 {
+        self.core.text_page_number()
+    }
+
+    pub(crate) fn text_page_key(&self) -> String {
+        self.core.text_page_key()
+    }
+
+    pub(crate) fn text_page_json(&self) -> String {
+        let page = self.core.text_page();
+        page.map_or(String::new(), |p| p.json())
+    }
+
+    pub(crate) fn text_page_moves(&mut self) -> Vec<i32> {
+        let two = |m| match m {
+            PageMove::Lines(n) => [0, n],
+            PageMove::Pages(n) => [1, n],
+            PageMove::Top => [2, 0],
+            PageMove::End => [3, 0],
+            PageMove::SelectAll => [4, 0],
+            PageMove::Copy => [5, 0],
+        };
+        self.core
+            .take_page_moves()
+            .into_iter()
+            .flat_map(two)
+            .collect()
+    }
+
+    pub(crate) fn text_page_selected(&mut self, something: bool) {
+        self.core.page_selected(something);
+    }
+
+    pub(crate) fn text_follow_link(&mut self, link: &str) -> String {
+        self.core.now = Instant::now();
+        match self.core.follow_link(link) {
+            Leads::Out(address) => address,
+            Leads::Here(heading) => format!("#{heading}"),
+            Leads::File(_) | Leads::Nowhere => String::new(),
+        }
+    }
+
+    pub(crate) fn text_page_picture(&self, link: &str) -> String {
+        let file = self.core.page_picture(link);
+        file.map_or(String::new(), |f| f.to_string_lossy().into_owned())
     }
 
     pub(crate) fn text_shows_source(&self) -> u8 {
