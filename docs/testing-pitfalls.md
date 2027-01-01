@@ -334,6 +334,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   tick that ends by starting a scan or an archive has to ask for one more. The Mac asks `work_pending` again afterwards,
   which hides it (see `the_app_stays_awake_for_what_the_answer_starts`). (Found in review 2026-12-27.)
 
+- **A part does ask to be woken for its worker's answer, and the answer still waits for the mouse.** The part that waits had its
+  turn earlier in the tick than the part that started the work, so at its turn there was nothing to wait for yet. Let the part that
+  starts the work come back for it as well, and test by driving that part's tick alone, with nothing else to wake it (see
+  `its_letters_dont_flash_up_before_the_picture`). In a test VM it never showed: a wake was never far. (Hit 2027-01-01.)
+
 ## Timings
 
 - **A CI build on the same machine spoils any measurement.** The self-hosted runners build and test on the development
