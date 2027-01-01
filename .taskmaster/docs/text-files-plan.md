@@ -246,7 +246,8 @@ JD said yes to a mock-up on 1 January 2027.
 - **Line numbers** are on, except for documents of fewer than 100 lines (JD). That's decided once, with the first look at the file, so that they don't come and go: a document whose first 256 KB hold fewer than 100 lines has none.
 - **Settings get a tab of their own, Text:** the font (the system's monospace, or any installed one with letters of equal width), its size, line numbers and wrapping, both as Automatic, Always and Never. Command or Ctrl with + and - changes the size while reading.
 - **More themes later** (JD: "eventually"). One light and one dark one come first. They're read from `.tmTheme` files from the beginning, so that another one is only another file.
-- Ligatures as the font has them. Encoding, line endings and the number of lines are in Details, not on the page.
+- **Ligatures** have a switch in that tab, on at first (JD). Fonts are only offered if they're installed: JD's own MonoLisa is a commercial one.
+- Encoding, line endings and the number of lines are in Details, not on the page.
 
 ## Handoff
 
