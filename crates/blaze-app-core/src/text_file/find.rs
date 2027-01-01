@@ -11,10 +11,11 @@ use blaze_tags::ReadAt;
 use regex::bytes::{Regex, RegexBuilder};
 
 use super::encoding::Encoding;
-use super::rows::Unit;
+use super::rows::{Pairs, Unit};
 
 /// So much is read at a time.
 const PART: u64 = 1 << 20;
+const BEFORE: u64 = 4096;
 /// The most places that are kept. Nobody goes through more of them one by one.
 pub const MOST: usize = 100_000;
 /// The longest text that somebody can look for, in letters.
@@ -26,6 +27,8 @@ pub struct Needle {
     /// A place can't be longer than this.
     longest: usize,
     width: u64,
+    /// Letters can have two bytes, and the second one of a letter can be the same as somebody's whole one.
+    pairs: Option<Pairs>,
 }
 
 impl Needle {
@@ -54,34 +57,50 @@ impl Needle {
             return None;
         }
         let pattern = RegexBuilder::new(&pattern).unicode(false).build().ok()?;
-        let width = match encoding.unit() {
-            Unit::Byte | Unit::Mixed => 1,
-            Unit::Utf16Le | Unit::Utf16Be => 2,
+        let (width, pairs) = match encoding.unit() {
+            Unit::Byte => (1, None),
+            Unit::Mixed(pairs) => (1, Some(pairs)),
+            Unit::Utf16Le | Unit::Utf16Be => (2, None),
         };
         Some(Needle {
             pattern,
             longest,
             width,
+            pairs,
         })
     }
 
-    /// Where it is in `part`, which begins at `at` in the file. Only what begins before `to`.
+    /// Where it is in `part`, which begins at `at` in the file. Only what begins from `begin` on and before `to`. `first`: where the text begins.
     fn each(
         &self,
         part: &[u8],
         at: u64,
-        first: u64,
-        to: u64,
+        (first, begin, to): (u64, u64, u64),
         mut found: impl FnMut(u64, u64) -> bool,
     ) {
-        let mut from = 0;
+        let mut from = (begin - at) as usize;
+        // In an older encoding, from letter to letter along with what's found.
+        let mut letter = match self.pairs {
+            Some(pairs) if at > first => {
+                let sure = part.iter().position(|b| pairs.ends(*b));
+                sure.map_or(0, |i| i + 1)
+            }
+            _ => 0,
+        };
         while let Some(m) = self.pattern.find_at(part, from) {
             let place = at + m.start() as u64;
             if place >= to {
                 return;
             }
             // In UTF-16, half of one letter with half of the next can look like another one.
-            if !(place - first).is_multiple_of(self.width) {
+            let mut torn = (place - first) % self.width != 0;
+            if let Some(pairs) = self.pairs {
+                while letter < m.start() {
+                    letter += pairs.letter(&part[letter..]);
+                }
+                torn = letter != m.start();
+            }
+            if torn {
                 from = m.start() + 1;
                 continue;
             }
@@ -186,10 +205,13 @@ pub fn find(
                 return Err(io::ErrorKind::Interrupted.into());
             }
             let end = (at + PART).min(to);
-            // A little more, so that what lies across the edge is found as well.
-            let part = super::session::read(file, at, (end + needle.longest as u64).min(len))?;
+            // A little more, so that what lies across the edge is found as well. And where letters can have two bytes, a little from before,
+            // to know where one begins.
+            let before = needle.pairs.map_or(0, |_| (at - first).min(BEFORE));
+            let to = (end + needle.longest as u64).min(len);
+            let part = super::session::read(file, at - before, to)?;
             let mut here = Vec::new();
-            needle.each(&part, at, first, end, |a, b| {
+            needle.each(&part, at - before, (first, at, end), |a, b| {
                 here.push((a, b));
                 here.len() <= MOST
             });
@@ -268,6 +290,23 @@ mod tests {
         // Half of one letter and half of the next aren't a letter: 4100 4200 has 0042 in the middle.
         let text = Encoding::Utf16Le.encode("\u{4241}\u{4342}").unwrap();
         assert!(all(&text, "\u{4242}", Encoding::Utf16Le, 0).is_empty());
+    }
+
+    /// The second byte of 「ソ」 is a backslash, and that of others a letter.
+    #[test]
+    fn half_a_letter_isnt_a_letter() {
+        let text = Encoding::ShiftJis.encode("ソ\\ 表A アイ").unwrap();
+        let found = |what| places(&all(&text, what, Encoding::ShiftJis, 0));
+        assert_eq!(found("\\"), [2]);
+        assert_eq!(found("ソ"), [0]);
+        // Where the search begins in the middle, too, and across the edges of its parts.
+        let long = Encoding::ShiftJis
+            .encode(&"ソ".repeat(PART as usize))
+            .unwrap();
+        assert!(all(&long, "\\", Encoding::ShiftJis, 3 * 4096).is_empty());
+        let one = [&long[..], b"\\"].concat();
+        let found = all(&one, "\\", Encoding::ShiftJis, PART / 2);
+        assert_eq!(places(&found), [long.len() as u64]);
     }
 
     #[test]

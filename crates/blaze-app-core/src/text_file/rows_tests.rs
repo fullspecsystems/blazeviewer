@@ -144,8 +144,9 @@ proptest! {
 
     /// Nothing that could be in a file makes it panic, lose a byte or make a row too long.
     #[test]
-    fn any_bytes_at_all(text in proptest::collection::vec(any::<u8>(), 0..400), unit in 0usize..4, first in 0u64..4, block in 1u64..50) {
-        let unit = [Unit::Byte, Unit::Mixed, Unit::Utf16Le, Unit::Utf16Be][unit];
+    fn any_bytes_at_all(text in proptest::collection::vec(any::<u8>(), 0..400), unit in 0usize..7, first in 0u64..4, block in 1u64..50) {
+        let mixed = [Pairs::Jis, Pairs::EucJp, Pairs::Gb, Pairs::Two].map(Unit::Mixed);
+        let unit = [Unit::Byte, Unit::Utf16Le, Unit::Utf16Be].into_iter().chain(mixed).nth(unit).unwrap();
         let mut blocks = Blocks::of(block);
         let mut rows = Rows::with(&text[..], &mut blocks, unit, first, 16, 4).unwrap();
         let all = down(&mut rows);
@@ -331,7 +332,7 @@ fn a_long_line_of_shift_jis_is_cut_between_letters() {
             text.extend(b", "); // a sign that's always a whole one
         }
         let mut blocks = Blocks::default();
-        let mut rows = Rows::new(&text[..], &mut blocks, Unit::Mixed, 0).unwrap();
+        let mut rows = Rows::new(&text[..], &mut blocks, Unit::Mixed(Pairs::Jis), 0).unwrap();
         let all = down(&mut rows);
         assert!(all.len() >= 4);
         for row in all {
@@ -339,6 +340,35 @@ fn a_long_line_of_shift_jis_is_cut_between_letters() {
             let (_, _, torn) = encoding_rs::SHIFT_JIS.decode(&bytes);
             assert!(!torn && bytes.len() as u64 <= MOST, "{shift}: {row:?}");
             assert_eq!(rows.row_at(row.end - 1).unwrap(), Some(row));
+        }
+    }
+}
+
+/// Letters of two and more bytes with nothing else between them, for thousands of bytes. Each row still begins with a whole one, and wherever
+/// somebody comes from, the rows are the same.
+#[test]
+fn no_letter_is_torn_where_theres_nothing_but_letters() {
+    use crate::text_file::encoding::Encoding;
+    for (encoding, letters) in [
+        (Encoding::ShiftJis, "あるァ日本語"),
+        (Encoding::EucJp, "日本語のあいだ"),
+        (Encoding::Gb18030, "中文的字\u{1F600}漢"),
+        (Encoding::Big5, "中文的字漢"),
+        (Encoding::EucKr, "한글의글자"),
+    ] {
+        for begin in ["", "a"] {
+            let text = begin.to_string() + &letters.repeat(6000);
+            let bytes = encoding.encode(&text).unwrap();
+            let mut blocks = Blocks::default();
+            let mut rows = Rows::new(&bytes[..], &mut blocks, encoding.unit(), 0).unwrap();
+            let all = down(&mut rows);
+            assert!(all.len() > 3, "{encoding:?}");
+            let mut read = String::new();
+            for row in all {
+                read.push_str(&encoding.decode(&rows.text(row).unwrap()));
+                assert_eq!(rows.row_at(row.end - 1).unwrap(), Some(row));
+            }
+            assert!(read == text, "{encoding:?}, {begin:?}");
         }
     }
 }

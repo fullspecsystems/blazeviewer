@@ -11,7 +11,7 @@ use super::find::{self, Finding};
 use super::paint::{Painted, Span};
 use super::rows::Row;
 use super::session::{Line, Look, Trouble, Window};
-use super::shown::{drawn_at, place_of, word_at, Stands};
+use super::shown::{drawn_at, drawn_at_each, place_of, word_at, Stands};
 
 /// Something in the file that somebody has selected. `from` and `to` are the first selected word or line, and `head` is where the other end is now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -528,6 +528,16 @@ impl View {
         (range.0 < range.1).then_some(range)
     }
 
+    /// How many digits the line numbers have.
+    pub fn digits(&self) -> u32 {
+        let Some(window) = &self.window else {
+            return 2;
+        };
+        let most = window.lines.iter().filter_map(|l| l.number).max();
+        let last = window.total.or(most.map(|n| n + 1)).unwrap_or(1);
+        (last.max(1).ilog10() + 1).max(2)
+    }
+
     /// The lines on the screen, and one more for the one that's scrolled in partly.
     pub fn frame(&self) -> Frame {
         let Some(window) = &self.window else {
@@ -542,23 +552,27 @@ impl View {
         let mut above = 0;
         for line in &window.lines {
             let tall = line.tall();
+            let on_screen = above + tall > first;
+            let found = if on_screen {
+                self.found_in(line)
+            } else {
+                Vec::new()
+            };
             for n in first.saturating_sub(above)..tall {
                 if above + n >= first + count {
                     break;
                 }
-                lines.push(self.draw(line, n as u32, selected));
+                lines.push(self.draw(line, n as u32, selected, &found));
             }
             above += tall;
             if above >= first + count {
                 break;
             }
         }
-        let digits = |n: u64| n.max(1).ilog10() + 1;
-        let most = window.lines.iter().filter_map(|l| l.number).max();
         Frame {
             off: position.fract(),
             thumb: self.thumb(&lines),
-            digits: digits(window.total.or(most.map(|n| n + 1)).unwrap_or(1)).max(2),
+            digits: self.digits(),
             widest: window
                 .lines
                 .iter()
@@ -569,7 +583,14 @@ impl View {
         }
     }
 
-    fn draw(&self, line: &Line, n: u32, selected: Option<(u64, u64)>) -> Drawn {
+    /// `found`: what somebody looks for in this row, where it's drawn.
+    fn draw(
+        &self,
+        line: &Line,
+        n: u32,
+        selected: Option<(u64, u64)>,
+        found: &[(u32, u32)],
+    ) -> Drawn {
         let encoding = self.encoding().unwrap_or(Encoding::Utf8);
         let (from, to) = self.part(line, n);
         let row = line.row;
@@ -596,22 +617,34 @@ impl View {
                 .filter_map(|(a, b, s)| inside(*a, *b).map(|(a, b)| (a, b, *s)))
                 .collect(),
             spans: self.spans(line, from, to),
-            found: self
-                .found_in(line)
-                .filter_map(|(a, b)| inside(drawn(a), drawn(b)))
-                .collect(),
+            found: {
+                let begins = found.partition_point(|f| f.1 <= from);
+                let here = found[begins..].iter().take_while(|f| f.0 < to);
+                here.filter_map(|&(a, b)| inside(a, b)).collect()
+            },
             row: row.start,
             from,
         }
     }
 
-    fn found_in(&self, line: &Line) -> impl Iterator<Item = (u64, u64)> {
-        let found = self.found.as_ref().map(find::lock);
-        let here = found.map(|f| {
-            f.between(line.row.start, line.row.text_end)
-                .collect::<Vec<_>>()
-        });
-        here.unwrap_or_default().into_iter()
+    /// What somebody looks for in this row, where it's drawn, from left to right.
+    fn found_in(&self, line: &Line) -> Vec<(u32, u32)> {
+        let Some(found) = self.found.as_ref().map(find::lock) else {
+            return Vec::new();
+        };
+        let (start, end) = (line.row.start, line.row.text_end);
+        let here = found.between(start, end);
+        let places: Vec<usize> = here
+            .flat_map(|(a, b)| [a, b])
+            .map(|p| (p.clamp(start, end) - start) as usize)
+            .collect();
+        drop(found);
+        if places.is_empty() {
+            return Vec::new();
+        }
+        let encoding = self.encoding().unwrap_or(Encoding::Utf8);
+        let drawn = drawn_at_each(encoding, &line.bytes, &places);
+        drawn.chunks_exact(2).map(|p| (p[0], p[1])).collect()
     }
 
     fn spans(&self, line: &Line, from: u32, to: u32) -> Vec<Span> {

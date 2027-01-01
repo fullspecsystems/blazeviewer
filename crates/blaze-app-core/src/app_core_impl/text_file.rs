@@ -75,6 +75,8 @@ pub(super) struct Open {
     /// What's on the screen was made from the file.
     pub(super) made: bool,
     pub(super) making: Option<super::text_forms::Making>,
+    /// What somebody was looking for when they chose another encoding.
+    looks_again: Option<String>,
     /// Whether it should open formatted has been looked at.
     pub(super) asked_form: bool,
 }
@@ -192,7 +194,7 @@ impl AppCore {
             return 0;
         };
         match self.text_has_numbers() {
-            true => open.view.frame().digits + 3,
+            true => open.view.digits() + 3,
             false => 0,
         }
     }
@@ -341,6 +343,14 @@ impl AppCore {
             self.go_on_reading(false);
         }
         let open = self.text_view.open.as_mut()?;
+        let fresh = open
+            .view
+            .window()
+            .is_some_and(|w| open.session.is_of_now(w));
+        if let Some(what) = open.looks_again.take_if(|_| fresh) {
+            self.text_find(&what);
+        }
+        let open = self.text_view.open.as_mut()?;
         // The count is done, or has come past what's on the screen: its lines can have their numbers.
         let (total, window) = (open.session.total(), open.view.window());
         let missing = window.is_some_and(|w| {
@@ -379,7 +389,9 @@ impl AppCore {
             return;
         };
         let mut changed = false;
-        if let Some(painted) = open.session.poll_paint().filter(|_| open.dark == dark) {
+        // What was painted of the text as it was before is dropped there.
+        let window = open.view.window();
+        if let Some(painted) = window.and_then(|w| open.session.poll_paint(w, dark)) {
             changed = open.view.paint(painted);
         }
         if open.dark != dark {
@@ -419,6 +431,7 @@ impl AppCore {
             page: None,
             made: false,
             making: None,
+            looks_again: None,
             asked_form: false,
         });
         self.fit_text();
@@ -622,6 +635,16 @@ impl AppCore {
         true
     }
 
+    /// Somebody has copied something else. What's still being read for the clipboard mustn't take its place.
+    pub(super) fn forget_text_copy(&mut self) {
+        if let Some(open) = &mut self.text_view.open {
+            open.session.forget_copy();
+            if let Some(other) = &mut open.other {
+                other.session.forget_copy();
+            }
+        }
+    }
+
     fn take_copied_text(&mut self) {
         let got = self
             .text_view
@@ -790,6 +813,13 @@ impl AppCore {
         }
         if let Some(open) = &mut self.text_view.open {
             (open.other, open.page, open.making) = (None, None, None);
+            // Its places were in the old encoding. It looks for the same words again once the file is read anew.
+            open.looks_again = open
+                .search
+                .take()
+                .map(|s| s.what)
+                .or(open.looks_again.take());
+            open.view.show_found(None);
             open.session.choose(encoding);
             self.go_on_reading(true);
         }

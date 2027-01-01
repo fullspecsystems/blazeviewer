@@ -1,20 +1,23 @@
 //! The text view for the Mac (task #173): what `blaze_app_core::text_file::view` has on the screen, line by line. AppKit counts letters
 //! in UTF-16, the core in UTF-8, and here's where one becomes the other.
 
+use std::path::Path;
 use std::time::Instant;
 
 use blaze_app_core::app_core_impl::text_file::TextSettings;
 use blaze_app_core::app_core_impl::text_forms::PageMove;
 use blaze_app_core::settings::AsFits;
 use blaze_app_core::text_file::encoding::Encoding;
-use blaze_app_core::text_file::markdown::Leads;
+use blaze_app_core::text_file::markdown::{self, Leads};
 use blaze_app_core::text_file::shown::Stands;
 use blaze_app_core::text_file::theme;
 
 use crate::{ffi, AppCoreHandle};
 
 fn utf16(text: &str, at: u32) -> u32 {
-    text[..at as usize].encode_utf16().count() as u32
+    text[..text.floor_char_boundary(at as usize)]
+        .encode_utf16()
+        .count() as u32
 }
 
 /// The byte where the sign is that has this UTF-16 unit, or the end of the text.
@@ -154,8 +157,9 @@ impl AppCoreHandle {
         // They're in order, so the letters are counted once.
         let (mut byte, mut unit) = (0, 0);
         let mut count = |to: u32| {
-            unit += line.text[byte..to as usize].encode_utf16().count() as u32;
-            byte = to as usize;
+            let to = line.text.floor_char_boundary(to as usize).max(byte);
+            unit += line.text[byte..to].encode_utf16().count() as u32;
+            byte = to;
             unit
         };
         for s in &line.spans {
@@ -239,6 +243,12 @@ impl AppCoreHandle {
             Leads::Here(heading) => format!("#{heading}"),
             Leads::File(_) | Leads::Nowhere => String::new(),
         }
+    }
+
+    /// Where the page's file is, for [`page_picture_is_inside`].
+    pub(crate) fn text_page_folder(&self) -> String {
+        let folder = self.core.page_folder();
+        folder.map_or(String::new(), |f| f.to_string_lossy().into_owned())
     }
 
     pub(crate) fn text_page_picture(&self, link: &str) -> String {
@@ -354,4 +364,9 @@ mod tests {
         let bytes: Vec<_> = (0..6).map(|at| utf8(text, at)).collect();
         assert_eq!(bytes, [0, 1, 3, 3, 7, 8]);
     }
+}
+
+/// Asks the disk, so never on the main thread.
+pub(crate) fn page_picture_is_inside(folder: &str, picture: &str) -> bool {
+    markdown::is_inside(Path::new(folder), Path::new(picture))
 }

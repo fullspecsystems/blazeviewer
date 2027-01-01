@@ -4,7 +4,7 @@
 
 use encoding_rs as rs;
 
-use super::rows::Unit;
+use super::rows::{Pairs, Unit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Encoding {
@@ -84,11 +84,10 @@ impl Encoding {
         match self {
             Encoding::Utf16Le => Unit::Utf16Le,
             Encoding::Utf16Be => Unit::Utf16Be,
-            Encoding::ShiftJis
-            | Encoding::EucJp
-            | Encoding::Gb18030
-            | Encoding::Big5
-            | Encoding::EucKr => Unit::Mixed,
+            Encoding::ShiftJis => Unit::Mixed(Pairs::Jis),
+            Encoding::Gb18030 => Unit::Mixed(Pairs::Gb),
+            Encoding::EucJp => Unit::Mixed(Pairs::EucJp),
+            Encoding::Big5 | Encoding::EucKr => Unit::Mixed(Pairs::Two),
             _ => Unit::Byte,
         }
     }

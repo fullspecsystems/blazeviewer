@@ -2142,3 +2142,31 @@ fn esc_stops_a_long_command() {
         assert_eq!(r.files("prints").len(), 60, "{}", r.said());
     }
 }
+
+/// Somebody who sees all files in Browse means exactly the one on the screen, also with Quick Sort. Otherwise what belongs to it goes along.
+#[test]
+fn quick_sort_takes_only_the_photo_when_all_files_are_listed() {
+    for (slot, folder) in [(0, "keepers"), (1, "prints")] {
+        for all in [false, true] {
+            let mut r = rig(&format!("exactly{slot}{all}"), &ABCDE);
+            std::fs::write(r.dir.0.join("photos/a.txt"), "about a").unwrap();
+            if all {
+                r.core.toggle_browse();
+                r.core.browse_to(r.dir.0.join("photos"));
+                r.core.browse_set_all_files(true);
+                assert!(r.core.sees_all_files());
+            }
+            r.core.mark_resolved(0);
+            r.core.quick_sort_to_slot(slot);
+            r.finish_sorting();
+            let along = r.dir.0.join(folder).join("a.txt").exists();
+            assert!(r.dir.0.join(folder).join("a.jpg").exists());
+            assert_eq!(along, !all, "{folder}, all files: {all}");
+            r.core.undo();
+            r.finish_sorting();
+            r.settle();
+            assert!(r.dir.0.join("photos/a.txt").exists() && r.dir.0.join("photos/a.jpg").exists());
+            assert!(!r.dir.0.join(folder).join("a.txt").exists());
+        }
+    }
+}

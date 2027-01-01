@@ -554,3 +554,69 @@ fn how_fast_a_text_is() {
     let size = long.len() as f64 / 1e6;
     said(&format!("a step of scrolling in {size:.0} MB"), steps);
 }
+
+/// What somebody looks for goes on in another encoding, with its places there.
+#[test]
+fn another_encoding_looks_for_the_same_words_again() {
+    let mut b = files(&[("a.txt", "ää one\nää one")]);
+    b.core.text_find("one");
+    b.settle();
+    assert_eq!(b.core.text_search().map(|s| s.count), Some(2));
+    b.core.choose_text_encoding(Some(Encoding::Utf16Le));
+    b.settle();
+    assert_eq!(
+        b.core.text_search().map(|s| s.count),
+        Some(0),
+        "there's no such word"
+    );
+    b.core.choose_text_encoding(None);
+    b.settle();
+    let search = b.core.text_search().unwrap();
+    assert_eq!((search.at, search.count), (1, 2));
+    let frame = b.core.text_frame().unwrap();
+    assert!(frame.lines.iter().all(|l| l.found.len() == 1));
+}
+
+/// A path that was copied after a text stays on the clipboard, however long the text takes.
+#[test]
+fn a_late_copy_doesnt_replace_a_newer_one() {
+    let mut b = files(&[("a.txt", &numbered(100))]);
+    b.core.dispatch_action(Action::SelectAll);
+    b.core.dispatch_action(Action::Copy);
+    b.core.dispatch_action(Action::CopyPath);
+    b.core.effects.clear();
+    std::thread::sleep(Duration::from_millis(50));
+    b.settle();
+    assert!(clipboard_text_effects(&b.core).is_empty());
+}
+
+/// From deep in a line of three megabytes the lines after it are still known by their numbers, and nothing is read over and over for it.
+#[test]
+fn a_line_after_a_very_long_one_has_its_number() {
+    let text = "x".repeat(3 << 20) + "\nend\nof it\n";
+    let mut b = files(&[("a.log", &text)]);
+    b.key(BlazeKey::End);
+    let frame = b.core.text_frame().unwrap();
+    let ends: Vec<_> = frame
+        .lines
+        .iter()
+        .rev()
+        .take(2)
+        .map(|l| (l.text.as_str(), l.number))
+        .collect();
+    assert_eq!(ends, [("of it", Some(3)), ("end", Some(2))]);
+}
+
+/// A window with room for many lines of a file that's one line of megabytes.
+#[test]
+fn a_huge_line_can_be_read_in_a_tall_window() {
+    let text = "{\"a\": 1}, ".repeat(3 << 20 >> 3);
+    let mut b = files(&[("a.log", &text)]);
+    b.core.toggle_text_wrap();
+    b.core.text_resize(90.0, 200);
+    b.settle();
+    b.core.text_scroll_to(0.5);
+    b.settle();
+    assert_eq!(b.core.text_trouble(), None);
+    assert!(b.core.text_frame().unwrap().lines.len() >= 90);
+}

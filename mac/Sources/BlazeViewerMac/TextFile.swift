@@ -637,8 +637,11 @@ final class TextTroubleView: NSView {
         moved()
     }
 
+    /// The keys are the viewer's from now on, and no longer the list's in Browse.
+    func textTouched() { model?.browse.leave() }
+
     func textPress(line: Int, at: Int, clicks: Int, extend: Bool) {
-        model?.browse.leave()
+        textTouched()
         core.text_press(UInt(line), UInt(at), UInt32(clicks), extend)
         moved()
     }

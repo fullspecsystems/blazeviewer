@@ -1701,6 +1701,7 @@ impl AppCore {
     /// double-click.
     pub(super) fn browse_look(&mut self) {
         self.browse.looks_soon = false;
+        self.browse.looking = None; // they've gone on from that file, also when this one is on the screen already
         let view = self.browse_view();
         let Some(row) = view.focus.filter(|_| !self.space_toggles_video()) else {
             return;
@@ -1752,7 +1753,12 @@ impl AppCore {
                 // Return may still be held down while another program is asked about.
                 Some(_) if self.dialog_open => {}
                 Some(path) if crate::text_file::enabled() => {
-                    let looking = Looking::at(path, &self.tree_readers, self.now);
+                    let now = (
+                        self.content_gen,
+                        self.displayed_item,
+                        self.browse.place.clone(),
+                    );
+                    let looking = Looking::at(path, &self.tree_readers, self.now, now);
                     self.browse.looking = Some(looking);
                 }
                 Some(path) => self.open_elsewhere(path),
@@ -1773,6 +1779,16 @@ impl AppCore {
 
     /// A file whose name says nothing has been looked into. A text is opened here, and anything else is for another program.
     fn open_whats_looked_into(&mut self) {
+        // Somebody has gone on to another file or folder, or has closed Browse.
+        let now = (
+            self.content_gen,
+            self.displayed_item,
+            self.browse.place.clone(),
+        );
+        let left = |l: &mut Looking| !self.browse.visible || l.before != now;
+        if self.browse.looking.take_if(left).is_some() {
+            return;
+        }
         let Some(looking) = &self.browse.looking else {
             return;
         };
@@ -1815,6 +1831,7 @@ impl AppCore {
     /// Show a file in the viewer.
     fn show_row(&mut self, at: At) -> bool {
         self.browse.plays = None;
+        self.browse.looking = None; // somebody wants to see this one
         let Some(spot) = self.browse_spot(at) else {
             return false;
         };

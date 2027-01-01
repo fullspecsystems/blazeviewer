@@ -380,3 +380,86 @@ fn a_file_in_an_archive_is_read_once() {
     assert_eq!(wait_copy(&mut session).unwrap(), "two\n");
     assert_eq!(packed.0.load(Ordering::Relaxed), 1);
 }
+
+/// Another program changes one word deep in the file, and its length stays. That's another file, and nobody copies words that aren't on the screen.
+#[test]
+fn an_edit_in_the_middle_is_seen() {
+    let text = "line of text\n".repeat(2000);
+    let (_dir, path, mut session) = a_file(&text);
+    let window = look(&mut session, 0, 0, 9);
+    let mut file = File::options().write(true).open(&path).unwrap();
+    std::io::Seek::seek(&mut file, io::SeekFrom::Start(13_000)).unwrap();
+    file.write_all(b"LINE").unwrap();
+    drop(file);
+    session.copy(13_000, 13_012, window.encoding);
+    assert_eq!(wait_copy(&mut session), Err(Trouble::Changing));
+    let window = look(&mut session, 13_000, 0, 1);
+    assert_eq!(
+        (words(&window)[0].as_str(), window.edition),
+        ("LINE of text", 1)
+    );
+}
+
+/// Somebody counts while the log grows. The old end isn't the end, and half a letter there isn't counted twice.
+#[test]
+fn a_log_that_grows_while_its_lines_are_counted() {
+    let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.log");
+    let mut all = vec![0xFF, 0xFE];
+    all.extend(wide(&"line\n".repeat(300_000)));
+    let more = wide(&"more\n".repeat(1000));
+    all.push(more[0]);
+    std::fs::write(&path, &all).unwrap();
+    let mut session = Session::new(Input::File(path.clone()), Readers::default());
+    look(&mut session, 0, 0, 9);
+    let mut file = File::options().append(true).open(&path).unwrap();
+    file.write_all(&more[1..]).unwrap();
+    drop(file);
+    let end = Instant::now() + Duration::from_secs(20);
+    while session.total() != Some(301_000) {
+        assert!(Instant::now() < end, "{:?}", session.total());
+        look(&mut session, 0, 0, 9);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let window = look(&mut session, u64::MAX, 2, 0);
+    assert_eq!(window.lines.last().unwrap().number, Some(300_999));
+    assert_eq!(window.edition, 0);
+}
+
+/// Colours that were asked for before somebody chose another encoding are for other letters.
+#[test]
+fn colours_of_another_encoding_are_dropped() {
+    let (_dir, _, mut session) = a_file(&"fn main() {}\n".repeat(50));
+    let first = look(&mut session, 0, 0, 9);
+    for late in [false, true] {
+        session.paint("a.rs", &first, (0, 100), true);
+        if late {
+            session.choose(Some(Encoding::Utf16Le));
+        }
+        let now = look(&mut session, 0, 0, 9);
+        assert_eq!(session.is_of_now(&first), !late);
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut got = None;
+        while session.waits() && got.is_none() {
+            assert!(Instant::now() < end);
+            got = session.poll_paint(&now, true);
+        }
+        assert_eq!(got.is_some(), !late);
+    }
+}
+
+/// Somebody goes through a folder on a slow drive. What nobody looks at any more doesn't take a thread when its turn comes.
+#[test]
+fn whats_left_behind_isnt_read_any_more() {
+    let (_dir, _, mut session) = a_file("one");
+    session.look(Look {
+        at: 0,
+        above: 0,
+        below: 9,
+        columns: 0,
+    });
+    let gone = Arc::clone(&session.gone);
+    drop(session);
+    assert!(gone.load(Ordering::Relaxed));
+}

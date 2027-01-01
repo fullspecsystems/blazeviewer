@@ -157,8 +157,12 @@ impl AppCore {
         self.text_view.page_selected = something;
     }
 
+    pub fn page_folder(&self) -> Option<&Path> {
+        self.source.beside(self.open_text()?.item)
+    }
+
     /// The file on a disk that a picture in the page is. Only from the file's folder or one in it, and never from anywhere else: a page
-    /// that's looked at fetches nothing.
+    /// that's looked at fetches nothing. Before it's read, a worker asks [`markdown::is_inside`].
     pub fn page_picture(&self, link: &str) -> Option<PathBuf> {
         let Leads::File(to) = markdown::leads(link) else {
             return None;
@@ -166,8 +170,7 @@ impl AppCore {
         let inside = !to
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir));
-        let folder = self.source.beside(self.open_text()?.item)?;
-        inside.then(|| folder.join(to))
+        inside.then_some(self.page_folder()?.join(to))
     }
 
     /// Where the keys have gone in it since the host last asked.
@@ -216,9 +219,8 @@ impl AppCore {
 
     /// A file has just opened. If the last one of its kind was formatted, so is this one.
     pub(super) fn open_in_its_form(&mut self) {
-        let open = self
-            .open_text()
-            .filter(|o| !o.asked_form && o.view.window().is_some());
+        let fresh = |o: &&Open| o.view.window().is_some_and(|w| o.session.is_of_now(w));
+        let open = self.open_text().filter(|o| !o.asked_form && fresh(o));
         if open.is_none() {
             return;
         }
@@ -243,6 +245,11 @@ impl AppCore {
         let (Some(window), Some(form)) = (open.view.window(), form) else {
             return;
         };
+        // It's being read in another encoding. This one is made from what comes then.
+        if !open.session.is_of_now(window) {
+            open.asked_form = false;
+            return;
+        }
         let most = match form {
             Form::Markdown => markdown::MOST,
             _ => MOST,

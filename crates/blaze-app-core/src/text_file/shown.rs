@@ -65,6 +65,19 @@ pub fn drawn_at(encoding: Encoding, bytes: &[u8], place: usize) -> usize {
     at
 }
 
+/// The same for many places at once, from the first to the last. One by one, a row with a thousand of them would be read a thousand times.
+pub fn drawn_at_each(encoding: Encoding, bytes: &[u8], places: &[usize]) -> Vec<u32> {
+    let (mut at, mut drawn_at) = (0u32, Vec::with_capacity(places.len()));
+    each(encoding, bytes, |from, _, drawn, _| {
+        while places.get(drawn_at.len()).is_some_and(|p| *p <= from) {
+            drawn_at.push(at);
+        }
+        at += drawn.len() as u32;
+    });
+    drawn_at.resize(places.len(), at);
+    drawn_at
+}
+
 /// Where each of these places in the row's plain text is drawn. They're bytes of it as UTF-8, from the first to the last.
 pub fn drawn_along(encoding: Encoding, bytes: &[u8], places: &[usize]) -> Vec<u32> {
     let mut plain = Vec::new();

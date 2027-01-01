@@ -289,6 +289,14 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(at, .init(row: 2))
         at.find("x", ["All Files"])
         XCTAssertEqual(at, .init(row: 2))
+        // The folder changes meanwhile: the keys stay with their kind, and with none that isn't there any more.
+        at = .init(row: 2, eye: true)
+        XCTAssertEqual(at.after([5, 7, 9], [3, 5, 7], 1), .init(row: 3, eye: true))
+        XCTAssertNil(at.after([5, 7, 9], [5, 9], 1))
+        XCTAssertEqual(BrowseKindsPlace().after([5], [], 1), BrowseKindsPlace(), "All Files is always there")
+        at = .init(row: 9)
+        at.go(.right, eyes)
+        XCTAssertEqual(at, .init(row: 3))
     }
 
     /// Files that Blaze can't show are listed when somebody wants all of them, and a folder with nothing else says that they're there.
