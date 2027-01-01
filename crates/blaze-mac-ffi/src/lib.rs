@@ -1422,7 +1422,8 @@ impl AppCoreHandle {
     /// the prefetch ring does.
     /// Whether the cell is a text file, which has its system's icon.
     fn thumb_text(&self, i: usize) -> bool {
-        self.core.item_is_text(i)
+        let kind = blaze_app_core::video::small_kind(self.core.source.as_ref(), i);
+        matches!(kind, blaze_app_core::LibraryItemKind::Text(_))
     }
 
     fn thumb_archive(&self, i: usize) -> bool {

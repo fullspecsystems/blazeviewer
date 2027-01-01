@@ -170,6 +170,13 @@ impl AppCore {
         self.forget_details(item);
         self.recognized_text.remove(&item);
         self.descriptions.remove(&item);
+        // And what's still at work on the old one: its answer would be shown, or even spoken, for the new one.
+        if self.text_scan.as_ref().is_some_and(|s| s.item == item) {
+            self.text_scan = None;
+        }
+        if self.describe_scan.as_ref().is_some_and(|s| s.item == item) {
+            self.describe_scan = None;
+        }
         self.failed.remove(&item);
         self.failed_reason.remove(&item);
         self.preview_resident.remove(&item);

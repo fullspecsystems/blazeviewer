@@ -791,7 +791,8 @@ pub fn resolve_source(
         Source::Explicit(files) => {
             let paths: Vec<PathBuf> = files
                 .iter()
-                .filter(|p| admits_library_file(p, shown.with_audio()))
+                // Somebody has chosen each of them, whatever a folder shows.
+                .filter(|p| admits_library_file(p, Shown::ALL))
                 .cloned()
                 .collect();
             let root = files
@@ -819,6 +820,9 @@ pub fn resolve_scan(
     shown: Shown,
     progress: Option<&ScanProgress>,
 ) -> Resolved {
+    if let Source::Scan { roots, recursive } = source {
+        (roots.iter()).for_each(|r| text_file::proven::look_again_in(r, *recursive));
+    }
     if let open::Cursor::At(p) = cursor {
         text_file::proven::look(p);
     }
@@ -929,6 +933,7 @@ pub fn stream_scan(
     progress: ScanProgress,
     tx: std::sync::mpsc::Sender<(u64, ScanUpdate)>,
 ) {
+    (roots.iter()).for_each(|r| text_file::proven::look_again_in(r, recursive));
     if let open::Cursor::At(p) = &cursor {
         text_file::proven::look(p);
     }

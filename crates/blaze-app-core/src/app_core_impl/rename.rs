@@ -88,6 +88,7 @@ impl AppCore {
             .iter()
             .map(|(old, new)| (path_id(old), path_id(new)))
             .collect();
+        crate::text_file::proven::follow(renamed);
         self.selection.rename(renamed, &ids);
         self.rename_window_follows(|p| {
             let new = renamed.iter().find(|(old, _)| old == p);

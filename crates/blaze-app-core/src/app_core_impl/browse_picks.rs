@@ -564,6 +564,29 @@ impl AppCore {
         files
     }
 
+    /// Those of them that are files of their own. A caption in the list is there as one of the other files, and isn't counted either.
+    pub(super) fn found_to_view(&self) -> Vec<PathBuf> {
+        use crate::text_file::beside::{in_their_folders, Here};
+        let found = self.found_files().map(Path::to_path_buf).collect();
+        let Some((rows, listing)) = self.browse_rows().and_then(|r| Some((r, r.listing()?))) else {
+            return found;
+        };
+        if rows.others == 0 {
+            return found;
+        }
+        // As the rows were made: by all that's in the folder, whatever the filter has left.
+        let files = (0..listing.len()).filter_map(|e| Some((e, listing.path(e)?)));
+        let files = files.filter(|&(e, _)| listing.folder(e).is_none());
+        let here = in_their_folders(files.map(|(e, path)| (e, path.parent(), listing.name(e))));
+        let aside: HashSet<&Path> = here
+            .iter()
+            .filter(|(_, here)| **here == Here::Sidecar)
+            .filter_map(|(&e, _)| listing.path(e))
+            .collect();
+        let own = |p: &PathBuf| !aside.contains(p.as_path());
+        found.into_iter().filter(own).collect()
+    }
+
     fn is_listed(&self, spot: &Spot) -> bool {
         self.browse_rows().is_some_and(|r| r.has(spot.entry))
     }
@@ -626,7 +649,7 @@ impl AppCore {
             Opens::Listed => self.browse_view_folder(None),
             // What somebody sees is what they get (Fabio, 2026-12-29): three were found, and the whole folder was opened.
             Opens::Found(_) => {
-                let found: Vec<PathBuf> = self.found_files().map(Path::to_path_buf).collect();
+                let found = self.found_to_view();
                 match &found[..] {
                     [_] => self.open_paths(found, None),
                     _ => self.view_together(found),

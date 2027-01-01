@@ -19,6 +19,11 @@ impl AppCore {
                 false => crate::command_target::NOTHING_SELECTED,
             });
         }
+        self.copy_files(files, cut);
+    }
+
+    /// Put these on the clipboard.
+    pub(super) fn copy_files(&mut self, files: Vec<PathBuf>, cut: bool) {
         // Pasted in File Explorer, what was cut leaves its folder. Nothing leaves a photo library by way of Blaze.
         if cut && !Self::may_be_moved_away(&files) {
             return self.show_toast(crate::delete::IN_PHOTO_LIBRARY);

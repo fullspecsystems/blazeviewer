@@ -1254,6 +1254,13 @@ pub fn decode_item_cancellable(
         crate::decode_pool::has_read(cancel)?;
         return doc.decode(source.page(item).unwrap_or(0), fit);
     }
+    // A name that says nothing: nobody reads gigabytes to find out that it's no picture.
+    let art = crate::scene_art::is_art_name(source.name(item));
+    let name = item_decode_name(source, item);
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    if !art && !blaze_decode::is_supported_extension(ending) {
+        return Err(DecodeError::Unsupported);
+    }
     // PB_PERF (#106.2): split the two costs a decode actually pays — reading the encoded
     // bytes (for a ZIP over SMB, a fresh 39 MB network read; the byte cache (#106.1) will
     // target exactly this) versus decoding them. The 7 s first-photo is one of these; this
@@ -1263,7 +1270,7 @@ pub fn decode_item_cancellable(
     let read = Instant::now();
     // A piece of scene art is never more than 16 MB: a file of gigabytes with one of its endings is refused by its size, before
     // it's read (task #173). Everything else is an image by what it is, and is read whole.
-    let (bytes, revision) = match crate::scene_art::is_art_name(source.name(item)) {
+    let (bytes, revision) = match art {
         true => crate::scene_art::bytes_and_revision(source, item)
             .map_err(crate::scene_art::read_error)?,
         false => source

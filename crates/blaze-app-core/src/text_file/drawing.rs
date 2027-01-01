@@ -31,7 +31,9 @@ fn openscad_is_there() -> bool {
 
 /// What the viewer shows instead of the picture, if it shows the source.
 pub(crate) fn source_of(name: &str) -> Option<TextKind> {
-    (as_source() && !AS_FILES.get() && is_drawing(name)).then_some(TextKind::Code)
+    // A design's picture is another program's work, and nobody who reads its source has asked for that.
+    let picture = AS_FILES.get() && !ends_with(name, "scad");
+    (as_source() && !picture && is_drawing(name)).then_some(TextKind::Code)
 }
 
 /// Whether a program has squeezed this `.svg` into a few endless lines. Asks the disk, so only on a worker. Nothing is downloaded for it.
@@ -88,7 +90,7 @@ thread_local! {
     static AS_FILES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Until it's dropped, drawings are pictures for this thread whatever the viewer shows: it makes their small pictures.
+/// Until it's dropped, an `.svg` is a picture for this thread whatever the viewer shows: it makes the small ones.
 pub(crate) struct AsFiles(bool);
 
 impl AsFiles {

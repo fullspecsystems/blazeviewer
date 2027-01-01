@@ -800,7 +800,7 @@ impl AppCore {
             Action::CompareToggle => self.compare_toggle_cmd(),
             // A PDF text selection first (#182), else the picture.
             Action::Copy => {
-                if !self.copy_pdf_text() {
+                if !self.copy_pdf_text() && !self.copy_text_as_file() {
                     self.copy_image();
                 }
             }
@@ -1111,6 +1111,7 @@ impl AppCore {
                 self.refresh_theme();
             }
             CoreEvent::FocusLost => {
+                self.captions.look_again(); // somebody may edit it in another program
                 self.held.clear();
                 self.export_flick_release_all();
                 self.pointer_nav = None; // mouse-up normally ends it; this is the safety net

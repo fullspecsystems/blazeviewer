@@ -301,6 +301,12 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
     file_kind(source, item)
 }
 
+/// What its small picture is of: an `.svg` has one also while the viewer shows its source.
+pub fn small_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
+    let _pictures = crate::text_file::drawing::AsFiles::now();
+    item_kind(source, item)
+}
+
 /// What the file is, also while the viewer shows the source of a drawing instead of its picture ([`item_kind`]).
 pub fn file_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
     if let Some(said) = source.path(item).and_then(crate::text_file::proven::known) {

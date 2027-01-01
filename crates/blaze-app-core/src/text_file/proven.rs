@@ -35,6 +35,63 @@ pub fn unsay(path: &Path) {
     }
 }
 
+/// These files have other names now, and they're still what they were. A `README` that's called `Journal` now has a name that says nothing.
+pub fn follow(renamed: &[(PathBuf, PathBuf)]) {
+    let by_name = |path: &Path| {
+        let text = super::kind_of(path.file_name()?.to_str()?);
+        text.map(LibraryItemKind::Text)
+    };
+    // Two can have changed places.
+    let kinds: Vec<_> = {
+        let mut said = lock();
+        let mut known = |old: &PathBuf| said.as_mut().and_then(|said| said.remove(old));
+        renamed
+            .iter()
+            .map(|(old, _)| known(old).or_else(|| by_name(old)))
+            .collect()
+    };
+    for ((_, new), kind) in renamed.iter().zip(kinds) {
+        let Some(kind) = kind else { continue };
+        if is_unclear(new) {
+            say(new, kind);
+        }
+    }
+}
+
+/// Whether a look has found a text in this folder itself. Asks no disk.
+pub fn knows_texts_in(folder: &Path) -> bool {
+    let text = |kind: &LibraryItemKind| matches!(kind, LibraryItemKind::Text(_));
+    let here =
+        |(path, kind): (&PathBuf, &LibraryItemKind)| text(kind) && path.parent() == Some(folder);
+    ANY.load(Ordering::Relaxed) && lock().as_ref().is_some_and(|said| said.iter().any(here))
+}
+
+/// A folder is read, on a worker: look once more into its `.ts` and `.mts` that are known. Another program can have put a recording where the
+/// code was, and that would be left out as code.
+pub fn look_again_in(folder: &Path, recursive: bool) {
+    if !ANY.load(Ordering::Relaxed) {
+        return;
+    }
+    let inside = |p: &&PathBuf| match recursive {
+        true => p.starts_with(folder),
+        false => p.parent() == Some(folder),
+    };
+    let known: Vec<PathBuf> = match lock().as_ref() {
+        Some(said) => {
+            let shared = said.keys().filter(|p| shares_its_ending(p));
+            shared.filter(inside).cloned().collect()
+        }
+        None => return,
+    };
+    known.iter().for_each(|path| look(path));
+}
+
+/// TypeScript or a recording.
+fn shares_its_ending(path: &Path) -> bool {
+    let ending = path.extension().unwrap_or_default();
+    ["ts", "mts"].iter().any(|e| ending.eq_ignore_ascii_case(e))
+}
+
 /// What a look into this file has said, if there was one. Asks no disk.
 pub fn known(path: &Path) -> Option<LibraryItemKind> {
     if !ANY.load(Ordering::Relaxed) {
@@ -52,11 +109,10 @@ pub fn is_unsure(path: &Path) -> bool {
 
 /// A file with this name has to be looked into before anybody can say what it is.
 fn is_unclear(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+    if path.file_name().and_then(|n| n.to_str()).is_none() {
         return false;
-    };
-    let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
-    let shared = ["ts", "mts"].iter().any(|e| e.eq_ignore_ascii_case(ending));
+    }
+    let shared = shares_its_ending(path);
     // It can be another file by now than the one that somebody looked into.
     let said = matches!(known(path), Some(LibraryItemKind::Text(_)));
     shared || said || crate::video::classify_library_file(path).is_none()
@@ -169,6 +225,45 @@ pub fn say(path: &Path, kind: LibraryItemKind) {
 
 #[cfg(test)]
 mod tests {
+    /// A name that says nothing goes on being what a look has said, under another name as well. Without that it was read whole, as a picture.
+    #[test]
+    fn a_new_name_is_still_the_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("Shopping"), "milk").unwrap();
+        look(&at("Shopping"));
+        let text = Some(LibraryItemKind::Text(TextKind::Document));
+        assert_eq!(known(&at("Shopping")), text);
+        let to = |old: &str, new: &str| (at(old), at(new));
+        follow(&[
+            to("README", "Journal"),
+            to("Shopping", "List"),
+            to("a.jpg", "Photo"),
+            to("b.txt", "c.txt"),
+        ]);
+        assert_eq!((known(&at("Journal")), known(&at("List"))), (text, text));
+        for other in ["README", "Shopping", "Photo", "c.txt"] {
+            assert_eq!(known(&at(other)), None, "{other}");
+        }
+    }
+
+    /// Somebody replaces a TypeScript file with a recording of that name, and opens the folder again.
+    #[test]
+    fn a_folder_is_read_with_what_is_there_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("clip.mts");
+        std::fs::write(&clip, "export const a = 1;").unwrap();
+        look(&clip);
+        assert!(matches!(known(&clip), Some(LibraryItemKind::Text(_))));
+        let mut packets = vec![0u8; 188 * 20];
+        packets.iter_mut().step_by(188).for_each(|b| *b = 0x47);
+        std::fs::write(&clip, packets).unwrap();
+        look_again_in(&dir.path().join("elsewhere"), true);
+        assert!(matches!(known(&clip), Some(LibraryItemKind::Text(_))));
+        look_again_in(dir.path(), false);
+        assert!(matches!(known(&clip), Some(LibraryItemKind::Video(_))));
+    }
+
     use super::*;
     use crate::video::classify_library_file;
 

@@ -75,7 +75,8 @@ impl AppCore {
         // The words of a karaoke song need no engine, so they're there in every build.
         let words = lyrics()
             || shell && !silent && (sound || film) && (own || self.transcription_available());
-        let pictures = !sound || !words;
+        // A text file has its words on the screen, and isn't described (the owner, 2027-01-01).
+        let pictures = (!sound || !words) && !item.is_some_and(|i| self.item_is_text(i));
         [true, pictures, pictures, words]
     }
 

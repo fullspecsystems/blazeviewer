@@ -58,7 +58,9 @@ impl Beside {
         names: impl Iterator<Item = &'a OsStr> + Clone,
     ) -> Option<Self> {
         let text = |name: &OsStr| name.to_str().and_then(super::kind_of);
-        if !super::enabled() || !names.clone().any(|n| text(n).is_some()) {
+        // One whose name says nothing can be known as a text, because somebody has opened it.
+        let known = || folder.is_some_and(super::proven::knows_texts_in);
+        if !super::enabled() || !(names.clone().any(|n| text(n).is_some()) || known()) {
             return None;
         }
         let mut here = Beside::default();
@@ -116,7 +118,7 @@ impl Beside {
             let only = self.stems.get(stem).is_some_and(|s| s.songs == 1);
             return only || self.names.get(stem) == Some(&true);
         }
-        if crate::quick_sort::TEXTS.contains(&ending) {
+        if crate::quick_sort::SIDECAR_EXTS.contains(&ending) {
             let sure = self.stems.get(stem).is_some_and(|s| !s.unsure);
             return sure || self.names.contains_key(stem);
         }
@@ -134,11 +136,14 @@ impl Beside {
     }
 
     pub fn is(&self, name: &OsStr) -> Here {
-        let Some(name) = name.to_str().filter(|n| super::kind_of(n).is_some()) else {
+        let Some(name) = name.to_str() else {
             return Here::Else;
         };
+        // A photo's `.xmp` is that, also when somebody has opened it once and Blaze knows it's a text.
         if self.is_sidecar(name) {
             Here::Sidecar
+        } else if super::kind_of(name).is_none() {
+            Here::Else
         } else if self.texts > self.others {
             Here::Fits
         } else {
@@ -207,6 +212,39 @@ mod tests {
         all.iter()
             .find(|(n, _)| n == name)
             .map_or(Here::Else, |(_, h)| *h)
+    }
+
+    /// Somebody has opened a photo's `.xmp` once, so Blaze knows that it's a text. It still belongs to the photo, goes along with it, and so has no
+    /// place of its own in the viewer.
+    #[test]
+    fn a_photos_edits_stay_its_own_after_somebody_has_read_them() {
+        let _on = super::super::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        for name in ["p.jpg", "p.xmp", "q.xmp"] {
+            std::fs::write(at(name), "<x:xmpmeta/>").unwrap();
+        }
+        let deck = || {
+            let source = blaze_core::open::Source::Scan {
+                roots: vec![dir.path().into()],
+                recursive: false,
+            };
+            let (first, all) = (blaze_core::open::Cursor::First, crate::scan::Shown::ALL);
+            let found = crate::scan::resolve_scan(&source, &first, all, None).source;
+            let name = |i| found.path(i).unwrap().file_name().unwrap().to_owned();
+            let mut names: Vec<_> = (0..found.len()).map(name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(deck(), ["p.jpg"]);
+        for name in ["p.xmp", "q.xmp"] {
+            super::super::proven::look(&at(name));
+        }
+        assert_eq!(
+            deck(),
+            ["p.jpg", "q.xmp"],
+            "the other one belongs to nothing"
+        );
     }
 
     #[test]

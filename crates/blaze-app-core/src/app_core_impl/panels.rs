@@ -906,9 +906,18 @@ impl AppCore {
         }
         // Its words are text already, and nothing of it is sent anywhere.
         if self.displayed_item.is_some_and(|i| self.item_is_text(i)) {
-            return Some("This is a text file, not a picture".into());
+            return Some("Only pictures can be described".into());
         }
         self.song_card().map(|_| NO_COVER.into())
+    }
+
+    /// Describe and Ask are about pictures. Says so for a text, and whether it's one.
+    pub(super) fn says_its_a_text(&mut self) -> bool {
+        let text = self.displayed_item.is_some_and(|i| self.item_is_text(i));
+        if text {
+            self.show_toast("Only pictures can be described");
+        }
+        text
     }
 
     /// The title of that note: what the file is, when Blaze doesn't support it yet.

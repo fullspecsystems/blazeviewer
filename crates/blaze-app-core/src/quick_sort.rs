@@ -351,7 +351,7 @@ fn unique_name_for_group(
 /// This list is the reason quick sort moves sidecars at all: filing an image out of a training
 /// set and orphaning its label file corrupts the set *silently*, which is the worst failure
 /// mode a sort tool can have.
-const SIDECAR_EXTS: &[&str] = &[
+pub(crate) const SIDECAR_EXTS: &[&str] = &[
     "xmp", "txt", "json", "yaml", "yml", "aae", "thm", "pp3", "dop", "on1", "arp",
 ];
 

@@ -509,15 +509,28 @@ impl AppCore {
         None
     }
 
-    /// From now on, all drawings show as their source, or as pictures again. The one on the screen is read anew, and what was decoded ahead of it
-    /// goes with that.
+    /// It changes its side, and hasn't been shown with the new one yet. If nobody had seen the old one either, nobody knows which file this is, and
+    /// Delete or Quick Sort have to wait.
+    pub(super) fn drawing_is_on_its_way(&self) -> bool {
+        let shown = self
+            .presented_epoch
+            .is_some_and(|at| at >= self.content_epoch);
+        let here = self.drawing_on_screen();
+        here.is_some() && here == self.text_view.turning && !shown
+    }
+
+    /// From now on, all drawings show as their source, or as pictures again. The file on the screen is read anew if it's one, or if there's one
+    /// near it: what was decoded ahead is the other side.
     pub(super) fn show_drawings(&mut self, source: bool) {
         use crate::text_file::drawing;
         if drawing::as_source() == source {
             return;
         }
+        let unseen = self.text_is_unseen();
         drawing::show_source(source);
-        let is_one = |core: &Self, item: usize| drawing::is_drawing(core.source.name(item));
+        let is_one = |core: &Self, item: usize| {
+            item < core.source.len() && drawing::is_drawing(core.source.name(item))
+        };
         let known = self.meta_cache.keys().chain(self.failed.iter()).copied();
         for item in known.collect::<Vec<_>>() {
             if is_one(self, item) {
@@ -527,9 +540,17 @@ impl AppCore {
                 self.forget_details(item);
             }
         }
-        if let Some(item) = self.displayed_item.filter(|&i| is_one(self, i)) {
+        let Some(here) = self.displayed_item else {
+            return;
+        };
+        let one = is_one(self, here);
+        if one {
             self.leave_live_model();
-            self.read_again(item, None);
+            self.text_view.turning = unseen.then_some(here);
+        }
+        let near = self.targets.iter().chain(&self.target_item);
+        if one || near.copied().any(|i| is_one(self, i)) {
+            self.read_again(here, None);
         }
     }
 
