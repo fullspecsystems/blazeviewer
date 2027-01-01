@@ -5493,6 +5493,7 @@ impl App {
                         format!("Copied {}", file_name_of(&text))
                     }
                 });
+                let (text, toast) = clipboard::text_for_others(text, toast);
                 // arboard here talks to X11. On Wayland use the existing winit
                 // connection so copy works even without an XWayland clipboard bridge.
                 #[cfg(target_os = "linux")]
