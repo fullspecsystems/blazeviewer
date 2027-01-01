@@ -198,7 +198,12 @@ fn worker_loop(jobs: &Receiver<Request>, done: &Sender<Done>) {
                         .map_err(|e| e.to_string())?;
                     VectorPicture::pdf(doc, req.source.page(req.key.item).unwrap_or(0))
                 } else {
-                    let bytes = req.source.bytes(req.key.item).map_err(|e| e.to_string())?;
+                    // A piece of scene art is never more than 16 MB, whatever the file is by now.
+                    let bytes = match crate::scene_art::is_art_name(&req.key.name) {
+                        true => crate::scene_art::bytes(req.source.as_ref(), req.key.item),
+                        false => req.source.bytes(req.key.item),
+                    };
+                    let bytes = bytes.map_err(|e| e.to_string())?;
                     VectorPicture::open(&req.key.name, &bytes).map_err(|e| e.to_string())?
                 };
                 kept = Some((req.key.clone(), picture));

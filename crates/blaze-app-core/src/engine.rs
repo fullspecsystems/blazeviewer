@@ -899,8 +899,10 @@ fn decode_for_purpose(
             }
         }
     }
+    // (A piece of scene art has no small picture in it, and is read further down, where its size is asked first.)
     if purpose == crate::decode_pool::Purpose::Thumb
         && !blaze_decode::pdf::is_pdf(source.name(item))
+        && !crate::scene_art::is_art_name(source.name(item))
     {
         // Videos poster through the normal routing below (already thumb-friendly);
         // for images, a cheap embedded EXIF thumbnail beats any full decode.
@@ -1258,9 +1260,15 @@ pub fn decode_item_cancellable(
     let perf = crate::perf::env_enabled();
     let t_read = perf.then(Instant::now);
     let read = Instant::now();
-    let (bytes, revision) = source
-        .bytes_and_revision(item, None)
-        .map_err(|e| DecodeError::Corrupt(format!("read error: {e}")))?;
+    // A piece of scene art is never more than 16 MB: a file of gigabytes with one of its endings is refused by its size, before
+    // it's read (task #173). Everything else is an image by what it is, and is read whole.
+    let (bytes, revision) = match crate::scene_art::is_art_name(source.name(item)) {
+        true => crate::scene_art::bytes_and_revision(source, item)
+            .map_err(crate::scene_art::read_error)?,
+        false => source
+            .bytes_and_revision(item, None)
+            .map_err(|e| DecodeError::Corrupt(format!("read error: {e}")))?,
+    };
     let read_ms = t_read.map(|t| t.elapsed());
     has_read_photo(source, item, cancel)?;
     let t_dec = perf.then(Instant::now);
@@ -1618,6 +1626,10 @@ pub fn decode_motion_job(
     {
         let _ = &live;
         let _ = cancel;
+    }
+    // A piece of scene art has no frames, and a file with one of its endings may be anything of any size: it isn't read for this.
+    if crate::scene_art::is_art_name(source.name(item)) {
+        return Err(DecodeError::Unsupported);
     }
     let bytes = match source.bytes(item) {
         Ok(b) => b,

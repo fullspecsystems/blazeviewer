@@ -92,7 +92,7 @@ pub fn halves(
     item: usize,
     fit: Option<blaze_decode::FitBox>,
 ) -> Option<[Half; 2]> {
-    let bytes = source.bytes(item).ok()?;
+    let bytes = bytes(source, item).ok()?;
     let picture = blaze_decode::ScenePicture::open(source.name(item), &bytes).ok()?;
     if !picture.blinks() {
         return None;
@@ -170,6 +170,48 @@ pub fn long_room(size: (u32, u32), columns: u32, screen: (u32, u32)) -> Option<b
         height: f32::MAX,
         lift: 0.0,
     })
+}
+
+/// A piece's bytes, and never more than a piece has ([`blaze_decode::MAX_SCENE_BYTES`]): a file
+/// of gigabytes that has one of the endings is refused by its size. Where the size is known
+/// without reading, as an archive knows its entries', nothing is read or unpacked at all.
+/// Otherwise at most the limit and one byte more are read, and that byte says it's too large.
+///
+/// Everything that reads a piece goes through here: the decode for the window and for a
+/// thumbnail, the sharp redraw, blinking and Copy Text.
+pub fn bytes(source: &dyn blaze_source::ItemSource, item: usize) -> std::io::Result<Vec<u8>> {
+    bytes_and_revision(source, item).map(|(bytes, _)| bytes)
+}
+
+/// [`bytes`], and which version of its file they're from.
+pub fn bytes_and_revision(
+    source: &dyn blaze_source::ItemSource,
+    item: usize,
+) -> std::io::Result<(Vec<u8>, Option<blaze_source::Revision>)> {
+    let most = blaze_decode::MAX_SCENE_BYTES;
+    let too_large = || std::io::Error::from(std::io::ErrorKind::FileTooLarge);
+    if source
+        .size_hint(item)
+        .is_some_and(|size| size > most as u64)
+    {
+        return Err(too_large());
+    }
+    let (bytes, revision) = source.bytes_and_revision(item, Some(most + 1))?;
+    if bytes.len() > most {
+        return Err(too_large());
+    }
+    Ok((bytes, revision))
+}
+
+/// A read error as the decode says it: too large is a note on a card, as the file is
+/// something else than a piece, and anything else is a read error.
+pub fn read_error(error: std::io::Error) -> blaze_decode::DecodeError {
+    match error.kind() {
+        std::io::ErrorKind::FileTooLarge => {
+            blaze_decode::DecodeError::NothingToShow(blaze_decode::SCENE_TOO_LARGE.into())
+        }
+        _ => blaze_decode::DecodeError::Corrupt(format!("read error: {error}")),
+    }
 }
 
 /// The largest file that's read whole to see whether it's a screen's memory: 4,000 rows of 160
@@ -328,6 +370,7 @@ pub fn dimensions(info: &blaze_decode::SceneInfo) -> String {
 mod tests {
     use super::*;
     use crate::video::classify_library_file;
+    use std::sync::Arc;
 
     fn info() -> blaze_decode::SceneInfo {
         blaze_decode::SceneInfo {
@@ -453,6 +496,152 @@ mod tests {
         for path in [&other, &zeros, &large_other] {
             assert_eq!(classify_library_file(path), None, "{path:?}");
         }
+    }
+
+    /// A file with one of the endings that has no end: every read gives as many bytes as were
+    /// asked for. It notes what was asked: `None` for all of it.
+    struct Endless {
+        name: &'static str,
+        /// What an archive knows of an entry without reading it.
+        size: Option<u64>,
+        asked: Mutex<Vec<Option<usize>>>,
+    }
+
+    impl Endless {
+        fn named(name: &'static str, size: Option<u64>) -> Endless {
+            Endless {
+                name,
+                size,
+                asked: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn asked(&self) -> Vec<Option<usize>> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl blaze_source::ItemSource for Endless {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            self.name
+        }
+        fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+            self.asked.lock().unwrap().push(None);
+            // All of it would never come. A little stands in for it.
+            Ok(vec![b'x'; 64])
+        }
+        fn bytes_prefix(&self, _: usize, max: usize) -> std::io::Result<Vec<u8>> {
+            self.asked.lock().unwrap().push(Some(max));
+            Ok(vec![b'x'; max])
+        }
+        fn size_hint(&self, _: usize) -> Option<u64> {
+            self.size
+        }
+    }
+
+    const MOST_BYTES: usize = blaze_decode::MAX_SCENE_BYTES;
+
+    /// A file of gigabytes that's called `large.ans` is an image to the deck. It's refused by
+    /// its size: for its thumbnail and for the window, at most a piece's bytes and one more are
+    /// read, and never all of it.
+    #[test]
+    fn a_huge_file_with_the_ending_is_never_read_whole() {
+        use crate::decode_pool::Purpose;
+        let go = std::sync::atomic::AtomicBool::new(false);
+        for name in [
+            "large.ans",
+            "large.XB",
+            "large.idf",
+            "large.tnd",
+            "large.ice",
+        ] {
+            for purpose in [Purpose::Thumb, Purpose::Display] {
+                let file = Endless::named(name, None);
+                let got = crate::engine::decode_item_for(&file, 0, None, true, purpose, &go);
+                assert!(
+                    matches!(got, Err(blaze_decode::DecodeError::NothingToShow(_))),
+                    "{name} {purpose:?}: {:?}",
+                    got.map(|img| (img.width, img.height))
+                );
+                assert_eq!(file.asked(), [Some(MOST_BYTES + 1)], "{name} {purpose:?}");
+            }
+        }
+    }
+
+    /// An archive says how large an entry is. One that's too large isn't unpacked at all.
+    #[test]
+    fn a_huge_entry_of_an_archive_isnt_unpacked() {
+        use crate::decode_pool::Purpose;
+        let go = std::sync::atomic::AtomicBool::new(false);
+        for purpose in [Purpose::Thumb, Purpose::Display] {
+            let entry = Endless::named("pack/large.ans", Some(3 << 30));
+            let got = crate::engine::decode_item_for(&entry, 0, None, true, purpose, &go);
+            assert!(matches!(
+                got,
+                Err(blaze_decode::DecodeError::NothingToShow(_))
+            ));
+            assert_eq!(entry.asked(), [], "{purpose:?}");
+        }
+        // One byte over is over, and the limit itself is read.
+        let over = Endless::named("a.ans", Some(MOST_BYTES as u64 + 1));
+        assert!(bytes(&over, 0).is_err());
+        assert_eq!(over.asked(), []);
+        let fits = Endless::named("a.ans", Some(MOST_BYTES as u64));
+        // (This one gives more than it said, which is a file that grew: refused after the read.)
+        assert!(bytes(&fits, 0).is_err());
+        assert_eq!(fits.asked(), [Some(MOST_BYTES + 1)]);
+    }
+
+    /// The same for what reads a piece again later: blinking's two halves and Copy Text. And
+    /// playing it as an animation, which is for pictures with frames, reads nothing of it.
+    #[test]
+    fn blinking_copy_text_and_play_dont_read_a_huge_file_either() {
+        let file = Endless::named("large.ans", None);
+        assert!(halves(&file, 0, None).is_none());
+        assert_eq!(file.asked(), [Some(MOST_BYTES + 1)]);
+
+        let file = Endless::named("large.ans", None);
+        let still = crate::frame_capture::FrameSource::Still;
+        let text = crate::image_text::scan_job(&file, 0, &still, Default::default());
+        assert!(text.is_empty());
+        assert_eq!(file.asked(), [Some(MOST_BYTES + 1)]);
+
+        let file = Arc::new(Endless::named("large.ans", None));
+        let source: Arc<dyn blaze_source::ItemSource> = file.clone();
+        let go = std::sync::atomic::AtomicBool::new(false);
+        assert!(crate::engine::decode_motion_job(None, &source, 0, None, &go).is_err());
+        assert_eq!(file.asked(), []);
+    }
+
+    /// A real file on a drive, 17 MB of nothing: refused, and a piece of ordinary size beside it
+    /// is drawn.
+    #[test]
+    fn a_real_file_over_the_limit_is_refused() {
+        use crate::decode_pool::Purpose;
+        let dir = tempfile::tempdir().unwrap();
+        let large = dir.path().join("large.ans");
+        let file = std::fs::File::create(&large).unwrap();
+        file.set_len(MOST_BYTES as u64 + (1 << 20)).unwrap();
+        drop(file);
+        let small = dir.path().join("small.ans");
+        std::fs::write(&small, b"\x1b[1;33mpiece").unwrap();
+        let source = blaze_source::FsSource::new(vec![large, small]);
+        let go = std::sync::atomic::AtomicBool::new(false);
+        for purpose in [Purpose::Thumb, Purpose::Display] {
+            let got = crate::engine::decode_item_for(&source, 0, None, true, purpose, &go);
+            match got {
+                Err(blaze_decode::DecodeError::NothingToShow(why)) => {
+                    assert_eq!(why, blaze_decode::SCENE_TOO_LARGE)
+                }
+                other => panic!("{purpose:?}: {:?}", other.map(|img| img.width)),
+            }
+            assert!(crate::engine::decode_item_for(&source, 1, None, true, purpose, &go).is_ok());
+        }
+        assert!(bytes(&source, 0).is_err());
+        assert_eq!(bytes(&source, 1).unwrap(), b"\x1b[1;33mpiece");
     }
 
     /// An `.adf` is an Artworx picture or an Amiga disk. Its first bytes say which, and only

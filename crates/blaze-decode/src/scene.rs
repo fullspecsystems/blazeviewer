@@ -26,6 +26,15 @@ pub fn is_scene_extension(ext: &str) -> bool {
     Format::from_extension(ext).is_some()
 }
 
+/// The largest file that's read as scene art: 16 MB. Two million cells of a screen's memory
+/// are four, and the largest piece in the test corpus is 145 KB. Whoever reads a file for
+/// this asks its size first where that's known, and otherwise reads this much and one byte
+/// more: a film that's called `large.ans` is never read whole.
+pub const MAX_SCENE_BYTES: usize = 16 << 20;
+
+/// What's said of a file over [`MAX_SCENE_BYTES`].
+pub const SCENE_TOO_LARGE: &str = "This file is too large to be ANSI art.";
+
 /// Whether a file named `name` with these bytes is a picture of scene art.
 ///
 /// - `.ans`, `.ice`, `.xb`, `.idf` and `.tnd` always are.
@@ -185,6 +194,11 @@ pub struct ScenePicture {
 impl ScenePicture {
     /// Reads `bytes`, as what `name`'s ending says they are.
     pub fn open(name: &str, bytes: &[u8]) -> Result<ScenePicture, DecodeError> {
+        // Whoever reads for this stops at the limit. Should more arrive all the same, it isn't
+        // played.
+        if bytes.len() > MAX_SCENE_BYTES {
+            return Err(DecodeError::NothingToShow(SCENE_TOO_LARGE.into()));
+        }
         // A piece saved under another ending is known by its record, which also says whether
         // it's plain text (lines, as wide as its longest) or codes to play.
         let format = Format::from_extension(&crate::ext_of(name)).unwrap_or_else(|| {
@@ -399,6 +413,24 @@ mod tests {
             "IBM VGA",
         ));
         file
+    }
+
+    /// More than a piece ever has isn't played, whoever read it.
+    #[test]
+    fn a_file_over_the_limit_isnt_played() {
+        let mut large = vec![b' '; MAX_SCENE_BYTES + 1];
+        let got = decode_named_bytes("large.ans", &large, fit(64, 64), false);
+        match got {
+            Err(DecodeError::NothingToShow(why)) => assert_eq!(why, SCENE_TOO_LARGE),
+            other => panic!("{:?}", other.map(|img| img.width)),
+        }
+        assert!(scene_text("large.ans", &large).is_err());
+        assert!(VectorPicture::open("large.xb", &large).is_err());
+        // At the limit it's a piece: blanks, cut short at the most rows there may be.
+        large.pop();
+        let img = decode_named_bytes("large.ans", &large, fit(64, 64), false).unwrap();
+        let facts = img.model.as_ref().unwrap().scene.as_ref().unwrap();
+        assert!(facts.cut_short);
     }
 
     #[test]
