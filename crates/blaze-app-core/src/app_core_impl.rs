@@ -2352,6 +2352,7 @@ impl AppCore {
         let notes_wake = self.tick_module_notes(now);
         let archive_wake = self.tick_archive_look(now);
         let karaoke_wake = self.tick_karaoke(now);
+        let blink_wake = self.tick_scene_blink(now);
         let still_there_wake = self.tick_still_there(now);
         let file_news_wake = self.tick_file_news(now);
         let text_file_wake = self.tick_text_file(now);
@@ -2365,6 +2366,7 @@ impl AppCore {
             file_news_wake,
             text_file_wake,
             karaoke_wake,
+            blink_wake,
             parked_wake,
             transcription_wake,
             transcript_wake,

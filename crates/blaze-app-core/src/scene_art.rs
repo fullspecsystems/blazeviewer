@@ -38,11 +38,72 @@ pub fn is_art_name(name: &str) -> bool {
 }
 
 /// What the core keeps about the piece on screen.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct State {
     /// The piece that's shown whole because somebody asked for the fit. A long one is as wide
     /// as the window otherwise.
     pub whole: Option<usize>,
+    /// The blinking of the piece on screen, if some of its text blinks.
+    pub blink: Option<Blink>,
+    /// Less motion was asked for in the system's settings: nothing blinks.
+    pub reduce_motion: bool,
+}
+
+/// One of blinking's two halves, as a picture at the size on screen.
+pub struct Half {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Which piece blinks, and how it's drawn: another piece, another look or another size of the
+/// window needs its halves made anew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlinkKey {
+    pub item: usize,
+    pub content_gen: u64,
+    pub epoch: u64,
+    pub look_gen: u64,
+}
+
+/// A blinking piece on screen. Its text is there for [`blaze_decode::blaze_ansi::BLINK_HALF`],
+/// then gone as long, as on a DOS screen. Both halves are drawn once, on a worker, and then
+/// only changed over.
+pub struct Blink {
+    pub key: BlinkKey,
+    /// The half with the text, and the one without, once they're made.
+    pub halves: Option<[Half; 2]>,
+    pub making: Option<std::sync::mpsc::Receiver<Option<[Half; 2]>>>,
+    /// The half on screen is the one without the text.
+    pub dark: bool,
+    /// When the halves change over next.
+    pub change_at: std::time::Instant,
+    /// The still picture it was last drawn over: when another one is put up, that's the half
+    /// with the text again.
+    pub over: Option<std::time::Instant>,
+}
+
+/// Makes both halves of a piece, at the size within `fit`. For a worker: it reads the file
+/// and draws it twice.
+pub fn halves(
+    source: &dyn blaze_source::ItemSource,
+    item: usize,
+    fit: Option<blaze_decode::FitBox>,
+) -> Option<[Half; 2]> {
+    let bytes = source.bytes(item).ok()?;
+    let picture = blaze_decode::ScenePicture::open(source.name(item), &bytes).ok()?;
+    if !picture.blinks() {
+        return None;
+    }
+    let half = |dark: bool| {
+        let img = picture.draw_phase(fit, dark).ok()?;
+        Some(Half {
+            width: img.width,
+            height: img.height,
+            rgba: img.pixels,
+        })
+    };
+    Some([half(false)?, half(true)?])
 }
 
 /// A piece is long when, as wide as the window, it's at least this many windows tall. Up to
