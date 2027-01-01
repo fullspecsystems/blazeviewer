@@ -2684,6 +2684,10 @@ final class CoreModel {
             menu.addItem(.separator())
             textMenu.items(self, forBar: false).forEach(menu.addItem)
             menu.addItem(.separator())
+        } else if core.text_shows_source() == 2 {
+            // The picture of a text with colour codes: the way to its text is where a text has the way to its page.
+            menu.addItem(textMenu.sourceItem(on: false))
+            menu.addItem(.separator())
         }
         if pdfText.hasSelection {
             add("copy_pdf_text", "Copy Text")

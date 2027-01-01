@@ -21,6 +21,11 @@ import BlazeMacFfi
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        // The picture of a text with colour codes, such as a group's .nfo: its text is one command away, and that's all there is to say.
+        if let model, !model.textVisible, model.text.core.text_shows_source() == 2 {
+            menu.addItem(sourceItem(on: false))
+            return
+        }
         guard let model, model.textVisible else {
             let none = NSMenuItem(title: "No Text File", action: nil, keyEquivalent: "")
             none.isEnabled = false
@@ -49,14 +54,19 @@ import BlazeMacFfi
         all += (isPage && !forBar ? [] : lines) + [encodings(core)]
         let source = core.text_shows_source()
         if source != 0 {
-            let item = item("Show Source", #selector(source(_:)), key: "u", on: source == 1)
-            item.keyEquivalentModifierMask = [.command, .option]
-            all += [.separator(), item]
+            all += [.separator(), sourceItem(on: source == 1)]
         }
         if !core.text_for_a_browser().toString().isEmpty {
             all += [.separator(), item("Open in Web Browser", #selector(browser))]
         }
         return all
+    }
+
+    /// Show Source, checked while the source is what's on the screen. Also for the picture that a text with colour codes opens as.
+    func sourceItem(on: Bool) -> NSMenuItem {
+        let item = item("Show Source", #selector(source(_:)), key: "u", on: on)
+        item.keyEquivalentModifierMask = [.command, .option]
+        return item
     }
 
     private func item(_ title: String, _ act: Selector, key: String = "", on: Bool = false) -> NSMenuItem {
