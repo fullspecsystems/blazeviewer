@@ -15,7 +15,9 @@ use cosmic_text::{
 use unicode_segmentation::UnicodeSegmentation;
 
 mod flow;
+mod read;
 pub use flow::{Flow, Kind, Manner, Room, Row, Side};
+pub use read::{letters_of, words_of};
 
 /// Which picture of a letter: the font, the letter, its size and how far it is between two pixels.
 pub type GlyphKey = cosmic_text::CacheKey;

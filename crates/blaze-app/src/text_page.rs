@@ -4,11 +4,13 @@
 //! texture of its own, and tells the core where the mouse is in the text. The renderer puts the texture under every other layer, so
 //! that messages and panels are over the text as they're over a photo.
 
+pub mod access;
 pub mod atlas;
 pub mod find;
 mod fonts;
 mod markdown;
 mod place;
+mod reading;
 mod window;
 
 use std::collections::HashMap;
@@ -187,6 +189,7 @@ pub struct TextPage {
     legible: bool,
     /// Whose text was drawn last.
     of: Option<TextOf>,
+    reader: access::Reader,
 }
 
 /// What [`TextPage::follow`] has done.
@@ -232,6 +235,7 @@ impl TextPage {
             said: None,
             legible: false,
             of: None,
+            reader: Default::default(),
         }
     }
 

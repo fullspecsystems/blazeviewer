@@ -7,6 +7,7 @@ mod paint;
 mod pictures;
 mod roll;
 mod sheet;
+mod spoken;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -461,6 +462,9 @@ impl Markdown {
             Some((spot, _)) => *spot,
             None => self.top,
         };
+        if words.is_empty() {
+            self.chosen = self.is_at().or(self.chosen);
+        }
         self.find = Find {
             words: words.to_string(),
             found: places(&self.sheet, words),
@@ -480,6 +484,12 @@ impl Markdown {
             let step = if back { count - 1 } else { 1 };
             self.find_at(font, self.find.at.map_or(0, |n| (n + step) % count));
         }
+    }
+
+    /// The one that was found last.
+    fn is_at(&self) -> Option<(Spot, Spot)> {
+        let (from, to) = *self.find.found.get(self.find.at?)?;
+        Some((from, (from.0, to)))
     }
 
     fn find_at(&mut self, font: &mut Opened, n: usize) {

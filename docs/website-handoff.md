@@ -23,6 +23,7 @@ Not for the site yet, as it isn't in a release. All three systems have it.
 - **The menu of kinds** takes the place of Viewable Files, All Files and the filter by type in the file browser. A check lists a kind, an eye lets the viewer stop on it, Option-click (Alt+click on Windows and Linux) lists only that kind. The eyes are the
   same as View > Show.
 - **Slideshows** pass over text files.
+- **Narrator on Windows** reads a text line by line and on past the window, with the headings, links and picture names of a Markdown page, and says how many words Find has found. Not claimed for Linux: nobody has listened with Orca.
 - **What differs on Windows and Linux:** the keys above. Code that goes by the folder is "Code & Data (Automatic)" in View > Show, where the Mac has a dash. Copying from a Markdown page gives its words, and on the Mac their look,
   too. On Linux the commands of View > Text are in a menu of their own, Text, as long as a text is open.
 - **Guides affected when it ships:** supported formats, the file browser (its filter menu), shortcuts, settings, slideshow, privacy (what a Markdown page may load). **Pictures:** every picture with the filter menu open. A scene
