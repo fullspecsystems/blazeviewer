@@ -302,7 +302,7 @@ pub(crate) const NO_ARCHIVES: Shown = Shown {
 };
 
 /// What a person calls this file, if Blaze can show it.
-pub(crate) fn media_of(p: &Path) -> Option<Media> {
+fn media_of(p: &Path) -> Option<Media> {
     let name = p.file_name()?.to_string_lossy();
     crate::video::classify_library_file(p).map(|kind| Media::of_name(&name, kind))
 }

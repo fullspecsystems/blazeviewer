@@ -476,6 +476,23 @@ fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
     let mut theirs = HashSet::new();
     let mut left_out = 0;
     let (mut here, mut code_fits) = (Counts::default(), false);
+    // A Live Photo's film is its photo's and has no row of its own, so it isn't one of the videos that the menu of kinds counts: whoever
+    // picks Videos gets as many rows. Said by everything in the folder, before anything is left out: the film isn't a video either while
+    // videos aren't listed, and the photo is its photo while photos aren't.
+    let film = crate::video::is_companion_candidate;
+    let films = !shown.others && entries.iter().any(|(e, _)| e.is_item() && film(e.path()));
+    let photos: HashSet<(PathBuf, String)> = match films {
+        true => {
+            let photos = entries.iter().map(|(e, _)| e.path());
+            let photos = photos.filter(|p| crate::video::is_photo(p));
+            photos.filter_map(crate::video::companion_key).collect()
+        }
+        false => HashSet::new(),
+    };
+    let is_its_photos = |path: &Path| {
+        let key = crate::video::companion_key(path).filter(|_| films && film(path));
+        key.is_some_and(|key| photos.contains(&key))
+    };
     for (entry, facts) in entries {
         if entry.is_folder() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -484,7 +501,7 @@ fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
                 folders.push((Folder::on_a_disk(path, name), facts));
             }
         } else if entry.is_item() {
-            if !entry.is_hidden() {
+            if !entry.is_hidden() && !is_its_photos(entry.path()) {
                 here[crate::scan::media_here(&entry) as usize] += 1;
             }
             code_fits |= entry.here() == Here::Fits;
@@ -531,21 +548,8 @@ fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
         false => crate::scan::dedup_companions(paths, None),
     };
     let mut left = paths.iter().peekable();
-    // A film that went has no row, so it isn't one of the videos that the menu of kinds counts: whoever picks Videos gets as many rows.
-    let mut gone = |path: &Path| {
-        let dot = name(path).to_string_lossy().starts_with('.');
-        if let Some(media) = crate::scan::media_of(path).filter(|_| !dot) {
-            here[media as usize] = here[media as usize].saturating_sub(1);
-        }
-    };
-    let mut stays = |(path, facts): (PathBuf, _)| {
-        let stays = left.next_if(|p| **p == path).map(|_| facts);
-        if stays.is_none() {
-            gone(&path);
-        }
-        stays
-    };
-    let of_files: Vec<_> = all.into_iter().zip(facts).filter_map(&mut stays).collect();
+    let stays = |(path, facts)| left.next_if(|p| **p == path).map(|_| facts);
+    let of_files: Vec<_> = all.into_iter().zip(facts).filter_map(stays).collect();
     let (folders, of_folders): (Vec<_>, Vec<_>) = folders.into_iter().unzip();
     let facts: Option<Vec<Facts>> = of_folders.into_iter().chain(of_files).collect();
     Ok(Listing {
@@ -754,6 +758,14 @@ mod tests {
         assert_eq!(names, ["film.mov", "p.jpg", "q.jpg"]);
         assert_eq!(listing.here[Media::Video as usize], 1);
         assert_eq!(listing.here[Media::Photo as usize], 2);
+        // The same while videos aren't listed: the menu says how many there'd be, and that's one.
+        let without_videos = Shown {
+            kinds: crate::media::Types::ALL.with(Media::Video, false),
+            ..Shown::ALL
+        };
+        let hidden = read(dir.path(), without_videos, &off).ok().unwrap();
+        assert_eq!(hidden.len(), 2);
+        assert_eq!(hidden.here[Media::Video as usize], 1);
         // With all files listed, the film has a row, and is one of them.
         let with_others = Shown {
             others: true,
