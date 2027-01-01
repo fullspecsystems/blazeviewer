@@ -3485,6 +3485,24 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 446,
+        "title": "Mac: can an assistive program press the toolbar behind a question?",
+        "description": "Keys, menu commands and the mouse wait while Blaze asks something, but CoreModel.toolbarAction, panelAction and menuAction don't look at isAsking themselves, and delete_to_trash and advance in the core don't look at dialog_open. So a press from VoiceOver, Voice Control or Switch Control might go through: Next behind the question of Delete Immediately, then Trash. Windows had this and is fixed (viewer_waits). Found by Fabio by reading on 2027-01-01, as old as 0.11. Unknown: whether AppKit refuses such a press on a window with a sheet. A helper inside Blaze can call accessibilityPerformPress: if that does nothing, it's fine, and if it does, AppKit's own gate is still untried. The lock must never stay on by mistake, or the toolbar is dead.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 447,
+        "title": "Windows: the sign for a drop of a photo library's files says Move, and nothing happens",
+        "description": "Files out of a folder in a photo library can't be moved by Blaze, and the core refuses. But the drop target of Browse goes by the drive alone (own_does), so the words at the pointer say Move to Trip before the refusal. It should show that the drop isn't possible, or offer a copy. Found by Fabio on 2027-01-01.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
