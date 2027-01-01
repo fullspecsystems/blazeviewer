@@ -10,7 +10,7 @@ Rach, 1 January 2027, from a conversation with JD. Written against `d4cb09b0` (0
 
 - The order: a solid plain text reader first, then highlighting, structured data and themes, then Markdown, then scene files.
 - Very large files, terabytes included, must not crash Blaze.
-- A light and dark theme pair. JD likes his own jDracula for the dark one, but isn't sure it suits everyone.
+- The default themes are his own jDracula (dark) and jAlucard (light), in [`assets/themes`](../../assets/themes/README.md).
 - HTML shows as highlighted source, with a button that opens it in the default browser. Blaze doesn't render web pages.
 - Blaze is for media and text. Word, WordPerfect, Pages and spreadsheets are out of scope.
 
@@ -82,7 +82,7 @@ Don't write a text engine. The work is feeding a small window of a large file to
 - Check the licence of every bundled grammar and theme.
 - Plain text appears first and colour follows. Never hold the page for it.
 - Syntect needs the state from the lines above. Keep checkpoints, and show plain text after a jump if the state isn't cheap to get. Turn highlighting off above a size and line-length limit.
-- **One light and one dark theme, no picker.** If jDracula is the dark one, its light partner needs its own colours. Inverting it leaves pastels on white. Check contrast for both.
+- **One light and one dark theme, no picker:** [`jDracula.tmTheme` and `jAlucard.tmTheme`](../../assets/themes/README.md). Both load in `syntect` 5 and colour a short Rust sample as intended. Other languages haven't been tried. Compare a few with Sublime, as its grammars may be newer than `syntect`'s. Dracula's MIT notice ships with them.
 - Offer **View Source** for formats Blaze draws: `.scad`, SVG.
 
 ## Phase 5: JSON and structured data
@@ -145,9 +145,8 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 
 ## Open questions for JD
 
-1. Is jDracula the default dark theme, or something more neutral?
-2. Does text show in folders by default, or only after turning it on in View > Show? Photo folders often have `.txt` and `.json` files beside the pictures.
-3. Where does **View Source** live for `.scad` and SVG?
+1. Does text show in folders by default, or only after turning it on in View > Show? Photo folders often have `.txt` and `.json` files beside the pictures.
+2. Where does **View Source** live for `.scad` and SVG?
 
 ## Handoff
 
