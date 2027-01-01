@@ -483,7 +483,7 @@ fn fonts(s: &mut Shared, scale: f64) {
 }
 
 /// Whether a font of that name is installed: Segoe Fluent Icons and Segoe UI Variable came with Windows 11.
-fn has_font(name: &str) -> bool {
+pub(crate) fn has_font(name: &str) -> bool {
     use windows::Win32::Graphics::Gdi::{
         EnumFontFamiliesExW, GetDC, ReleaseDC, LOGFONTW, TEXTMETRICW,
     };
@@ -1898,7 +1898,6 @@ mod tests {
         );
     }
 
-    /// Narrator's press: a held button goes once, the others as their click; the panels and Play are on or off.
     /// Behind a question the viewer is switched off: a screen reader's press on a stand-in does nothing, and once the
     /// question has gone it does what it did.
     #[test]
@@ -1966,6 +1965,7 @@ mod tests {
         }
     }
 
+    /// Narrator's press: a held button goes once, the others as their click; the panels and Play are on or off.
     #[test]
     fn a_press_without_the_mouse_does_what_a_click_does() {
         let mut actions = Vec::new();
