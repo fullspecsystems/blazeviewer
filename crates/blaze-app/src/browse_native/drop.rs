@@ -373,7 +373,7 @@ unsafe fn offers_shell_items(data: &IDataObject) -> bool {
 
 /// The files of a plain list (CF_HDROP), as they're written there. Which are folders isn't known without asking the
 /// drive; the clipboard's own list (`file_clipboard::recognised`) and Browse's rows mark those it knows.
-unsafe fn dropped_files(data: &IDataObject) -> Vec<PathBuf> {
+pub(super) unsafe fn dropped_files(data: &IDataObject) -> Vec<PathBuf> {
     use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
     use windows::Win32::System::Ole::{ReleaseStgMedium, CF_HDROP};
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
