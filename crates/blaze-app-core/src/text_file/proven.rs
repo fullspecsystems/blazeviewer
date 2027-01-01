@@ -147,11 +147,13 @@ pub fn look(path: &Path) {
     }
 }
 
-/// A file that's being looked into, because somebody has opened it in Browse.
+/// A file that's being looked into, because somebody has opened it in Browse, or has come to its row.
 pub(crate) struct Looking {
     pub path: PathBuf,
     /// What was on the screen and what Browse listed. If that's something else when the answer comes, nobody wants it any more.
     pub before: Before,
+    /// If it's no text, another program gets it. Not for somebody who only goes through the list.
+    pub opens: bool,
     off: Arc<AtomicBool>,
     answer: Receiver<()>,
     until: Instant,
@@ -181,6 +183,7 @@ impl Looking {
         Looking {
             path,
             before,
+            opens: true,
             off,
             answer,
             until,
@@ -190,7 +193,10 @@ impl Looking {
     /// `None`: it isn't known yet.
     pub fn is_text(&self, now: Instant) -> Option<bool> {
         let waits = matches!(self.answer.try_recv(), Err(TryRecvError::Empty));
-        (!waits || now >= self.until).then(|| known(&self.path).is_some())
+        // A photo's caption is a text by its name, and was listed as one of the other files.
+        let by_name = self.path.file_name().and_then(|n| n.to_str());
+        let text = || known(&self.path).is_some() || by_name.and_then(super::kind_of).is_some();
+        (!waits || now >= self.until).then(text)
     }
 }
 
