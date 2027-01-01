@@ -3,6 +3,8 @@
 //! - **JSON** with a line for each value. That's a text of its own, in memory, so that it scrolls, wraps, selects and is searched like any
 //!   other. The source comes first, as the plan says.
 //! - **Markdown** as a page. The host draws it with its system's own letters, and the page comes first.
+//! - **Drawings**, an `.svg` or a `.scad`: the picture, and the source that somebody wrote. The picture comes first, and for the viewer the
+//!   file is one or the other (`text_file/drawing.rs`).
 //! - **Art** (task #173): an `.nfo`, `.diz` or `.asc` with colour codes, or with a record that says it's a picture for a text screen. Its other
 //!   form isn't made here: the file becomes a picture to the whole of Blaze, and a text again (`app_core_impl/scene_form.rs`). The picture
 //!   comes first.
@@ -138,6 +140,9 @@ impl AppCore {
         if self.art_picture_on_screen() {
             return Some(false);
         }
+        if self.drawing_on_screen().is_some() {
+            return Some(crate::text_file::drawing::as_source());
+        }
         let open = self.open_text()?;
         self.text_form().map(|_| !open.made)
     }
@@ -233,6 +238,9 @@ impl AppCore {
             *self.text_view.opens.of(Form::Art) = false;
             return self.show_art_as(false);
         }
+        if self.drawing_on_screen().is_some() {
+            return self.show_drawings(!crate::text_file::drawing::as_source());
+        }
         let Some(source) = self.text_shows_source() else {
             if self.text_presented() {
                 self.show_toast("This file only has its source");
@@ -267,6 +275,45 @@ impl AppCore {
         let form = self.text_form().filter(|f| *f != Form::Art);
         if form.is_some_and(|f| *self.text_view.opens.of(f)) {
             self.make_text(true);
+        }
+    }
+
+    /// The item on the screen, if it's a drawing with a source to show, whichever of the two it shows. Also one that couldn't be drawn.
+    fn drawing_on_screen(&self) -> Option<usize> {
+        let item = self.displayed_item?;
+        let parked = self.target_item.is_none_or(|target| target == item);
+        let one = crate::text_file::drawing::is_drawing(self.source.name(item));
+        (parked && one).then_some(item)
+    }
+
+    /// What's there beside the source is a picture, and not a page or a text that was put in order. For the sign that a host has for it.
+    pub fn preview_is_a_picture(&self) -> bool {
+        self.art_picture_on_screen()
+            || self.drawing_on_screen().is_some()
+            || self.text_form() == Some(Form::Art)
+    }
+
+    /// From now on, all drawings show as their source, or as pictures again. The one on the screen is read anew, and what was decoded ahead of it
+    /// goes with that.
+    pub(super) fn show_drawings(&mut self, source: bool) {
+        use crate::text_file::drawing;
+        if drawing::as_source() == source {
+            return;
+        }
+        drawing::show_source(source);
+        let is_one = |core: &Self, item: usize| drawing::is_drawing(core.source.name(item));
+        let known = self.meta_cache.keys().chain(self.failed.iter()).copied();
+        for item in known.collect::<Vec<_>>() {
+            if is_one(self, item) {
+                self.meta_cache.remove(&item);
+                self.failed.remove(&item);
+                self.failed_reason.remove(&item);
+                self.forget_details(item);
+            }
+        }
+        if let Some(item) = self.displayed_item.filter(|&i| is_one(self, i)) {
+            self.leave_live_model();
+            self.read_again(item, None);
         }
     }
 
