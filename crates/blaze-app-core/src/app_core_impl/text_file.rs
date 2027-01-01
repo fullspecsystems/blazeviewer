@@ -4,6 +4,7 @@
 //! An item's picture is a single clear pixel, as an archive's is. The host draws [`AppCore::text_frame`] over all of the window.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::text_forms::PageMove;
 use super::*;
@@ -81,6 +82,8 @@ pub(super) struct Open {
     pub(super) making: Option<super::text_forms::Making>,
     /// What somebody was looking for when they chose another encoding.
     looks_again: Option<String>,
+    /// Nobody is holding a key down to go past it.
+    stays: Arc<AtomicBool>,
     /// Whether it should open formatted has been looked at.
     pub(super) asked_form: bool,
     /// A program has put it into a few endless lines.
@@ -354,6 +357,10 @@ impl AppCore {
             self.text_changed();
             self.emit_panels_changed();
         }
+        if self.held_nav().is_none() {
+            let open = self.text_view.open.as_ref()?;
+            open.stays.store(true, Ordering::Relaxed);
+        }
         self.text_view.open.as_ref()?;
         self.take_copied_text();
         let open = self.text_view.open.as_mut()?;
@@ -442,11 +449,12 @@ impl AppCore {
             self.text_view.places_of = self.content_gen;
         }
         let top = self.text_view.places.get(&item).copied().unwrap_or(0);
+        let stays = Arc::new(AtomicBool::new(self.held_nav().is_none()));
         self.text_view.open = Some(Open {
             item,
             of: self.content_gen,
             session: Session::new(
-                Input::of(&self.source, item),
+                Input::of(&self.source, item).until(&stays),
                 self.text_view.readers.clone(),
             ),
             view: View::new(top),
@@ -458,6 +466,7 @@ impl AppCore {
             made: false,
             making: None,
             looks_again: None,
+            stays,
             asked_form: false,
             squeezed: false,
         });
@@ -646,20 +655,21 @@ impl AppCore {
             wrap,
             ligatures,
         } = chosen;
+        // What the menu has switched for now gives way to what's chosen here, and only to that. Another size leaves the lines as they are.
+        if wrap != self.settings.text_wrap {
+            self.text_view.wraps = Default::default();
+        }
+        if line_numbers != self.settings.text_line_numbers {
+            self.text_view.numbers = Default::default();
+        }
         let settings = &mut self.settings;
         settings.text_font = font;
         settings.text_size = size_near(size);
         settings.text_line_numbers = line_numbers;
         settings.text_wrap = wrap;
         settings.text_ligatures = ligatures;
-        self.forget_for_now();
         self.save_settings_soon();
         self.text_settings_changed();
-    }
-
-    /// What the menu has switched for now gives way to what somebody has just chosen in Settings.
-    pub fn forget_for_now(&mut self) {
-        (self.text_view.wraps, self.text_view.numbers) = Default::default();
     }
 
     /// The settings are others now.

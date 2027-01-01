@@ -23,6 +23,9 @@ pub struct Caption {
     pub more: bool,
 }
 
+/// Most drives don't care how it's written. On one that does, a `photo.TxT` is the photo's as well, and is left out of the viewer as that.
+const ENDINGS: [&str; 8] = ["txt", "TXT", "Txt", "tXT", "TXt", "TxT", "tXt", "txT"];
+
 impl Caption {
     /// Where it can be, the surest first. Only a file that could own it is asked about (`quick_sort::shares_its_stem`): `report.pdf` and
     /// `report.txt` are two documents.
@@ -35,7 +38,7 @@ impl Caption {
             .flatten();
         let names = [Some(name), stem].into_iter().flatten();
         names
-            .flat_map(|n| ["txt", "TXT"].map(|ending| of.with_file_name(format!("{n}.{ending}"))))
+            .flat_map(|n| ENDINGS.map(|ending| of.with_file_name(format!("{n}.{ending}"))))
             .collect()
     }
 

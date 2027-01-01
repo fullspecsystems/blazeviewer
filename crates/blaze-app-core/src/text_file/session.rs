@@ -58,6 +58,8 @@ pub enum Input {
     File(PathBuf),
     /// A file in an archive that's open. Those can only be read from their beginning, so it's read whole, once, and kept.
     Inside(Arc<dyn ItemSource>, usize, Arc<OnceLock<Arc<Vec<u8>>>>),
+    /// A file that somebody may only be passing with a key held down. One that's in the cloud isn't downloaded until they stay with it.
+    Passing(PathBuf, Arc<AtomicBool>),
     /// A text that Blaze has made from a file, in UTF-8.
     Made(Arc<Vec<u8>>),
 }
@@ -70,12 +72,37 @@ impl Input {
         }
     }
 
+    /// `stays`: whether somebody has stopped at it.
+    pub fn until(self, stays: &Arc<AtomicBool>) -> Input {
+        match self {
+            Input::File(path) => Input::Passing(path, Arc::clone(stays)),
+            other => other,
+        }
+    }
+
     fn place(&self) -> Place {
         match self {
-            Input::File(path) => Place::of(path),
+            Input::File(path) | Input::Passing(path, _) => Place::of(path),
             Input::Inside(source, item, _) => Place::of_item(source, *item),
             Input::Made(bytes) => Place::Other(Arc::as_ptr(bytes) as usize),
         }
+    }
+
+    /// On a reader's thread, which has nothing else to do for this file. The drive is only asked while somebody goes past.
+    fn wait_for_somebody(&self, off: &AtomicBool) -> io::Result<()> {
+        let Input::Passing(path, stays) = self else {
+            return Ok(());
+        };
+        if stays.load(Ordering::Relaxed) || !crate::browse_counts::only_in_the_cloud(path) {
+            return Ok(());
+        }
+        while !stays.load(Ordering::Relaxed) {
+            if off.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
     }
 
     fn open<'a>(&self, budget: Budget, off: &'a AtomicBool) -> io::Result<Open<'a>> {
@@ -84,7 +111,8 @@ impl Input {
             return Err(io::ErrorKind::Interrupted.into());
         }
         Ok(match self {
-            Input::File(path) => {
+            Input::File(path) | Input::Passing(path, _) => {
+                self.wait_for_somebody(off)?;
                 let file = File::open(path)?;
                 let now = Revision::of(&file)?;
                 Open::File(MeteredFile::over(file, budget, Some(off))?, now)
@@ -1131,7 +1159,7 @@ fn copied(
         return Err(Trouble::Changing);
     }
     // Somebody can have written to it while it was read.
-    if let (Input::File(path), Some(seen)) = (input, seen) {
+    if let (Input::File(path) | Input::Passing(path, _), Some(seen)) = (input, seen) {
         let now = Revision::at(path).map_err(trouble)?;
         if seen.still(&mut file, &now).map_err(trouble)? == Still::Another {
             return Err(Trouble::Changing);

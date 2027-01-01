@@ -25,6 +25,16 @@ pub(crate) fn place_texts<T>(all: &mut [T], entry: impl Fn(&mut T) -> &mut Entry
     if !crate::text_file::enabled() {
         return;
     }
+    // Most folders have none, and then nothing is set aside for it.
+    let mut files = all.iter_mut().map(entry).filter(|e| e.is_file());
+    let some = files.any(|e| {
+        let name = e.file_name().to_str();
+        name.and_then(crate::text_file::kind_of).is_some()
+            || crate::text_file::proven::known(e.path()).is_some()
+    });
+    if !some {
+        return;
+    }
     let names: Vec<OsString> = (all.iter_mut().map(entry))
         .filter(|e| e.is_file())
         .map(|e| e.file_name().to_owned())
