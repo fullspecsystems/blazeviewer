@@ -563,8 +563,14 @@ impl AppCore {
         }
         let near = self.targets.iter().chain(&self.target_item);
         if one || near.copied().any(|i| is_one(self, i)) {
-            self.read_again(here, None);
+            return self.read_again(here, None);
         }
+        // One that's further away can still have its old side in memory, which is a clear pixel for a source.
+        let source = Arc::clone(&self.source);
+        let is_one = |item: usize| item < source.len() && drawing::is_drawing(source.name(item));
+        self.pool.cancel_where(is_one);
+        self.pending_uploads.retain(|o| !is_one(o.key.item));
+        self.ring.evict_where(is_one, None);
     }
 
     fn make_text(&mut self, hides: bool) {

@@ -501,3 +501,26 @@ fn show_source_leads_to_the_source_of_a_squeezed_drawing() {
     b.core.dispatch_action(Action::ShowSource);
     assert_eq!(now(&b), (Side::Preview, Some(false)));
 }
+
+/// Nobody is near the drawing any more, and its clear pixel is still in memory. With pictures shown again, it would have been there as an empty one.
+#[test]
+fn a_drawing_further_away_is_decoded_anew_too() {
+    let mut b = files(&[("a.svg", DRAWING), ("b.txt", "b"), ("c.txt", "c")]);
+    b.core.show_drawings(true);
+    land(&mut b, 1);
+    let (deck, rep) = (b.core.content_gen, b.core.display_rep());
+    b.core.ring = blaze_core::ResidentRing::new(4);
+    for item in [0, 1] {
+        let kept = b.core.ring.reserve(item, deck, rep, &[1, 0]).unwrap();
+        assert!(b.core.ring.mark_resident(item, kept.slot, deck, rep));
+    }
+    b.core.targets = vec![1, 2];
+    let there = |b: &super::super::text_file::tests::Bench, item| b.core.ring.is_tracked(item);
+    assert!(there(&b, 0) && there(&b, 1));
+    b.core.show_drawings(false);
+    assert_eq!(
+        b.core.content_gen, deck,
+        "the text on the screen isn't read again"
+    );
+    assert!(!there(&b, 0) && there(&b, 1));
+}
