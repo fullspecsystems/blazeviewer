@@ -67,7 +67,7 @@ pub type Snippet<'c> = Vec<(&'c str, [u32; 2], bool, bool)>;
 /// The colours of a few lines of code. `None` if there are more than a few, or the grammar gets lost.
 pub fn snippet<'c>(grammar: &SyntaxReference, code: &'c str) -> Option<Snippet<'c>> {
     const SHORT: usize = 64 << 10;
-    if code.len() > SHORT {
+    if code.len() > SHORT || code.lines().any(|l| l.len() as u64 > LONGEST) {
         return None;
     }
     let lighters = [false, true].map(|dark| Highlighter::new(theme::of(dark)));

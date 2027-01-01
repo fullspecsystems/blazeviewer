@@ -188,3 +188,13 @@ proptest! {
         prop_assert!(!is_squeezed(Kind::Markup, &made));
     }
 }
+
+/// Each rule looked at all that comes after it, or at all the room before it. A megabyte took minutes.
+#[test]
+fn css_takes_as_long_as_its_long() {
+    let begun = std::time::Instant::now();
+    let room = " ".repeat(1_000_000);
+    assert!(css(&format!("{}{room}", "{}".repeat(200_000))).is_ok());
+    assert!(css(&format!("{room}a{}", "/**/".repeat(200_000))).is_ok());
+    assert!(begun.elapsed().as_secs() < 10, "{:?}", begun.elapsed());
+}

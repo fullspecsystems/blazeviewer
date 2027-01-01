@@ -328,10 +328,17 @@ struct MarkdownPage: NSViewRepresentable {
         if pictures.indices.contains(n), pictures[n].path == file.path, pictures[n].state == .asked { pictures[n].state = was }
     }
 
+    /// A file of a few megabytes can say that it has a billion pixels, and they'd all be made for the small picture.
+    nonisolated static func isOfUsualSize(_ source: CGImageSource) -> Bool {
+        let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        guard let width = about?[kCGImagePropertyPixelWidth] as? Int, let height = about?[kCGImagePropertyPixelHeight] as? Int else { return false }
+        return width > 0 && height > 0 && width <= 120_000_000 / height
+    }
+
     private nonisolated static func picture(_ file: URL, _ folder: String, _ most: Int) -> CGImage? {
         guard page_picture_is_inside(folder, file.path), let size = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .ubiquitousItemDownloadingStatusKey]),
             size.isRegularFile == true, size.fileSize ?? 0 < 50 << 20, size.ubiquitousItemDownloadingStatus != .notDownloaded,
-            let source = CGImageSourceCreateWithURL(file as CFURL, nil)
+            let source = CGImageSourceCreateWithURL(file as CFURL, nil), isOfUsualSize(source)
         else { return nil }
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,

@@ -2232,3 +2232,26 @@ fn what_the_viewer_lists_stays_when_the_photo_goes() {
         ["a.txt", "b.jpg", "b.txt", "b.xmp", "c.jpg", "c.xmp"]
     );
 }
+
+/// It's asked on the window's thread, for each Quick Sort.
+#[test]
+fn what_goes_along_is_found_at_once_among_a_hundred_thousand() {
+    let mut core = crate::app_core_impl::test_support::test_core();
+    let names = (0..50_000).flat_map(|n| {
+        [
+            format!("/trip/IMG_{n:05}.jpg"),
+            format!("/trip/IMG_{n:05}.txt"),
+        ]
+    });
+    core.source = Arc::new(FsSource::new(names.map(PathBuf::from).collect()));
+    let photo = Path::new("/trip/IMG_00077.jpg");
+    let begun = std::time::Instant::now();
+    let along = core.along(false, &[photo]);
+    let took = begun.elapsed();
+    assert!(
+        !along.takes(Path::new("/trip/IMG_00077.txt"))
+            && along.takes(Path::new("/trip/IMG_00077.xmp"))
+    );
+    println!("took {took:?}");
+    assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+}

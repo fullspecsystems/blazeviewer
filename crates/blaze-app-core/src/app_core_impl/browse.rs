@@ -201,11 +201,24 @@ impl AppCore {
         let name = |path: &Path| Some(begins(path.file_name()?.to_str()?));
         let alike: HashSet<String> = files.iter().filter_map(|f| name(f)).collect();
         let deck = (0..self.source.len()).filter_map(|i| self.source.path(i));
+        // This goes through the whole deck on the window's thread, so the names come first, and nothing is set aside for each.
+        let mut small = String::new();
+        let mut is_alike = |path: &Path| {
+            let first = path.file_name().and_then(|n| n.to_str()?.split('.').next());
+            small.clear();
+            small.extend(
+                first
+                    .unwrap_or_default()
+                    .chars()
+                    .map(|c| c.to_ascii_lowercase()),
+            );
+            alike.contains(&small)
+        };
         let apart = deck
+            .filter(|p| is_alike(p))
             .filter(|p| may_belong(p) && !all.contains(p))
             // An `.xmp` is never a file of its own there, whoever put it in.
             .filter(|p| crate::video::classify_library_file(p).is_some())
-            .filter(|p| name(p).is_some_and(|n| alike.contains(&n)))
             .map(Path::to_path_buf);
         Along {
             apart: Arc::new(apart.collect()),

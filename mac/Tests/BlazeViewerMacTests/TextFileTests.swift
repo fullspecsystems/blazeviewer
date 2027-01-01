@@ -331,6 +331,31 @@ import XCTest
     }
 
     /// A page begins at its top, also when the window gets its size only after the page, and its pictures after that.
+    /// The largest pages that the core still makes: the window waits while one is set, and while somebody goes to its end.
+    func testTheLargestPagesDontHoldTheWindow() throws {
+        let row = { (cell: String, n: Int) in "|" + String(repeating: cell + "|", count: n) + "\n" }
+        let some = String(repeating: "word ", count: 600)
+        let pages = [
+            ("wide", row("x", 100) + row("-", 100) + String(repeating: row("y", 100), count: 490)),
+            ("full", row("x", 2) + row("-", 2) + String(repeating: row(some, 2), count: 42)),
+            ("long", String(repeating: "Words, and then the next one.\n\n", count: 48_000)),
+            ("deep", String(repeating: String(repeating: ">", count: 200) + " # a\n\n", count: 8_000)),
+            ("code", String(repeating: "```json\n" + String(repeating: String(repeating: "1,", count: 1_000) + "\n", count: 30) + "```\n\n", count: 3)),
+        ]
+        for (name, words) in pages {
+            let page = try page(name + ".md", "a")
+            try open(name + "s.md", words)
+            try settle { core.text_page_number() != 0 }
+            let times = [{ page.follow() }, { page.layoutSubtreeIfNeeded(); page.display() }, { self.source.press("End") }, { page.follow(); page.display() }].map { step in
+                let begun = Date()
+                step()
+                return Date().timeIntervalSince(begun)
+            }
+            print("PAGE", name, words.utf8.count / 1024, "KB", times.map { ($0 * 1000).rounded() })
+            XCTAssertLessThan(times.max() ?? 0, 10, name)
+        }
+    }
+
     func testAPageBeginsAtItsTop() throws {
         let image = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
         try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))

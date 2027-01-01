@@ -333,8 +333,10 @@ pub fn css(text: &str) -> Result<String, Trouble> {
             let end = (end..=text.len())
                 .find(|i| text.is_char_boundary(*i))
                 .unwrap_or(text.len());
+            // The room before something is passed over once, and not again with each comment.
+            from = at - text[from..at].trim_start().len();
             // A comment between two rules has a line of its own. One inside stays where it is.
-            if bytes[at] == b'/' && text[from..at].trim().is_empty() {
+            if bytes[at] == b'/' && from == at {
                 made.line(depth)?;
                 made.add(&text[at..end]);
                 from = end;
@@ -370,7 +372,7 @@ pub fn css(text: &str) -> Result<String, Trouble> {
                     made.add("}");
                 }
                 (from, round) = (at + 1, 0);
-                if depth == 0 && !text[from..].trim().is_empty() {
+                if depth == 0 && !text[from..].trim_start().is_empty() {
                     made.add("\n");
                 }
             }

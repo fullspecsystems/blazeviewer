@@ -82,7 +82,8 @@ impl Input {
 
     fn place(&self) -> Place {
         match self {
-            Input::File(path) | Input::Passing(path, _) => Place::of(path),
+            // What's in the cloud can take minutes, and the texts beside it on this disk have to come meanwhile.
+            Input::File(path) | Input::Passing(path, _) => Place::to_list(path),
             Input::Inside(source, item, _) => Place::of_item(source, *item),
             Input::Made(bytes) => Place::Other(Arc::as_ptr(bytes) as usize),
         }
