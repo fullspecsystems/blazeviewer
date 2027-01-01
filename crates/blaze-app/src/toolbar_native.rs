@@ -668,17 +668,21 @@ fn place(
         groups.push(vec![
             Button {
                 mirror: true,
+                enabled: st.can_rotate,
                 ..button(
                     0xE7AD,
                     Does::Click(Action::RotateCcw),
                     tip("Rotate left", Action::RotateCcw),
                 )
             },
-            button(
-                0xE7AD,
-                Does::Click(Action::RotateCw),
-                tip("Rotate right", Action::RotateCw),
-            ),
+            Button {
+                enabled: st.can_rotate,
+                ..button(
+                    0xE7AD,
+                    Does::Click(Action::RotateCw),
+                    tip("Rotate right", Action::RotateCw),
+                )
+            },
         ]);
     }
     groups.push(vec![Button {
@@ -1721,7 +1725,27 @@ mod tests {
             tree_visible: false,
             browse: Some(true),
             can_delete: true,
+            can_rotate: true,
         }
+    }
+
+    /// A text can't be rotated, and its buttons say so.
+    #[test]
+    fn rotate_is_dimmed_for_a_text() {
+        let keymap = Keymap::defaults();
+        let dimmed = |can_rotate| {
+            let now = ToolbarState {
+                can_rotate,
+                ..state()
+            };
+            let (buttons, ..) = lay_out(&now, &keymap, 1400, 1.0);
+            let rotate = [Action::RotateCcw, Action::RotateCw].map(Does::Click);
+            let dimmed = buttons
+                .iter()
+                .filter(|b| rotate.contains(&b.does) && !b.enabled);
+            dimmed.count()
+        };
+        assert_eq!((dimmed(true), dimmed(false)), (0, 2));
     }
 
     /// In a high-contrast theme every colour is the theme's: the highlight for a button that's on and under the pointer,

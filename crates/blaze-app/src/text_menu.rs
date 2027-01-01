@@ -93,7 +93,25 @@ pub enum Row {
     Encodings(Vec<Item>),
 }
 
+/// Whether what's on the screen is a photo, or something like one. That's what can be rotated.
+pub fn is_photo(text: Option<&State>) -> bool {
+    text.is_none_or(|t| t.picture)
+}
+
 impl State {
+    /// Some plain text, for tests.
+    #[cfg(test)]
+    pub const SAMPLE: State = State {
+        picture: false,
+        finds: false,
+        page: false,
+        wraps: true,
+        numbers: false,
+        encoding: Some((Encoding::Utf8, false)),
+        source: None,
+        browser: false,
+    };
+
     /// `None`: no text is on the screen, and no picture of one.
     pub fn of(core: &AppCore, finds: bool) -> Option<State> {
         let text = core.text_presented();
@@ -240,16 +258,7 @@ fn file_url(path: &std::path::Path) -> Option<String> {
 mod tests {
     use super::*;
 
-    const PLAIN: State = State {
-        picture: false,
-        finds: false,
-        page: false,
-        wraps: true,
-        numbers: false,
-        encoding: Some((Encoding::Utf8, false)),
-        source: None,
-        browser: false,
-    };
+    const PLAIN: State = State::SAMPLE;
 
     fn labels(rows: &[Row]) -> Vec<String> {
         let label = |r: &Row| match r {

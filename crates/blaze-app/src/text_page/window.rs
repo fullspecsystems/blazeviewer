@@ -189,9 +189,9 @@ impl App {
         text_menu::State::of(&self.core, self.text_find.finds())
     }
 
-    /// Windows' menus are filled once and not when they open, so this looks whether the flyout still says what's true.
+    /// Windows' menus are filled once and not when they open, so this looks whether View > Text and Rotate still say what's true.
     pub(crate) fn refresh_text_menu(&mut self) {
-        let Some(sub) = self.text_menu.as_ref() else {
+        let Some(items) = self.text_menu.as_ref() else {
             return;
         };
         let now = self.text_menu_state();
@@ -204,7 +204,7 @@ impl App {
             return;
         }
         if let Some((state, keys)) = &now {
-            crate::menu::fill_text(sub, state.as_ref(), keys);
+            items.show(state.as_ref(), keys);
         }
         self.text_menu_shows = now;
     }

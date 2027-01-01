@@ -947,8 +947,8 @@ struct App {
     /// The Playback ▸ Audio Track flyout (task #99) — same rebuilt-rows shape as
     /// `subtitle_tracks_menu`, same reasons.
     audio_tracks_menu: Option<muda::Submenu>,
-    /// View > Text, and what it's filled for: the text, if there's one, and Show Source's keys.
-    text_menu: Option<muda::Submenu>,
+    /// View > Text and Rotate, and what they're set for: the text, if there's one, and Show Source's keys.
+    text_menu: Option<menu::TextItems>,
     text_menu_shows: Option<(Option<text_menu::State>, String)>,
     /// Playback > Speed (task #201): its rows, and what they show (`None` inside: nothing plays).
     #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
@@ -2500,6 +2500,7 @@ impl App {
             info_full: ms.info_full,
             tree_visible,
             can_delete: ms.file_actions_enabled,
+            can_rotate: !self.core.text_presented(),
             browse: browse_pane::kind()
                 .is_some()
                 .then(|| self.core.browse_visible()),
