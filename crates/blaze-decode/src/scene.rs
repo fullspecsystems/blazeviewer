@@ -249,9 +249,14 @@ impl ScenePicture {
                 .size_within(look, (fit.max_width.max(1), fit.max_height.max(1))),
             None => (own_width, own_height),
         };
+        // Within the most pixels of one picture, and no side longer than can be drawn: a piece
+        // of 20,000 rows is 400,000 pixels tall.
         let pixels = width as u64 * height as u64;
-        if pixels > MAX_PIXELS {
-            let smaller = (MAX_PIXELS as f64 / pixels as f64).sqrt();
+        let longest = width.max(height) as f64;
+        let smaller = (MAX_PIXELS as f64 / pixels as f64)
+            .sqrt()
+            .min(blaze_ansi::MAX_SIDE as f64 / longest);
+        if smaller < 1.0 {
             width = ((width as f64 * smaller).floor() as u32).max(1);
             height = ((height as f64 * smaller).floor() as u32).max(1);
         }
@@ -531,6 +536,26 @@ mod tests {
             assert!(picture
                 .render_region(base, [0.0, 0.0, 1.0, 1.0], (100_000, 100_000))
                 .is_err());
+        });
+    }
+
+    /// A piece of 20,000 rows is 432,000 pixels tall on a DOS screen. Without a box it's made
+    /// as large as one picture may be, which is a narrow strip, and not refused.
+    #[test]
+    fn a_very_long_piece_comes_out_within_the_longest_side() {
+        as_file(|| {
+            let file = b"x\r\n".repeat(20_000);
+            let picture = ScenePicture::open("long.ans", &file).unwrap();
+            assert_eq!(picture.size(), (720, 432_000));
+            let img = picture.draw_whole(None).unwrap();
+            assert!(
+                img.height <= blaze_ansi::MAX_SIDE && img.height > 60_000,
+                "{}",
+                img.height
+            );
+            assert!(img.width >= 100, "{}", img.width);
+            let fitted = picture.draw_whole(fit(2560, 1440)).unwrap();
+            assert_eq!((fitted.width, fitted.height), (2, 1440));
         });
     }
 

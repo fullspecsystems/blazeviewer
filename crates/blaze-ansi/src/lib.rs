@@ -28,7 +28,7 @@ pub mod sauce;
 mod xbin;
 
 pub use bin::{looks_like_binary_text, USUAL_WIDTH};
-pub use draw::MAX_PIXELS;
+pub use draw::{MAX_PIXELS, MAX_SIDE};
 pub use font::{joins_its_neighbour, Font};
 pub use grid::{Cell, Grid, Ink};
 pub use palette::{Palette, VGA};
@@ -379,7 +379,7 @@ impl Art {
     /// pixels: RGBA, opaque, `out.0 * out.1 * 4` bytes. The whole picture is `[0, 0, 1, 1]`.
     ///
     /// Any size is fine, and a whole multiple of the font's pixels is exact. At most
-    /// [`MAX_PIXELS`] a call.
+    /// [`MAX_PIXELS`] a call, and no side longer than [`MAX_SIDE`].
     pub fn draw(&self, look: Look, part: [f64; 4], out: (u32, u32)) -> Result<Vec<u8>, Error> {
         draw::draw(self, look, part, out)
     }

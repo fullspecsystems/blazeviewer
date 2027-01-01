@@ -1,7 +1,7 @@
 //! How a grid is drawn, a rule at a time, on files made up here: a few cells in a font of four
 //! rows whose glyphs are easy to check by eye.
 
-use blaze_ansi::{open, xbin_header, Art, Error, Format, Limits, Look, MAX_PIXELS};
+use blaze_ansi::{open, xbin_header, Art, Error, Format, Limits, Look, MAX_PIXELS, MAX_SIDE};
 
 const FULL: u8 = 0xDB;
 const TOP_HALF: u8 = 0x02;
@@ -392,6 +392,16 @@ fn parts_and_sizes_that_cannot_be_drawn_are_refused() {
     // Just over the most there may be.
     let over = ((MAX_PIXELS / 1000) as u32 + 1, 1000);
     assert_eq!(art.draw(SQUARE, all, over), Err(Error::BadRegion));
+    // Few pixels, but one side far longer than any screen.
+    assert_eq!(
+        art.draw(SQUARE, all, (MAX_SIDE + 1, 1)),
+        Err(Error::BadRegion)
+    );
+    assert_eq!(
+        art.draw(SQUARE, all, (1, MAX_SIDE + 1)),
+        Err(Error::BadRegion)
+    );
+    assert!(art.draw(SQUARE, all, (MAX_SIDE, 1)).is_ok());
     // A sliver of a part is fine.
     assert!(art.draw(SQUARE, [0.0, 0.0, 1e-9, 1e-9], (3, 3)).is_ok());
 }

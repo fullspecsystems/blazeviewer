@@ -23,6 +23,10 @@ use crate::{Art, Error, Look};
 /// The most pixels one call draws: 256 MB of them. Ask for a part, or for less.
 pub const MAX_PIXELS: u64 = 64 << 20;
 
+/// The longest a side may be. No screen and no texture comes near it, and what's kept for each
+/// column and row while drawing stays small.
+pub const MAX_SIDE: u32 = 1 << 16;
+
 /// A colour in linear light.
 type Light = [f32; 3];
 
@@ -214,6 +218,8 @@ pub(crate) fn draw(
         && out.0 > 0
         && out.1 > 0
         && out.0 as u64 * out.1 as u64 <= MAX_PIXELS
+        && out.0 <= MAX_SIDE
+        && out.1 <= MAX_SIDE
         && native_width > 0
         && native_height > 0;
     if !drawable {
