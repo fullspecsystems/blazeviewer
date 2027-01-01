@@ -26,7 +26,10 @@ From JD, 1 January 2027. The idea is to separate files written for a person from
 - **Sidecars are skipped,** and don't count towards the majority. A sidecar is a text file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`. Test this with a folder for training an image model: thousands of pairs like `0001.png` and `0001.txt`, where no `.txt` may show.
 - **Each folder decides for itself.** With Include Subfolders on, a majority over the whole tree would be known only at the end, and files would appear or vanish late.
 - **Slideshows leave all text out,** documents too. Rowan's suggestion, for JD to confirm.
-- **View > Show > Text Files,** off at first, shows every text file, sidecars included.
+- **Browse's filter menu is the way to choose something else.** Picking types there already turns View Folder into "View 41 Files", which loads exactly what's listed. So Photos together with the type for code and data goes through both, sidecars included. That needs no switch in View > Show.
+- **The filter's types:** documents join Documents, which holds PDFs and labels today. Code and data get a type of their own (`Media`), and the menu offers it by itself wherever a folder has some.
+- **Viewable Files lists what the folder shows by these rules,** and All Files lists everything. All Files is remembered, so it only changes the list. It doesn't add skipped files to what View Folder loads.
+- **Sidecars stay companions.** Where a sidecar has no row of its own, it still goes along when its photo is moved or deleted, as `.xmp` does today (`sees_all_files`).
 - Opening any text file opens it in Blaze, without the question about another app. The browser's All Files list shows text files either way, as it has since 0.12.0.
 
 The folder's count follows what the folder shows by itself. The viewer's "3 / 41" follows its own list.
