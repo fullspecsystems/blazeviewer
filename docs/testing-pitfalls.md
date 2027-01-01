@@ -458,9 +458,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   in `hmtx`, and it was 0 for all of them. (Hit 2027-01-01.)
 
 - **A test program on Windows ends with 0xC0000005, once in thirty runs and without a failed test.** A test draws something that asks Windows
-  for a file type's name or icon (`SHGetFileInfoW`), and its thread has no COM. Other tests' threads have it and give it back, and the call
-  lands in between. The window's thread always has it. Call `OleInitialize` at the start of the test. To find such a place without a
-  debugger: `AddVectoredExceptionHandler` in the test, printing `Backtrace::force_capture()`, and the suspects again and again. (Hit 2027-01-01.)
+  for a file type's name or icon (`SHGetFileInfoW`) or whether it's dangerous (`AssocIsDangerous`), and its thread has no COM. Other tests' threads have it and give it back, and the call
+  lands in between. The window's thread always has it. Call `OleInitialize` at the start of the test, or better, let the
+  function that asks hold COM itself (`open_with::Com`). To find such a place without a
+  debugger: `AddVectoredExceptionHandler` in the test, printing `Backtrace::force_capture()`, and the suspects again and again. To be sure of the
+  cause, let a third thread start and end COM in a loop meanwhile: then it crashes every time (`another_thread_may_end_com_while_windows_is_asked`). (Hit twice 2027-01-01.)
 
 ## Comparing pictures with a reference
 

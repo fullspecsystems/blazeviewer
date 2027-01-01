@@ -37,12 +37,17 @@ pub fn open(path: PathBuf, class: String) {
 }
 
 #[cfg(windows)]
+pub use platform::Com;
+
+#[cfg(windows)]
 mod platform {
     use super::Usual;
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use windows::core::{w, HSTRING, PCWSTR, PWSTR};
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
+    };
     use windows::Win32::UI::Shell::{
         AssocIsDangerous, AssocQueryStringW, ShellExecuteExW, ASSOCF_INIT_IGNOREUNKNOWN,
         ASSOCF_NOTRUNCATE, ASSOCSTR, ASSOCSTR_EXECUTABLE, ASSOCSTR_FRIENDLYAPPNAME,
@@ -52,6 +57,33 @@ mod platform {
 
     /// Blaze's own classes (`default_app.rs`).
     const OURS: &str = "BlazeViewer.";
+
+    /// COM for this thread, until it's dropped. What the shell says about an ending comes from libraries that COM has loaded. A thread
+    /// without COM of its own borrows that of another one, and when that one ends it, as sound and speech do, Windows unloads
+    /// them under the question: 59 of 60 runs of a small program crashed that way, and none with this (Armin, 2027-01-01).
+    pub struct Com(bool, std::marker::PhantomData<*const ()>);
+
+    impl Com {
+        pub fn start() -> Com {
+            Com::of(COINIT_MULTITHREADED)
+        }
+
+        /// A thread that has the other kind already, as the window's has, keeps it.
+        fn of(kind: COINIT) -> Com {
+            // SAFETY: ended by `drop`, on the same thread, as this can't be sent.
+            let begun = unsafe { CoInitializeEx(None, kind) };
+            Com(begun.is_ok(), std::marker::PhantomData)
+        }
+    }
+
+    impl Drop for Com {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: what `of` has begun.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
 
     /// One string about the ending, from the registry. `None` when there's none.
     fn ask(what: ASSOCSTR, ending: &HSTRING) -> Option<String> {
@@ -76,6 +108,7 @@ mod platform {
     }
 
     pub fn usual(path: &Path) -> Usual {
+        let _com = Com::start();
         // Windows leaves out dots and spaces at the end of a name.
         let name = path
             .file_name()
@@ -108,9 +141,9 @@ mod platform {
     pub fn open(path: &Path, class: &str) {
         let file: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         let class = HSTRING::from(class);
-        // SAFETY: COM for this thread, balanced; strings that live until the call returns.
+        let _com = Com::of(COINIT_APARTMENTTHREADED);
+        // SAFETY: strings that live until the call returns.
         unsafe {
-            let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let mut info = SHELLEXECUTEINFOW {
                 cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
                 fMask: SEE_MASK_CLASSNAME | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
@@ -122,9 +155,6 @@ mod platform {
             };
             if let Err(e) = ShellExecuteExW(&mut info) {
                 eprintln!("open-with: Windows didn't open it ({})", e.code());
-            }
-            if init.is_ok() {
-                CoUninitialize();
             }
         }
     }
