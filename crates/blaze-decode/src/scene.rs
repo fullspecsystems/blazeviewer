@@ -178,8 +178,17 @@ pub struct ScenePicture {
 impl ScenePicture {
     /// Reads `bytes`, as what `name`'s ending says they are.
     pub fn open(name: &str, bytes: &[u8]) -> Result<ScenePicture, DecodeError> {
-        // A piece saved under another ending, known by its record, is played as an ANSI file.
-        let format = Format::from_extension(&crate::ext_of(name)).unwrap_or(Format::Ansi);
+        // A piece saved under another ending is known by its record, which also says whether
+        // it's plain text (lines, as wide as its longest) or codes to play.
+        let format = Format::from_extension(&crate::ext_of(name)).unwrap_or_else(|| {
+            let plain = |record: blaze_ansi::Sauce| {
+                record.data_type == blaze_ansi::sauce::CHARACTER && record.file_type == 0
+            };
+            match blaze_ansi::sauce::find(bytes).0.is_some_and(plain) {
+                true => Format::Text,
+                false => Format::Ansi,
+            }
+        });
         match blaze_ansi::open(format, bytes, &Limits::default()) {
             Ok(art) => Ok(ScenePicture { art }),
             Err(blaze_ansi::Error::Empty) => Err(DecodeError::NothingToShow(
@@ -438,6 +447,30 @@ mod tests {
         song.extend(sauce::record(4, 0, [0, 0], 0, ""));
         assert!(!record_says_art(&song));
         assert!(!record_says_art(b"short"));
+    }
+
+    /// Art saved as `.txt` says what it is in its record, and is then a picture. Without the
+    /// record the same bytes are nobody's, and a photo with such a record stays a photo.
+    #[test]
+    fn art_under_another_ending_is_known_by_its_record() {
+        as_file(|| {
+            let mut art = b"  /\\_/\\\r\n ( o.o )".to_vec();
+            art.push(0x1A);
+            // Text art (kind 0), 8 pixels, square.
+            art.extend(sauce::record(sauce::CHARACTER, 0, [80, 2], 0b10010, ""));
+            let img = decode_named_bytes("cat.txt", &art, None, false).unwrap();
+            assert_eq!((img.width, img.height, img.codec), (640, 32, "DOS Text"));
+            assert!(decode_named_bytes("cat.txt", b"  /\\_/\\", None, false).is_err());
+            // A real picture with a record glued on is still decoded as what it is.
+            let mut png = Vec::new();
+            let one = image::RgbaImage::from_pixel(3, 2, image::Rgba([9, 8, 7, 255]));
+            image::DynamicImage::ImageRgba8(one)
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .unwrap();
+            png.extend(sauce::record(sauce::CHARACTER, 1, [80, 25], 0, ""));
+            let img = decode_named_bytes("photo.png", &png, None, false).unwrap();
+            assert_eq!((img.width, img.height, img.codec), (3, 2, "PNG"));
+        });
     }
 
     #[test]

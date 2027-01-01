@@ -972,7 +972,12 @@ fn decode_named_bytes_inner(
     if ext == "tga" {
         return image_backend::decode_tga(bytes, fit);
     }
-    decode_bytes_inner(bytes, fit, allow_preview)
+    match decode_bytes_inner(bytes, fit, allow_preview) {
+        // Nothing knows these bytes, but a record at their end says they're art for a text
+        // screen: a piece saved as `.txt`, or under no ending at all.
+        Err(DecodeError::Unsupported) if scene::record_says_art(bytes) => scene::decode(name, &req),
+        decoded => decoded,
+    }
 }
 
 /// The lowercased extension (no dot) of a file name or path, or `""` if none.
