@@ -423,8 +423,22 @@ pub(crate) fn why(e: &std::io::Error, windows: bool) -> Trouble {
     }
 }
 
+/// How many rows `folder` would have, for the number beside it in the list of the folder above. Nobody has opened it, so it's listed and
+/// no file in it is opened or asked about: what a name doesn't say counts as what's known of the file, and as nothing if nothing is. A real
+/// listing looks into every `.bin` and `.adf`, and a folder can have thousands.
+pub(crate) fn count(folder: &Path, shown: Shown, off: &AtomicBool) -> Option<usize> {
+    read_as(folder, shown, off, false)
+        .ok()
+        .map(|listing| listing.len())
+}
+
 /// What's in `folder`, for as long as nobody says `off`. It asks its drive, so never on the app's own thread.
 pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
+    read_as(folder, shown, off, true)
+}
+
+/// `looks`: files whose names don't say what they are are looked into. Without, only the folder itself is read.
+fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
     // Just opening a photo library brings up the Mac's question about access to every photo.
     if blaze_source::is_photo_library(folder) {
         return Err(Trouble::Unreadable);
@@ -436,7 +450,14 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
             .map_err(|e| why(&e, cfg!(target_os = "windows")))?,
     };
     let mut entries = entries;
+    if looks {
+        crate::walk::look_again(&mut entries, |(entry, _)| entry);
+    }
     crate::walk::place_texts(&mut entries, |(entry, _)| entry);
+    let lets_in = match looks {
+        true => crate::scan::lets_in_here,
+        false => crate::scan::lets_in_as_known,
+    };
     let (mut folders, mut files, mut songs) = (Vec::new(), Vec::new(), Vec::new());
     let mut left_out = 0;
     let (mut here, mut code_fits) = (Counts::default(), false);
@@ -452,7 +473,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
                 here[crate::scan::media_here(&entry) as usize] += 1;
             }
             code_fits |= entry.here() == Here::Fits;
-            if crate::scan::lets_in_here(&entry, shown) {
+            if lets_in(&entry, shown) {
                 files.push((entry.into_path(), facts));
             } else if entry.here() != Here::Sidecar
                 && crate::scan::admits_library_file(entry.path(), Shown::ALL)

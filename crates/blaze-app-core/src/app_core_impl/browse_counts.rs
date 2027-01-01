@@ -105,8 +105,7 @@ impl AppCore {
                 if let Some(read) = &test_read {
                     return read(folder, shown, &stop).ok().map(|l| l.len());
                 }
-                let read = crate::browse_folder::read(folder, shown, &stop);
-                read.ok().map(|l| l.len())
+                crate::browse_folder::count(folder, shown, &stop)
             };
             let home = crate::browse_counts::home_that_asks();
             look(ask, home, &stop, count, |c| tell.send(c).is_ok());

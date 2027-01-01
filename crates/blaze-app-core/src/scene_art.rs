@@ -866,6 +866,49 @@ mod tests {
         }
     }
 
+    /// The number beside a folder in Browse is counted without anybody having opened that
+    /// folder. Such a count goes by names and by what's known: it opens no file. It went the
+    /// way a real listing goes, which looks into every `.bin` and `.adf` (the second look at
+    /// the repairs, 2027-01-01). A piece that nobody has looked into isn't counted until
+    /// somebody opens the folder, and then it's known to the next count as well.
+    #[test]
+    fn counting_a_folder_nobody_opened_looks_into_no_file() {
+        let _on = crate::text_file::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            // It's been there for a while: one that was only just written is looked into again.
+            let then = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+            let open = std::fs::File::options().write(true).open(&path).unwrap();
+            open.set_modified(then).unwrap();
+            path
+        };
+        file("photo.jpg", b"a photo");
+        let piece = file("screen.bin", &[0xDB, 0x1F].repeat(160 * 25));
+        let data = file("data.bin", &[7u8; 5000]);
+        let looked = |path: &Path| {
+            let all = LOOKED.lock().unwrap_or_else(|e| e.into_inner());
+            all.as_ref().is_some_and(|all| all.contains_key(path))
+        };
+        let off = std::sync::atomic::AtomicBool::new(false);
+        let shown = crate::scan::Shown::ALL;
+        let count = crate::browse_folder::count(dir.path(), shown, &off);
+        assert_eq!(count, Some(1), "the photo");
+        assert!(!looked(&piece) && !looked(&data));
+        // Somebody opens the folder: that's a look into each.
+        let listed = crate::browse_folder::read(dir.path(), shown, &off)
+            .ok()
+            .unwrap();
+        assert_eq!(listed.len(), 2, "the photo and the piece");
+        assert!(looked(&piece) && looked(&data));
+        // From then on the count knows, too, still without opening anything.
+        assert_eq!(
+            crate::browse_folder::count(dir.path(), shown, &off),
+            Some(2)
+        );
+    }
+
     /// A name that says nothing is a picture to the deck until somebody knows better, and a file
     /// with such a name can be anything, of any size. The window's decoder refuses it unread.
     /// The thumbnail's and Copy Image's ways read all of it first (the second look at the

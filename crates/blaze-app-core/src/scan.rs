@@ -334,6 +334,12 @@ pub(crate) fn lets_in(p: &Path, shown: Shown) -> bool {
 pub(crate) fn lets_in_here(entry: &Entry, shown: Shown) -> bool {
     crate::karaoke::look_into_bin(entry.path());
     crate::scene_art::look_into_adf(entry.path());
+    lets_in_as_known(entry, shown)
+}
+
+/// [`lets_in_here`] by what's known of the file already, without a look into it: for whoever only counts what's in a folder that nobody has
+/// opened. A `.bin` that nobody has looked into is no file of Blaze's until somebody opens its folder.
+pub(crate) fn lets_in_as_known(entry: &Entry, shown: Shown) -> bool {
     // `.zshrc` and the like are hidden everywhere else, too. Whoever opens one sees it.
     if entry.is_hidden() && entry.here() != Here::Else {
         return false;
