@@ -657,6 +657,8 @@ final class CoreModel {
     @ObservationIgnored private var fireArtImage: NSImage?
     @ObservationIgnored private var padlockLoaded = false
     @ObservationIgnored private var padlockImage: NSImage?
+    @ObservationIgnored private var pdfPageLoaded = false
+    @ObservationIgnored private var pdfPageImage: NSImage?
     /// User-resizable panel widths (drag the inner edge). The defaults are the minimums;
     /// session-persistent (survive close/reopen) — disk persistence is a later slice.
     /// ONE width for the whole left pane, whichever tab shows (the Inspector
@@ -2448,6 +2450,16 @@ final class CoreModel {
 
     static func loadPadlockArtwork() -> NSImage? {
         artwork(Int(padlock_art_width()), Int(padlock_art_height()), padlock_art_rgba())
+    }
+
+    /// A locked PDF's page, for under it.
+    func pdfPageArtwork() -> NSImage? {
+        if !pdfPageLoaded { (pdfPageLoaded, pdfPageImage) = (true, Self.loadPdfPageArtwork()) }
+        return pdfPageImage
+    }
+
+    static func loadPdfPageArtwork() -> NSImage? {
+        artwork(Int(pdf_page_art_width()), Int(pdf_page_art_height()), pdf_page_art_rgba())
     }
 
     /// Straight alpha, like `thumbImage`. Sized in pixels.

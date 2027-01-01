@@ -507,6 +507,7 @@ struct ContentView: View {
                         isInfo: model.decodeIsInfo,
                         noteTitle: model.decodeNoteTitle,
                         artwork: model.decodeIsInfo ? nil : model.fireArtwork(),
+                        page: model.pdfLocked ? model.pdfPageArtwork() : nil,
                         padlock: model.pdfLocked ? model.padlockArtwork() : nil,
                         opacity: model.panelOpacity,
                         unlock: model.pdfLocked ? { model.triggerPlay() } : nil,

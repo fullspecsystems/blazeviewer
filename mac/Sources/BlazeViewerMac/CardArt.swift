@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The pictures on the cards that are made of the Mac's own icons and the padlock (the owner, 2026-12-31): colorful like the archive's folder and the burning photo.
+/// The pictures on the cards that are made of the Mac's own icon or have the padlock (the owner, 2026-12-31): colorful like the archive's folder and the burning photo.
 @MainActor
 enum CardArt {
     /// As wide as the archive's folder (`DoorCardView`).
     static let size: CGFloat = 162
 
-    /// The Mac's icons are asked for when they're drawn, and none is in the app: a PDF's page, and the library of the Photos app. An icon says it's 32 points wide, and drawn larger it would be
+    /// The Mac's icon is asked for when it's drawn, and isn't in the app: the library of the Photos app. An icon says it's 32 points wide, and drawn larger it would be
     /// that one, blown up.
     private static func icon(_ type: UTType) -> NSImage {
         let icon = NSWorkspace.shared.icon(for: type).copy() as! NSImage
@@ -16,7 +16,6 @@ enum CardArt {
         return icon
     }
 
-    static let page = icon(.pdf)
     /// `nil` on a Mac that doesn't know of it.
     static let photosLibrary = UTType("com.apple.photos.library").flatMap { $0.isDeclared ? icon($0) : nil }
 }
@@ -42,17 +41,21 @@ struct PadlockOver: View {
     }
 }
 
-/// A PDF that asks for its password.
+/// A PDF that asks for its password: our own page with the padlock over its lower right corner, the same on every system (the owner, 2027-01-01). `failure_card` in `panels_ui.rs` has the same sizes.
 struct LockedPage: View {
-    let padlock: NSImage
+    let page, padlock: NSImage
+
+    /// The picture's height. It has its shadow in it.
+    static let height: CGFloat = 156
 
     var body: some View {
-        Image(nsImage: CardArt.page)
+        Image(nsImage: page)
             .resizable()
             .interpolation(.high)
-            .frame(width: CardArt.size, height: CardArt.size)
+            .scaledToFit()
+            .frame(height: Self.height)
             .overlay(alignment: .bottomTrailing) {
-                PadlockOver(padlock: padlock, side: CardArt.size, width: 0.344, right: 0.025, bottom: 0.02)
+                PadlockOver(padlock: padlock, side: Self.height, width: 0.32, right: -0.04, bottom: 0)
             }
             .accessibilityHidden(true) // the card's title says it
     }

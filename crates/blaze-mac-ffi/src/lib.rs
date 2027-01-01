@@ -5329,6 +5329,21 @@ fn padlock_art_rgba() -> Vec<u8> {
         .unwrap_or_default()
 }
 
+/// The page of a locked PDF's card, under that padlock.
+fn pdf_page_art_width() -> u32 {
+    blaze_app_core::engine::pdf_page_artwork().map_or(0, |a| a.width)
+}
+
+fn pdf_page_art_height() -> u32 {
+    blaze_app_core::engine::pdf_page_artwork().map_or(0, |a| a.height)
+}
+
+fn pdf_page_art_rgba() -> Vec<u8> {
+    blaze_app_core::engine::pdf_page_artwork()
+        .map(|a| a.pixels.clone())
+        .unwrap_or_default()
+}
+
 // ---- The Video tab's subtitle form conversions (task #90.4) -------------------------
 //
 // Pure and total in both directions, so they are unit-testable on their own.
@@ -8437,6 +8452,9 @@ mod ffi {
         fn padlock_art_width() -> u32;
         fn padlock_art_height() -> u32;
         fn padlock_art_rgba() -> Vec<u8>;
+        fn pdf_page_art_width() -> u32;
+        fn pdf_page_art_height() -> u32;
+        fn pdf_page_art_rgba() -> Vec<u8>;
         fn describe_instruction(max_tokens: u32) -> String;
         fn settings_form(&self) -> SettingsFormFfi;
         fn settings_edited(&mut self, form: SettingsFormFfi);

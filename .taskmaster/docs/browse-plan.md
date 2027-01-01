@@ -271,9 +271,9 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
     Blaze stood still until Explorer had copied the last file, as the shell's data object takes `SetAsyncMode(true)` and goes on saying no: a small object around it (`WorksOn`) says yes. And the picture of what's
     dragged was far from the pointer, as the list placed it as if the drag had begun in its corner: Blaze takes the picture itself now, with "Move to Trip" below it. Closing Blaze halfway doesn't stop Explorer, and
     nothing was lost when files were renamed or deleted in Blaze meanwhile. Owed: x64 (Ember), a real second drive or USB stick, Directory Opus.
-  - **The cards have real pictures** (the owner, Mac): macOS's own icon for a Photos library, and its PDF page with a padlock for a locked PDF (`CardArt`, asked for when it's drawn, so none of Apple's artwork
-    is in the repository). The same padlock lies on the folder of an archive with something encrypted, on every system (`Contents::is_locked`); RAR and 7z with their names in the open are #440. The owner
-    supplied the padlock (`assets/padlock.webp`, made with Gemini, 2026-12-31). Windows and Linux have had a page under it since 2027-01-01, too (`assets/pdf-page.webp`, `failure_card`).
+  - **The cards have real pictures** (the owner, Mac): macOS's own icon for a Photos library (`CardArt`, asked for when it's drawn, so none of Apple's artwork
+    is in the repository), and a page with a padlock for a locked PDF, the owner's picture and the same on every system since 2027-01-01 (`assets/pdf-page.webp`). The same padlock lies on the folder of an archive with something encrypted, on every system (`Contents::is_locked`); RAR and 7z with their names in the open are #440. The owner
+    supplied the padlock (`assets/padlock.webp`, made with Gemini, 2026-12-31).
   - **The list's headings have no line at the outer ends** (the owner, Mac): `BrowseHeader` leaves out the two that AppKit draws before the sorted first column and after the last one beside a scroll bar
     that takes room, with a mask on its layer. A header view with a `draw` of its own gets AppKit's older look, and covers in the table's colour came out lighter in a real window, where the headings
     are blended with what's behind them. Drawn off screen those covers looked right.
