@@ -2,12 +2,14 @@
 
 use std::time::Instant;
 
+use winit::event::WindowEvent;
 use winit::keyboard::KeyCode;
 
 use super::access::{Asked, Spoken};
 use super::find::{Looker, Press};
 use super::{TextPage, Window};
-use crate::panels_ui::text_over::FindField;
+use crate::panels_ui::sides::{self, SideSwitch};
+use crate::panels_ui::text_over::{FindField, HEAD};
 use crate::text_menu;
 use crate::App;
 use blaze_app_core::text_file::markdown::Leads;
@@ -60,10 +62,17 @@ impl App {
         if size.width == 0 || size.height == 0 {
             return None;
         }
+        let has_head = self.text_find.shown || self.core.text_sides().is_some();
+        let scale = window.scale_factor() as f32;
         let window_now = Window {
             size: (size.width, size.height),
-            scale: window.scale_factor() as f32,
+            scale,
             insets: self.content_insets_px(),
+            head: if has_head {
+                (HEAD * scale).round() as u32
+            } else {
+                0
+            },
         };
         let listens = (self.egui_overlay.as_ref()).is_some_and(|o| o.screen_reader_listens());
         let page = self.text_page.as_mut()?;
@@ -97,6 +106,62 @@ impl App {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
+    }
+
+    /// The switch between a file's sides comes with the pointer where there's a picture below it.
+    pub(crate) fn switch_hears(&mut self, event: &WindowEvent) {
+        let (x, y, mouse) = match event {
+            // Windows also says so when nobody has moved it, as after another window has gone.
+            WindowEvent::CursorMoved { position, .. }
+                if self.last_pointer != Some((position.x, position.y)) =>
+            {
+                (position.x, position.y, true)
+            }
+            WindowEvent::Touch(touch) => (touch.location.x, touch.location.y, false),
+            WindowEvent::CursorLeft { .. } => return self.side_near.left(),
+            _ => return,
+        };
+        let Some(window) = &self.window else {
+            return;
+        };
+        let (size, insets) = (window.inner_size(), self.core.content_insets);
+        let scale = self.core.viewport.scale_factor.max(0.1);
+        let point = |x: f32, y: f32| egui::pos2(x, y) / scale;
+        let photo = egui::Rect::from_min_max(
+            point(insets.left as f32, insets.top as f32),
+            point(size.width as f32, size.height as f32),
+        );
+        let at = point(x as f32, y as f32);
+        let overlay = self.egui_overlay.as_ref().filter(|_| mouse);
+        let on = overlay.is_some_and(|o| o.is_over(sides::area(), x, y));
+        self.side_near.moved(at, photo, on, Instant::now());
+    }
+
+    /// Bring that switch, or take it away. Returns when the pointer will have rested, if that's what it goes by.
+    pub(crate) fn follow_sides(&mut self, now: Instant) -> Option<Instant> {
+        let all = self.core.text_sides();
+        let text = self.core.text_presented();
+        let over_a_picture = all.is_some_and(|sides| !sides::stays(&sides, text));
+        let near = self.side_near.is(now);
+        let shown = all.filter(|_| !over_a_picture || near);
+        let was = std::mem::replace(&mut self.sides_shown, shown);
+        self.overlay_dirty |= was != shown;
+        // It comes and goes with its file at once, and only the pointer makes it fade.
+        if std::mem::replace(&mut self.had_sides, all.is_some()) && all.is_some() {
+            self.side_fade.edge(shown.is_some(), now);
+        } else {
+            self.side_fade.at_once(shown.is_some());
+        }
+        self.side_near.until(now).filter(|_| over_a_picture)
+    }
+
+    pub(crate) fn side_switch(&self) -> Option<SideSwitch> {
+        let keys = || crate::menu::text_source_keys(&self.core.keymap);
+        let with_keys = |sides| SideSwitch {
+            sides,
+            keys: keys(),
+        };
+        self.sides_shown.map(with_keys)
     }
 
     /// What a screen reader has of the text.

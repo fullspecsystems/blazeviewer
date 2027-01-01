@@ -72,24 +72,66 @@ pub struct FindField {
     pub anew: bool,
 }
 
-/// In the corner of the text, `right_top`, as on the Mac.
+/// How high the panel with the field is.
+pub(super) const FIND_HEIGHT: f32 = blaze_ui::CONTROL_H + 2.0 * PAD;
+/// While there's the field or the switch between a file's sides, the text begins this much lower.
+pub const HEAD: f32 = super::EDGE / 2.0 + FIND_HEIGHT;
+
+const FIELD: f32 = 190.0;
+const SAID: f32 = 74.0;
+const BUTTON: f32 = 24.0;
+const PAD: f32 = 6.0;
+const GAP: f32 = 4.0;
+/// What's beside the field's words.
+const REST: f32 = SAID + 3.0 * BUTTON + 4.0 * GAP + 2.0 * PAD;
+
+/// What gets how much of the width.
+#[derive(Clone, Copy)]
+struct Parts {
+    field: f32,
+    /// "3 of 41". Nothing where there's no room for it, as beside Browse and Details in a small window.
+    said: f32,
+    right: f32,
+}
+
+impl Parts {
+    /// Between `left` and `right`, where the photo's edges or the panels beside it are.
+    fn between(left: f32, right: f32) -> Parts {
+        const LEAST: f32 = 80.0;
+        let left = left + super::EDGE / 2.0;
+        let (said, rest) = if right - left < LEAST + REST {
+            (0.0, REST - SAID - GAP)
+        } else {
+            (SAID, REST)
+        };
+        let field = (right - left - rest).clamp(LEAST, FIELD);
+        // What's at the left is a window of its own on Windows, and would hide the words. A panel at the right only loses its edge.
+        let right = right.max(left + field + rest);
+        Parts { field, said, right }
+    }
+
+    fn left(&self) -> f32 {
+        let said = if self.said > 0.0 { 0.0 } else { SAID + GAP };
+        self.right - REST + said - self.field
+    }
+}
+
+/// Where the panel begins.
+pub(super) fn find_begins(left: f32, right: f32) -> f32 {
+    Parts::between(left, right).left()
+}
+
+/// In the corner of the text, `right_top`, as on the Mac. It stays right of `left`.
 pub(super) fn find(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    (photo, right_top): (egui::Rect, egui::Pos2),
+    (left, mut right_top): (f32, egui::Pos2),
     field: &FindField,
     actions: &mut Vec<PanelAction>,
 ) {
-    const FIELD: f32 = 190.0;
-    const SAID: f32 = 74.0;
-    const BUTTON: f32 = 24.0;
-    const PAD: f32 = 6.0;
-    const GAP: f32 = 4.0;
-    let rest = SAID + 3.0 * BUTTON + 4.0 * GAP + 2.0 * PAD;
-    let wide = FIELD
-        .min(right_top.x - photo.left() - rest - super::EDGE)
-        .max(80.0);
+    let parts = Parts::between(left, right_top.x);
+    right_top.x = parts.right;
     let screen = ctx.screen_rect();
     let offset = right_top - screen.right_top();
     super::sdf_panel(
@@ -110,7 +152,7 @@ pub(super) fn find(
                 let id = egui::Id::new("blaze_text_find_field");
                 let edit = blaze_ui::text_field(ui, &mut words, "Find")
                     .id(id)
-                    .desired_width(wide - blaze_ui::FIELD_MARGIN.sum().x);
+                    .desired_width(parts.field - blaze_ui::FIELD_MARGIN.sum().x);
                 let mut shown = edit.show(ui);
                 let r = &shown.response;
                 named(ui, r.id, None, "Find in this text", None);
@@ -126,12 +168,18 @@ pub(super) fn find(
                     actions.push(PanelAction::TextFind(words));
                 }
                 let r = shown.response;
-                let (place, said) =
-                    ui.allocate_exact_size(egui::vec2(SAID, BUTTON), egui::Sense::hover());
-                let small = FontId::new(12.0, FontFamily::Proportional);
-                let text = super::galley(ui, &field.said, small, p.text_secondary, SAID);
-                let left = place.right() - GAP - text.size().x;
-                super::paint_vtext(ui, left, place.center().y, &text);
+                let said = if parts.said > 0.0 {
+                    let size = egui::vec2(parts.said, BUTTON);
+                    let (place, said) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    let small = FontId::new(12.0, FontFamily::Proportional);
+                    let text = super::galley(ui, &field.said, small, p.text_secondary, SAID);
+                    let left = place.right() - GAP - text.size().x;
+                    super::paint_vtext(ui, left, place.center().y, &text);
+                    said
+                } else {
+                    // A screen reader still gets it.
+                    ui.interact(r.rect, ui.id().with("said"), egui::Sense::hover())
+                };
                 named(ui, said.id, Some(Role::Label), &field.said, None);
                 say_aloud(ui.ctx(), said.id, field);
                 for (icon, label, finds, action) in [
@@ -280,10 +328,36 @@ mod tests {
             let corner = egui::pos2(photo.right() - 12., photo.top() + 12.);
             let p = Palette::new(true);
             let _ = ctx.run(input, |ctx| {
-                find(ctx, &p, 230, (photo, corner), field, &mut actions)
+                find(ctx, &p, 230, (photo.left(), corner), field, &mut actions)
             });
         }
         (ctx, actions)
+    }
+
+    /// The text begins below it, and the switch between a file's sides is beside it.
+    #[test]
+    fn the_field_has_the_room_that_is_kept_for_it() {
+        let field = FindField {
+            words: "corner".into(),
+            said: "3 of 41".into(),
+            finds: true,
+            focused: false,
+            anew: false,
+        };
+        for wide in [1000., 420., 280., 219., 200.] {
+            let (ctx, _) = run_find(&field, wide, vec![vec![], vec![]]);
+            let found = ctx.memory(|m| m.area_rect(egui::Id::new("blaze_text_find")));
+            let found = found.expect("it's there");
+            let photo = egui::Rect::from_min_max(egui::pos2(0., 60.), egui::pos2(wide, 700.));
+            assert!((found.height() - FIND_HEIGHT).abs() < 0.6, "{found:?}");
+            let begins = find_begins(photo.left(), photo.right() - 12.);
+            assert!((found.left() - begins).abs() < 1.5, "{found:?}, {begins}");
+            assert!(found.bottom() <= photo.top() + HEAD + 0.6, "{found:?}");
+            assert!(
+                found.left() >= 11.,
+                "{wide}: beside what's at the left, {found:?}"
+            );
+        }
     }
 
     #[test]
@@ -391,7 +465,14 @@ mod tests {
                 };
                 let (p, corner) = (Palette::new(true), egui::pos2(988., 72.));
                 let out = ctx.run(input, |ctx| {
-                    find(ctx, &p, 230, (photo, corner), &field, &mut Vec::new())
+                    find(
+                        ctx,
+                        &p,
+                        230,
+                        (photo.left(), corner),
+                        &field,
+                        &mut Vec::new(),
+                    )
                 });
                 update = out.platform_output.accesskit_update.or(update);
             }

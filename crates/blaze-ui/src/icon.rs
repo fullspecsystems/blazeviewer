@@ -85,6 +85,10 @@ pub enum Icon {
     File,
     /// Settings ▸ Text tab (matches SF `doc.plaintext`).
     FileLines,
+    /// A file's source (matches SF `chevron.left.forwardslash.chevron.right`).
+    Code,
+    /// A text in tidy, indented lines (matches SF `list.bullet.indent`).
+    Indented,
     /// Play action (the play hint on an animated item — matches SF `play.fill`).
     Play,
     /// Pause action (the playback bar's play/pause button while a video plays —
@@ -216,6 +220,8 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Check => glyph!("check"),
         Icon::File => glyph!("file"),
         Icon::FileLines => glyph!("file-lines"),
+        Icon::Code => glyph!("code"),
+        Icon::Indented => glyph!("bars-staggered"),
         Icon::Play => glyph!("play"),
         Icon::Pause => glyph!("pause"),
         Icon::MoviePrevious => glyph!("backward-fast"),
@@ -523,6 +529,8 @@ mod tests {
             Icon::Keyboard,
             Icon::File,
             Icon::FileLines,
+            Icon::Code,
+            Icon::Indented,
             Icon::Play,
             Icon::Pause,
             Icon::MoviePrevious,

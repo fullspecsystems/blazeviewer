@@ -149,7 +149,20 @@ pub fn show(ui: &egui::Ui, diz: &Diz, part: Part, area: Rect) {
     ui.painter()
         .image(texture(ui.ctx(), diz), at, uv, Color32::WHITE);
     let it = ui.interact(black, ui.id().with("diz"), egui::Sense::hover());
-    it.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &diz.text));
+    it.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, spoken(&diz.text)));
+}
+
+/// The words of a DIZ for a screen reader: one that names every block and line of the drawing would say nothing else for
+/// minutes. A piece without any words says what it is.
+fn spoken(text: &str) -> String {
+    let drawn = |c: char| matches!(c, '\u{2500}'..='\u{25ff}') || c.is_control();
+    let words: Vec<_> = (text.split(|c: char| c.is_whitespace() || drawn(c)))
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .collect();
+    if words.is_empty() {
+        return "FILE_ID.DIZ".into();
+    }
+    words.join(" ")
 }
 
 #[cfg(test)]
@@ -182,6 +195,13 @@ mod tests {
     }
 
     /// In a window of any height the names have the lines they have without a DIZ, and a card that fitted still does.
+    #[test]
+    fn a_screen_reader_gets_the_words_and_not_the_drawing() {
+        let art = "\u{2588}\u{2592}\u{2593} \u{2588}\n\u{2551} CONDO LANE \u{2551}\r\n -=*=- \n12 photos, all\u{2502}made up.";
+        assert_eq!(spoken(art), "CONDO LANE 12 photos, all made up.");
+        assert_eq!(spoken("\u{2588}\u{2588} --"), "FILE_ID.DIZ");
+    }
+
     #[test]
     fn a_diz_leaves_the_names_what_they_had() {
         for scale in [1.0, 1.5, 2.0] {

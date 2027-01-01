@@ -141,6 +141,13 @@ impl EguiOverlay {
         at.is_some_and(|id| id.order > egui::Order::Middle)
     }
 
+    /// Whether a physical point of the window is on this panel, and nothing above it. As [`physical_point_over_area`](Self::physical_point_over_area).
+    pub fn is_over(&self, panel: egui::Id, x: f64, y: f64) -> bool {
+        let ppp = self.ctx.pixels_per_point();
+        let at = egui::pos2(x as f32 / ppp, y as f32 / ppp);
+        self.ctx.layer_id_at(at).is_some_and(|l| l.id == panel)
+    }
+
     /// Where its menus, tooltips and other popups are, in physical pixels of the window: what's above the panels. The
     /// native Browse pane, a window of its own over the picture, leaves those places uncovered, or they'd be under it.
     #[cfg(windows)]

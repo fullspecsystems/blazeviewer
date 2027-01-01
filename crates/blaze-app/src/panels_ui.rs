@@ -178,6 +178,8 @@ pub enum PanelAction {
         back: bool,
     },
     TextFindClose,
+    /// A click on the switch between a file's sides (task #173).
+    ShowSide(blaze_app_core::app_core_impl::text_forms::Side),
     /// Read the file's own subtitles, or what's heard.
     TranscriptFrom(blaze_app_core::app_core_impl::transcript_tab::TextFrom),
     Ask,
@@ -533,6 +535,9 @@ pub struct PanelFrame {
     pub text_trouble: Option<(&'static str, &'static str)>,
     /// The field to look for words in it. Shell-owned as well.
     pub text_find: Option<text_over::FindField>,
+    /// The switch between a file's picture or page and its source, and how far it has come or gone. The shell knows when it's there.
+    pub sides: Option<sides::SideSwitch>,
+    pub sides_fade: f32,
     /// The photo on screen is selected (task #259).
     pub selected: bool,
     /// How many are selected, while the count leads to them (task #283).
@@ -685,6 +690,8 @@ impl PanelFrame {
             failure: FailureCard::snapshot(core),
             text_trouble: None,
             text_find: None,
+            sides: None,
+            sides_fade: 1.0,
             selected: core.selected_here(),
             selected_count: Count::snapshot(core),
             door: core.door_card(),
@@ -912,15 +919,32 @@ pub fn build(
             actions,
         );
     }
+    let mut corner = egui::pos2(photo.right() - EDGE / 2.0, photo.top() + EDGE / 2.0);
+    if frame.inspector.is_some() {
+        corner.x -= frame.inspector_width + EDGE;
+    }
+    let left = match frame.tree {
+        Some(_) => photo.left() + EDGE + frame.pane_width,
+        None => photo.left(),
+    };
+    if let Some(switch) = &frame.sides {
+        let right = match frame.text_find {
+            Some(_) => text_over::find_begins(left, corner.x),
+            None => corner.x + EDGE / 2.0,
+        };
+        let room = sides::Room {
+            photo,
+            free: egui::Rangef::new(left, right),
+            beside_find: frame.text_find.is_some(),
+        };
+        let strength = (alpha, frame.sides_fade);
+        sides::switch(ctx, &p, strength, &room, switch, actions);
+    }
     if let Some(field) = &frame.text_find {
-        let mut corner = egui::pos2(photo.right() - EDGE / 2.0, photo.top() + EDGE / 2.0);
-        if frame.inspector.is_some() {
-            corner.x -= frame.inspector_width + EDGE;
-        }
         if frame.selected || frame.selected_count.is_some() {
             corner.y += selection::HEIGHT + EDGE;
         }
-        text_over::find(ctx, &p, alpha, (photo, corner), field, actions);
+        text_over::find(ctx, &p, alpha, (left, corner), field, actions);
     }
     if let Some(info) = &frame.info {
         info_line(ctx, &p, alpha, photo, info, actions);
@@ -1439,6 +1463,7 @@ mod diz;
 mod module_notes;
 mod playback;
 mod selection;
+pub mod sides;
 pub mod text_over;
 pub mod transcript;
 mod waveform;

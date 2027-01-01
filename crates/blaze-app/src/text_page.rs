@@ -200,6 +200,8 @@ pub struct TextPage {
     of: Option<TextOf>,
     /// The text that the mouse and the fingers are on.
     touched: Option<Side>,
+    /// [`Window::head`], as the page is drawn.
+    head: f32,
     reader: access::Reader,
 }
 
@@ -229,6 +231,16 @@ pub struct Window {
     pub scale: f32,
     /// What the toolbar, the menu bar and Browse take.
     pub insets: blaze_render::Insets,
+    /// Above the lines, for the field for words and the switch between a file's sides. It's the page's, and the text goes out of sight below it.
+    pub head: u32,
+}
+
+/// The paper above the lines, which has nothing on it.
+fn head(page: Rect, high: f32, colour: Color32) -> ClippedPrimitive {
+    let mut paper = Mesh::with_texture(ATLAS);
+    let above = Rect::from_min_max(page.min - vec2(0.0, high), page.right_top());
+    paper.add_colored_rect(above, colour);
+    job(above, paper)
 }
 
 impl TextPage {
@@ -254,6 +266,7 @@ impl TextPage {
             said: None,
             legible: false,
             of: None,
+            head: 0.0,
             touched: None,
             reader: Default::default(),
         }
@@ -305,8 +318,12 @@ impl TextPage {
             self.let_go();
             self.touched = Some(side);
         }
+        self.head = window.head as f32;
         let page = Rect::from_min_max(
-            pos2(window.insets.left as f32, window.insets.top as f32),
+            pos2(
+                window.insets.left as f32,
+                (window.insets.top + window.head) as f32,
+            ),
             pos2(
                 window.size.0 as f32 - window.insets.right as f32,
                 window.size.1 as f32 - window.insets.bottom as f32,
@@ -499,7 +516,8 @@ impl TextPage {
             let ink = Ink::new(&theme);
             let mut paper = Mesh::with_texture(ATLAS);
             paper.add_colored_rect(place.page, ink.background);
-            let mut jobs = vec![job(place.page, paper)];
+            let above = head(place.page, this.head, ink.background);
+            let mut jobs = vec![above, job(place.page, paper)];
             if let Some(font) = this.fonts.pages() {
                 jobs.extend((this.markdown).paint(font, &mut this.atlas, &theme, dark));
             }
@@ -617,6 +635,7 @@ impl TextPage {
         }
         let bar = self.bar(frame, place, hot, &ink);
         vec![
+            head(place.page, self.head, ink.background),
             job(place.page, paper),
             job(clip, text),
             job(place.page, bar),
