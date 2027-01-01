@@ -196,10 +196,12 @@ mod tests {
         }
     }
 
-    /// What was put on screen outside the ring: each picture's size, and whether its first
-    /// and its last row have anything in them.
+    /// A picture's size, and whether its first and its last row have anything in them.
+    type Picture = ((u32, u32), [bool; 2]);
+
+    /// What was put on screen outside the ring.
     #[derive(Default)]
-    struct Shown(Mutex<Vec<((u32, u32), [bool; 2])>>);
+    struct Shown(Mutex<Vec<Picture>>);
 
     struct Screen(Arc<Shown>);
 
