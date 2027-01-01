@@ -3449,6 +3449,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 442,
+        "title": "Say when a remembered password opened an archive or PDF",
+        "description": "After 0.12. Passwords are kept in memory for the session, and every locked archive or PDF is tried with them first. When one fits, it opens without a question, which looks as if it had never been locked: the owner pressed P on a 7z with encrypted names and wondered why it showed a picture at once. A short message would say it, such as \"Opened with a password you entered earlier\" (the owner, 2026-12-31: \"a good enhancement\"). To settle, all of these are suggestions: only when a remembered password did it, not one that was just typed, and not for something that isn't locked. Once for each opening, not for each item in it, and perhaps not again when somebody comes back to the same one. Never the password itself, nor where it was typed first. On all systems, as the passwords are kept in the shared core (`secret.rs`, `archive_open.rs`): archives, PDFs, and locked PDFs in archives.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
