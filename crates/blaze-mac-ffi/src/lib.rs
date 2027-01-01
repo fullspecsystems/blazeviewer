@@ -8502,6 +8502,16 @@ mod ffi {
         fn text_find(&mut self, what: &str);
         fn text_find_next(&mut self, back: bool);
         fn text_search(&self) -> TextSearchFfi;
+        // The menus: what the text on the screen does, and its encodings. Number 0 is Automatic.
+        fn text_wraps(&self) -> bool;
+        fn text_has_numbers(&self) -> bool;
+        fn toggle_text_wrap(&mut self);
+        fn toggle_text_numbers(&mut self);
+        fn text_encoding_name(&self, number: u32) -> String;
+        fn text_encoding_chosen(&self) -> u32;
+        fn choose_text_encoding(&mut self, number: u32);
+        // "": it's nothing for a browser.
+        fn text_for_a_browser(&self) -> String;
         fn text_font(&self) -> String;
         // A title and a line more, or nothing.
         fn text_trouble(&self) -> Vec<String>;

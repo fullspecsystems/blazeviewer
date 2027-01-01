@@ -413,3 +413,65 @@ fn finding_goes_to_the_nearest_one_and_on_from_there() {
         .iter()
         .all(|l| l.found.is_empty()));
 }
+
+/// The menu's switches are for now, and for the kind of text that's on the screen.
+#[test]
+fn wrapping_and_line_numbers_can_be_switched_for_now() {
+    let long = "word ".repeat(100);
+    let mut b = files(&[("a.txt", &long), ("b.rs", &long)]);
+    assert!(b.core.text_wraps() && !b.core.text_has_numbers());
+    b.core.toggle_text_wrap();
+    b.core.toggle_text_numbers();
+    b.settle();
+    assert!(!b.core.text_wraps() && b.core.text_margin() > 0);
+    assert_eq!(b.core.text_frame().unwrap().lines.len(), 1);
+    assert_eq!(
+        b.core.settings.text_wrap,
+        AsFits::Automatic,
+        "the settings stay"
+    );
+    b.core.mark_resolved(1);
+    b.settle();
+    assert!(
+        !b.core.text_wraps() && b.core.text_has_numbers(),
+        "code goes its own way"
+    );
+    b.core.toggle_text_wrap();
+    b.settle();
+    assert!(b.core.text_frame().unwrap().lines.len() > 1);
+    let settings = &b.core.settings;
+    let chosen = TextSettings {
+        font: String::new(),
+        size: settings.text_size,
+        line_numbers: settings.text_line_numbers,
+        wrap: settings.text_wrap,
+        ligatures: true,
+    };
+    b.core.set_text_settings(chosen);
+    assert!(!b.core.text_wraps(), "what's set counts again");
+}
+
+#[test]
+fn a_page_goes_to_the_browser_from_a_disk() {
+    let b = files(&[("page.HTML", "<p>"), ("a.txt", "")]);
+    assert!(b
+        .core
+        .text_for_a_browser()
+        .is_some_and(|p| p.ends_with("page.HTML")));
+    let b = files(&[("a.txt", "")]);
+    assert_eq!(b.core.text_for_a_browser(), None);
+}
+
+/// Another encoding can be tried, and Automatic is what the file itself says once more.
+#[test]
+fn an_encoding_can_be_chosen_and_given_up() {
+    let mut b = files(&[("a.txt", "Größe")]);
+    let first = b.texts();
+    b.core.choose_text_encoding(Some(Encoding::Windows1252));
+    b.settle();
+    assert_eq!(b.texts(), ["GrÃ¶ÃŸe"]);
+    b.core.choose_text_encoding(None);
+    b.settle();
+    assert_eq!(b.texts(), first);
+    assert_eq!(b.core.text_encoding(), Some((Encoding::Utf8, false)));
+}

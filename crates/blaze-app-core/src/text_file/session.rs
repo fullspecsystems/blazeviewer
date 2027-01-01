@@ -572,6 +572,7 @@ pub struct Session {
     /// The file as the last answer had it.
     seen: Option<Arc<Seen>>,
     chosen: Option<Encoding>,
+    chosen_anew: bool,
     asking: Option<Asking<Answer>>,
     next: Option<Look>,
     counting: Option<(u64, Asking<()>)>,
@@ -607,6 +608,7 @@ impl Session {
             counts,
             seen: None,
             chosen: None,
+            chosen_anew: false,
             asking: None,
             next: None,
             counting: None,
@@ -625,6 +627,7 @@ impl Session {
     /// Read the file in this encoding from the next look on, also if it doesn't look like text. `None`: as its beginning says.
     pub fn choose(&mut self, encoding: Option<Encoding>) {
         self.chosen = encoding;
+        self.chosen_anew = true;
     }
 
     pub fn chosen(&self) -> Option<Encoding> {
@@ -637,7 +640,8 @@ impl Session {
             return;
         };
         self.next = None;
-        if self.chosen.is_none() && self.chosen != known.text.map(|t| t.0) && known.seen.is_none() {
+        // What was known may be somebody's choice, and not what the file says.
+        if std::mem::take(&mut self.chosen_anew) {
             known.text = None;
         }
         let (tell, answer) = mpsc::channel();

@@ -43,6 +43,9 @@ pub struct TextViewing {
     seq: u64,
     /// Room in the window: lines, and columns without the one for line numbers.
     room: (f32, u32),
+    /// What somebody has switched in the menu, for documents and for code. It goes on until the settings change or Blaze quits.
+    wraps: [Option<bool>; 2],
+    numbers: [Option<bool>; 2],
 }
 
 struct Open {
@@ -127,7 +130,7 @@ impl AppCore {
             return;
         };
         let document = self.text_kind(item).is_some_and(TextKind::is_document);
-        let columns = match self.settings.text_wrap.or(document) {
+        let columns = match self.text_wraps() {
             true => {
                 let room = columns.saturating_sub(self.text_margin()).max(8);
                 if document {
@@ -150,23 +153,57 @@ impl AppCore {
         let Some(open) = self.open_text() else {
             return 0;
         };
-        let document = self.text_kind(open.item).is_some_and(TextKind::is_document);
-        let short = open
-            .view
-            .window()
-            .and_then(|w| w.total)
-            .is_some_and(|n| n < SHORT);
-        match self.settings.text_line_numbers.or(!(document && short)) {
+        match self.text_has_numbers() {
             true => open.view.frame().digits + 3,
             false => 0,
         }
     }
 
+    fn text_is_document(&self) -> bool {
+        let kind = self.open_text().and_then(|o| self.text_kind(o.item));
+        kind.is_some_and(TextKind::is_document)
+    }
+
+    pub fn text_wraps(&self) -> bool {
+        let document = self.text_is_document();
+        let now = self.text_view.wraps[usize::from(document)];
+        now.unwrap_or_else(|| self.settings.text_wrap.or(document))
+    }
+
+    pub fn text_has_numbers(&self) -> bool {
+        let document = self.text_is_document();
+        let total = || self.open_text()?.view.window()?.total;
+        let short = || document && total().is_some_and(|n| n < SHORT);
+        let now = self.text_view.numbers[usize::from(document)];
+        now.unwrap_or_else(|| self.settings.text_line_numbers.or(!short()))
+    }
+
+    /// View > Text > Wrap Lines. It's for this kind of text, and only for now: the settings say what's usual.
+    pub fn toggle_text_wrap(&mut self) {
+        let (wraps, document) = (self.text_wraps(), self.text_is_document());
+        self.text_view.wraps[usize::from(document)] = Some(!wraps);
+        self.text_settings_changed();
+    }
+
+    /// View > Text > Line Numbers, in the same way.
+    pub fn toggle_text_numbers(&mut self) {
+        let (numbers, document) = (self.text_has_numbers(), self.text_is_document());
+        self.text_view.numbers[usize::from(document)] = Some(!numbers);
+        self.text_settings_changed();
+    }
+
+    /// The HTML file on the screen, for the browser when somebody asks for it. None from an archive: a page in there can't have its pictures, and
+    /// nothing is unpacked for it.
+    pub fn text_for_a_browser(&self) -> Option<PathBuf> {
+        let path = self.source.path(self.open_text()?.item)?;
+        let ending = path.extension()?.to_ascii_lowercase();
+        let page = ["html", "htm", "xhtml"].iter().any(|e| ending == *e);
+        page.then(|| path.to_path_buf())
+    }
+
     /// Whether the text is set in a column in the middle, as a document is, and not from the left edge on.
     pub fn text_is_set(&self) -> bool {
-        let document = self.open_text().and_then(|o| self.text_kind(o.item));
-        let document = document.is_some_and(TextKind::is_document);
-        document && self.settings.text_wrap.or(true)
+        self.text_is_document() && self.text_wraps()
     }
 
     /// What to draw. Nothing until the first rows have come.
@@ -449,6 +486,7 @@ impl AppCore {
         settings.text_line_numbers = line_numbers;
         settings.text_wrap = wrap;
         settings.text_ligatures = ligatures;
+        (self.text_view.wraps, self.text_view.numbers) = Default::default();
         self.save_settings_soon();
         self.text_settings_changed();
     }

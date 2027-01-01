@@ -459,6 +459,8 @@ final class CoreModel {
     @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
     @ObservationIgnored private(set) lazy var textFinder = TextFinder(text: text)
 
+    @ObservationIgnored private lazy var textMenu = TextMenu(model: self)
+
     /// View > Show: let the viewer stop on this kind of files, or pass over them.
     func viewKind(_ kind: Int, _ on: Bool) {
         core.view_kind(UInt8(kind), on)
@@ -2658,6 +2660,8 @@ final class CoreModel {
         if text {
             if core.text_has_selection() { add("copy", "Copy") }
             add("select_all", "Select All")
+            menu.addItem(.separator())
+            textMenu.items(self, forBar: false).forEach(menu.addItem)
             menu.addItem(.separator())
         }
         if pdfText.hasSelection {

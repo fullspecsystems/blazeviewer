@@ -181,6 +181,25 @@ import XCTest
         XCTAssertNil(source.search)
     }
 
+    /// The menu says which encoding Blaze has found, and another one can be chosen.
+    func testTheMenuOfEncodings() throws {
+        try open("a.txt", "one")
+        XCTAssertEqual(core.text_encoding_name(0).toString(), "Automatic (UTF-8)")
+        XCTAssertEqual(core.text_encoding_name(1).toString(), "UTF-8")
+        XCTAssertEqual(core.text_encoding_name(99).toString(), "")
+        XCTAssertEqual(core.text_encoding_chosen(), 0)
+        core.choose_text_encoding(2)
+        try settle()
+        XCTAssertEqual(core.text_encoding_chosen(), 2)
+        XCTAssertEqual(core.text_encoding_name(0).toString(), "Automatic")
+        core.choose_text_encoding(0)
+        try settle()
+        XCTAssertEqual(source.textLine(0).text, "one")
+        XCTAssertTrue(core.text_wraps())
+        core.toggle_text_wrap()
+        XCTAssertFalse(core.text_wraps())
+    }
+
     /// Return and Esc do the field's work, except in the middle of a word of Japanese.
     func testTheKeysOfTheField() {
         XCTAssertEqual(TextFinder.key(for: "Enter", shift: false, composing: false), .next)

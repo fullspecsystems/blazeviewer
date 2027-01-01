@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use blaze_app_core::app_core_impl::text_file::{TextSettings, MEASURE};
 use blaze_app_core::settings::AsFits;
+use blaze_app_core::text_file::encoding::Encoding;
 use blaze_app_core::text_file::shown::Stands;
 use blaze_app_core::text_file::theme;
 
@@ -189,6 +190,56 @@ impl AppCoreHandle {
             done: search.done,
             covered: search.covered,
         }
+    }
+
+    pub(crate) fn text_wraps(&self) -> bool {
+        self.core.text_wraps()
+    }
+
+    pub(crate) fn text_has_numbers(&self) -> bool {
+        self.core.text_has_numbers()
+    }
+
+    pub(crate) fn toggle_text_wrap(&mut self) {
+        self.core.now = Instant::now();
+        self.core.toggle_text_wrap();
+    }
+
+    pub(crate) fn toggle_text_numbers(&mut self) {
+        self.core.now = Instant::now();
+        self.core.toggle_text_numbers();
+    }
+
+    /// The names for the menu. 0 says what's used while nobody has chosen, and "" comes after the last one.
+    pub(crate) fn text_encoding_name(&self, number: u32) -> String {
+        if let Some(at) = number.checked_sub(1) {
+            let encoding = Encoding::ALL.get(at as usize);
+            return encoding.map_or(String::new(), |e| e.name().into());
+        }
+        match self.core.text_encoding() {
+            Some((encoding, false)) => format!("Automatic ({})", encoding.name()),
+            _ => "Automatic".into(),
+        }
+    }
+
+    pub(crate) fn text_encoding_chosen(&self) -> u32 {
+        let Some((encoding, true)) = self.core.text_encoding() else {
+            return 0;
+        };
+        let at = Encoding::ALL.iter().position(|e| *e == encoding);
+        at.map_or(0, |at| at as u32 + 1)
+    }
+
+    pub(crate) fn choose_text_encoding(&mut self, number: u32) {
+        self.core.now = Instant::now();
+        let chosen = number.checked_sub(1);
+        let chosen = chosen.and_then(|at| Encoding::ALL.get(at as usize));
+        self.core.choose_text_encoding(chosen.copied());
+    }
+
+    pub(crate) fn text_for_a_browser(&self) -> String {
+        let page = self.core.text_for_a_browser();
+        page.map_or(String::new(), |p| p.to_string_lossy().into_owned())
     }
 
     pub(crate) fn text_font(&self) -> String {

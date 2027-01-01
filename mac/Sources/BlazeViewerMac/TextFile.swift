@@ -564,7 +564,7 @@ final class TextTroubleView: NSView {
 
 /// The core's side of it.
 @MainActor final class TextFileCore: TextFileSource {
-    private let core: AppCoreHandle
+    let core: AppCoreHandle
     private weak var model: CoreModel?
 
     init(core: AppCoreHandle, model: CoreModel?) {
