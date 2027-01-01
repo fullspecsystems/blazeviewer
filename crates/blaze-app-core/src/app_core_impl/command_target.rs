@@ -104,7 +104,7 @@ impl AppCore {
 
     /// The files that a command for the checked ones is about: all that are on a disk, in whichever folders, whatever the viewer has open. The bar below the list counts
     /// them like that, and two meanings of "checked" on one screen helped nobody (Fabio, 2026-12-31).
-    fn files_checked(&self) -> Vec<Placed> {
+    pub(super) fn files_checked(&self) -> Vec<Placed> {
         self.placed(self.selection.on_disk().map(PathBuf::from).collect())
     }
 

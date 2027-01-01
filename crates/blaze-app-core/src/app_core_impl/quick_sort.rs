@@ -141,6 +141,7 @@ impl AppCore {
                     mode,
                     result,
                     stayed,
+                    came: _,
                     again,
                     ..
                 } => {
@@ -310,6 +311,12 @@ impl AppCore {
             Ok(outcome) => {
                 if outcome.mode == SortMode::Move {
                     self.ours_went([&job.src]);
+                    // A Live Photo's film that somebody had opened by itself has a place in the viewer, and it isn't there any more.
+                    let along: Vec<PathBuf> =
+                        outcome.sidecars.iter().map(|s| s.0.clone()).collect();
+                    if current {
+                        self.take_out_paths(&along);
+                    }
                 }
                 self.browse_hears_of(&[job.src.clone(), outcome.dest.clone()]);
                 if outcome.sidecar_failures > 0 {

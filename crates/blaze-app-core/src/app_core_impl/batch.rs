@@ -407,7 +407,14 @@ impl AppCore {
         // keep one name. In the Trash each has its own place, so there the movie goes first.
         let last = matches!(what, What::File { .. });
         // The same with a caption or data of the same name: filed first, it would be found once more beside its photo.
-        files.sort_by_key(|(_, path)| crate::quick_sort::may_belong(path) == last);
+        files.sort_by_key(|(_, path)| {
+            let turn = crate::quick_sort::turn(path);
+            if last {
+                turn
+            } else {
+                2 - turn
+            }
+        });
         let leaves = !matches!(
             &what,
             What::File {
@@ -569,6 +576,7 @@ impl AppCore {
     pub(super) fn open_batch(&mut self, id: u64, what: What, total: usize, photos: bool) {
         self.selection.batches.push(Batch {
             rows: Default::default(),
+            along: Vec::new(),
             id,
             show: Show::First,
             names: matches!(what, What::Rename | What::NewFolder),
@@ -742,8 +750,10 @@ impl AppCore {
                     b.failed.push(((job.index, job.src.clone()), why));
                 } else if job.name.is_some() {
                     b.renamed.push((job.src.clone(), outcome.dest.clone()));
+                    b.along.extend(outcome.sidecars.iter().cloned());
                 } else if job.mode == SortMode::Move {
                     b.gone.push(job.src.clone());
+                    b.along.extend(outcome.sidecars.iter().cloned());
                 }
                 b.arrived.push(outcome.dest.clone());
                 b.undo.push(UndoAction::Sorted {
@@ -796,6 +806,7 @@ impl AppCore {
                 mode,
                 result,
                 stayed,
+                came,
                 again,
                 ..
             } => match result {
@@ -806,13 +817,18 @@ impl AppCore {
                     b.withdrawn.push(to);
                 }
                 // It never left its folder: that was a Rename.
-                Ok(SortMode::Move) if from.parent() == to.parent() => b.renamed.push((to, from)),
+                Ok(SortMode::Move) if from.parent() == to.parent() => {
+                    b.renamed.push((to, from));
+                    b.along
+                        .extend(came.into_iter().map(|(was, now)| (now, was)));
+                }
                 Ok(how) => {
                     if how == mode {
                         b.withdrawn.push(to);
                     }
                     b.copies_left += usize::from(how != mode);
                     b.companions_left += stayed;
+                    b.along.extend(came);
                     b.returned.push((index, from));
                 }
                 Err(e) => {
@@ -885,6 +901,12 @@ impl AppCore {
             b.checked.extend(checked);
         }
         let undoing = b.what == What::Undo;
+        // What went along can have a place in the viewer, too, which the command wasn't about: a Live Photo's film that somebody had opened by itself.
+        let moved = !undoing && b.renamed.is_empty() && !b.gone.is_empty();
+        let along_gone: Vec<PathBuf> = match moved {
+            true => b.along.iter().map(|(was, _)| was.clone()).collect(),
+            false => Vec::new(),
+        };
         let (problem, failed) = (b.problem(), b.failed.len()); // before it's taken apart
         let renames = b.renames.take();
         let mut undo = (!b.undo.is_empty()).then(|| UndoAction::Batch {
@@ -920,13 +942,14 @@ impl AppCore {
             true => {
                 let mut back = std::mem::take(&mut b.returned);
                 // Those that had gone along with another one of the command had places of their own, and have them again.
-                let rows = std::mem::take(&mut b.rows).into_iter();
-                let along: Vec<_> = rows
-                    .filter(|(p, _)| !back.iter().any(|b| b.1 == *p))
+                // Only those that came back now: another file can have the name of one that stayed.
+                let here: HashSet<&PathBuf> = back.iter().map(|b| &b.1).collect();
+                let came = b.along.iter().map(|(was, _)| was);
+                let along: Vec<Placed> = came
+                    .filter(|p| !here.contains(p))
+                    .filter_map(|p| Some((Some(*b.rows.get(p)?), p.clone())))
                     .collect();
-                if !back.is_empty() {
-                    back.extend(along.into_iter().map(|(path, at)| (Some(at), path)));
-                }
+                back.extend(along);
                 back
             }
             false => b.stayed(),
@@ -950,7 +973,9 @@ impl AppCore {
         if let Some(folder) = &b.made {
             self.browse_folder_made(folder);
         }
-        self.files_were_renamed(&b.renamed);
+        let renames = !b.renamed.is_empty();
+        let with_theirs = b.renamed.iter().chain(b.along.iter().filter(|_| renames));
+        self.files_were_renamed(&with_theirs.cloned().collect::<Vec<_>>());
         self.rename_window_looks_again();
         // The folder that's open now may be the one they had been sorted into, or have that below it.
         self.take_out_paths(&b.withdrawn);
@@ -961,6 +986,7 @@ impl AppCore {
         let (kept, kept_elsewhere): (Vec<Placed>, Vec<Placed>) = kept.into_iter().partition(here);
         // The viewer may have come to their folder since, and read it before they were gone.
         self.take_out_paths(&b.gone);
+        self.take_out_paths(&along_gone);
         let archive = self.archive_on_disk().map(Path::to_path_buf);
         if archive.as_ref().is_some_and(|a| b.gone.contains(a)) {
             self.browse.lost_archive = archive;

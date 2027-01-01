@@ -61,9 +61,11 @@ struct SourceSwitch: View {
             .accessibilityLabel("File View")
     }
 
-    /// The key goes between the two that a file has. With three it leads from the picture to the text and back.
+    /// The key goes between the two that a file has. With three it leads from the formatted text to the source, and from there to the picture. From the picture
+    /// it goes to the one that was looked at last.
     private func help(_ side: FileSides.Side) -> String {
-        "Show \(sides.name(of: side))" + (sides.all.count == 2 || side == .preview ? " (⌥⌘U)" : "")
+        let next: FileSides.Side? = sides.now == .formatted ? .source : sides.now == .source ? .preview : nil
+        return "Show \(sides.name(of: side))" + (sides.all.count == 2 || side == next ? " (⌥⌘U)" : "")
     }
 
     private func part(_ side: FileSides.Side) -> some View {

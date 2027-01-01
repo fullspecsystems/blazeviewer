@@ -2380,3 +2380,118 @@ fn what_browse_lists_elsewhere_splits_no_checked_photo() {
         }
     }
 }
+
+/// A photo and its notes were moved with one command. Meanwhile other notes got the old name. Undo leaves the first ones where they are, and those that are
+/// there now are neither in the viewer nor checked (the review of 2027-01-01).
+#[test]
+fn undo_takes_no_other_file_for_the_one_that_stayed() {
+    let mut r = rig("partly", &["a.jpg", "a.txt", "b.jpg"]);
+    r.select(&["a.jpg", "a.txt"]);
+    r.core.sort_selected(0);
+    r.settle();
+    std::fs::write(r.dir.0.join("photos/a.txt"), "other notes").unwrap();
+    r.core.undo();
+    r.finish_sorting();
+    r.settle();
+    assert_eq!(r.deck(), ["a.jpg", "b.jpg"]);
+    let other = r.dir.0.join("photos/a.txt");
+    assert!(!r.core.files_checked().iter().any(|(_, p)| *p == other));
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "other notes");
+}
+
+/// The drive with the moved files was away for the first Undo. The second one brings both back to their places.
+#[test]
+fn a_second_undo_still_knows_the_places() {
+    let names = ["a.jpg", "a.txt", "b.jpg"];
+    let mut r = rig("again", &names);
+    r.select(&["a.jpg", "a.txt"]);
+    r.core.sort_selected(0);
+    r.settle();
+    let (there, away) = (r.dir.0.join("keepers"), r.dir.0.join("away"));
+    std::fs::rename(&there, &away).unwrap();
+    r.core.undo();
+    r.finish_sorting();
+    r.settle();
+    assert_eq!(r.deck(), ["b.jpg"]);
+    std::fs::rename(&away, &there).unwrap();
+    r.core.undo();
+    r.finish_sorting();
+    r.settle();
+    assert_eq!(r.deck(), names);
+    assert_eq!(r.core.files_checked().len(), 2);
+}
+
+/// A film with data of its own, and two photos that share a caption. Nothing is copied twice, and nothing gets another name for it.
+#[test]
+fn a_copy_has_each_file_once() {
+    for (n, (deck, chosen, there)) in [
+        (
+            &["clip.json", "clip.mov", "other.jpg"][..],
+            &["clip.json", "clip.mov"][..],
+            &["clip.json", "clip.mov"][..],
+        ),
+        (
+            &["a.jpg", "a.png", "a.txt", "other.jpg"],
+            &["a.jpg", "a.png", "a.txt"],
+            &["a.jpg", "a.png", "a.txt"],
+        ),
+        // Here the caption isn't in the viewer, and goes along with the first of its photos.
+        (
+            &["a.jpg", "a.png", "other.jpg"],
+            &["a.jpg", "a.png"],
+            &["a.jpg", "a.png", "a.txt"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut r = rig(&format!("once{n}"), deck);
+        if n > 0 {
+            std::fs::write(r.dir.0.join("photos/a.txt"), "a caption").unwrap();
+        }
+        r.select(chosen);
+        r.core.sort_selected(1);
+        r.settle();
+        assert_eq!(r.files("prints"), there, "{n}");
+    }
+}
+
+/// Somebody had opened a Live Photo's film by itself, so it has a place in the viewer. It goes along when its photo is renamed or moved, and that place
+/// doesn't keep the old name.
+#[test]
+fn a_film_that_went_along_leaves_no_old_name_in_the_viewer() {
+    for how in ["renamed", "moved", "moved with others"] {
+        let mut r = rig(
+            &format!("film {how}"),
+            &["a.jpg", "b.jpg", "p.jpg", "p.mov"],
+        );
+        live(&r, "p.jpg", "p.mov");
+        // As when its folder was read.
+        let (source, root) = (r.core.source.clone(), r.dir.0.join("photos"));
+        (r.core).install_playlist(source, root.clone(), Some(root.clone()), false, 2, false);
+        r.shown();
+        match how {
+            "renamed" => {
+                r.core
+                    .rename_the_file(&root.join("p.jpg"), "q.jpg", None)
+                    .unwrap();
+            }
+            "moved" => r.core.quick_sort_to_slot(0),
+            _ => {
+                r.select(&["b.jpg", "p.jpg"]);
+                r.core.sort_selected(0);
+            }
+        }
+        r.finish_sorting();
+        r.settle();
+        let deck = r.deck();
+        assert!(!deck.iter().any(|n| n == "p.mov"), "{how}: {deck:?}");
+        if how == "renamed" {
+            assert_eq!(deck, ["a.jpg", "b.jpg", "q.jpg", "q.mov"]);
+        }
+        r.core.undo();
+        r.finish_sorting();
+        r.settle();
+        assert!(root.join("p.mov").exists() && root.join("p.jpg").exists());
+    }
+}

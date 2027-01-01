@@ -432,6 +432,16 @@ impl AppCore {
                 now => self.show_drawings(now == Some(Side::Preview)),
             };
         }
+        // The switch says Formatted while that's still being made, and then this leads to the source, as a click there does.
+        if self
+            .open_text()
+            .is_some_and(|o| o.making.is_some() && !o.made)
+        {
+            if let Some(form) = self.text_form() {
+                *self.text_view.opens.of(form) = Some(false);
+            }
+            return self.show_the_source();
+        }
         let Some(source) = self.text_shows_source() else {
             if self.text_presented() {
                 self.show_toast("This file only has its source");
@@ -488,7 +498,13 @@ impl AppCore {
     /// has a formatted side for it. Only a file on a drive, and nothing is downloaded.
     pub(super) fn tick_drawing_look(&mut self, now: Instant, blazing: bool) -> Option<Instant> {
         let at = self.content_gen;
-        let item = self.drawing_on_screen().filter(|_| !blazing)?;
+        let here = self.drawing_on_screen();
+        // Somebody has left the one that was to be looked into.
+        let look = &mut self.text_view.drawing;
+        if look.coming.is_some() && look.of != here.map(|item| (at, item)) {
+            (look.coming, look.of) = (None, None);
+        }
+        let item = here.filter(|_| !blazing)?;
         if !crate::text_file::drawing::as_source() && !self.text_view.drawing.knows(at, item) {
             let path = self.source.path(item).filter(|_| {
                 Form::of(self.source.name(item)) == Some(Form::Markup) && !self.file_not_here(item)

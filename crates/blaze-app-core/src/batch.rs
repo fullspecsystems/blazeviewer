@@ -110,6 +110,8 @@ pub(crate) struct Batch {
     pub checked: HashSet<PathBuf>,
     /// Files that had places of their own in the viewer and went along with another one of the command, and where those were.
     pub rows: std::collections::HashMap<PathBuf, usize>,
+    /// Files that went along with another one, or came back with it: where each was before, and where it is now.
+    pub along: Vec<(PathBuf, PathBuf)>,
     /// The ones that stayed, and why.
     pub failed: Vec<(Placed, String)>,
     /// The ones among them that can't go to the Trash, as they were then.
@@ -502,13 +504,14 @@ impl Batch {
             _ => "Delete",
         };
         let undo = match entries.len() {
-            1 => entries.remove(0),
+            // With places in the viewer to go back to, it stays what it is.
+            1 if self.rows.is_empty() => entries.remove(0),
             _ => UndoAction::Batch {
                 title: format!("{what} {n}"),
                 photos: self.photos,
-                checked: std::mem::take(&mut self.checked),
+                checked: self.checked.clone(),
                 show: self.show.clone(),
-                rows: std::mem::take(&mut self.rows),
+                rows: self.rows.clone(),
                 entries,
             },
         };
@@ -698,6 +701,7 @@ mod tests {
     fn batch(what: What, total: usize, failed: &[&str]) -> Batch {
         Batch {
             rows: Default::default(),
+            along: Vec::new(),
             id: 1,
             show: Show::First,
             names: false,

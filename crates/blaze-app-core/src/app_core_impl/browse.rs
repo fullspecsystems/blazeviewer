@@ -210,12 +210,17 @@ impl AppCore {
         }
         // A photo and its notes can be in the viewer as two files: somebody has picked both. In a folder they're one, also when somebody has
         // opened the notes or a Live Photo's movie by themselves just now, which then has a place beside its photo for a while.
-        if !self.can_read_again().is_empty() {
-            return Along::default();
-        }
+        // Files that were opened together with a folder have been picked as well.
+        let picked = match self.can_read_again().is_empty() {
+            true => None,
+            false if self.browse.together.is_empty() => return Along::default(),
+            false => Some(&self.browse.together),
+        };
         let name = |path: &Path| Some(begins(path.file_name()?.to_str()?));
         let alike: HashSet<String> = files.iter().filter_map(|f| name(f)).collect();
-        let deck = (0..self.source.len()).filter_map(|i| self.source.path(i));
+        let all_of_it = (0..self.source.len()).filter(|_| picked.is_none());
+        let deck = all_of_it.filter_map(|i| self.source.path(i));
+        let deck = deck.chain(picked.into_iter().flatten().map(PathBuf::as_path));
         // This goes through the whole deck on the window's thread, so the names come first, and nothing is set aside for each.
         let mut small = String::new();
         let is_a_text = |path: &Path| {

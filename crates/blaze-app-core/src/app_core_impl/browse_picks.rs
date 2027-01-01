@@ -659,6 +659,7 @@ impl AppCore {
                     [one] if blaze_source::archive_kind(one).is_some() => {
                         self.open_paths(found, None)
                     }
+                    [_] => self.view_one(found),
                     _ => self.view_together(found),
                 }
                 true

@@ -118,11 +118,25 @@ impl AppCore {
 
     /// Open these together. Browse goes along, and Back leads here again.
     pub(super) fn view_together(&mut self, files: Vec<PathBuf>) {
+        self.browse_views();
+        self.open_paths(files, None);
+    }
+
+    /// The same for a single file, and without the others in its folder.
+    pub(super) fn view_one(&mut self, file: Vec<PathBuf>) {
+        self.browse_views();
+        let plan = blaze_core::open::OpenPlan {
+            source: blaze_core::open::Source::Explicit(file),
+            cursor: blaze_core::open::Cursor::First,
+        };
+        self.open_asked_for(plan, false);
+    }
+
+    fn browse_views(&mut self) {
         if self.browse.place != Place::Deck {
             self.browse.viewed_from = Some(self.browse.stop());
         }
         self.browse.viewed = true;
-        self.open_paths(files, None);
     }
 
     /// The viewer has another deck. Whether Browse went to it because somebody had asked for that.

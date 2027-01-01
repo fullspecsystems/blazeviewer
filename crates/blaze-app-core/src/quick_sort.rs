@@ -629,9 +629,22 @@ struct WentAlong {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     batch: BatchId,
     files: std::collections::HashSet<PathBuf>,
+    /// The same by how their names begin.
+    alike: std::collections::HashMap<String, Vec<PathBuf>>,
 }
 
 impl WentAlong {
+    /// Two photos can have one caption. It goes with the first of them, as it does when they're moved. Copied with each, the second photo would get
+    /// another name only so that its caption finds a place.
+    fn leave_out(&self, job: &mut SortJob) {
+        let name = job.src.file_name().and_then(|n| n.to_str());
+        let went = name.and_then(|n| self.alike.get(&begins(n)));
+        if let Some(went) = went.filter(|_| job.mode == SortMode::Copy) {
+            let apart = job.along.apart.iter().chain(went).cloned();
+            job.along.apart = std::sync::Arc::new(apart.collect());
+        }
+    }
+
     fn run(&mut self, work: SortWork) -> SortDone {
         let batch = match &work {
             SortWork::File(job) => job.batch,
@@ -639,6 +652,7 @@ impl WentAlong {
         };
         if batch != self.batch {
             (self.batch, self.files) = (batch, Default::default());
+            self.alike.clear();
         }
         match work {
             SortWork::File(job) if batch.is_some() && self.files.contains(&job.src) => {
@@ -649,11 +663,21 @@ impl WentAlong {
                 };
                 SortDone::Filed(job, Ok(outcome))
             }
-            work => {
+            mut work => {
+                if let SortWork::File(job) = &mut work {
+                    self.leave_out(job);
+                }
                 let done = work.run(&self.stop);
                 if let SortDone::Filed(_, Ok(outcome)) = &done {
-                    let went = outcome.sidecars.iter().map(|(from, _)| from.clone());
-                    self.files.extend(went);
+                    let went = outcome.sidecars.iter().map(|(from, _)| from);
+                    for file in went.filter(|_| batch.is_some()) {
+                        let name = file.file_name().and_then(|n| n.to_str());
+                        if let Some(name) = name {
+                            let alike = self.alike.entry(begins(name)).or_default();
+                            alike.push(file.clone());
+                        }
+                        self.files.insert(file.clone());
+                    }
                 }
                 done
             }
@@ -667,6 +691,12 @@ pub(crate) fn may_go_along(path: &Path) -> bool {
     // A song's karaoke graphics as well.
     let all = || MOTION_EXTS.iter().chain(&["cdg", "mcg"]);
     ending.is_some_and(|e| all().any(|m| e.eq_ignore_ascii_case(m)))
+}
+
+/// Whose turn it is when several are filed. First what others can belong to, such as a photo, then films, which can go along with a photo and have data of
+/// their own, and the rest after those. So nobody's companion is filed before them and found beside them once more.
+pub(crate) fn turn(path: &Path) -> u8 {
+    u8::from(may_belong(path)) + u8::from(may_belong(path) && !may_go_along(path))
 }
 
 /// The same where all files are listed and somebody has chosen the companions themselves.
@@ -1232,7 +1262,7 @@ impl Along {
 
     pub(crate) fn takes(&self, one: &Path) -> bool {
         match self.exactly {
-            true => self.chosen.contains(one),
+            true => self.chosen.contains(one) && !self.apart.contains(one),
             false => !self.apart.contains(one),
         }
     }
@@ -1508,6 +1538,8 @@ pub(crate) enum SortDone {
         result: Result<SortMode, UndoError>,
         /// How many files that belong to it stayed there: another program has changed them, or the old place is taken.
         stayed: usize,
+        /// And which ones came back, each with where it had been.
+        came: Vec<(PathBuf, PathBuf)>,
         /// All of it once more, when it failed because a folder wasn't there.
         again: Option<Box<UndoAction>>,
         batch: BatchId,
@@ -1651,10 +1683,12 @@ impl SortWork {
             } => {
                 let result = match mode {
                     SortMode::Move => undo_move(&from, &to, &sidecars, &files),
-                    SortMode::Copy => undo_copy(&files, to_trash).map(|()| (mode, 0)),
+                    SortMode::Copy => undo_copy(&files, to_trash).map(|()| (mode, Vec::new(), 0)),
                 };
-                let stayed = result.as_ref().map_or(0, |r| r.1);
-                let result = result.map(|r| r.0);
+                let (result, came, stayed) = match result {
+                    Ok((mode, came, stayed)) => (Ok(mode), came, stayed),
+                    Err(why) => (Err(why), Vec::new(), 0),
+                };
                 let away = || !(folder_is_there(&from) && folder_is_there(&to));
                 let result = match result {
                     Err(UndoError::Failed(e)) if away() => {
@@ -1689,6 +1723,7 @@ impl SortWork {
                     mode,
                     result,
                     stayed,
+                    came,
                     again,
                     batch,
                 }
@@ -2184,6 +2219,9 @@ fn undo_copy(
     Ok(())
 }
 
+/// What [`undo_move`] did.
+type CameBack = (SortMode, Vec<(PathBuf, PathBuf)>, usize);
+
 /// Reverse a Move — the I/O half of [`crate::undo::UndoAction::Sorted`]. Renames every piece
 /// back. Refuses if the original path is occupied again rather than overwriting whatever now
 /// lives there — the same collision stance as `delete::restore`, and the file stays safely at its
@@ -2191,13 +2229,14 @@ fn undo_copy(
 ///
 /// Only what the sort put there comes back. A file that another program edited or replaced since
 /// stays where it is. A sorted file that can't be removed stays too, and so do its companions:
-/// the original's folder gets copies of them all, and the answer is `Copy`. The number is how many of the companions stayed there.
+/// the original's folder gets copies of them all, and the answer is `Copy`. The list has the companions that came back, each with where it
+/// had been, and the number is how many stayed there.
 fn undo_move(
     from: &Path,
     to: &Path,
     sidecars: &[(PathBuf, PathBuf)],
     files: &[SortedFile],
-) -> Result<(SortMode, usize), UndoError> {
+) -> Result<CameBack, UndoError> {
     let changed = |at: &Path| {
         let ours = files.iter().find(|f| f.to == at);
         ours.is_none_or(|f| f.to.exists() && f.arrival_changed())
@@ -2223,7 +2262,7 @@ fn undo_move(
     restore_time(to);
     // Sidecars are best-effort on the way back too: the image is the operation, and a stuck
     // `.xmp` must not leave the undo half-done and unreportable.
-    let mut stayed = 0;
+    let (mut came, mut stayed) = (Vec::new(), 0);
     for (orig, moved) in sidecars {
         // ⚠ The same no-clobber rule the image gets above. Undo used to move a sidecar back
         // unconditionally, so an editor that wrote a fresh `a.xmp` after the sort had it
@@ -2247,7 +2286,10 @@ fn undo_move(
             continue;
         }
         match transfer(moved, orig, mode) {
-            Ok(_) => restore_time(moved),
+            Ok(_) => {
+                restore_time(moved);
+                came.push((orig.clone(), moved.clone()));
+            }
             Err(e) => {
                 eprintln!(
                     "quick sort undo: sidecar {} not restored: {e}",
@@ -2257,7 +2299,7 @@ fn undo_move(
             }
         }
     }
-    Ok((mode, stayed))
+    Ok((mode, came, stayed))
 }
 
 /// A path's file name as UTF-8. Refuses rather than going lossy: a lossy conversion would have
@@ -3394,7 +3436,8 @@ mod tests {
                 assert!(!src.exists() && there.files[0].to_stamp.is_some(), "{fs}");
                 let to = card.join("a.jpg");
                 let mode = undo_move(&src, &to, &[], &there.files);
-                assert_eq!(mode.unwrap(), (SortMode::Move, 0), "{fs}");
+                let (mode, _, stayed) = mode.unwrap();
+                assert_eq!((mode, stayed), (SortMode::Move, 0), "{fs}");
                 assert!(src.exists() && !to.exists(), "{fs}");
                 t.write("trip/in/b.jpg", "one");
                 t.write("trip/c.jpg", "two");

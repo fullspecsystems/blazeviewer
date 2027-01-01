@@ -276,9 +276,8 @@ pub fn markup(text: &str) -> Result<String, Trouble> {
                     made.line(depth)?;
                 } else if piece.wordy || keeps || inside.trim().is_empty() || sets(written) {
                     add_tag(&mut made, written, depth)?;
-                    // A single space can be all that's in there, such as what somebody separates with. A new line is only how it was written.
-                    let blank = inside.trim().is_empty() && inside.contains('\n') && !keeps;
-                    made.add(if blank { "" } else { inside });
+                    // Spaces and new lines can be all that's in there, such as what somebody separates with.
+                    made.add(inside);
                 } else {
                     add_tag(&mut made, written, depth)?;
                     depth += 1;

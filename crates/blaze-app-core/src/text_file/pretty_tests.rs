@@ -205,7 +205,7 @@ fn a_space_that_is_the_value_stays() {
     for (text, has) in [
         ("<a><b> </b><c>x</c></a>", "<b> </b>"),
         ("<a><b></b><c>x</c></a>", "<b></b>"),
-        ("<a><b>\n  </b><c>x</c></a>", "<b></b>"),
+        ("<a><b>\n  </b><c>x</c></a>", "<b>\n  </b>"),
         (
             "<svg><text><tspan>one</tspan> <tspan>two</tspan></text></svg>",
             "<text><tspan>one</tspan> <tspan>two</tspan></text>",
