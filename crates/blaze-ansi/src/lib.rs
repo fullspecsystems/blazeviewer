@@ -207,23 +207,8 @@ pub fn open(format: Format, bytes: &[u8], limits: &Limits) -> Result<Art, Error>
         let ice = sauce.as_ref().is_some_and(Sauce::ice);
         (canvas, Kind::BinaryText, ice)
     } else {
-        let is_text = matches!(format, Format::Text | Format::Diz);
-        // Text saved as UTF-8 by an editor of today is turned back into DOS codes.
-        let turned = is_text.then(|| cp437::from_utf8(body)).flatten();
-        let body = turned.as_deref().unwrap_or(body);
-        let plain = is_text && !body.contains(&0x1B);
-        let width = match told {
-            Some(columns) => columns,
-            // Plain text isn't wrapped: it's as wide as its longest line, up to the widest a
-            // text screen got. A line longer than that counts on the screen's wrap, as a logo
-            // saved as one line of 230 characters does.
-            None if plain => match longest_line(body) {
-                longest @ 81..=WIDEST_TEXT => longest,
-                _ => 80,
-            },
-            None => 80,
-        };
-        let played = ansi::play(body, width.min(limits.max_columns), limits, plain);
+        let script = Script::of(format, body, told, limits);
+        let played = ansi::play(&script.bytes, script.width, limits, script.plain);
         let ice = match (played.ice, &sauce) {
             (Some(switched), _) => switched,
             (None, Some(sauce)) => sauce.ice(),
@@ -259,6 +244,42 @@ pub fn open(format: Format, bytes: &[u8], limits: &Limits) -> Result<Art, Error>
 
 /// The most columns plain text gets without being wrapped: the 132 of the widest text screens.
 const WIDEST_TEXT: u32 = 132;
+
+/// What the player gets of a file that's played: its bytes without the record, how wide the
+/// grid is, and whether it's plain text.
+struct Script<'a> {
+    bytes: std::borrow::Cow<'a, [u8]>,
+    width: u32,
+    plain: bool,
+}
+
+impl Script<'_> {
+    /// `body` is the file without its record, and `told` the width the record gives.
+    fn of<'a>(format: Format, body: &'a [u8], told: Option<u32>, limits: &Limits) -> Script<'a> {
+        use std::borrow::Cow;
+        let is_text = matches!(format, Format::Text | Format::Diz);
+        // Text saved as UTF-8 by an editor of today is turned back into DOS codes.
+        let turned = is_text.then(|| cp437::from_utf8(body)).flatten();
+        let bytes = turned.map_or(Cow::Borrowed(body), Cow::Owned);
+        let plain = is_text && !bytes.contains(&0x1B);
+        let width = match told {
+            Some(columns) => columns,
+            // Plain text isn't wrapped: it's as wide as its longest line, up to the widest a
+            // text screen got. A line longer than that counts on the screen's wrap, as a logo
+            // saved as one line of 230 characters does.
+            None if plain => match longest_line(&bytes) {
+                longest @ 81..=WIDEST_TEXT => longest,
+                _ => 80,
+            },
+            None => 80,
+        };
+        Script {
+            bytes,
+            width: width.min(limits.max_columns),
+            plain,
+        }
+    }
+}
 
 /// A record decides, and without one the name does.
 fn is_binary_text(format: Format, sauce: Option<&Sauce>) -> bool {
@@ -361,6 +382,115 @@ impl Art {
     /// [`MAX_PIXELS`] a call.
     pub fn draw(&self, look: Look, part: [f64; 4], out: (u32, u32)) -> Result<Vec<u8>, Error> {
         draw::draw(self, look, part, out)
+    }
+}
+
+/// An ANSI file played a few bytes at a time, the way a modem delivered it to a screen: a
+/// picture that builds up, and the groundwork for playing at modem speed.
+///
+/// [`whole`](Self::whole) is the file played to its end, so its size is known from the start.
+/// [`so_far`](Self::so_far) is what's drawn after the bytes played up to now, and is the same
+/// as the whole once everything is played.
+pub struct Playback {
+    whole: Art,
+    so_far: Art,
+    player: ansi::Player,
+    bytes: Vec<u8>,
+    /// The cells are lent to `so_far` and have to come back before playing on.
+    lent: bool,
+}
+
+impl Playback {
+    /// `None` unless the file is one that's played: a BinaryText and an XBIN are a screen's
+    /// memory and have no order in time. Also `None` for a file with nothing to show.
+    pub fn new(format: Format, bytes: &[u8], limits: &Limits) -> Option<Playback> {
+        let whole = open(format, bytes, limits).ok()?;
+        if whole.kind != Kind::Ansi {
+            return None;
+        }
+        let (record, end) = sauce::find(bytes);
+        let told = record
+            .as_ref()
+            .and_then(Sauce::columns)
+            .filter(|&columns| columns <= limits.max_columns);
+        let script = Script::of(format, &bytes[..end], told, limits);
+        let player = ansi::Player::new(&script.bytes, script.width, limits, script.plain);
+        let mut playback = Playback {
+            so_far: Art {
+                grid: Grid::blank(whole.grid.width(), 1),
+                // As the record or the name says, until the file switches it itself.
+                ice: record.as_ref().map_or(format == Format::Ice, Sauce::ice),
+                ..whole.clone()
+            },
+            whole,
+            player,
+            bytes: script.bytes.into_owned(),
+            lent: false,
+        };
+        playback.show();
+        Some(playback)
+    }
+
+    /// The file played to its end.
+    pub fn whole(&self) -> &Art {
+        &self.whole
+    }
+
+    /// What's drawn so far. Always at least one row, so that it can be drawn.
+    pub fn so_far(&self) -> &Art {
+        &self.so_far
+    }
+
+    /// How many bytes there are to play, and how many are played.
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    pub fn position(&self) -> usize {
+        self.player.position()
+    }
+
+    /// Where the next character goes: column and row. The row may be one that isn't there yet.
+    pub fn cursor(&self) -> (u32, u32) {
+        self.player.cursor()
+    }
+
+    /// Plays on through at least `bytes` more, never stopping inside a code. `false` when the
+    /// end is reached. At 2,400 baud a second is 240 bytes, at 28,800 it's 2,880.
+    pub fn advance(&mut self, bytes: usize) -> bool {
+        if self.lent {
+            let grid = std::mem::replace(&mut self.so_far.grid, Grid::blank(1, 1));
+            self.player.canvas.take_back(grid);
+            self.lent = false;
+        }
+        let more = self.player.run(&self.bytes, bytes);
+        self.show();
+        more
+    }
+
+    /// Puts what's played into `so_far`.
+    fn show(&mut self) {
+        if let Some(ice) = self.player.ice() {
+            self.so_far.ice = ice;
+        }
+        let canvas = &mut self.player.canvas;
+        self.so_far.cut_short = canvas.cut_short;
+        let width = self.whole.grid.width();
+        if canvas.rows() == 0 {
+            self.so_far.grid = Grid::blank(width, 1);
+        } else if width < canvas.width() {
+            // A `.diz` is cut to the columns it uses in the end: the same cut all along.
+            let grid = canvas.lend();
+            self.so_far.grid = grid.cut_to(width);
+            canvas.take_back(grid);
+        } else {
+            self.so_far.grid = canvas.lend();
+            self.lent = true;
+        }
     }
 }
 
@@ -677,6 +807,86 @@ mod tests {
         record[82..90].copy_from_slice(b"19960901");
         let look = open_as(Format::Xbin, &with_record(&xb, record)).look();
         assert_eq!((look.nine, look.dos_aspect), (false, true));
+    }
+
+    /// Played at any speed, a file ends as the picture it is when played at once, and until
+    /// then there's always something to draw.
+    #[test]
+    fn playing_a_few_bytes_at_a_time_ends_in_the_whole_picture() {
+        let file = with_record(
+            b"\x1b[2J\x1b[1;33;44mone\r\n\x1b[5;10H\xdb\xb0\x1b[?33h\x1b[5;41mtwo",
+            sauce::record(sauce::CHARACTER, 1, [40, 5], 0, ""),
+        );
+        for step in [1, 3, 11, 10_000] {
+            let mut playback = Playback::new(Format::Ansi, &file, &Limits::default()).unwrap();
+            assert_eq!(playback.position(), 0);
+            assert_eq!(playback.so_far().grid.height(), 1);
+            let look = playback.whole().look();
+            let mut rounds = 0;
+            loop {
+                let more = playback.advance(step);
+                let so_far = playback.so_far();
+                assert!(so_far.grid.height() >= 1);
+                assert_eq!(so_far.grid.width(), 40);
+                assert!(so_far.draw(look, [0.0, 0.0, 1.0, 1.0], (40, 8)).is_ok());
+                rounds += 1;
+                assert!(rounds < 1000);
+                if !more {
+                    break;
+                }
+            }
+            assert_eq!(playback.so_far().grid, playback.whole().grid, "step {step}");
+            assert_eq!(playback.so_far().ice, playback.whole().ice);
+            assert!(playback.position() <= playback.len());
+            // Playing on at the end changes nothing.
+            assert!(!playback.advance(5));
+            assert_eq!(playback.so_far().grid, playback.whole().grid);
+        }
+    }
+
+    #[test]
+    fn playing_follows_the_cursor_and_the_switch_for_ice() {
+        let mut playback =
+            Playback::new(Format::Ansi, b"ab\r\ncd\x1b[?33hef", &Limits::default()).unwrap();
+        assert!(!playback.so_far().ice);
+        playback.advance(2);
+        assert_eq!(
+            (playback.cursor(), playback.so_far().grid.text().as_str()),
+            ((2, 0), "ab\n")
+        );
+        playback.advance(4);
+        assert_eq!(playback.cursor(), (2, 1));
+        assert!(!playback.so_far().ice);
+        playback.advance(1);
+        assert!(
+            playback.so_far().ice,
+            "the switch was played, whole as it is"
+        );
+        // One byte was asked for and the code's six were played: a code is never cut.
+        assert_eq!(playback.position(), 12);
+    }
+
+    /// A `.diz` is as wide as the columns it uses all the way through.
+    #[test]
+    fn a_diz_is_played_at_its_cut_width() {
+        let file = b"\x1b[1mab\r\ncde";
+        let mut playback = Playback::new(Format::Diz, file, &Limits::default()).unwrap();
+        assert_eq!(playback.whole().grid.width(), 3);
+        while playback.advance(1) {
+            assert_eq!(playback.so_far().grid.width(), 3);
+        }
+        assert_eq!(playback.so_far().grid, playback.whole().grid);
+    }
+
+    #[test]
+    fn a_screens_memory_and_an_empty_file_are_not_played() {
+        let limits = Limits::default();
+        assert!(Playback::new(Format::Bin, b"a\x07b\x07", &limits).is_none());
+        let mut xb = xbin_header(1, 1, 16, 0);
+        xb.extend(b"a\x07");
+        assert!(Playback::new(Format::Xbin, &xb, &limits).is_none());
+        assert!(Playback::new(Format::Ansi, b"", &limits).is_none());
+        assert!(Playback::new(Format::Ansi, b"x", &limits).is_some());
     }
 
     #[test]

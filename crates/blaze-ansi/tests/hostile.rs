@@ -1,7 +1,7 @@
 //! Any bytes at all: nothing panics, nothing grows past the limits, and whatever opens can be
 //! drawn. The fuzz targets in `fuzz/` look for the same with coverage to guide them.
 
-use blaze_ansi::{open, sauce, xbin_header, Format, Limits, Look};
+use blaze_ansi::{open, sauce, xbin_header, Format, Limits, Look, Playback};
 use proptest::prelude::*;
 
 const FORMATS: [Format; 6] = [
@@ -117,6 +117,28 @@ proptest! {
     fn files_made_of_real_pieces_stay_within_the_limits(bytes in file()) {
         check(&bytes, &SMALL);
         check(&bytes, &Limits::default());
+    }
+
+    /// Whatever the file and however many bytes at a time, playing ends in the picture that
+    /// playing at once gives.
+    #[test]
+    fn playing_in_pieces_ends_in_the_whole(bytes in file(), step in 1usize..40, format in 0usize..4) {
+        let format = FORMATS[format];
+        let whole = open(format, &bytes, &SMALL);
+        let playback = Playback::new(format, &bytes, &SMALL);
+        let played = whole.as_ref().is_ok_and(|art| art.kind == blaze_ansi::Kind::Ansi);
+        prop_assert_eq!(playback.is_some(), played);
+        if let (Some(mut playback), Ok(whole)) = (playback, whole) {
+            let mut rounds = 0;
+            while playback.advance(step) {
+                rounds += 1;
+                prop_assert!(rounds <= bytes.len() + 1);
+                prop_assert!(playback.so_far().grid.height() >= 1);
+            }
+            prop_assert_eq!(&playback.so_far().grid, &whole.grid);
+            prop_assert_eq!(playback.so_far().ice, whole.ice);
+            prop_assert_eq!(playback.so_far().cut_short, whole.cut_short);
+        }
     }
 
     /// The record is found or it isn't, and either way the artwork ends inside the file.

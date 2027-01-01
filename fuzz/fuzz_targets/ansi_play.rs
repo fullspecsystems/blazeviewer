@@ -6,7 +6,7 @@
 //! Seeds: the synthetic files in `crates/blaze-ansi/tests`, and any ANSI file.
 #![no_main]
 
-use blaze_ansi::{open, Format, Limits, Look};
+use blaze_ansi::{open, Format, Limits, Look, Playback};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -32,6 +32,13 @@ fuzz_target!(|data: &[u8]| {
         assert!(grid.width() <= limits.max_columns);
         assert!(grid.width() as usize * grid.height() as usize <= limits.max_cells);
         let _ = grid.text();
+        // Played a few bytes at a time, it must end as the same picture.
+        if let Some(mut playback) = Playback::new(format, data, &limits) {
+            let step = 1 + data.len() % 13;
+            while playback.advance(step) {}
+            assert_eq!(playback.so_far().grid, art.grid);
+            assert_eq!(playback.so_far().ice, art.ice);
+        }
         let mut look = art.look();
         let cells = grid.width() as usize * grid.height() as usize;
         for _ in 0..2 {

@@ -31,20 +31,8 @@ pub(crate) struct Played {
 /// Plays `bytes` into a grid `width` columns wide. `lines` is for plain text: see the module's
 /// note.
 pub(crate) fn play(bytes: &[u8], width: u32, limits: &Limits, lines: bool) -> Played {
-    let canvas = Canvas::new(width, limits, bytes.len());
-    let mut player = Player {
-        width: canvas.width(),
-        canvas,
-        row: 0,
-        column: 0,
-        saved: (0, 0),
-        pen: Pen::default(),
-        ice: None,
-        // No carriage return anywhere: see the module's note.
-        lf_starts_a_line: !bytes.contains(&b'\r'),
-        lines,
-    };
-    player.run(bytes);
+    let mut player = Player::new(bytes, width, limits, lines);
+    player.run(bytes, usize::MAX);
     Played {
         canvas: player.canvas,
         ice: player.ice,
@@ -160,8 +148,10 @@ impl Params {
     }
 }
 
-struct Player {
-    canvas: Canvas,
+/// A file being played. It can stop after any number of bytes and go on later, which is how a
+/// modem delivered it.
+pub(crate) struct Player {
+    pub canvas: Canvas,
     width: u32,
     row: u32,
     /// May be `width` for a moment: the line is full, and whatever comes next is on the next.
@@ -172,12 +162,57 @@ struct Player {
     lf_starts_a_line: bool,
     /// Lines of text, not a screen.
     lines: bool,
+    /// How many bytes are played.
+    at: usize,
+    /// The end-of-file byte came.
+    ended: bool,
 }
 
 impl Player {
-    fn run(&mut self, bytes: &[u8]) {
-        let mut at = 0;
-        while at < bytes.len() && !self.canvas.spent() {
+    /// A player for all of `bytes`: whether they hold a carriage return decides what a line
+    /// feed means, so it needs to see them all before the first is played.
+    pub fn new(bytes: &[u8], width: u32, limits: &Limits, lines: bool) -> Player {
+        let canvas = Canvas::new(width, limits, bytes.len());
+        Player {
+            width: canvas.width(),
+            canvas,
+            row: 0,
+            column: 0,
+            saved: (0, 0),
+            pen: Pen::default(),
+            ice: None,
+            // No carriage return anywhere: see the module's note.
+            lf_starts_a_line: !bytes.contains(&b'\r'),
+            lines,
+            at: 0,
+            ended: false,
+        }
+    }
+
+    /// How many bytes are played.
+    pub fn position(&self) -> usize {
+        self.at
+    }
+
+    /// Where the next character goes: column and row.
+    pub fn cursor(&self) -> (u32, u32) {
+        match self.column >= self.width {
+            true => (0, self.row.saturating_add(1)),
+            false => (self.column, self.row),
+        }
+    }
+
+    /// The file switched iCE colours on or off itself so far.
+    pub fn ice(&self) -> Option<bool> {
+        self.ice
+    }
+
+    /// Plays on through at least `budget` more of the same `bytes` the player was made for, and
+    /// never stops inside a code. `false` when there's nothing more to play.
+    pub fn run(&mut self, bytes: &[u8], budget: usize) -> bool {
+        let stop = self.at.saturating_add(budget);
+        let mut at = self.at;
+        while at < bytes.len().min(stop) && !self.canvas.spent() && !self.ended {
             let byte = bytes[at];
             // A line break on a full line, in a file of today or in plain text: it ends that
             // line, no more.
@@ -194,7 +229,7 @@ impl Player {
             at += 1;
             match byte {
                 // End of file, as DOS saw it. A record may follow.
-                0x1A => break,
+                0x1A => self.ended = true,
                 0x1B => {
                     if bytes.get(at) == Some(&b'[') {
                         at = self.code(bytes, at + 1);
@@ -219,6 +254,8 @@ impl Player {
                 }
             }
         }
+        self.at = at;
+        !(self.ended || at >= bytes.len() || self.canvas.spent())
     }
 
     /// A full line: the cursor is on the next one.
@@ -620,6 +657,35 @@ mod tests {
         assert_eq!(lines(b"abcd\r\n\r\nef"), "abcd\n\nef\n");
         // A longer line still wraps.
         assert_eq!(lines(b"abcdef\r\ngh"), "abcd\nef\ngh\n");
+    }
+
+    /// Played a few bytes at a time, it's the same picture in the end, and no code is cut.
+    #[test]
+    fn playing_in_pieces_comes_to_the_same() {
+        let file = b"\x1b[2J\x1b[1;33;44mone\r\n\x1b[s\x1b[5;10H\xdb\xb0\x1b[u\x1b[Ktwo\x1b[38;5;196m!\x1atail";
+        let whole = grid_of(file, 20);
+        for step in [1, 2, 3, 7, 1000] {
+            let mut player = Player::new(file, 20, &Limits::default(), false);
+            let mut rounds = 0;
+            while player.run(file, step) {
+                rounds += 1;
+                assert!(rounds < 1000);
+            }
+            // It stopped at the end-of-file byte, not at the end of the bytes.
+            assert_eq!(player.position(), file.len() - 4, "step {step}");
+            assert_eq!(player.canvas.finish(), whole, "step {step}");
+        }
+    }
+
+    #[test]
+    fn the_cursor_is_where_the_next_character_goes() {
+        let mut player = Player::new(b"abcd", 4, &Limits::default(), false);
+        assert_eq!(player.cursor(), (0, 0));
+        player.run(b"abcd", 2);
+        assert_eq!((player.cursor(), player.position()), ((2, 0), 2));
+        // After a full line it's on the next one.
+        assert!(!player.run(b"abcd", 2));
+        assert_eq!(player.cursor(), (0, 1));
     }
 
     /// A few bytes that ask for a row far away get a picture cut short, not a huge one.

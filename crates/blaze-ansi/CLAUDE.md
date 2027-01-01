@@ -27,5 +27,6 @@ libansilove's font table, which has the text mode's narrow letters (see the font
 
 ## Not built yet
 
-Blinking in time, playing at modem speed, VT100 animations, and a ZIP's `FILE_ID.DIZ` as its card. The Amiga
-fonts are traced and left out (see the fonts' README).
+Blinking in time (`Look::blink_off` draws the dark half), playing at modem speed (`Playback` plays a file a few
+bytes at a time and ends in the same grid as `open`: nothing shows it yet), VT100 animations, and a ZIP's
+`FILE_ID.DIZ` as its card. The Amiga fonts are traced and left out (see the fonts' README).

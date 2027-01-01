@@ -91,6 +91,15 @@ impl Grid {
         out
     }
 
+    /// `rows` blank rows of `width` columns, at least one of each.
+    pub(crate) fn blank(width: u32, rows: u32) -> Grid {
+        let width = width.max(1);
+        Grid {
+            width,
+            cells: vec![Cell::BLANK; width as usize * rows.max(1) as usize],
+        }
+    }
+
     /// The same rows cut to `width` columns, at least one.
     pub(crate) fn cut_to(&self, width: u32) -> Grid {
         let width = width.clamp(1, self.width);
@@ -210,6 +219,21 @@ impl Canvas {
     pub fn cut_after(&mut self, row: u32) {
         let keep = (row as usize + 1).saturating_mul(self.width as usize);
         self.cells.truncate(keep);
+    }
+
+    /// Hands the cells out as a grid for a while, to be drawn from. Nothing may be written
+    /// until they're [taken back](Self::take_back).
+    pub fn lend(&mut self) -> Grid {
+        Grid {
+            width: self.width,
+            cells: std::mem::take(&mut self.cells),
+        }
+    }
+
+    /// Takes back what [`lend`](Self::lend) handed out.
+    pub fn take_back(&mut self, grid: Grid) {
+        debug_assert_eq!(grid.width, self.width);
+        self.cells = grid.cells;
     }
 
     pub fn finish(self) -> Grid {
