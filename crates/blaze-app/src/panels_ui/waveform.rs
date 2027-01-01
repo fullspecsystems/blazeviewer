@@ -395,7 +395,7 @@ pub fn waveform(
                 ..egui::Margin::symmetric(PAD.x, PAD.y)
             },
             1.0,
-            false,
+            Is::Picture,
             |ui| {
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 paint(ui, rect);
