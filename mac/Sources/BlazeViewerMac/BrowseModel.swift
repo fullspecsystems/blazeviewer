@@ -228,9 +228,11 @@ final class BrowseModel {
         kept.set(Double(width), forKey: key)
     }
 
-    /// A width that was kept, if it's one a pane can have. What it's held to on the screen is the pane's business.
+    /// A width that was kept, if it's one a pane can have. What it's held to on the screen is the pane's business. The list's may be less than nothing: with the sidebar hidden,
+    /// the pane is as wide as both together (`BrowsePane.widths`), and a narrow strip is narrower than the sidebar was.
     private static func width(_ key: String, in kept: UserDefaults?) -> CGFloat? {
-        guard let width = kept?.object(forKey: key) as? Double, width.isFinite, (60...4000).contains(width) else { return nil }
+        let least: Double = key == listKey ? -4000 : 60
+        guard let width = kept?.object(forKey: key) as? Double, width.isFinite, (least...4000).contains(width) else { return nil }
         return CGFloat(width)
     }
 

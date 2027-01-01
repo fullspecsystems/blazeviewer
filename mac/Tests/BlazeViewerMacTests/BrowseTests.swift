@@ -1142,7 +1142,7 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual([second.treeWidth, second.listWidth], [212, 478])
 
         kept.set(Double.nan, forKey: BrowseModel.treeKey)
-        kept.set(-20.0, forKey: BrowseModel.listKey)
+        kept.set(1e9, forKey: BrowseModel.listKey)
         let third = BrowseModel(core: core, on: true, kept: kept) {}
         XCTAssertEqual([third.treeWidth, third.listWidth], [160, 340], "a width no pane can have")
         kept.set("wide", forKey: BrowseModel.listKey)
@@ -1151,6 +1151,25 @@ final class BrowseTests: XCTestCase {
         // The tests' own model keeps nothing anywhere.
         browse.listWidth = 401
         XCTAssertNil(UserDefaults.standard.object(forKey: BrowseModel.listKey))
+    }
+
+    /// Without the sidebar the pane can be a strip of thumbnails. It's as narrow after the next start: what's kept is what the list has beside the sidebar's room, and that may be
+    /// next to nothing, or less. It was taken for a width no pane can have, and Browse came back more than twice as wide (Giz, 2026-12-31).
+    func testANarrowStripComesBack() throws {
+        let name = "blaze-browse-test-\(UUID().uuidString)"
+        let kept = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { kept.removePersistentDomain(forName: name) }
+        func pane(_ model: BrowseModel) -> (tree: CGFloat?, list: CGFloat, extra: CGFloat) {
+            BrowsePane.widths(room: 800, treeWidth: model.treeWidth, listWidth: model.listWidth, something: true, sidebar: false)
+        }
+        for sidebar in [140.62, 160, 330] as [CGFloat] {
+            let first = BrowseModel(core: core, on: true, kept: kept) {}
+            first.treeWidth = sidebar
+            // As the divider says it, dragged as far to the left as it goes.
+            first.chooseList(BrowsePane.leastList - pane(first).extra, past: false)
+            XCTAssertEqual(pane(first).list, BrowsePane.leastList, accuracy: 0.01)
+            XCTAssertEqual(pane(BrowseModel(core: core, on: true, kept: kept) {}).list, BrowsePane.leastList, accuracy: 0.01, "sidebar \(sidebar)")
+        }
     }
 
     // MARK: Where the viewer is (task #260)
