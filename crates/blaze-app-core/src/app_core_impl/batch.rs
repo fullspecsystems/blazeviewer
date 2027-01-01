@@ -138,7 +138,7 @@ impl AppCore {
             true => Asked::about_bins(files.to_vec(), first, self.listed()),
             false => first.unwrap_or_else(|| Asked::about(files.to_vec(), false, self.listed())),
         };
-        asked.exactly(exact.unwrap_or_else(|| self.sees_all_files()))
+        asked.exactly(exact.unwrap_or_else(|| files.iter().all(|f| self.is_meant_alone(f))))
     }
 
     /// "Move 3 photos to the Recycle Bin? Undo brings them back" is only true for those whose drive has one (Armin, 2026-12-31: a share has none). The others are asked
@@ -323,6 +323,15 @@ impl AppCore {
         self.ask_once_known(asked, Then::Ask(question));
     }
 
+    /// Whether exactly this file is meant, and nothing that belongs to it: somebody sees all of them beside it. Checked files can be in several folders, and
+    /// the list may show another one.
+    fn is_meant_alone(&self, path: &Path) -> bool {
+        match self.selection.for_rows {
+            true => self.sees_all_files(),
+            false => self.sees_all_beside(path),
+        }
+    }
+
     /// Every checked file goes to the folder of Quick Sort slot `index` (from 0).
     pub fn sort_selected(&mut self, index: u8) {
         if self.library_can_change() {
@@ -420,10 +429,10 @@ impl AppCore {
         let on_screen = self.playlist.current().and_then(|i| self.source.path(i));
         let on_screen = on_screen.filter(|p| files.iter().any(|f| f.1 == *p));
         // As it was when the command was given: the list can show something else by now.
-        let given = asked.as_ref().map(Asked::is_exact);
-        let alone = given
-            .or(self.selection.exact)
-            .unwrap_or_else(|| self.sees_all_files());
+        let given = asked.as_ref().map(Asked::is_exact).or(self.selection.exact);
+        let alone = |path: &Path| given.unwrap_or_else(|| self.is_meant_alone(path));
+        let chosen = files.iter().filter(|f| alone(&f.1)).map(|f| f.1.clone());
+        let chosen = Arc::new(chosen.collect::<HashSet<PathBuf>>());
         let on_screen = on_screen.map(Path::to_path_buf);
         let show = match self.selection.for_rows {
             true => Show::OnScreen(on_screen.clone()),
@@ -432,17 +441,16 @@ impl AppCore {
         if let Some(b) = self.selection.batches.last_mut() {
             b.show = show;
             b.checked = checked;
-            b.exactly = alone;
+            b.exactly = chosen.len() == files.len();
             // Nothing else starts while paths change that it would go by.
             b.names |= leaves && !folders.is_empty();
             if leaves {
                 b.taken = files.iter().filter_map(|&(i, _)| i).collect();
             }
         }
-        let chosen = files.iter().filter(|_| alone).map(|f| f.1.clone());
-        let chosen = Arc::new(chosen.collect::<HashSet<PathBuf>>());
         for (index, path) in &files {
             let (index, path) = (*index, path.clone());
+            let alone = chosen.contains(&path);
             let work = match (&what, &folder) {
                 (What::File { to, mode, .. }, Some(folder)) => SortWork::File(SortJob {
                     alone,

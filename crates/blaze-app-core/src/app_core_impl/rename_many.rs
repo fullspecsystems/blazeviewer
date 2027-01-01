@@ -146,7 +146,12 @@ impl AppCore {
     }
 
     /// `exactly`: nothing else gets such a name along with them. It's decided when the command is given, and stays.
-    fn rename_these(&mut self, mut files: Vec<PathBuf>, mut folders: Vec<PathBuf>, exactly: bool) {
+    pub(super) fn rename_these(
+        &mut self,
+        mut files: Vec<PathBuf>,
+        mut folders: Vec<PathBuf>,
+        exactly: bool,
+    ) {
         outermost(&mut files, &mut folders);
         files.retain(|f| blaze_source::photo_library_of(f).is_none());
         let why = match folders.iter().find_map(|f| self.folder_stays(f)) {

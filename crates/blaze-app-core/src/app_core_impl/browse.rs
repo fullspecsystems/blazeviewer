@@ -176,7 +176,17 @@ impl AppCore {
     /// in the list, such as its `.xmp` or a Live Photo's movie. **The rule: nothing goes along that has a row of its own.** So a type that Blaze learns to show has to
     /// stop being a companion.
     pub(super) fn sees_all_files(&self) -> bool {
-        self.browse_visible() && self.all_files() == Some(true)
+        // Among the checked files only those are listed, and nothing that's beside them.
+        let checked = self.browse.place == Place::Checked;
+        self.browse_visible() && !checked && self.all_files() == Some(true)
+    }
+
+    /// Whether the list shows every file beside this one. What Browse lists somewhere else, or behind Tab, says nothing about it.
+    pub(super) fn sees_all_beside(&self, file: &Path) -> bool {
+        let folder = file.parent();
+        let listed = matches!(&self.browse.place, Place::Folder(f) if Some(f.as_path()) == folder)
+            || self.browse.open.iter().any(|f| Some(f.as_path()) == folder);
+        listed && self.browse_on_screen() && self.sees_all_files()
     }
 
     /// What's said when there are no rows, and whether there are files to list that Blaze can't show.

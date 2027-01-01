@@ -7,6 +7,11 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- With All Files on in the file browser, checked photos that were moved, deleted or renamed could lose what belongs to them: a
+  Live Photo's video or an `.xmp` file stayed behind, without a message, when the browser showed another folder or was hidden.
+
 ## [0.12.0] - 2027-01-01
 
 ### Highlights
