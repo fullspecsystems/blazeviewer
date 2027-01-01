@@ -295,6 +295,15 @@ pub(crate) fn is_audio(p: &Path) -> bool {
     )
 }
 
+/// A song that only the switch for songs has left out. Nothing else comes in that way: a hidden text was left out a moment ago, and stays out.
+fn is_shown_song(p: &Path) -> bool {
+    let none = Shown {
+        kinds: Types::ALL.with(Media::Audio, false),
+        ..Shown::ALL
+    };
+    lets_in(p, Shown::ALL) && !admits_library_file(p, none)
+}
+
 /// [`admits_library_file`] for whoever lists a folder: what a `.bin` is, only a look into it can say, and here's where that's done. On a worker.
 pub(crate) fn lets_in(p: &Path, shown: Shown) -> bool {
     crate::karaoke::look_into_bin(p);
@@ -1136,11 +1145,7 @@ pub fn stream_scan(
                     sent_len = found;
                     last_emit = Instant::now();
                 }
-            } else if paths.is_empty()
-                && entry.is_item()
-                // By its kind: a hidden text was left out a moment ago, and stays out.
-                && is_audio(entry.path())
-            {
+            } else if paths.is_empty() && entry.is_item() && is_shown_song(entry.path()) {
                 songs.push(entry.into_path());
             }
         }
@@ -1616,7 +1621,7 @@ pub(crate) mod archive_video_tests {
     fn only_songs_come_back_when_theres_nothing_else() {
         let _songs = crate::audio::force(true);
         let dir = tempfile::tempdir().unwrap();
-        for name in [".env", ".private.txt", "data.json"] {
+        for name in [".env", ".private.txt", "data.json", "._song.mp3"] {
             std::fs::write(dir.path().join(name), "secret").unwrap();
         }
         let shown = Shown {

@@ -366,6 +366,10 @@ impl AppCore {
         self.open_in_its_form();
         let makes = self.follow_making();
         self.paint_text();
+        // Whoever wanted to paint it found that the file is another one by now.
+        if (self.text_view.open.as_mut()).is_some_and(|o| o.session.take_changed()) {
+            self.go_on_reading(true);
+        }
         let searches = self.follow_search();
         let open = self.text_view.open.as_ref()?;
         if makes {
@@ -391,8 +395,7 @@ impl AppCore {
         };
         let mut changed = false;
         // What was painted of the text as it was before is dropped there.
-        let window = open.view.window();
-        if let Some(painted) = window.and_then(|w| open.session.poll_paint(w, dark)) {
+        if let Some(painted) = open.session.poll_paint(open.view.window(), dark) {
             changed = open.view.paint(painted);
         }
         if open.dark != dark {
@@ -630,7 +633,7 @@ impl AppCore {
         else {
             return false;
         };
-        open.session.copy(from, to, encoding);
+        open.session.copy(from, to, encoding, open.view.window());
         self.effects
             .push(contract::CoreEffect::SetWake(Some(self.now)));
         true
@@ -666,6 +669,10 @@ impl AppCore {
                 self.show_toast("Too much to copy at once. 64 MB is the most.")
             }
             Some(Err(Trouble::Changing)) => {
+                if let Some(open) = &mut self.text_view.open {
+                    open.session.forget_all();
+                }
+                self.go_on_reading(true); // so that it's on the screen as it is now
                 self.show_toast("Nothing copied. The file has changed.")
             }
             Some(Err(_)) => self.show_toast("Nothing copied. The file can't be read now."),
@@ -677,6 +684,7 @@ impl AppCore {
         let Some(open) = &mut self.text_view.open else {
             return;
         };
+        open.looks_again = None;
         if what.is_empty() {
             open.search = None;
             open.session.stop_finding();
@@ -689,6 +697,11 @@ impl AppCore {
         let Some(window) = open.view.window() else {
             return;
         };
+        // The file is being read in another encoding, and only then can it be looked for.
+        if !open.session.is_of_now(window) {
+            open.looks_again = Some(what.to_string());
+            return;
+        }
         // While somebody goes on typing, it stays at the place where they began.
         let from = match &open.search {
             Some(before) => before.from,

@@ -24,11 +24,11 @@ fn read(text: &str) -> Vec<String> {
             all.collect::<Vec<_>>().join("/")
         )
     };
-    page(text).blocks.iter().map(line).collect()
+    page(text).unwrap().blocks.iter().map(line).collect()
 }
 
 fn runs(text: &str) -> Vec<Run> {
-    page(text).blocks.remove(0).words
+    page(text).unwrap().blocks.remove(0).words
 }
 
 #[test]
@@ -126,6 +126,7 @@ fn a_link_leads_only_to_what_is_harmless() {
 #[test]
 fn headings_have_the_names_that_links_use() {
     let anchors: Vec<_> = page("# What's new?\n# A\n# A\n## Über uns")
+        .unwrap()
         .blocks
         .into_iter()
         .map(|b| b.anchor)
@@ -168,12 +169,15 @@ proptest! {
 fn a_long_link_isnt_kept_for_each_word() {
     let to = format!("https://example.com/{}", "x".repeat(64 << 10));
     let words = "a `b` ".repeat(10_000);
-    let page = page(&format!("[{words}]({to}) [c](https://example.com/c)"));
+    let badge = "[![badge](https://images.example.com/b.png)](https://example.com/c)";
+    let page = page(&format!("[{words}]({to}) {badge}")).unwrap();
     let runs = || page.blocks.iter().flat_map(|b| &b.words);
     assert!(runs().count() > 15_000);
     assert!(runs().map(|r| r.link.len()).sum::<usize>() <= MOST_LINKED);
     let all: String = runs().map(|r| r.text.as_str()).collect();
-    assert!(all.ends_with(" c"), "the words are all there");
+    assert!(all.ends_with(" badge"), "the words are all there");
+    let badge = runs().last().unwrap();
+    assert_eq!(badge.link, "", "and never to where its picture is");
 }
 
 #[cfg(unix)]
@@ -202,4 +206,11 @@ fn no_link_leads_out_of_the_folder() {
     let by = dir.path().join("by");
     std::os::unix::fs::symlink(&docs, &by).unwrap();
     assert!(is_inside(&by, &by.join("img/a.png")));
+}
+
+/// Every other letter in another style: nobody has written that, and a window would stand still for it.
+#[test]
+fn a_page_of_a_million_pieces_is_none() {
+    assert!(page(&"a`b`".repeat(150_000)).is_none());
+    assert!(page(&"a`b` ".repeat(1000)).is_some());
 }

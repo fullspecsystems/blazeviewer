@@ -92,8 +92,8 @@ pub(crate) struct Looking {
     until: Instant,
 }
 
-/// The deck, its item on the screen, and the place in Browse.
-type Before = (u64, Option<usize>, crate::browse::Place);
+/// The deck, its item on the screen, the one that's on its way there, and the place in Browse.
+type Before = (u64, Option<usize>, Option<usize>, crate::browse::Place);
 
 impl Drop for Looking {
     fn drop(&mut self) {

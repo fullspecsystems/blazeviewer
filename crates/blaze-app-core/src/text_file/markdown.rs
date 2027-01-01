@@ -18,18 +18,33 @@ pub struct Page {
     pub blocks: Vec<Block>,
 }
 
-/// Whether a picture of a page is really in the page's folder. A link in between could lead to another computer, and that one would learn that
-/// somebody reads this page. Asks the disk, so only on a worker.
+/// Whether a picture of a page is really in the page's folder, and on the same drive. A link in between, or a drive that's mounted in there, could
+/// lead to another computer, and that one would learn that somebody reads this page. Asks the disk, so only on a worker.
 pub fn is_inside(folder: &Path, picture: &Path) -> bool {
     let Ok(below) = picture.strip_prefix(folder) else {
         return false;
     };
     let mut at = folder.to_path_buf();
+    let Ok(here) = std::fs::metadata(folder) else {
+        return false;
+    };
     below.components().all(|part| {
         at.push(part);
-        matches!(part, Component::Normal(_))
-            && std::fs::symlink_metadata(&at).is_ok_and(|m| !m.file_type().is_symlink())
+        let same = |m: std::fs::Metadata| !m.file_type().is_symlink() && on_one_drive(&m, &here);
+        matches!(part, Component::Normal(_)) && std::fs::symlink_metadata(&at).is_ok_and(same)
     })
+}
+
+#[cfg(unix)]
+fn on_one_drive(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev()
+}
+
+/// On Windows a drive in a folder is a link there, and that was asked already.
+#[cfg(not(unix))]
+fn on_one_drive(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -175,10 +190,13 @@ struct Maker {
     anchors: HashMap<String, usize>,
     /// How long all links are that the runs have got so far.
     linked: usize,
+    runs: usize,
 }
 
 /// A link's words can be thousands of runs, and each has the whole link. So a small file could fill the memory. Past this, words are only words.
 const MOST_LINKED: usize = 8 << 20;
+/// More pieces than this, and the whole window would stand still while they're set. Nothing that somebody has written has as many.
+const MOST_RUNS: usize = 200_000;
 
 impl Page {
     /// For a host that isn't written in Rust.
@@ -187,7 +205,8 @@ impl Page {
     }
 }
 
-pub fn page(text: &str) -> Page {
+/// `None`: it has more pieces than anybody could look at, and only its source is shown.
+pub fn page(text: &str) -> Option<Page> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -196,9 +215,12 @@ pub fn page(text: &str) -> Page {
     let mut maker = Maker::default();
     for event in Parser::new_ext(text, options) {
         maker.take(event);
+        if maker.runs > MOST_RUNS {
+            return None;
+        }
     }
     maker.close();
-    maker.page
+    Some(maker.page)
 }
 
 impl Maker {
@@ -278,7 +300,10 @@ impl Maker {
         };
         match words.last_mut().filter(|last| last.looks_like(&run)) {
             Some(last) => last.text.push_str(&run.text),
-            None => words.push(run),
+            None => {
+                self.runs += 1;
+                words.push(run);
+            }
         }
     }
 
@@ -435,7 +460,11 @@ impl Maker {
                     Leads::Out(link) => link,
                     _ => String::new(),
                 };
-                let to = self.link().unwrap_or(own);
+                let to = match self.links.is_empty() {
+                    true => own,
+                    // Never the picture itself instead: that could be on another server.
+                    false => self.link().unwrap_or_default(),
+                };
                 self.add(Run {
                     text,
                     picture: link,

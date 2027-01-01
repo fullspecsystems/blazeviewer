@@ -292,7 +292,7 @@ import XCTest
     /// A page can have hundreds of pictures. The nearest ones come first, and the farthest ones go when there are too many.
     func testPicturesOfAPageStayWithinTheirRoom() {
         func picture(_ at: Int, _ state: MarkdownPicture.State) -> MarkdownPicture {
-            MarkdownPicture(range: NSRange(location: at, length: 10), link: "", state: state)
+            MarkdownPicture(range: NSRange(location: at, length: 10), path: "", state: state)
         }
         let screen = 1000..<2000
         var all = [0, 900, 1500, 2500, 50_000].map { picture($0, .new) }
@@ -310,13 +310,19 @@ import XCTest
         all[0].state = .gone(10)
         XCTAssertNil(MarkdownPicture.next(all, screen, most: 35))
         XCTAssertEqual(MarkdownPicture.next(all, 0..<500, most: 35), 0)
+        // Only the part around the screen is looked at, however many there are.
+        let many = (0..<200_000).map { picture($0 * 20, .new) }
+        XCTAssertEqual(MarkdownPicture.next(many, 2_000_000..<2_001_000), 100_000)
+        let began = Date()
+        for _ in 0..<100 { _ = MarkdownPicture.next(many, 2_000_000..<2_001_000) }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1)
     }
 
     func testAPageHasThePicturesInItsFolder() throws {
         let image = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
         try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
         try FileManager.default.createSymbolicLink(at: folder.appending(path: "b.png"), withDestinationURL: folder.appending(path: "a.png"))
-        let page = try page("a.md", "One ![first](a.png) and ![second](b.png)\n")
+        let page = try page("a.md", "One ![first](a.png), ![far](https://example.com/c.png) and ![second](b.png)\n")
         let end = Date(timeIntervalSinceNow: 20)
         while page.pictures.contains(where: { $0.state == .new }), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
@@ -325,6 +331,17 @@ import XCTest
         let shown = page.text.textStorage?.attribute(.attachment, at: page.pictures[0].range.location, effectiveRange: nil) as? NSTextAttachment
         XCTAssertEqual(shown?.image?.size, NSSize(width: 20, height: 10))
         XCTAssertEqual(page.pictures[1].state, .asked, "a link can lead to another computer")
+        // Its source is on the screen: nothing of the page is kept or read, and it all comes back with the page.
+        XCTAssertEqual(page.pictures.count, 2, "one on a server isn't even counted")
+        core.menu_action("show_source")
+        try settle { core.text_page_number() == 0 }
+        page.follow()
+        XCTAssertEqual(page.pictures[0].state, .gone(bytes))
+        core.menu_action("show_source")
+        try settle { core.text_page_number() != 0 }
+        page.follow()
+        while page.pictures[0].state != .here(bytes), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        XCTAssertEqual(page.pictures[0].state, .here(bytes))
     }
 
     func testAPageIsSearchedAndCopied() throws {

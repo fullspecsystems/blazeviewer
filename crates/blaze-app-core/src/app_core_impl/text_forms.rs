@@ -83,6 +83,7 @@ enum Not {
     /// The line where it's wrong, and the byte of the text.
     Broken(u64, usize),
     TooLarge,
+    TooMuch,
     Unread,
 }
 
@@ -97,7 +98,7 @@ pub(super) struct Making {
 fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
     let text = text.map_err(|_| Not::Unread)?;
     if form == Form::Markdown {
-        return Ok(Made::Page(markdown::page(&text)));
+        return markdown::page(&text).map(Made::Page).ok_or(Not::TooMuch);
     }
     let made = json::formatted(&text, form == Form::JsonLines);
     made.map(|t| Made::Text(t.into_bytes()))
@@ -330,6 +331,7 @@ impl AppCore {
                     self.go_on_reading(false);
                 }
             }
+            Not::TooMuch => self.show_toast("This file is too complex to be shown as a page"),
             Not::TooLarge => self.show_toast("This file is too deeply nested to be formatted"),
             Not::Unread => self.show_toast("Blaze couldn't read all of this file"),
         }

@@ -58,6 +58,8 @@ struct MarkdownPage: NSViewRepresentable {
     private(set) var pictures: [MarkdownPicture] = []
     private var folder = ""
     private var loading: Task<Void, Never>?
+    /// The page isn't on the screen.
+    private var away = false
 
     init(source: TextFileCore) {
         self.source = source
@@ -109,7 +111,7 @@ struct MarkdownPage: NSViewRepresentable {
     func follow() {
         let core = source.core
         let now = core.text_page_number()
-        guard now != 0 else { return }
+        guard now != 0 else { return leave() }
         let look = MarkdownLook(core.text_take(), family: source.textFont)
         if now != number || look != self.look {
             let same = now == number
@@ -132,6 +134,10 @@ struct MarkdownPage: NSViewRepresentable {
             show(letter: place, atTop: true)
             if !looksFor.isEmpty { find(looksFor) }
             loadPictures(page.pictures)
+        }
+        if away {
+            away = false
+            loadNext()
         }
         let moves = core.text_page_moves()
         for i in stride(from: 0, to: moves.count - 1, by: 2) { move(moves[i], CGFloat(moves[i + 1])) }
@@ -251,8 +257,20 @@ struct MarkdownPage: NSViewRepresentable {
         loading?.cancel()
         loading = nil
         folder = source.core.text_page_folder().toString()
-        pictures = all.map { MarkdownPicture(range: $0.range, link: $0.link) }
+        // Most links to pictures lead to a server, and there's nothing to load for those.
+        pictures = all.lazy.filter { !$0.link.contains("://") }.prefix(5000).compactMap {
+            let path = self.source.core.text_page_picture($0.link).toString()
+            return path.isEmpty ? nil : MarkdownPicture(range: $0.range, path: path)
+        }
         loadNext()
+    }
+
+    /// Another file is on the screen, or this one's source. Nothing more is read for the page, and its pictures go. They come back with it.
+    private func leave() {
+        loading?.cancel()
+        loading = nil
+        for n in pictures.indices { drop(n) }
+        away = true
     }
 
     /// One after the other, from the nearest one on. A page can have hundreds, and only those near the screen are kept.
@@ -261,21 +279,24 @@ struct MarkdownPage: NSViewRepresentable {
         let sight = scroll.contentView.bounds
         let bottom = text.characterIndexForInsertion(at: NSPoint(x: bounds.width, y: sight.maxY))
         let screen = topLetter..<max(bottom, topLetter + 1)
-        while let n = MarkdownPicture.next(pictures, screen) {
-            pictures[n].state = .asked
-            let path = source.core.text_page_picture(pictures[n].link).toString()
-            if path.isEmpty { continue }
-            let file = URL(filePath: path, directoryHint: .notDirectory)
-            loading = Task { [weak self, folder] in
-                let image = await Task.detached(priority: .utility) { Self.picture(file, folder, 1600) }.value
-                guard !Task.isCancelled, let self else { return }
-                loading = nil
-                if let image { put(image, n) }
-                MarkdownPicture.tooMany(pictures, screen).forEach(drop)
-                loadNext()
-            }
-            return
+        guard let n = MarkdownPicture.next(pictures, screen) else { return }
+        let was = pictures[n].state
+        pictures[n].state = .asked
+        let file = URL(filePath: pictures[n].path, directoryHint: .notDirectory)
+        loading = Task { [weak self, folder] in
+            let image = await Task.detached(priority: .utility) { Self.picture(file, folder, 1600) }.value
+            guard let self else { return }
+            // Somebody has left the page meanwhile.
+            if Task.isCancelled { return putBack(n, file, was) }
+            loading = nil
+            if let image { put(image, n) }
+            MarkdownPicture.tooMany(pictures, screen).forEach(drop)
+            loadNext()
         }
+    }
+
+    private func putBack(_ n: Int, _ file: URL, _ was: MarkdownPicture.State) {
+        if pictures.indices.contains(n), pictures[n].path == file.path, pictures[n].state == .asked { pictures[n].state = was }
     }
 
     private nonisolated static func picture(_ file: URL, _ folder: String, _ most: Int) -> CGImage? {
@@ -331,7 +352,7 @@ struct MarkdownPicture {
     }
 
     let range: NSRange
-    let link: String
+    let path: String
     var state = State.new
 
     static let most = 256 << 20
@@ -342,18 +363,25 @@ struct MarkdownPicture {
     private var bytes: Int { if case .here(let bytes) = state { bytes } else { 0 } }
 
     /// The one to load now: near the screen, the nearest first. One that had to go comes back only when there's room for it beside the nearer ones.
+    /// `all` is in the order of the page, and only the part around the screen is looked at.
     static func next(_ all: [MarkdownPicture], _ screen: Range<Int>, most: Int = most) -> Int? {
         let near = 3 * screen.count + 2000
-        let wanted = all.indices.filter { n in
-            let far = all[n].far(screen)
-            guard far <= near else { return false }
+        var (low, high) = (0, all.count)
+        while low < high {
+            let middle = (low + high) / 2
+            if NSMaxRange(all[middle].range) < screen.lowerBound - near { low = middle + 1 } else { high = middle }
+        }
+        let around = all.indices[low...].prefix { all[$0].range.location <= screen.upperBound + near }
+        var sum = 0
+        for n in around.sorted(by: { all[$0].far(screen) < all[$1].far(screen) }) {
             switch all[n].state {
-            case .new: return true
-            case .gone(let bytes): return all.reduce(bytes) { $0 + ($1.far(screen) <= far ? $1.bytes : 0) } <= most
-            case .asked, .here: return false
+            case .new: return n
+            case .gone(let bytes) where sum + bytes <= most: return n
+            case .asked, .gone: break
+            case .here(let bytes): sum += bytes
             }
         }
-        return wanted.min { all[$0].far(screen) < all[$1].far(screen) }
+        return nil
     }
 
     /// Those that have to go, from the farthest one on. What's on the screen stays.

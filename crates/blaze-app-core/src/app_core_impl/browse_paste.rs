@@ -41,6 +41,7 @@ impl AppCore {
         let files: Vec<PathBuf> = files.into_iter().map(marked).collect();
         self.browse.copied = files.clone();
         self.browse.copied_exactly = self.sees_all_files();
+        self.forget_other_copies();
         let toast = format!("{} {what}", if cut { "Cut" } else { "Copied" });
         self.effects.push(contract::CoreEffect::WriteClipboard(
             contract::ClipboardPayload::Files { files, cut, toast },

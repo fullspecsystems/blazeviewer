@@ -71,26 +71,29 @@ impl Needle {
     }
 
     /// Where it is in `part`, which begins at `at` in the file. Only what begins from `begin` on and before `to`. `first`: where the text begins.
+    /// `known`: a letter begins where `part` does. Returns a place up to `to` where one begins, to go on from, if that's certain.
     fn each(
         &self,
         part: &[u8],
         at: u64,
         (first, begin, to): (u64, u64, u64),
+        known: bool,
         mut found: impl FnMut(u64, u64) -> bool,
-    ) {
+    ) -> Option<u64> {
         let mut from = (begin - at) as usize;
         // In an older encoding, from letter to letter along with what's found.
-        let mut letter = match self.pairs {
-            Some(pairs) if at > first => {
-                let sure = part.iter().position(|b| pairs.ends(*b));
-                sure.map_or(0, |i| i + 1)
+        let certain = match self.pairs {
+            Some(pairs) if at > first && !known => {
+                part.iter().position(|b| pairs.ends(*b)).map(|i| i + 1)
             }
-            _ => 0,
+            _ => Some(0),
         };
+        let sure = certain.unwrap_or(part.len());
+        let mut letter = sure;
         while let Some(m) = self.pattern.find_at(part, from) {
             let place = at + m.start() as u64;
             if place >= to {
-                return;
+                break;
             }
             // In UTF-16, half of one letter with half of the next can look like another one.
             let mut torn = !(place - first).is_multiple_of(self.width);
@@ -98,17 +101,31 @@ impl Needle {
                 while letter < m.start() {
                     letter += pairs.letter(&part[letter..]);
                 }
-                torn = letter != m.start();
+                // Up to the first certain place nobody knows. Showing one too many is better than missing one.
+                torn = letter != m.start() && m.start() >= sure;
             }
             if torn {
                 from = m.start() + 1;
                 continue;
             }
             if !found(place, at + m.end() as u64) {
-                return;
+                break;
             }
             from = m.end();
         }
+        if let Some(pairs) = self.pairs {
+            // The last letter before the end can go on after it.
+            let end = (to - at) as usize;
+            loop {
+                let next = letter + pairs.letter(part.get(letter..).unwrap_or_default());
+                if next > end || letter >= part.len() {
+                    break;
+                }
+                letter = next;
+            }
+        }
+        let next = at + letter as u64;
+        certain.and(Some(next)).filter(|next| *next <= to)
     }
 }
 
@@ -200,6 +217,8 @@ pub fn find(
     let start = first + (start.clamp(first, len) - first) / needle.width * needle.width;
     for (from, to, after) in [(start, len, true), (first, start, false)] {
         let mut at = from;
+        // Where a letter begins for certain, from the part before.
+        let mut letter = None;
         while at < to {
             if off.load(Ordering::Relaxed) {
                 return Err(io::ErrorKind::Interrupted.into());
@@ -207,14 +226,16 @@ pub fn find(
             let end = (at + PART).min(to);
             // A little more, so that what lies across the edge is found as well. And where letters can have two bytes, a little from before,
             // to know where one begins.
-            let before = needle.pairs.map_or(0, |_| (at - first).min(BEFORE));
+            let guessed = needle.pairs.map_or(at, |_| at - (at - first).min(BEFORE));
+            let from = letter.unwrap_or(guessed);
             let to = (end + needle.longest as u64).min(len);
-            let part = super::session::read(file, at - before, to)?;
+            let part = super::session::read(file, from, to)?;
             let mut here = Vec::new();
-            needle.each(&part, at - before, (first, at, end), |a, b| {
+            let next = needle.each(&part, from, (first, at, end), letter.is_some(), |a, b| {
                 here.push((a, b));
                 here.len() <= MOST
             });
+            letter = needle.pairs.and(next);
             let mut found = lock(found);
             let last = here.last().map_or(end, |p| p.1.max(end));
             match after {
@@ -307,6 +328,17 @@ mod tests {
         let one = [&long[..], b"\\"].concat();
         let found = all(&one, "\\", Encoding::ShiftJis, PART / 2);
         assert_eq!(places(&found), [long.len() as u64]);
+        // Letters whose two bytes could both be first ones, for a whole part and more: the first certain byte is what's looked for.
+        let wide = Encoding::ShiftJis
+            .encode(&"ａ".repeat(PART as usize))
+            .unwrap();
+        for ends in 0..3 {
+            let text = [&wide[..wide.len() - 2 * ends], b"\\"].concat();
+            for start in [0, PART - 5, PART, PART + 1, text.len() as u64] {
+                let found = all(&text, "\\", Encoding::ShiftJis, start);
+                assert_eq!(places(&found), [text.len() as u64 - 1], "{ends} {start}");
+            }
+        }
     }
 
     #[test]

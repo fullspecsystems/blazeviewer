@@ -439,18 +439,17 @@ pub fn companions_at(
     image_name: &str,
     siblings: &[String],
 ) -> Vec<SidecarCandidate> {
-    let at = folder.map_or(PathBuf::from(image_name), |f| f.join(image_name));
-    let at = at.to_str().unwrap_or(image_name);
+    let at = &folder.map_or(PathBuf::from(image_name), |f| f.join(image_name));
     let (stem, _) = split_name(image_name);
     let lower_name = image_name.to_ascii_lowercase();
     let lower_stem = stem.to_ascii_lowercase();
     // Only a still can own a `.mov`: `movie.mkv` + `movie.mov` are two films, and `trip.zip` has
     // nothing to do with `trip.mov`.
-    let is_photo = is_photo_name(at);
-    let is_song = is_song_name(at);
+    let is_photo = crate::video::is_photo(at);
+    let is_song = is_song_at(at);
     // `report.docx` and `report.txt` are two documents, and moving one of them must never move the other.
-    let shares_its_stem = is_photo || is_song || is_film_name(at);
-    if !shares_its_stem && !is_drawn_name(at) {
+    let shares_its_stem = shares_its_stem(at);
+    if !shares_its_stem && !is_drawn_at(at) {
         return Vec::new();
     }
     // Other files with this stem, such as the RAW beside a JPEG, may have the better claim to a
@@ -521,7 +520,7 @@ pub fn companions_at(
         }
         let ext = tail.rsplit('.').next().unwrap_or("");
         // `module.mts` can be TypeScript, and `module.json` a file of its own.
-        let own = TEXTS.contains(&ext) && crate::text_file::proven::is_unsure(Path::new(at));
+        let own = TEXTS.contains(&ext) && crate::text_file::proven::is_unsure(at);
         let is_sidecar = SIDECAR_EXTS.contains(&ext) && tail.matches('.').count() == 1 && !own;
         let is_motion = is_photo && MOTION_EXTS.contains(&ext) && tail.matches('.').count() == 1;
         // The other half of a WavPack hybrid file is nothing without this one.
@@ -574,27 +573,27 @@ fn claim(picture: &str, companion_ext: &str) -> u8 {
     }
 }
 
-/// Whether a name is a photo's, which can have a film of its own as a Live Photo. The scan asks the same ([`crate::video::is_photo`]), so a film
-/// that's listed by itself is never taken along, and the other way round.
-fn is_photo_name(name: &str) -> bool {
-    crate::video::is_photo(Path::new(name))
-}
-
-fn is_film_name(name: &str) -> bool {
+/// What has only a name's beginning in common with this file can belong to it: a photo's settings, a film's subtitles, a song's words. Browse asks the same,
+/// so that it hides only what goes along. A photo is one that could have a Live Photo's film ([`crate::video::is_photo`]).
+pub(crate) fn shares_its_stem(at: &Path) -> bool {
     use crate::video::{classify_library_file, LibraryItemKind};
-    let kind = classify_library_file(Path::new(name));
-    matches!(kind, Some(LibraryItemKind::Video(_)))
+    let film = matches!(classify_library_file(at), Some(LibraryItemKind::Video(_)));
+    film || is_song_at(at) || crate::video::is_photo(at)
 }
 
 /// A PDF, a drawing, a 3D model or a piece of scene art. Blaze shows it like a picture, and it's a document all the same: only a file that has the whole
 /// name in its own, such as `plan.pdf.xmp`, belongs to it.
-fn is_drawn_name(name: &str) -> bool {
+fn is_drawn_at(at: &Path) -> bool {
     use crate::video::{classify_library_file, LibraryItemKind};
-    let kind = classify_library_file(Path::new(name));
-    matches!(kind, Some(LibraryItemKind::Image)) && !is_photo_name(name)
+    let kind = classify_library_file(at);
+    matches!(kind, Some(LibraryItemKind::Image)) && !crate::video::is_photo(at)
 }
 
-fn is_song_name(name: &str) -> bool {
+fn is_song_at(at: &Path) -> bool {
+    is_song_name(&at.file_name().unwrap_or_default().to_string_lossy())
+}
+
+pub(crate) fn is_song_name(name: &str) -> bool {
     let (_, ext) = split_name(name);
     let known = crate::audio::AudioContainer::from_extension(ext.trim_start_matches('.'));
     known.is_some() && !crate::karaoke::is_graphics(name)

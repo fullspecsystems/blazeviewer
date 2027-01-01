@@ -35,6 +35,7 @@ fn packed(names: &[&str]) -> Packed {
         at: "/x/a.zip".into(),
         whole: Arc::new(Names(shown.map(|n| n.to_string()).collect())),
         contents: contents.collect(),
+        aside: Arc::default(),
     }
 }
 
