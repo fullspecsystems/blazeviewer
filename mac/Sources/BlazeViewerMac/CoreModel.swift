@@ -4096,7 +4096,8 @@ final class CoreModel {
             menuBar?.sync(core.menu_state())
             syncToolbar()
         }
-        let side = SourceSide(shown: core.text_shows_source(), picture: core.text_preview_is_picture())
+        let shows = core.text_shows_source()
+        let side = SourceSide(shown: shows, picture: shows != 0 && core.text_preview_is_picture())
         if side != sourceSide { sourceSide = side }
         let page = core.text_page_number()
         if page != textPageNumber {

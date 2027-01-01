@@ -82,15 +82,19 @@ enum Made {
 }
 
 impl Form {
+    /// Asked with every tick, so it makes no copy of the name.
     fn of(name: &str) -> Option<Form> {
-        let ending = name.rsplit_once('.')?.1.to_ascii_lowercase();
-        Some(match ending.as_str() {
-            "json" | "geojson" | "topojson" | "webmanifest" | "har" | "ipynb" => Form::Json,
-            "jsonl" | "ndjson" => Form::JsonLines,
-            "md" | "markdown" | "mdown" | "mkd" | "mkdn" => Form::Markdown,
-            "nfo" | "diz" | "asc" => Form::Art,
-            _ => return None,
-        })
+        let ending = name.rsplit_once('.')?.1;
+        let is = |all: &[&str]| all.iter().any(|e| e.eq_ignore_ascii_case(ending));
+        if is(&["md", "markdown", "mdown", "mkd", "mkdn"]) {
+            Some(Form::Markdown)
+        } else if is(&["json", "geojson", "topojson", "webmanifest", "har", "ipynb"]) {
+            Some(Form::Json)
+        } else if is(&["jsonl", "ndjson"]) {
+            Some(Form::JsonLines)
+        } else {
+            is(&["nfo", "diz", "asc"]).then_some(Form::Art)
+        }
     }
 }
 
