@@ -6,6 +6,25 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan, Fabio, Armin · Text files, scene art and the menu of kinds (Mac first, Windows and Linux being built)**
+
+Not for the site yet. It isn't in a release, and Windows and Linux don't have all of it.
+
+- **Text files** open like photos: documents, code, logs, data. Read-only. Select, copy, find (Command-F, Command-G), wrap lines, line numbers, 18 encodings (View > Text). Settings > Text has the font, its
+  size, line numbers, wrapping, ligatures, and whether code and data show in folders. Command with + and - changes the size. Up, Down, Page Up, Page Down, Home and End move through the text. Space, Left and Right
+  change files, as with photos.
+- **Limits worth saying:** colors up to 4 MB, formatted JSON up to 16 MB, Markdown pages up to 2 MB, a text in an archive up to 64 MB, 64 MB for one copy. There's no limit for a plain file on a drive.
+- **Markdown** opens as a page, JSON as its source. Option-Command-U goes between the two. Nothing is fetched: a picture on the web is its name until somebody clicks it.
+- **HTML** shows its source. Open in Web Browser is in View > Text and in the right-click menu.
+- **.nfo and FILE_ID.DIZ** are drawn in the letters of a DOS screen, and can still be selected and searched.
+- **Scene art:** .ans, .ice, .xb, and .bin when it's a screen's memory. They count as photos.
+- **What shows:** documents always. Code and data in a folder that's mostly text. The captions of photos (0001.png with 0001.txt), subtitles of films and other sidecars only under Other Files.
+- **The menu of kinds** takes the place of Viewable Files, All Files and the filter by type in the file browser. A check lists a kind, an eye lets the viewer stop on it, Option-click lists only that kind. The eyes are the
+  same as View > Show.
+- **Slideshows** pass over text files.
+- **Guides affected when it ships:** supported formats, the file browser (its filter menu), shortcuts, settings, slideshow, privacy (what a Markdown page may load). **Pictures:** every picture with the filter menu open. A scene
+  piece in a picture needs its author's permission. Fabio has pieces of his own.
+
 **0.12.0 · Rowan · Karaoke, disc images and the archive card (all platforms)**
 
 - **Karaoke (CD+G):** a song with a .cdg or .mcg file (CAVS's packed CD+G) of the same name beside it, in a folder or in an archive. The title is shown before it plays. While it plays, the graphics fill the
