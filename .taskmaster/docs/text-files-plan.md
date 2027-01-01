@@ -16,6 +16,19 @@ Rach, 1 January 2027, from a conversation with JD. Written against `d4cb09b0` (0
 
 Everything else below is a recommendation. Change it where the code or a measurement disagrees.
 
+## When text files show
+
+JD agreed to these rules on 1 January 2027. They replace a single on or off default.
+
+- **Opening a text file opens it in Blaze,** without the question about another app.
+- **Among pictures and films, text is left out.** Next and Previous skip it, and the folder's count doesn't include it. Photo folders often have `.txt` and `.json` files beside the pictures.
+- **In a folder that is mostly text,** once somebody has opened a text file, Next and Previous go through the text files.
+- The browser's All Files list shows text files either way, as it has since 0.12.0.
+
+In 0.12.0 the folder count, the viewer's list and the question about another app all follow one rule: what Blaze can show. These rules need them separated before Blaze starts to list text.
+
+Judge "mostly text" from file names alone, because listing a folder must not open its files. Still to settle: the exact threshold, what Next does after somebody opens a text file in a folder of pictures, whether the count changes when text joins the list, and whether View > Show also gets a switch.
+
 ## Rules for every phase
 
 - **Read-only.** Select, copy and find. No editing or saving.
@@ -145,8 +158,7 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 
 ## Open questions for JD
 
-1. Does text show in folders by default, or only after turning it on in View > Show? Photo folders often have `.txt` and `.json` files beside the pictures.
-2. Where does **View Source** live for `.scad` and SVG?
+1. Where does **View Source** live for `.scad` and SVG?
 
 ## Handoff
 
