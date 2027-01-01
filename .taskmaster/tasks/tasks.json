@@ -1033,14 +1033,14 @@
             "id": 1,
             "title": "Text sniffing and encoding detection in the shared core, with the corpus",
             "description": "",
-            "status": "pending",
+            "status": "done",
             "dependencies": []
           },
           {
             "id": 2,
             "title": "Virtualized read-only text view on Mac and winit: visible lines only, select and copy",
             "description": "",
-            "status": "pending",
+            "status": "in-progress",
             "dependencies": [
               1
             ]
@@ -1049,7 +1049,7 @@
             "id": 3,
             "title": "Choose the highlighter (syntect vs tree-sitter) and wire one light and one dark theme",
             "description": "",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               2
             ]
@@ -1058,7 +1058,7 @@
             "id": 4,
             "title": "Big-file limits: size cap for highlighting, long-line cap, open-time and memory budget",
             "description": "",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               2
             ]
@@ -2070,7 +2070,7 @@
         "id": 290,
         "title": "Format categories: turn whole kinds of files on or off, and hide the files beside music",
         "description": "JD, 2026-12-24, while answering the audio plan (#179): Blaze started as a photo viewer; someone may not want videos, audio or (later) text files showing. Perhaps settings (General > Navigation, or File Associations) to enable categories of formats. And when looking through music, people may not want file_id.diz or .nfo files, or the cover artwork, showing in the deck. Pinned for later: at first Blaze is meant to 'view almost anything you'll care about, out of the box'. Show Audio Files (#179) is the first such switch. JD again, 2026-12-25: such toggles will probably be needed for other categories too. Decided by JD the same day: one submenu, View > Show, with a check mark per kind, rather than Settings, because people may switch often. It starts with Archives and Audio Files. `scan::Shown` (blaze-app-core) decides what a folder shows, and takes another kind as one more field. A hidden file still shows when somebody opens it, or when its folder has nothing else. JD on 2027-01-01: one popover on each system with a check (in the browser) and an eye (in the viewer) for every kind, the same kinds and names as View > Show. To be done before Blaze lists text (#173). The rules are in the text files plan, \"When text files show\". What a sidecar is comes from quick_sort::companions_in. Windows is the larger half: nothing the viewer draws can lie over Browse's native list there, so the menu is a small window of its own with names for Narrator.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "low",
         "dependencies": [
           179
