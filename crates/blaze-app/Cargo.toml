@@ -133,6 +133,8 @@ rfd = { version = "0.14", default-features = false, features = ["gtk3"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 ureq = { version = "3", features = ["json"] }
 sha2 = "0.10"
+# Whether the desktop asks for less motion (src/motion_linux.rs).
+blaze-fonts = { workspace = true }
 # D-Bus, to keep the screen on during a video (src/display_awake.rs). GTK already brings it.
 gio = "0.18"
 # inotify, for new files showing up in Browse by themselves (src/browse_watch.rs). Already in the lockfile.

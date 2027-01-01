@@ -844,6 +844,7 @@ dependencies = [
  "blaze-cli",
  "blaze-core",
  "blaze-decode",
+ "blaze-fonts",
  "blaze-hud",
  "blaze-pattern",
  "blaze-render",

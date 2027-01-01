@@ -87,6 +87,9 @@ mod menu;
 mod menu_loop;
 #[cfg(windows)]
 mod motion;
+#[cfg(target_os = "linux")]
+#[path = "motion_linux.rs"]
+mod motion;
 mod open_with;
 mod panels_ui;
 mod passing;
@@ -6215,6 +6218,9 @@ impl ApplicationHandler for App {
             }
         }
 
+        #[cfg(target_os = "linux")]
+        motion::watch(window.clone());
+
         self.core.viewport.scale_factor = window.scale_factor() as f32;
         let isz = window.inner_size();
         // The first photo is decoded for the size the window will have: the saved one, when it moves there below.
@@ -7617,8 +7623,8 @@ impl ApplicationHandler for App {
             self.applied_accent = None;
         }
         self.apply_accent();
-        // Less motion, as Windows' settings can ask for it. Linux: GNOME's `enable-animations`, which its portal would tell.
-        #[cfg(windows)]
+        // Less motion, as Windows' settings or a Linux desktop's can ask for it.
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(reduce) = motion::news() {
             self.core.set_reduce_motion(reduce);
         }
