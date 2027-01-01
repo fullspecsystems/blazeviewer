@@ -28,6 +28,8 @@ runtime, or admin rights to install it.
   asked for admin rights, and the portable version didn't start.
 - Windows: a click into the file browser's filter field works right after a click on the photo, too. What you typed there went
   to the photo instead.
+- Windows: the toolbar's icons were faint at 125%, 150% and 175% display scaling, with some lines only half as dark as
+  others. They're as dark as at 100% now.
 
 ## [0.12.0] - 2027-01-01
 
