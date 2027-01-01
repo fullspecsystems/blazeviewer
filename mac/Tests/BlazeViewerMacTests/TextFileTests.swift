@@ -331,6 +331,35 @@ import XCTest
     }
 
     /// A page begins at its top, also when the window gets its size only after the page, and its pictures after that.
+    /// The largest pages that the core still makes: the window waits while one is set, and while somebody goes to its end.
+    func testTheLargestPagesDontHoldTheWindow() throws {
+        let row = { (cell: String, n: Int) in "|" + String(repeating: cell + "|", count: n) + "\n" }
+        let some = String(repeating: "word ", count: 600)
+        let pages = [
+            ("wide", row("x", 100) + row("-", 100) + String(repeating: row("y", 100), count: 490)),
+            ("full", row("x", 2) + row("-", 2) + String(repeating: row(some, 2), count: 42)),
+            ("long", String(repeating: "Words, and then the next one.\n\n", count: 48_000)),
+            ("deep", String(repeating: String(repeating: ">", count: 200) + " # a\n\n", count: 8_000)),
+            ("code", String(repeating: "```json\n" + String(repeating: String(repeating: "1,", count: 1_000) + "\n", count: 30) + "```\n\n", count: 3)),
+        ]
+        for (name, words) in pages {
+            try open(name + ".md", words)
+            try settle { core.text_page_number() != 0 }
+            let page = MarkdownView(source: source)
+            page.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+            let screen = { page.text.layoutManager!.ensureLayout(forBoundingRect: NSRect(x: 0, y: 0, width: 900, height: 700), in: page.text.textContainer!) }
+            let all = { page.text.layoutManager!.ensureLayout(for: page.text.textContainer!) } // as the End key does
+            let times = [{ page.follow(); page.layoutSubtreeIfNeeded() }, screen, all].map { step in
+                let begun = Date()
+                step()
+                return Date().timeIntervalSince(begun)
+            }
+            XCTAssertGreaterThan(page.text.textStorage?.length ?? 0, 10_000, name)
+            print("PAGE", name, words.utf8.count / 1024, "KB", times.map { ($0 * 1000).rounded() })
+            XCTAssertLessThan(times.max() ?? 0, 10, name)
+        }
+    }
+
     func testAPageBeginsAtItsTop() throws {
         let image = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
         try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
@@ -514,5 +543,71 @@ import XCTest
         XCTAssertEqual(bar.alphaValue, 1)
         bar.mouseExited(with: event)
         goes(bar)
+    }
+
+    /// A turn of a trackpad's fingers, or of what's left of their speed.
+    private func wheel(_ y: Int64, phase: Int64 = 0, glide: Int64 = 0) throws -> NSEvent {
+        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(y), wheel2: 0, wheel3: 0))
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: glide)
+        return try XCTUnwrap(NSEvent(cgEvent: event))
+    }
+
+    /// As a Markdown page does in its scroll view: two fingers pull it past its end, less and less, and it comes back when they let go.
+    func testATextSpringsAtItsEnds() throws {
+        try open("a.txt", String(repeating: "line\n", count: 400))
+        for (end, way) in [(0.0, Int64(1)), (1, -1)] {
+            source.textScroll(to: end)
+            try settle()
+            view.scrollWheel(with: try wheel(10 * way, phase: 1))
+            view.scrollWheel(with: try wheel(100 * way, phase: 2))
+            let first = view.spring.over * CGFloat(way)
+            XCTAssertGreaterThan(first, 30)
+            view.scrollWheel(with: try wheel(100 * way, phase: 2))
+            let second = view.spring.over * CGFloat(way) - first
+            XCTAssertGreaterThan(second, 5)
+            XCTAssertLessThan(second, first)
+            view.scrollWheel(with: try wheel(0, phase: 4))
+            XCTAssertTrue(view.spring.isSpringing)
+            // Nothing of what's left of the speed shakes it.
+            view.scrollWheel(with: try wheel(40 * way, glide: 1))
+            XCTAssertEqual(view.spring.pulled, 0)
+            settleSpring()
+            // The momentum comes to the end by itself.
+            source.textScroll(to: end)
+            try settle()
+            view.scrollWheel(with: try wheel(1 * -way, phase: 1))
+            view.scrollWheel(with: try wheel(0, phase: 4))
+            view.scrollWheel(with: try wheel(60 * way, glide: 1))
+            XCTAssertTrue(view.spring.isSpringing)
+            settleSpring()
+            // A wheel stops dead.
+            view.scrollWheel(with: try wheel(60 * way))
+            XCTAssertEqual(view.spring.over, 0)
+        }
+        // Back the way they came, it's the text's again.
+        source.textScroll(to: 0)
+        view.scrollWheel(with: try wheel(50, phase: 1))
+        view.scrollWheel(with: try wheel(-250, phase: 2))
+        XCTAssertEqual(view.spring.over, 0)
+        XCTAssertGreaterThan(source.textPage().thumb_at, 0)
+    }
+
+    private func settleSpring() {
+        let end = Date() + 20
+        while view.spring.isSpringing, Date() < end {
+            view.perform(NSSelectorFromString("springBack"))
+            RunLoop.main.run(until: Date() + 0.01)
+        }
+        XCTAssertEqual(view.spring.over, 0)
+    }
+
+    /// One that's wholly on the screen has nowhere to go.
+    func testAShortTextStaysWhereItIs() throws {
+        try open("a.txt", "one\ntwo\n")
+        view.scrollWheel(with: try wheel(10, phase: 1))
+        view.scrollWheel(with: try wheel(100, phase: 2))
+        XCTAssertEqual(view.spring.over, 0)
     }
 }

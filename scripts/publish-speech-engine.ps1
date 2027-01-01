@@ -26,6 +26,18 @@
        every file back over HTTPS and compares it with the table.
     -Verify alone does step 4's comparison against what's on the server, for the release script.
 
+    Owed with the next x64 build, whatever it's for: the engine's OpenMP runtime, vcomp140.dll, goes with it.
+    ggml-base and the ggml-cpu-* backends import it, and nothing else does. Since the VC++ runtime ships beside the app
+    instead of being installed by Setup (release-windows.ps1 step 6a''), the app's package carries it only for the
+    engine: 100 KB of the 380 its runtime adds. In the engine's folder it's found all the same, because
+    blaze_speech::ffi::interface looks in the engine's folder, the program's folder and System32 (0x0B00). So:
+    copy it from $env:VCToolsRedistDir\x64\Microsoft.VC*.OpenMP with the engine's DLLs and drop the line in 6a'' that
+    adds it for x64. One thing first: the app refuses a DLL in the engine's folder that isn't signed by us
+    (transcribe.rs ours(), code_trust::signed_by_us), and this one is Microsoft's. Either that check also takes
+    Microsoft's signature for exactly this file, whose SHA-256 the table pins anyway, or it's signed by us as well
+    (signtool /as, beside Microsoft's). Not a reason for a build of its own: everybody who has the engine would
+    download it again for 100 KB (Rowan, 2027-01-01; JD likes the idea).
+
     Signing and uploading happen outside a release, independently of it (JD, 2026-12-26, and for the second
     build 2026-12-27). Every build goes to the next -Build number, which must be given: the app takes it
     when its table is updated. -Verify reads the folder from the table.

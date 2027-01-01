@@ -206,6 +206,9 @@ impl AppCore {
         }
         let on = self.tools_on_screen();
         let any = on.iter().any(Option::is_some);
+        if on[Tool::Text.index()].is_none() {
+            self.captions.leave();
+        }
         // Kick each tool's scan (no-op when cached / already running): the tools track the displayed photo.
         //
         // NOT while blazing: OCR and describe are expensive (a per-photo OCR thread, or a describe network

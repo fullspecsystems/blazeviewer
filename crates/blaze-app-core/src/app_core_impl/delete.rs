@@ -36,6 +36,11 @@ impl AppCore {
         if self.next_not_shown_yet() || self.text_is_unseen() {
             return None;
         }
+        // An archive's card from memory may describe a file that has gone. Nothing is done with the one that's there until a worker has
+        // asked the disk, which is a moment on a drive that answers.
+        if self.archive_card_is_unconfirmed() {
+            return None;
+        }
         self.displayed_item
     }
 

@@ -39,6 +39,9 @@ pub struct ImageText {
     /// Which frame this was read from (task #81): the still, or a video/animation frame —
     /// so a cached reading of one frame is never served for another.
     pub frame: crate::frame_capture::FrameKey,
+    /// A piece of scene art as text, every row of it with its spaces and with what it's drawn with: what the command Copy Text copies.
+    /// `lines` has only what the piece says, which is what the Text tab shows, and may be nothing at all. `None` for everything else.
+    pub whole: Option<String>,
 }
 
 impl ImageText {
@@ -48,16 +51,34 @@ impl ImageText {
     }
 
     /// The clipboard payload: QR payloads first (raw, so a URL pastes usable), then
-    /// the recognized lines, newline-joined.
+    /// the recognized lines, newline-joined. That's what the Text tab shows.
     pub fn clipboard_text(&self) -> String {
         let mut out: Vec<&str> = self.qr.iter().map(String::as_str).collect();
         out.extend(self.lines.iter().map(String::as_str));
         out.join("\n")
     }
 
+    /// What the command Copy Text copies: all of a piece of scene art, and of anything else what the tab shows.
+    pub fn text_to_copy(&self) -> Option<String> {
+        let shown = || (!self.is_empty()).then(|| self.clipboard_text());
+        self.whole.clone().or_else(shown)
+    }
+
     /// The copy-confirmation toast ("Copied 214 characters" / "Copied text + 1 QR
     /// code" / "Copied 2 QR codes"). Only meaningful when `!is_empty()`.
     pub fn copy_toast(&self) -> String {
+        Self::toast_for(&self.lines, self.qr.len())
+    }
+
+    /// [`Self::copy_toast`] for what the command Copy Text copies ([`Self::text_to_copy`]).
+    pub fn command_toast(&self) -> String {
+        match &self.whole {
+            Some(whole) => Self::toast_for(std::slice::from_ref(whole), 0),
+            None => self.copy_toast(),
+        }
+    }
+
+    fn toast_for(lines: &[String], qr: usize) -> String {
         let codes = |n: usize| {
             if n == 1 {
                 "1 QR code".to_string()
@@ -65,9 +86,9 @@ impl ImageText {
                 format!("{n} QR codes")
             }
         };
-        match (self.lines.is_empty(), self.qr.len()) {
+        match (lines.is_empty(), qr) {
             (false, 0) => {
-                let n: usize = self.lines.iter().map(|l| l.chars().count()).sum();
+                let n: usize = lines.iter().map(|l| l.chars().count()).sum();
                 format!("Copied {} characters", crate::words::number(n))
             }
             (false, n) => format!("Copied text + {}", codes(n)),
@@ -152,11 +173,16 @@ fn label_text(
         lines: text.lines,
         ocr_error: error,
         frame,
+        whole: None,
     }
 }
 
 /// A piece of scene art is made of characters, so its text is in the file (task #173): exact, and
-/// there at once. Rows are kept as lines, as the spaces between words are part of the drawing.
+/// there at once.
+///
+/// Most of those characters are what it's drawn with, and a page of shades and blocks is no text to read (the owner, 2027-01-01). So
+/// the tab gets what the piece says, row by row (`blaze_ansi::Grid::words`), and "No text found" for a piece that's only drawn. The
+/// command Copy Text still gets all of it, with the spaces that are part of the drawing.
 fn scene_text(
     source: &dyn ItemSource,
     item: usize,
@@ -165,10 +191,12 @@ fn scene_text(
     // Never more than a piece has: a file of gigabytes with the ending isn't read.
     let bytes = crate::scene_art::bytes(source, item).map_err(|e| e.to_string());
     let name = source.name(item);
-    let text = bytes.and_then(|b| blaze_decode::scene_text(name, &b).map_err(|e| e.to_string()));
+    let text =
+        bytes.and_then(|b| blaze_decode::scene_text_and_words(name, &b).map_err(|e| e.to_string()));
     match text {
-        Ok(text) => ImageText {
-            lines: vec![text.trim_end_matches('\n').to_string()],
+        Ok((whole, words)) => ImageText {
+            lines: Some(words).filter(|w| !w.is_empty()).into_iter().collect(),
+            whole: Some(whole.trim_end_matches('\n').to_string()).filter(|w| !w.trim().is_empty()),
             frame,
             ..ImageText::default()
         },
@@ -220,6 +248,7 @@ pub fn analyze_rgba(rgba: Vec<u8>, w: u32, h: u32) -> ImageText {
         lines,
         ocr_error,
         frame: Default::default(),
+        whole: None,
     }
 }
 
@@ -557,6 +586,7 @@ mod tests {
             lines: lines.iter().map(|s| s.to_string()).collect(),
             ocr_error: None,
             frame: Default::default(),
+            whole: None,
         }
     }
 
@@ -590,7 +620,8 @@ mod tests {
     }
 
     /// A piece of scene art is characters: Copy Text gets them from the file, row by row, with
-    /// the spaces that are part of the drawing and without its colour codes.
+    /// the spaces that are part of the drawing and without its colour codes. The Text tab gets
+    /// what it says, which is what somebody reads.
     #[test]
     fn scene_arts_text_comes_from_its_file() {
         struct One(&'static str, &'static [u8]);
@@ -609,8 +640,24 @@ mod tests {
             let still = crate::frame_capture::FrameSource::Still;
             scan_job(&One(name, bytes), 0, &still, Rotation::default())
         };
-        let text = read("hello.ANS", b"\x1b[1;33m  Hi\x1b[0m\r\n\xdb\xdb there");
-        assert_eq!(text, result(&[], &["  Hi\n██ there"]));
+        let text = read(
+            "hello.ANS",
+            b"\x1b[1;33m  Hi\x1b[0m\r\n\xdb\xdb\xb0 hello  there \xb0\xdb\r\n\xdc\xdc\xdc\xdc",
+        );
+        // The tab has what the piece says, and the command all of it.
+        assert_eq!(text.lines, ["hello there"]);
+        assert_eq!(text.clipboard_text(), "hello there");
+        let whole = "  Hi\n██░ hello  there ░█\n▄▄▄▄";
+        assert_eq!(text.text_to_copy().as_deref(), Some(whole));
+        assert_eq!(text.command_toast(), "Copied 29 characters");
+        // A piece that's only drawn has no text to show, and can be copied all the same.
+        let drawn = read("drawn.ans", b"\xdb\xb0\xb1\xb2\r\n$$$$");
+        assert!(drawn.is_empty() && drawn.ocr_error.is_none());
+        assert_eq!(drawn.text_to_copy().as_deref(), Some("█░▒▓\n$$$$"));
+        // A photo's text is the same for both.
+        let photo = result(&["https://example.com"], &["Pier 4"]);
+        assert_eq!(photo.text_to_copy(), Some(photo.clipboard_text()));
+        assert_eq!(result(&[], &[]).text_to_copy(), None);
         let empty = read("empty.ans", b"\r\n");
         assert!(empty.is_empty());
         assert!(empty.ocr_error.unwrap().starts_with("Can't read this file"));

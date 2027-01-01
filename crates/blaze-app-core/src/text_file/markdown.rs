@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use pulldown_cmark::{
     Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeStream,
@@ -194,6 +195,8 @@ struct Maker {
     /// How long all links are that the runs have got so far.
     linked: usize,
     counts: Counts,
+    /// How long the colours of its code have taken so far.
+    colouring: Duration,
 }
 
 /// A link's words can be thousands of runs, and each has the whole link. So a small file could fill the memory. Past this, words are only words.
@@ -212,6 +215,12 @@ const MOST_PICTURES: usize = 2_000;
 const MOST_PICTURES_HERE: usize = 100;
 /// Bytes of text in one row of a table. A paragraph can be laid out in parts, and a cell can't.
 const MOST_IN_A_ROW: usize = 64 << 10;
+/// A table is laid out whole.
+const MOST_IN_A_TABLE: usize = 256 << 10;
+/// Quotes in quotes and lists in lists. Deeper ones look like this one: each takes room from the words, and a host makes a box for each quote.
+const DEEPEST: usize = 12;
+/// How long a page's code may take to get its colours, all of it together. What's left then has none.
+const COLOURS_MAY_TAKE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct Counts {
@@ -221,6 +230,7 @@ struct Counts {
     pictures: usize,
     pictures_here: usize,
     in_the_row: usize,
+    in_the_table: usize,
     runs: usize,
 }
 
@@ -233,6 +243,7 @@ impl Counts {
             || self.pictures > MOST_PICTURES
             || self.pictures_here > MOST_PICTURES_HERE
             || self.in_the_row > MOST_IN_A_ROW
+            || self.in_the_table > MOST_IN_A_TABLE
     }
 
     fn lines(&mut self, text: &str) {
@@ -295,6 +306,32 @@ fn addresses(text: &str) -> Vec<Range<usize>> {
     all
 }
 
+/// How many cells the tables have, by the look of their lines. The parser makes them all before it says a word, and fills each short row up to the
+/// header's width: a small file could ask for gigabytes. This never counts fewer than there are, and hardly ever more.
+fn cells_to_come(text: &str) -> usize {
+    let (mut cells, mut columns) = (0usize, 0usize);
+    for line in text.lines() {
+        // A table can be in a quote or a list.
+        let line = line.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
+        let line = line.trim_end();
+        if line.is_empty() {
+            columns = 0;
+            continue;
+        }
+        let rule = line.contains('-')
+            && line
+                .bytes()
+                .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'));
+        if rule && line.contains('|') {
+            let inside = line.strip_prefix('|').unwrap_or(line);
+            let inside = inside.strip_suffix('|').unwrap_or(inside);
+            columns = columns.max(1 + inside.bytes().filter(|b| *b == b'|').count());
+        }
+        cells += columns;
+    }
+    cells
+}
+
 /// `None`: it has more pieces than anybody could look at, and only its source is shown.
 pub fn page(text: &str) -> Option<Page> {
     let options = Options::ENABLE_TABLES
@@ -302,6 +339,9 @@ pub fn page(text: &str) -> Option<Page> {
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    if cells_to_come(text) > MOST_CELLS {
+        return None;
+    }
     let mut maker = Maker::default();
     for event in TextMergeStream::new(Parser::new_ext(text, options)) {
         maker.take(event);
@@ -321,8 +361,8 @@ impl Maker {
         let marker = std::mem::take(&mut self.marker);
         self.open.insert(Block {
             kind,
-            indent: self.lists.len().min(200) as u8,
-            quotes: self.quotes,
+            indent: self.lists.len().min(DEEPEST) as u8,
+            quotes: self.quotes.min(DEEPEST as u8),
             marker,
             ..Block::default()
         })
@@ -401,6 +441,7 @@ impl Maker {
     fn add(&mut self, run: Run) {
         if self.cell.is_some() {
             self.counts.in_the_row += run.text.len();
+            self.counts.in_the_table += run.text.len();
         }
         let words = match &mut self.cell {
             Some(words) => words,
@@ -506,6 +547,7 @@ impl Maker {
                     Alignment::None | Alignment::Left => -1,
                 };
                 self.counts.columns = self.counts.columns.max(sides.len());
+                self.counts.in_the_table = 0;
                 self.block(Kind::Table).sides = sides.iter().map(side).collect();
             }
             Tag::TableHead | Tag::TableRow => {
@@ -550,7 +592,14 @@ impl Maker {
                 let Some((language, code)) = self.code.take() else {
                     return;
                 };
-                let words = colourful(&language, code.trim_end_matches('\n'));
+                let language = match self.colouring < COLOURS_MAY_TAKE {
+                    true => &language[..],
+                    false => "",
+                };
+                let begun = Instant::now();
+                let words = colourful(language, code.trim_end_matches('\n'));
+                self.colouring += begun.elapsed();
+                self.counts.runs += words.len();
                 self.block(Kind::Code).words = words;
                 self.close();
             }

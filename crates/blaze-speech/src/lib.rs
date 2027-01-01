@@ -305,9 +305,12 @@ mod ffi {
             fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
         }
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: a NUL-ended path. Its own dependencies come from its folder or System32, never from
-        // anywhere else on the search path (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).
-        let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x0000_0900) };
+        // SAFETY: a NUL-ended path. Its own dependencies come from its folder, the program's folder or System32,
+        // never from anywhere else on the search path (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | _APPLICATION_DIR |
+        // _SYSTEM32). The program's folder because the package carries the VC++ runtime there and no longer asks
+        // Setup to install it: the engine's OpenMP runtime (vcomp140.dll) is the one part the app hasn't loaded
+        // already, and a PC without Microsoft's package has it nowhere else.
+        let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x0000_0B00) };
         if module.is_null() {
             return None;
         }

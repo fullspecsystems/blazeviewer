@@ -574,6 +574,10 @@ impl AppCore {
         if rows.others == 0 {
             return found;
         }
+        // Whoever read the folder has said whose they are: then nobody goes through the folder again for it, on the window's thread.
+        if let Some(theirs) = &listing.theirs {
+            return found.into_iter().filter(|p| !theirs.contains(p)).collect();
+        }
         // As the rows were made: by all that's in the folder, whatever the filter has left.
         let files = (0..listing.len()).filter_map(|e| Some((e, listing.path(e)?)));
         let files = files.filter(|&(e, _)| listing.folder(e).is_none());
@@ -651,7 +655,10 @@ impl AppCore {
             Opens::Found(_) => {
                 let found = self.found_to_view();
                 match &found[..] {
-                    [_] => self.open_paths(found, None),
+                    // An archive or a disc opens. Anything else is the one file that was found, and not its whole folder.
+                    [one] if blaze_source::archive_kind(one).is_some() => {
+                        self.open_paths(found, None)
+                    }
                     _ => self.view_together(found),
                 }
                 true

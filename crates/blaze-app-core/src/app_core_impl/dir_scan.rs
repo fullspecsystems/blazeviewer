@@ -119,7 +119,7 @@ impl AppCore {
     }
 
     /// The folder that's open, or the folders and files that somebody has opened together. Empty for a list of files, an archive or an album.
-    fn can_read_again(&self) -> Vec<PathBuf> {
+    pub(super) fn can_read_again(&self) -> Vec<PathBuf> {
         match &self.scan_root {
             Some(root) => vec![root.clone()],
             None => self.browse.together.clone(),

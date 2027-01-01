@@ -394,10 +394,9 @@ mod tests {
         let started = std::time::Instant::now();
         let flow = font.flow(&text, &kinds, &rooms, PLAIN);
         let took = started.elapsed();
-        assert!(
-            flow.rows.iter().all(|r| r.height > 60.0),
-            "each has its room"
-        );
+        // How many are in the last one, and whether a tall one is among them, goes by the computer's font.
+        let (_, full) = flow.rows.split_last().unwrap();
+        assert!(full.iter().all(|r| r.height > 60.0), "each has its room");
         assert!(took < 12 * plain, "{took:?}, and {plain:?} without them");
     }
 

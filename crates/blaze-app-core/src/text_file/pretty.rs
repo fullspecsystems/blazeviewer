@@ -274,9 +274,11 @@ pub fn markup(text: &str) -> Result<String, Trouble> {
                         made.add(rule);
                     }
                     made.line(depth)?;
-                } else if piece.wordy || keeps || inside.trim().is_empty() {
+                } else if piece.wordy || keeps || inside.trim().is_empty() || sets(written) {
                     add_tag(&mut made, written, depth)?;
-                    made.add(if piece.wordy || keeps { inside } else { "" });
+                    // A single space can be all that's in there, such as what somebody separates with. A new line is only how it was written.
+                    let blank = inside.trim().is_empty() && inside.contains('\n') && !keeps;
+                    made.add(if blank { "" } else { inside });
                 } else {
                     add_tag(&mut made, written, depth)?;
                     depth += 1;
@@ -289,6 +291,11 @@ pub fn markup(text: &str) -> Result<String, Trouble> {
     }
     made.add("\n");
     Ok(made.0)
+}
+
+/// The spaces between an SVG's words are words, also where there are only tags around them.
+fn sets(tag: &str) -> bool {
+    matches!(name_of(tag), "text" | "tspan" | "textPath")
 }
 
 /// The rules in a `<style>`, if that's all there is in it.
@@ -333,8 +340,10 @@ pub fn css(text: &str) -> Result<String, Trouble> {
             let end = (end..=text.len())
                 .find(|i| text.is_char_boundary(*i))
                 .unwrap_or(text.len());
+            // The room before something is passed over once, and not again with each comment.
+            from = at - text[from..at].trim_start().len();
             // A comment between two rules has a line of its own. One inside stays where it is.
-            if bytes[at] == b'/' && text[from..at].trim().is_empty() {
+            if bytes[at] == b'/' && from == at {
                 made.line(depth)?;
                 made.add(&text[at..end]);
                 from = end;
@@ -370,7 +379,7 @@ pub fn css(text: &str) -> Result<String, Trouble> {
                     made.add("}");
                 }
                 (from, round) = (at + 1, 0);
-                if depth == 0 && !text[from..].trim().is_empty() {
+                if depth == 0 && !text[from..].trim_start().is_empty() {
                     made.add("\n");
                 }
             }

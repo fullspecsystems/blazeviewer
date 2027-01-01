@@ -1700,6 +1700,9 @@ impl AppCoreHandle {
         // A button on the caption, and no command with a key of its own.
         if id == crate::tools::COPY_CAPTION {
             self.core.copy_caption();
+        } else if Action::from_id(id) == Some(Action::CopyImageText) {
+            // The Text tab's button copies what the tab shows. The menu's command takes all of a piece of scene art.
+            self.core.copy_text_shown();
         } else if let Some(action) = Action::from_id(id) {
             self.core.dispatch_action(action);
         }
@@ -8669,7 +8672,7 @@ mod ffi {
         fn text_font(&self) -> String;
         // A title and a line more, or nothing.
         fn text_trouble(&self) -> Vec<String>;
-        fn text_scroll(&mut self, lines: f32);
+        fn text_scroll(&mut self, lines: f32) -> f32;
         fn text_scroll_to(&mut self, part: f64);
         fn text_press(&mut self, line: usize, at: usize, clicks: u32, extend: bool);
         fn text_drag(&mut self, line: usize, at: usize);

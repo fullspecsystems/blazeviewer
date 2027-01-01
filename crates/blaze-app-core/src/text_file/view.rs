@@ -326,6 +326,27 @@ impl View {
         self.top != before
     }
 
+    /// [`scroll`](Self::scroll), and how many of the lines were too many, because the file's beginning or end is there. 0 where its rows only haven't come yet,
+    /// and for a text that's wholly on the screen: that has nowhere to go.
+    pub fn scroll_and_rest(&mut self, lines: f32) -> f32 {
+        if self.going.is_some() {
+            self.scroll(lines);
+            return 0.0;
+        }
+        let before = self.position();
+        self.scroll(lines);
+        let rest = lines - (self.position() - before);
+        let at_an_end = if lines < 0.0 {
+            self.begins()
+        } else {
+            self.ends()
+        };
+        match at_an_end && self.tall() as f32 > self.height && rest.abs() > 0.001 {
+            true => rest,
+            false => 0.0,
+        }
+    }
+
     fn scroll_by(&mut self, lines: f32) {
         self.set_position(self.position() + lines);
         self.stay_inside();

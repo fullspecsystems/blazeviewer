@@ -182,6 +182,8 @@ pub enum UndoAction {
         /// The ones that were checked when the command was given, and are again once they're back.
         checked: std::collections::HashSet<PathBuf>,
         show: crate::batch::Show,
+        /// Those that went along with another one, and had places of their own in the viewer.
+        rows: std::collections::HashMap<PathBuf, usize>,
         entries: Vec<UndoAction>,
     },
     /// Undo a renaming of many files (task #369), by renaming them back. Afterwards the folders that were `made` for it go, if they're empty.
@@ -259,9 +261,12 @@ impl UndoAction {
             Self::Batch {
                 checked,
                 show,
+                rows,
                 entries,
                 ..
             } => {
+                let old = std::mem::take(rows).into_iter();
+                *rows = old.map(|(p, at)| (m.path(&p).unwrap_or(p), at)).collect();
                 *checked = checked
                     .iter()
                     .map(|p| m.path(p).unwrap_or(p.clone()))
@@ -318,7 +323,10 @@ impl UndoAction {
     pub(crate) fn leave_deck(&mut self) {
         match self {
             Self::Deletion { index, .. } | Self::Sorted { index, .. } => *index = None,
-            Self::Batch { entries, .. } => entries.iter_mut().for_each(Self::leave_deck),
+            Self::Batch { entries, rows, .. } => {
+                rows.clear();
+                entries.iter_mut().for_each(Self::leave_deck);
+            }
             Self::Again(action) => action.leave_deck(),
             // These never had a place in it.
             Self::SaveRotation { .. }

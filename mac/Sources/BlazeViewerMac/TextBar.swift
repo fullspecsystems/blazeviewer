@@ -76,12 +76,7 @@ final class TextBar: NSScroller {
         if window == nil { rest?.invalidate() }
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-
+    /// The text tells it, because a view that's wholly see-through never hears of the pointer itself (seen in the test Mac).
     override func mouseEntered(with event: NSEvent) {
         pointed = true
         show()

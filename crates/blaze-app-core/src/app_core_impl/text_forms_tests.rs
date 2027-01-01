@@ -365,6 +365,11 @@ fn a_drawing_that_nobody_has_seen_isnt_deleted() {
     b.core.redraw_pending = false;
     assert!(b.core.text_is_unseen(), "nor has anybody seen its picture");
     assert_eq!(b.core.displayed_item_for_file_action(), None);
+    // They go on, and the next file takes a while. Until it's there, this one is what a command would be about.
+    b.core.target_item = Some(0);
+    assert!(b.core.text_is_unseen());
+    assert_eq!(b.core.displayed_item_for_file_action(), None);
+    b.core.target_item = Some(1);
     presented(&mut b);
     assert!(!b.core.text_is_unseen());
     assert_eq!(b.core.displayed_item_for_file_action(), Some(1));
@@ -451,4 +456,71 @@ fn an_answer_about_the_old_picture_is_for_nobody() {
     });
     b.core.dispatch_action(Action::ShowSource);
     assert!(b.core.text_scan.is_none());
+}
+
+/// It's still being formatted, and somebody clicks Source. That's what they get, and the next file opens like that, too.
+#[test]
+fn source_is_source_also_while_its_being_formatted() {
+    let json = squeezed_json();
+    let mut b = files(&[("a.json", &json)]);
+    b.core.text_view.open = None;
+    for _ in 0..20_000 {
+        b.core.now = Instant::now();
+        b.core.tick_text_file(b.core.now);
+        if b.core.open_text().is_some_and(|o| o.making.is_some()) {
+            break;
+        }
+    }
+    assert_eq!(
+        b.core.text_sides().unwrap().now,
+        Side::Formatted,
+        "on its way"
+    );
+    b.core.show_side(Side::Source);
+    b.settle();
+    assert_eq!(b.core.text_sides().unwrap().now, Side::Source);
+    assert_eq!(b.core.text_shows_source(), Some(true));
+    assert!(!b.core.text_view.opens.other(Form::Json, true));
+}
+
+/// Show Source is checked while the source is there, and not while the formatted one is. From that it leads to the source.
+#[test]
+fn show_source_leads_to_the_source_of_a_squeezed_drawing() {
+    let shapes = "<circle cx=\"5\" cy=\"5\" r=\"3\"/>".repeat(60);
+    let squeezed = format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{shapes}</svg>");
+    let mut b = files(&[("a.svg", &squeezed)]);
+    b.core.show_drawings(true);
+    land(&mut b, 0);
+    let now = |b: &super::super::text_file::tests::Bench| {
+        (b.core.text_sides().unwrap().now, b.core.text_shows_source())
+    };
+    assert_eq!(now(&b), (Side::Formatted, Some(false)));
+    b.core.dispatch_action(Action::ShowSource);
+    b.settle();
+    assert_eq!(now(&b), (Side::Source, Some(true)));
+    b.core.dispatch_action(Action::ShowSource);
+    assert_eq!(now(&b), (Side::Preview, Some(false)));
+}
+
+/// Nobody is near the drawing any more, and its clear pixel is still in memory. With pictures shown again, it would have been there as an empty one.
+#[test]
+fn a_drawing_further_away_is_decoded_anew_too() {
+    let mut b = files(&[("a.svg", DRAWING), ("b.txt", "b"), ("c.txt", "c")]);
+    b.core.show_drawings(true);
+    land(&mut b, 1);
+    let (deck, rep) = (b.core.content_gen, b.core.display_rep());
+    b.core.ring = blaze_core::ResidentRing::new(4);
+    for item in [0, 1] {
+        let kept = b.core.ring.reserve(item, deck, rep, &[1, 0]).unwrap();
+        assert!(b.core.ring.mark_resident(item, kept.slot, deck, rep));
+    }
+    b.core.targets = vec![1, 2];
+    let there = |b: &super::super::text_file::tests::Bench, item| b.core.ring.is_tracked(item);
+    assert!(there(&b, 0) && there(&b, 1));
+    b.core.show_drawings(false);
+    assert_eq!(
+        b.core.content_gen, deck,
+        "the text on the screen isn't read again"
+    );
+    assert!(!there(&b, 0) && there(&b, 1));
 }

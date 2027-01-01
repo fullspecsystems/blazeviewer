@@ -161,6 +161,8 @@ impl AppCore {
         } else {
             Default::default()
         };
+        // A caption can be what somebody has picked. Then it's here as well, until they go on.
+        self.text_view.picked = source.path(start).map(|p| (p.to_path_buf(), None));
         self.source = source;
         self.root = root;
         self.scan_root = scan_root;
@@ -412,6 +414,7 @@ impl AppCore {
         let from = self.step_from();
         let at = self.playlist.current();
         self.move_playlist(nav);
+        self.pass_over_the_picked_caption(nav, at);
         if how == Step::Slideshow {
             self.pass_over_songs(nav, at);
         }
@@ -440,6 +443,46 @@ impl AppCore {
             Nav::Random => self.playlist.random_next(),
             Nav::RandomPrev => self.playlist.random_prev(),
         }
+    }
+
+    /// A caption only shows when somebody picks it, and Next goes past the others. So it goes past this one as well once they've left it, and it doesn't
+    /// come up again on every round (the owner, 2027-01-01).
+    fn pass_over_the_picked_caption(&mut self, nav: Nav, from: Option<usize>) {
+        let is_it = |core: &Self, item: Option<usize>| {
+            let path = item.and_then(|i| core.source.path(i));
+            path.is_some() && path == core.text_view.picked.as_ref().map(|p| p.0.as_path())
+        };
+        if is_it(self, from) && matches!(self.text_view.picked, Some((_, None))) {
+            let path = from.and_then(|i| self.source.path(i));
+            let beside = path.is_some_and(|p| self.is_beside_its_photo(p));
+            if let Some((_, known)) = &mut self.text_view.picked {
+                *known = Some(beside);
+            }
+        }
+        let now = self.playlist.current();
+        if matches!(self.text_view.picked, Some((_, Some(true)))) && from != now && is_it(self, now)
+        {
+            self.move_playlist(nav);
+        }
+    }
+
+    /// Whether this text is only about a photo that's in the folder with it. Asked once for a file, as it goes through the deck.
+    fn is_beside_its_photo(&self, text: &Path) -> bool {
+        use crate::quick_sort::{begins, companions_at};
+        let name = |p: &Path| Some(p.file_name()?.to_str()?.to_string());
+        let (Some(mine), false) = (name(text), self.can_read_again().is_empty()) else {
+            return false; // somebody has picked the files one by one
+        };
+        if crate::text_file::kind_of(&mine).is_none() {
+            return false;
+        }
+        let (folder, first, alone) = (text.parent(), begins(&mine), [mine.clone()]);
+        (0..self.source.len())
+            .filter_map(|i| self.source.path(i))
+            .filter(|p| *p != text && p.parent() == folder)
+            .filter_map(name)
+            .filter(|n| begins(n) == first)
+            .any(|n| !companions_at(folder, &n, &alone).is_empty())
     }
 
     pub(super) fn follow_playlist(&mut self) {

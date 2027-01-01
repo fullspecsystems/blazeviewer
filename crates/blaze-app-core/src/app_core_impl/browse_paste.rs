@@ -45,7 +45,9 @@ impl AppCore {
         };
         let files: Vec<PathBuf> = files.into_iter().map(marked).collect();
         self.browse.copied = files.clone();
-        self.browse.copied_exactly = self.sees_all_files();
+        // What belongs to them is decided now. The viewer and the list can show something else by the time they're pasted.
+        let these: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+        self.browse.copied_along = self.along(self.sees_all_files(), &these);
         self.forget_other_copies();
         let toast = format!("{} {what}", if cut { "Cut" } else { "Copied" });
         self.effects.push(contract::CoreEffect::WriteClipboard(
@@ -123,9 +125,11 @@ impl AppCore {
         };
         let before = self.selection.batches.len();
         self.selection.twins = true;
-        self.selection.exact = Some(!ours || self.browse.copied_exactly);
+        self.selection.exact = Some(!ours || self.browse.copied_along.exactly);
+        self.selection.along = ours.then(|| self.browse.copied_along.clone());
         self.sort_all(files, folders, folder, mode);
         (self.selection.twins, self.selection.exact) = (false, None);
+        self.selection.along = None;
         self.selection.batches.len() > before
     }
 }

@@ -53,6 +53,8 @@ pub struct TextViewing {
     /// Which files open as they're meant to be read.
     pub(super) opens: super::text_forms::Opens,
     pub(super) drawing: super::text_forms::DrawingLook,
+    /// The file that the deck was opened with, and whether it's only about the photo beside it, once somebody has asked.
+    pub(super) picked: Option<(PathBuf, Option<bool>)>,
     /// A drawing that nobody had seen when it changed its side.
     pub(super) turning: Option<usize>,
     pub(super) moves: Vec<super::text_forms::PageMove>,
@@ -511,6 +513,16 @@ impl AppCore {
     /// Down by so many lines, or up. Parts of a line, too.
     pub fn text_scroll(&mut self, lines: f32) {
         self.move_text(|v| v.scroll(lines));
+    }
+
+    /// The same for a host whose texts spring at their ends: how many of the lines were too many.
+    pub fn text_scroll_and_rest(&mut self, lines: f32) -> f32 {
+        let mut rest = 0.0;
+        self.move_text(|v| {
+            rest = v.scroll_and_rest(lines);
+            true
+        });
+        rest
     }
 
     /// The scroll bar was dragged to this part of it.

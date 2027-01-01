@@ -331,8 +331,64 @@ fn what_no_host_could_lay_out_is_only_its_source() {
             row("x", 2) + &row("---", 2) + &row(&"word ".repeat(6_000), 2).repeat(3),
             row("x", 2) + &row("---", 2) + &row(&"word ".repeat(7_000), 2),
         ),
+        (
+            "words in a table",
+            row("x", 2) + &row("---", 2) + &row(&"word ".repeat(600), 2).repeat(40),
+            row("x", 2) + &row("---", 2) + &row(&"word ".repeat(600), 2).repeat(50),
+        ),
     ] {
         assert!(page(&fits).is_some(), "{what}");
         assert!(page(&never).is_none(), "{what}");
     }
+}
+
+/// The colours of code are pieces as well. Half a kilobyte of numbers and commas is half a thousand of them.
+#[test]
+fn the_colours_of_code_count_too() {
+    let line = format!("{}\n", "1,".repeat(1_000));
+    let block = format!("```json\n[\n{}1]\n```\n\n", line.repeat(30));
+    assert!(page(&block.repeat(2)).is_some());
+    assert!(page(&block.repeat(31)).is_none());
+}
+
+/// The parser builds everything before it says a word, and fills each short row of a table up. So what it would make is counted before.
+#[test]
+fn the_cells_of_tables_are_counted_before_they_are_made() {
+    let begun = std::time::Instant::now();
+    let header = format!("|{}\n|{}\n", "a|".repeat(90), "-|".repeat(90));
+    let table = |rows: usize| format!("{header}{}\n", "x\n".repeat(rows));
+    assert!(page(&table(500)).is_some());
+    assert!(page(&table(10_000)).is_none());
+    assert!(page(&table(600).repeat(50)).is_none());
+    assert!(page(&format!("> {}", table(600).replace('\n', "\n> ")).repeat(50)).is_none());
+    // What people write looks like none of these.
+    for (cells, of) in [
+        (4, "| a | b |\n|---|---|\n| c | d |\n\nmore"),
+        (0, "- - -\n----\nwords"),
+        (3, "> a\n> -|-|-\n"),
+    ] {
+        assert_eq!(cells_to_come(of), cells, "{of}");
+    }
+    for plain in [
+        "- - - - -",
+        "**********",
+        "----------",
+        ">>>>>>> theirs",
+        "| a |\n|---|\n| b |",
+    ] {
+        assert!(page(plain).is_some(), "{plain}");
+    }
+    assert!(begun.elapsed().as_secs() < 10, "{:?}", begun.elapsed());
+}
+
+/// A host makes a box for each quote around each block, and moves a list to the right for each around it.
+#[test]
+fn nobody_is_quoted_two_hundred_times() {
+    let page = page(&format!(
+        "{}# deep\n\n{}item\n",
+        ">".repeat(90),
+        "- ".repeat(60)
+    ))
+    .unwrap();
+    assert!(page.blocks.iter().all(|b| b.quotes <= 12 && b.indent <= 12));
 }

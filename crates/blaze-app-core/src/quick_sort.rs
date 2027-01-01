@@ -1220,6 +1220,16 @@ pub struct Along {
 }
 
 impl Along {
+    /// Files and folders have other names now.
+    pub(crate) fn follow(&mut self, new: impl Fn(&Path) -> Option<PathBuf>) {
+        for all in [&mut self.chosen, &mut self.apart] {
+            if all.iter().any(|p| new(p).is_some()) {
+                let renamed = all.iter().map(|p| new(p).unwrap_or_else(|| p.clone()));
+                *all = std::sync::Arc::new(renamed.collect());
+            }
+        }
+    }
+
     pub(crate) fn takes(&self, one: &Path) -> bool {
         match self.exactly {
             true => self.chosen.contains(one),

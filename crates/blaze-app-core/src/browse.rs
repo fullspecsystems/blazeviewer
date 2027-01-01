@@ -477,7 +477,7 @@ pub struct Browse {
     /// What was last copied or cut here, to tell it from another program's files at a Paste.
     pub(crate) copied: Vec<PathBuf>,
     /// With All Files on, it's exactly those, also when the list shows something else at the Paste.
-    pub(crate) copied_exactly: bool,
+    pub(crate) copied_along: crate::quick_sort::Along,
     pub(crate) picks: crate::browse_picks::Picks,
     /// The viewer still shows what's in this archive, and it has been deleted from here. It has no row in the tree any more.
     pub(crate) lost_archive: Option<PathBuf>,
@@ -561,6 +561,10 @@ pub struct Browse {
     pub(crate) looking: Option<crate::text_file::proven::Looking>,
     /// Somebody has just come to a file whose name says nothing, and since when. It's looked into if they stay.
     pub(crate) lands: Option<(PathBuf, std::time::Instant)>,
+    /// What Space comes to next.
+    pub(crate) ahead: Option<crate::app_core_impl::browse_ahead::Ahead>,
+    /// Backspace was pressed last, and not Space.
+    pub(crate) goes_back: bool,
     pub(crate) watch: crate::app_core_impl::browse_watch::Watch,
     pub(crate) has_keys: bool,
     /// How many tiles there are side by side in the grid.
@@ -1154,7 +1158,8 @@ impl Names {
         self.counts = Counts::default();
         // A caption in the list is there as one of the other files, whatever its ending.
         let files = || (0..listing.len()).filter(|&e| listing.item(e).is_some());
-        let texts = match listing.others {
+        // Whoever read the folder has said whose they are, with all of it in view. Where nobody has, it's by the names that are listed.
+        let texts = match listing.others && listing.theirs.is_none() {
             true => {
                 let folder = |e: usize| listing.above.as_ref().and_then(|above| above[e]);
                 in_their_folders(files().map(|e| (e, folder(e), listing.name(e))))
@@ -1163,7 +1168,8 @@ impl Names {
         };
         for entry in 0..listing.len() {
             let item = listing.item(entry);
-            let aside = texts.get(&entry) == Some(&Here::Sidecar);
+            let by_names = || texts.get(&entry) == Some(&Here::Sidecar);
+            let aside = listing.is_theirs(entry).unwrap_or_else(by_names);
             let media = item.map(|i| match aside || listing.is_other(entry) {
                 true => Media::Other,
                 false => Media::of(listing.files.as_ref(), i),

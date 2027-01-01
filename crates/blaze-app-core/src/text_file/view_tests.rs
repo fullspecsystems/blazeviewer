@@ -312,6 +312,34 @@ fn all_lines(text: &str, columns: u32) -> Vec<String> {
     all
 }
 
+/// What's too much at an end is what a Mac's text springs by.
+#[test]
+fn a_scroll_past_an_end_says_how_far() {
+    let text = "line\n".repeat(100);
+    let mut b = Bench::new(&text, 10.0, 0);
+    assert_eq!(b.view.scroll_and_rest(4.0), 0.0);
+    assert_eq!(b.view.scroll_and_rest(-6.5), -2.5);
+    assert_eq!(b.view.scroll_and_rest(-1.0), -1.0);
+    b.view.go_to_part(1.0);
+    b.settle();
+    assert_eq!(b.view.scroll_and_rest(3.0), 3.0);
+    assert_eq!(b.view.scroll_and_rest(-3.0), 0.0);
+    // All of it is on the screen, so there's no end to come to.
+    let mut short = Bench::new("one\ntwo\n", 10.0, 0);
+    assert_eq!(short.view.scroll_and_rest(5.0), 0.0);
+}
+
+/// The rows of a large file come a few at a time. Where they only haven't come yet is no end.
+#[test]
+fn rows_that_havent_come_yet_are_no_end() {
+    let text = "a line of a long file\n".repeat(400_000);
+    let mut b = Bench::new(&text, 10.0, 0);
+    let loaded = b.view.window().unwrap().lines.len() as f32;
+    assert!(loaded < 400_000.0);
+    assert_eq!(b.view.scroll_and_rest(loaded + 50.0), 0.0);
+    assert!(b.view.scroll_and_rest(-2.0 * loaded) < 0.0);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(120))]
     /// Whatever somebody does: what's on the screen are lines of the file that follow each other, and the screen is full as long as

@@ -38,17 +38,24 @@ impl AppCore {
             return;
         };
         if let UndoAction::Again(action) = action {
-            let (photos, checked, show, entries) = match *action {
+            let (photos, checked, show, rows, entries) = match *action {
                 UndoAction::Batch {
                     photos,
                     checked,
                     show,
+                    rows,
                     entries,
                     ..
-                } => (photos, checked, show, entries),
-                one => (false, Default::default(), Default::default(), vec![one]),
+                } => (photos, checked, show, rows, entries),
+                one => (
+                    false,
+                    Default::default(),
+                    Default::default(),
+                    Default::default(),
+                    vec![one],
+                ),
             };
-            return self.undo_batch(photos, checked, show, entries, true);
+            return self.undo_batch(photos, checked, show, rows, entries, true);
         }
         match action {
             UndoAction::SaveRotation {
@@ -71,7 +78,8 @@ impl AppCore {
                 // Undone at once, the photo is still on its way out of the deck. It leaves first, or nobody would put it back.
                 self.flush_pending_delete();
                 let one = vec![deleted];
-                self.undo_batch(false, checked, Default::default(), one, false);
+                let (show, rows) = Default::default();
+                self.undo_batch(false, checked, show, rows, one, false);
                 if let Some(b) = self.selection.batches.last_mut() {
                     b.one = true; // it's called by its name
                 }
@@ -109,9 +117,10 @@ impl AppCore {
                 photos,
                 checked,
                 show,
+                rows,
                 entries,
                 ..
-            } => self.undo_batch(photos, checked, show, entries, false),
+            } => self.undo_batch(photos, checked, show, rows, entries, false),
             UndoAction::Renames {
                 units,
                 made,
@@ -123,6 +132,7 @@ impl AppCore {
             one @ UndoAction::Folder(_) => {
                 self.undo_batch(
                     false,
+                    Default::default(),
                     Default::default(),
                     Default::default(),
                     vec![one],

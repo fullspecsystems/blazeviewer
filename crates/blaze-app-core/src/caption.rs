@@ -123,7 +123,8 @@ impl Captions {
     /// Whether this picture has still to be asked about. From now on, it's the one that the answer is for.
     pub fn is_new(&mut self, of: (u64, usize)) -> bool {
         if self.of == Some(of) {
-            return std::mem::take(&mut self.stale) && self.coming.is_none();
+            // One that's on its way may have read the file before it changed. It's asked once more when that's there.
+            return self.coming.is_none() && std::mem::take(&mut self.stale);
         }
         self.version += u64::from(self.found.take().is_some());
         (self.of, self.coming, self.stale) = (Some(of), None, false);

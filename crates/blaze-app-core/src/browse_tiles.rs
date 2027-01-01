@@ -167,6 +167,8 @@ pub(crate) struct Tiles {
     pub ordered: bool,
     /// How often sizes and dates have come.
     pub told: u64,
+    /// Pictures of ANSI art that were begun before this are in a look that's no longer chosen (`blaze_decode::look_generation`).
+    pub art_look: u64,
 }
 
 /// Everything a plan depends on.
@@ -177,6 +179,20 @@ pub(crate) struct Plan {
     pub tiles: u64,
     pub failed: usize,
     pub told: u64,
+}
+
+impl Tiles {
+    /// The pictures of the files whose names `are` such have changed without the files changing: another look for ANSI art is another
+    /// shape for every piece. Their tiles stay on show and are made anew, and one that couldn't be made is tried again.
+    pub fn refresh_where(&mut self, are: impl Fn(&str) -> bool) {
+        let such = self.numbers.iter().filter(|(id, _)| are(id));
+        let such: Vec<usize> = such.map(|(_, &number)| number).collect();
+        for number in such {
+            self.cache.mark_stale(number);
+            self.failed.remove(&number);
+        }
+        self.planned = None;
+    }
 }
 
 impl Default for Tiles {
@@ -198,6 +214,7 @@ impl Default for Tiles {
             first_order: Vec::new(),
             ordered: false,
             told: 0,
+            art_look: 0,
         }
     }
 }

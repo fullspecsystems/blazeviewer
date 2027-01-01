@@ -45,7 +45,11 @@ impl AppCore {
         let on = matches!(action, Some(Action::Next | Action::SkipNext));
         let back = action == Some(Action::Prev);
         if on && key == BlazeKey::Space || back && key == BlazeKey::Backspace {
-            return false;
+            if repeat {
+                self.browse_wants_no_step();
+            }
+            self.browse.took_key = !repeat && self.browse_steps_to_an_unknown_file(on);
+            return self.browse.took_key;
         }
         let meaning = of_key(
             key,

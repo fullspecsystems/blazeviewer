@@ -32,7 +32,8 @@ struct TextFile: NSViewRepresentable {
     var textFont: String { get }
     var textTrouble: [String] { get }
     func textResize(lines: CGFloat, columns: Int)
-    func textScroll(lines: CGFloat)
+    /// How many of the lines were too many, because the text has come to an end.
+    @discardableResult func textScroll(lines: CGFloat) -> CGFloat
     func textScroll(to part: Double)
     func textPress(line: Int, at: Int, clicks: Int, extend: Bool)
     func textDrag(line: Int, at: Int)
@@ -278,9 +279,14 @@ final class TextFileView: NSView {
     let bar = TextBar(frame: NSRect(x: 0, y: 0, width: 16, height: 100))
     /// The line on top, and how much of it is above the edge. In a file of gigabytes, the bar doesn't move for a line.
     private var onTop: (TextLine.Name, Float)?
+    /// Where the bar comes back for the pointer.
+    private var edge: NSTrackingArea?
     private let trouble = TextTroubleView()
     /// How far the lines are scrolled to the left, in points.
     private var sideways: CGFloat = 0
+    private(set) var spring = TextSpring()
+    private var springs: CADisplayLink?
+    private var wheeled: TimeInterval = 0
     /// The mouse is down and selects. Above or below the text it goes on by itself.
     private var selecting: NSEvent?
     private var goesOn: Timer?
@@ -425,9 +431,21 @@ final class TextFileView: NSView {
 
     // MARK: Scrolling
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        edge.map(removeTrackingArea)
+        let new = NSTrackingArea(rect: bar.frame, options: [.mouseEnteredAndExited, .activeInActiveApp], owner: bar)
+        addTrackingArea(new)
+        edge = new
+    }
+
     private func placeBar(_ page: TextPageFfi) {
         let width = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
-        bar.frame = CGRect(x: bounds.width - width, y: top, width: width, height: bounds.height - top)
+        let place = CGRect(x: bounds.width - width, y: top, width: width, height: bounds.height - top)
+        if bar.frame != place {
+            bar.frame = place
+            updateTrackingAreas()
+        }
         let all = page.thumb_size >= 1
         if bar.isHidden != all {
             bar.isHidden = all
@@ -465,9 +483,53 @@ final class TextFileView: NSView {
         if abs(x) > abs(y), widest > 0 {
             sideways = min(max(sideways - x, 0), widest)
             place()
-        } else if y != 0 {
-            source.textScroll(lines: -y / style.cell.height)
+        } else {
+            scroll(by: y, event, line: style.cell.height)
         }
+    }
+
+    /// Two fingers pull a text past its end, and it springs back. A wheel stops there, as elsewhere on the Mac.
+    private func scroll(by y: CGFloat, _ event: NSEvent, line: CGFloat) {
+        let (hand, glide) = (event.phase, event.momentumPhase)
+        let height = max(paperFrame.height, 1)
+        let since = min(max(event.timestamp - wheeled, 1 / 240), 1 / 30)
+        wheeled = event.timestamp
+        if hand.contains(.began) || hand.contains(.mayBegin) { spring.touch(height: height) }
+        if !glide.isEmpty, spring.ignoresGlide { return }
+        var y = y
+        if spring.pulled != 0, y != 0 { y = spring.pull(by: y, height: height) }
+        if y != 0 {
+            let rest = -source.textScroll(lines: -y / line) * line
+            if rest != 0, !glide.isEmpty {
+                spring.letGo(speed: y / since, at: CACurrentMediaTime())
+            } else if rest != 0, !hand.isEmpty {
+                _ = spring.pull(by: rest, height: height)
+            }
+        }
+        if hand.contains(.ended) || hand.contains(.cancelled) { spring.letGo(at: CACurrentMediaTime()) }
+        showSpring()
+    }
+
+    private func showSpring() {
+        if paper.bounds.origin.y != -spring.over {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            paper.bounds.origin.y = -spring.over
+            CATransaction.commit()
+            bar.show()
+        }
+        if spring.isSpringing, springs == nil {
+            springs = displayLink(target: self, selector: #selector(springBack))
+            springs?.add(to: .main, forMode: .common)
+        } else if !spring.isSpringing {
+            springs?.invalidate()
+            springs = nil
+        }
+    }
+
+    @objc private func springBack() {
+        _ = spring.move(to: CACurrentMediaTime())
+        showSpring()
     }
 
     // MARK: Selecting
@@ -543,6 +605,9 @@ final class TextFileView: NSView {
         super.viewDidMoveToWindow()
         if window == nil {
             mouseUp(with: NSEvent())
+            spring.stop()
+            springs?.invalidate()
+            springs = nil
         }
     }
 }
@@ -635,9 +700,10 @@ final class TextTroubleView: NSView {
         model?.textFile?.follow()
     }
 
-    func textScroll(lines: CGFloat) {
-        core.text_scroll(Float(lines))
+    func textScroll(lines: CGFloat) -> CGFloat {
+        let rest = core.text_scroll(Float(lines))
         moved()
+        return CGFloat(rest)
     }
 
     func textScroll(to part: Double) {

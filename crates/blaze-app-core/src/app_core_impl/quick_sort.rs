@@ -78,7 +78,7 @@ impl AppCore {
         }
 
         let job = SortJob {
-            along: self.along(self.sees_all_files(), &[&src]),
+            along: self.along(self.sees_all_beside(&src), &[&src]),
             batch: None,
             undo_place: self.undo_stack.reserve(),
             index: Some(item),

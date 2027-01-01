@@ -1173,9 +1173,131 @@ fn whoever_stops_at_an_unknown_file_sees_it_if_its_a_text() {
         let here = blaze_core::open::Cursor::At(at_trip(name));
         assert_eq!((opens, said), (Some(here), false), "{name}");
     }
+    // They click it and go on before the look has begun, or before its answer is there.
+    std::fs::write(at_trip("third"), "still more words").unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    for waits in [0, 200] {
+        for how in ["nothing selected", "a filter", "another folder"] {
+            core.effects.clear();
+            core.now = Instant::now();
+            core.browse_click(at(&core, "third", 0));
+            core.now += Duration::from_millis(waits);
+            core.tick_browse(core.now);
+            core.effects.clear(); // it may have been quick
+            match how {
+                "a filter" => core.browse_set_filter("jpg"),
+                "nothing selected" => core.browse_pick_none(),
+                _ => core.browse_to(root.clone()),
+            }
+            settle(&mut core);
+            core.now += Duration::from_millis(200);
+            core.tick_browse(core.now);
+            look(&mut core);
+            let file = blaze_core::open::Cursor::At(at_trip("third"));
+            let opens = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { cursor, .. } if *cursor == file);
+            assert!(!core.effects.iter().any(opens), "{how}, after {waits} ms");
+            core.browse_set_filter("");
+            core.browse_to(root.join("trip"));
+            settle(&mut core);
+        }
+    }
     let (opens, said) = stop_at(&mut core, "blob.zzz");
     assert!(opens.is_none());
     assert!(said, "it says that it can't");
+}
+
+/// Space goes through the viewer's files. With All Files on it stops at a text whose name says nothing, and goes past what Blaze can't show. Backspace goes
+/// back the same way, and the arrows stop at every row.
+#[test]
+fn space_stops_at_an_unknown_file_if_its_a_text() {
+    let _on = crate::text_file::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let names = [
+        "1.jpg", "2.jpg", "3 blob", "4 words", "5 blob", "6.jpg", "7 blob", "8 words", "9 blob",
+    ];
+    for name in names {
+        let what: &[u8] = match name.ends_with("blob") {
+            true => b"\0\x01\x02\0\xFF\0",
+            false => b"words",
+        };
+        std::fs::write(dir.path().join(name), what).unwrap();
+    }
+    let mut core = crate::app_core_impl::test_support::test_core();
+    let deck = [0, 1, 5].map(|i| dir.path().join(names[i])).to_vec();
+    core.scan_root = Some(dir.path().into());
+    core.install_playlist(
+        Arc::new(FsSource::new(deck)),
+        dir.path().into(),
+        Some(dir.path().into()),
+        false,
+        0,
+        false,
+    );
+    core.displayed_item = Some(0);
+    core.native_toast = true;
+    core.show_browse(true);
+    core.browse_to(dir.path().into());
+    settle(&mut core);
+    let focus =
+        |core: &AppCore| (core.browse_view().focus).map(|f| core.browse_row(f).unwrap().name);
+    let wait = |core: &mut AppCore| {
+        for _ in 0..2000 {
+            core.displayed_item = core.playlist.current();
+            core.target_item = core.displayed_item;
+            core.now = Instant::now();
+            core.tick_browse(core.now);
+            if core
+                .browse
+                .ahead
+                .as_ref()
+                .is_none_or(|a| a.waits().is_none())
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let press = |core: &mut AppCore, key: BlazeKey| {
+        let mods = contract::Modifiers::NONE;
+        core.now = Instant::now();
+        core.handle(crate::CoreEvent::KeyDown {
+            key,
+            mods,
+            repeat: false,
+        });
+        core.handle(crate::CoreEvent::KeyUp { key });
+    };
+    let all_on = ["2.jpg", "4 words", "6.jpg", "8 words"];
+    let all_back = ["6.jpg", "4 words", "2.jpg", "1.jpg"];
+    // Somebody waits at each row until what's next is known, or presses the key at once.
+    for waits in [true, false] {
+        for (all, on, back) in [
+            (true, &all_on[..], &all_back[..]),
+            (false, &["2.jpg", "6.jpg"], &["2.jpg", "1.jpg"]),
+        ] {
+            core.browse_set_all_files(all);
+            core.browse_refresh();
+            settle(&mut core);
+            core.browse_take_keys(true);
+            core.browse_click(at(&core, "1.jpg", 0));
+            for (key, ways) in [(BlazeKey::Space, on), (BlazeKey::Backspace, back)] {
+                let mut went = Vec::new();
+                for _ in ways {
+                    if waits {
+                        wait(&mut core);
+                    }
+                    press(&mut core, key);
+                    wait(&mut core);
+                    // The text that's opened isn't what this is about.
+                    (core.browse.lands, core.browse.looking) = (None, None);
+                    went.push(focus(&core).unwrap());
+                }
+                assert_eq!(went, ways, "all files: {all}, waits: {waits}");
+            }
+        }
+    }
+    assert!(core.toast_native.is_none(), "it says nothing about those");
 }
 
 /// Another program gets a file only after somebody has said yes to that very question, and never one that could start something, whatever the answer is.

@@ -131,3 +131,22 @@ fn every_grammar_survives_odd_text() {
         }
     }
 }
+
+/// Everything that's open is kept at every mark. The grammars stop counting at about a hundred, so a file of brackets that are never closed doesn't
+/// fill the memory with it.
+#[test]
+fn a_file_that_goes_deeper_and_deeper_stays_small() {
+    for (name, one) in [
+        ("a.json", "[\n"),
+        ("a.js", "(\n"),
+        ("a.c", "{\n"),
+        ("a.xml", "<a>\n"),
+    ] {
+        let text = one.repeat(3000);
+        let (mut painter, all) = (painter(name), text.len() as u64);
+        paint(&mut painter, &text, all - 9, all);
+        let last = painter.marks.last().unwrap();
+        assert!(last.scopes.len() < 300, "{name}: {}", last.scopes.len());
+        assert!(format!("{:?}", last.parse).len() < 40_000, "{name}");
+    }
+}

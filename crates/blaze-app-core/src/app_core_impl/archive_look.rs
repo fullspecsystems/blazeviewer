@@ -77,6 +77,8 @@ enum Answer {
 
 struct Looking {
     at: Which,
+    /// The deck it was asked for. An answer confirms the card of that one only.
+    deck: u64,
     answer: Receiver<Answer>,
     progress: Arc<OpenProgress>,
     off: Arc<AtomicBool>,
@@ -115,7 +117,12 @@ impl ArchiveLook {
     }
 
     /// `was`: the file that what's in memory is about. If it's still that one, nothing is read.
-    fn begin(&mut self, at: Which, kind: ArchiveKind, was: Option<blaze_source::Revision>) {
+    fn begin(
+        &mut self,
+        (at, deck): (Which, u64),
+        kind: ArchiveKind,
+        was: Option<blaze_source::Revision>,
+    ) {
         let (tell, answer) = std::sync::mpsc::channel();
         let progress = Arc::new(OpenProgress::new());
         let off = Arc::<AtomicBool>::default();
@@ -125,6 +132,7 @@ impl ArchiveLook {
         });
         self.looking = Some(Looking {
             at,
+            deck,
             answer,
             progress,
             off,
@@ -243,7 +251,9 @@ impl AppCore {
                 Err(TryRecvError::Disconnected) => Some(Answer::Found(Contents::Unknown, None)),
                 Err(TryRecvError::Empty) => None,
             };
-            let ours = here.as_ref().is_some_and(|(at, _)| *at == l.at);
+            // It's about the archive on screen, and it was asked for this deck: only then does it confirm the card.
+            let here_too = here.as_ref().is_some_and(|(at, _)| *at == l.at);
+            let ours = here_too && l.deck == deck;
             match news {
                 Some(answer) => {
                     let l = look.looking.take().expect("it was there");
@@ -264,7 +274,7 @@ impl AppCore {
                     if ours && holds {
                         look.confirmed = Some((l.at, deck));
                     }
-                    if ours && news {
+                    if here_too && news {
                         self.emit_panels_changed();
                     }
                 }
@@ -279,7 +289,7 @@ impl AppCore {
         }
         if self.held_nav().is_none() {
             let was = look.known.get(&at).and_then(|known| known.was);
-            self.archive_look.begin(at, kind, was);
+            self.archive_look.begin((at, deck), kind, was);
         }
         Some(now + self.frame_interval)
     }

@@ -14,17 +14,31 @@ use super::encoding::{sniff, Known, Sniffed};
 use super::names::TextKind;
 use crate::readers::{Place, Readers};
 use crate::video::{LibraryItemKind, VideoContainer};
+use blaze_source::Revision;
 
 /// So many files are remembered at most.
 const MOST: usize = 4096;
 /// As much of the beginning says it.
 const SAMPLE: u64 = 8192;
 
-static SAID: Mutex<Option<HashMap<PathBuf, LibraryItemKind>>> = Mutex::new(None);
+/// What a look said, and of which version of the file. Another file can get the name at any time, and what was said isn't true of that one: a
+/// worker that comes by asks the disk whether it's still the file ([`look_again`]).
+#[derive(Clone, Copy)]
+struct Said {
+    kind: LibraryItemKind,
+    /// `None`: whoever said it didn't know, and the next look reads the file.
+    was: Option<Revision>,
+}
+
+// How often this thread has read a file to look into it.
+#[cfg(test)]
+thread_local!(static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+static SAID: Mutex<Option<HashMap<PathBuf, Said>>> = Mutex::new(None);
 /// Nothing was ever looked into, as for most people: then nobody has to ask.
 static ANY: AtomicBool = AtomicBool::new(false);
 
-fn lock() -> MutexGuard<'static, Option<HashMap<PathBuf, LibraryItemKind>>> {
+fn lock() -> MutexGuard<'static, Option<HashMap<PathBuf, Said>>> {
     SAID.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -36,54 +50,75 @@ pub fn unsay(path: &Path) {
 }
 
 /// These files have other names now, and they're still what they were. A `README` that's called `Journal` now has a name that says nothing.
+///
+/// Whatever was said of a file that had one of the new names is about a file that's gone: it's forgotten, whether the file that has the name
+/// now brings something of its own or not.
 pub fn follow(renamed: &[(PathBuf, PathBuf)]) {
     let by_name = |path: &Path| {
         let text = super::kind_of(path.file_name()?.to_str()?);
-        text.map(LibraryItemKind::Text)
+        text.map(|text| Said {
+            kind: LibraryItemKind::Text(text),
+            was: None,
+        })
     };
-    // Two can have changed places.
-    let kinds: Vec<_> = {
-        let mut said = lock();
-        let mut known = |old: &PathBuf| said.as_mut().and_then(|said| said.remove(old));
-        renamed
+    // Two can have changed places: all the old ones are taken out before a new one goes in.
+    let said: Vec<_> = {
+        let mut all = lock();
+        let mut known = |old: &PathBuf| all.as_mut().and_then(|all| all.remove(old));
+        let said = renamed
             .iter()
-            .map(|(old, _)| known(old).or_else(|| by_name(old)))
-            .collect()
+            .map(|(old, _)| known(old).or_else(|| by_name(old)));
+        let said: Vec<_> = said.collect();
+        if let Some(all) = all.as_mut() {
+            renamed.iter().for_each(|(_, new)| _ = all.remove(new));
+        }
+        said
     };
-    for ((_, new), kind) in renamed.iter().zip(kinds) {
-        let Some(kind) = kind else { continue };
+    for ((_, new), said) in renamed.iter().zip(said) {
+        let Some(said) = said else { continue };
         if is_unclear(new) {
-            say(new, kind);
+            say_of(new, said.kind, said.was);
+        }
+    }
+}
+
+/// A folder has another name, or another place, and every file in it with it: `to` says where a path is now, if it's one of them. What was said
+/// of a file goes along. Without that a text whose name says nothing was a picture again after its folder was renamed, and read whole as one.
+pub fn moved(to: impl Fn(&Path) -> Option<PathBuf>) {
+    if !ANY.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut all = lock();
+    let Some(all) = all.as_mut() else { return };
+    let gone: Vec<(PathBuf, PathBuf)> = (all.keys())
+        .filter_map(|old| Some((old.clone(), to(old)?)))
+        .collect();
+    let said: Vec<_> = gone.iter().map(|(old, _)| all.remove(old)).collect();
+    for ((_, new), said) in gone.into_iter().zip(said) {
+        if let Some(said) = said {
+            all.insert(new, said);
         }
     }
 }
 
 /// Whether a look has found a text in this folder itself. Asks no disk.
 pub fn knows_texts_in(folder: &Path) -> bool {
-    let text = |kind: &LibraryItemKind| matches!(kind, LibraryItemKind::Text(_));
-    let here =
-        |(path, kind): (&PathBuf, &LibraryItemKind)| text(kind) && path.parent() == Some(folder);
+    let text = |said: &Said| matches!(said.kind, LibraryItemKind::Text(_));
+    let here = |(path, said): (&PathBuf, &Said)| text(said) && path.parent() == Some(folder);
     ANY.load(Ordering::Relaxed) && lock().as_ref().is_some_and(|said| said.iter().any(here))
 }
 
-/// A folder is read, on a worker: look once more into its `.ts` and `.mts` that are known. Another program can have put a recording where the
-/// code was, and that would be left out as code.
-pub fn look_again_in(folder: &Path, recursive: bool) {
-    if !ANY.load(Ordering::Relaxed) {
-        return;
+/// A folder is listed, on a worker, and this is one of its files: if somebody has looked into it once, it's asked whether it's still that
+/// file. Another program can have put a recording where the code was, and that would be left out as code, or taken for the owner of a text
+/// beside it. One question to the disk when it's the same file, and for most people, who never looked into any, nothing at all.
+pub fn look_again(path: &Path) {
+    if ANY.load(Ordering::Relaxed) && said_of(path).is_some() {
+        look(path);
     }
-    let inside = |p: &&PathBuf| match recursive {
-        true => p.starts_with(folder),
-        false => p.parent() == Some(folder),
-    };
-    let known: Vec<PathBuf> = match lock().as_ref() {
-        Some(said) => {
-            let shared = said.keys().filter(|p| shares_its_ending(p));
-            shared.filter(inside).cloned().collect()
-        }
-        None => return,
-    };
-    known.iter().for_each(|path| look(path));
+}
+
+fn said_of(path: &Path) -> Option<Said> {
+    lock().as_ref()?.get(path).copied()
 }
 
 /// TypeScript or a recording.
@@ -97,7 +132,18 @@ pub fn known(path: &Path) -> Option<LibraryItemKind> {
     if !ANY.load(Ordering::Relaxed) {
         return None;
     }
-    lock().as_ref()?.get(path).copied()
+    said_of(path).map(|said| said.kind)
+}
+
+/// Whether a look has found a text in it. Asks no disk.
+pub fn is_a_text(path: &Path) -> bool {
+    matches!(known(path), Some(LibraryItemKind::Text(_)))
+}
+
+/// Whether only a look has said so, and its name says nothing. Asks no disk.
+pub fn is_an_unnamed_text(path: &Path) -> bool {
+    let name = || path.file_name().and_then(|n| n.to_str());
+    is_a_text(path) && name().and_then(super::kind_of).is_none()
 }
 
 /// `.mts` is a camera's recording or TypeScript, and nobody has looked into this one. Asks no disk.
@@ -119,31 +165,47 @@ fn is_unclear(path: &Path) -> bool {
 }
 
 /// Look into a file that somebody opens, if its name doesn't say what it is. Reads a few kilobytes, so only on a worker.
+///
+/// What it finds is kept with the version of the file it was read from. Of the same file nothing is read a second time, and a file that was
+/// changed while it was read has nothing said of it: a worker that was slow with the old one doesn't speak for the new one.
 pub fn look(path: &Path) {
     if !super::enabled() || !is_unclear(path) {
         return;
     }
-    let sample = || -> std::io::Result<(Vec<u8>, bool)> {
+    let now = Revision::at(path).ok();
+    let same = |said: Said| said.was.zip(now).is_some_and(|(was, now)| was.holds(&now));
+    if said_of(path).is_some_and(same) {
+        return;
+    }
+    let sample = || -> std::io::Result<(Vec<u8>, bool, Revision)> {
         let about = std::fs::metadata(path)?;
         // Nothing is downloaded for it, and nobody waits for a pipe.
         if !about.is_file() || crate::browse_counts::in_the_cloud(&about) {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
         let file = std::fs::File::open(path)?;
+        let was = Revision::of(&file)?;
         let mut sample = Vec::new();
         file.take(SAMPLE).read_to_end(&mut sample)?;
+        #[cfg(test)]
+        READS.with(|reads| reads.set(reads.get() + 1));
         let whole = sample.len() as u64 == about.len();
-        Ok((sample, whole))
+        Ok((sample, whole, was))
     };
-    let Ok((sample, whole)) = sample() else {
+    let Ok((sample, whole, was)) = sample() else {
         return;
     };
-    match sniff(&sample, whole) {
+    let still = Revision::at(path).is_ok_and(|after| !was.is_another(&after));
+    let found = match sniff(&sample, whole) {
         Sniffed::Known(Known::TransportStream) => {
-            say(path, LibraryItemKind::Video(VideoContainer::Avchd))
+            Some(LibraryItemKind::Video(VideoContainer::Avchd))
         }
-        Sniffed::Text(..) => say(path, LibraryItemKind::Text(kind(path, &sample))),
-        _ => unsay(path),
+        Sniffed::Text(..) => Some(LibraryItemKind::Text(kind(path, &sample))),
+        _ => None,
+    };
+    match found.filter(|_| still) {
+        Some(kind) => say_of(path, kind, Some(was)),
+        None => unsay(path),
     }
 }
 
@@ -220,12 +282,17 @@ fn kind(path: &Path, sample: &[u8]) -> TextKind {
 
 /// This file is that, whatever its name says.
 pub fn say(path: &Path, kind: LibraryItemKind) {
+    say_of(path, kind, None);
+}
+
+/// [`say`], of this version of the file.
+fn say_of(path: &Path, kind: LibraryItemKind, was: Option<Revision>) {
     let mut said = lock();
     let said = said.get_or_insert_default();
     if said.len() >= MOST {
         said.clear();
     }
-    said.insert(path.to_path_buf(), kind);
+    said.insert(path.to_path_buf(), Said { kind, was });
     ANY.store(true, Ordering::Relaxed);
 }
 
@@ -253,6 +320,48 @@ mod tests {
         }
     }
 
+    /// A file gets the name that another one had, which somebody had looked into and which is gone. What was said of that
+    /// one isn't true of this one: a name that nobody knows anything about has nothing said of it (the second look at the
+    /// repairs, 2027-01-01: the file under the new name was still taken for a text).
+    #[test]
+    fn a_new_name_takes_nothing_over_from_a_file_that_was_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let text = LibraryItemKind::Text(TextKind::Document);
+        say(&at("Journal"), text);
+        say(&at("Notes"), text);
+        // `data.xyz` is nothing Blaze knows, and nobody has looked into it. `Notes` and `Journal` change places with others.
+        follow(&[
+            (at("data.xyz"), at("Journal")),
+            (at("Notes"), at("List")),
+            (at("other.xyz"), at("Notes")),
+        ]);
+        assert_eq!(known(&at("Journal")), None);
+        assert_eq!(known(&at("Notes")), None);
+        assert_eq!(known(&at("List")), Some(text));
+    }
+
+    /// Whoever lists a folder, Browse as well as the viewer, finds what's there now: a recording where the code was is
+    /// a recording, although somebody had looked into the code (the second look at the repairs: Browse went by what it
+    /// remembered, and Rename took a `clip.json` along with a `clip.mts` that was TypeScript by then).
+    #[test]
+    fn whoever_lists_a_folder_finds_what_is_there_now() {
+        let _on = crate::text_file::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("clip.mts");
+        let mut packets = vec![0u8; 188 * 20];
+        packets.iter_mut().step_by(188).for_each(|b| *b = 0x47);
+        std::fs::write(&clip, packets).unwrap();
+        look(&clip);
+        assert!(matches!(known(&clip), Some(LibraryItemKind::Video(_))));
+        std::fs::write(&clip, "export const a = 1;").unwrap();
+        std::fs::write(dir.path().join("clip.json"), "{}").unwrap();
+        let off = AtomicBool::new(false);
+        let listed = crate::browse_folder::read(dir.path(), crate::scan::Shown::ALL, &off);
+        assert!(listed.is_ok());
+        assert!(matches!(known(&clip), Some(LibraryItemKind::Text(_))));
+    }
+
     /// Somebody replaces a TypeScript file with a recording of that name, and opens the folder again.
     #[test]
     fn a_folder_is_read_with_what_is_there_now() {
@@ -264,10 +373,59 @@ mod tests {
         let mut packets = vec![0u8; 188 * 20];
         packets.iter_mut().step_by(188).for_each(|b| *b = 0x47);
         std::fs::write(&clip, packets).unwrap();
-        look_again_in(&dir.path().join("elsewhere"), true);
+        // Nobody has looked into this one: a listing that comes by doesn't either.
+        let other = dir.path().join("other.mts");
+        std::fs::write(&other, "export const b = 2;").unwrap();
+        look_again(&other);
+        assert_eq!(known(&other), None);
         assert!(matches!(known(&clip), Some(LibraryItemKind::Text(_))));
-        look_again_in(dir.path(), false);
+        look_again(&clip);
         assert!(matches!(known(&clip), Some(LibraryItemKind::Video(_))));
+    }
+
+    /// A folder with another name takes along what was said of its files, and of those in the folders in it.
+    #[test]
+    fn what_was_said_goes_along_with_a_renamed_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("2026"), dir.path().join("Last year"));
+        let text = LibraryItemKind::Text(TextKind::Document);
+        say(&old.join("Journal"), text);
+        say(&old.join("May/Notes"), text);
+        say(&dir.path().join("Elsewhere"), text);
+        moved(|path| Some(new.join(path.strip_prefix(&old).ok()?)));
+        assert_eq!(known(&new.join("Journal")), Some(text));
+        assert_eq!(known(&new.join("May/Notes")), Some(text));
+        assert_eq!(known(&old.join("Journal")), None);
+        assert_eq!(known(&dir.path().join("Elsewhere")), Some(text));
+    }
+
+    /// The same file isn't read a second time: a listing that comes by asks the disk once whether it's still that one.
+    #[test]
+    fn the_same_file_is_read_once() {
+        let _on = crate::text_file::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("module.mts");
+        // One that was only just written may be written again without looking any different, so it's read again. This one has been there.
+        let write = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let then = std::time::SystemTime::now() - Duration::from_secs(60);
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(then).unwrap();
+        };
+        write("export const a = 1;");
+        let reads = || READS.with(std::cell::Cell::get);
+        let before = reads();
+        look(&path);
+        assert_eq!(reads(), before + 1);
+        for _ in 0..3 {
+            look_again(&path);
+            look(&path);
+        }
+        assert_eq!(reads(), before + 1);
+        // Another file of that name is read.
+        write("export const longer = 22;");
+        look_again(&path);
+        assert_eq!(reads(), before + 2);
     }
 
     use super::*;

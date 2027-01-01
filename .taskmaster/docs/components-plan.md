@@ -20,6 +20,11 @@ and Parakeet (356 and 574 MB, #305).
 one so I can get it into a 2 megabyte download or whatever". "This one" is the P-touch labels, just under 1 MB in the program. They stay in for now, and are among
 the first to go in such an edition. So a feature that few people need sits behind one module and its own crate, where it can be left out.
 
+Another candidate since 2027-01-01 (the owner): Microsoft's Visual C++ runtime, which the Windows package brings itself from the next version on, 380 KB of a 37.75 MB package. The owner would drop it
+once hardly anybody uses Windows 10. But it doesn't go by the Windows version: no Windows is known to bring it, a PC has it because another program installed it, and people
+report it missing on fresh installs of Windows 11, too. Try a fresh Windows 11 before dropping it. The way to do without the files on every PC is to link the runtime
+statically into the program and each of its DLLs (`/MT`; libheif and FFmpeg stay DLLs of their own, as their licences ask). Nobody has measured what that weighs.
+
 ## 2. What one is
 
 A name, a version, a size, where it comes from, its licence, and its files with their sizes and SHA-256, for each platform. All of that is **compiled
