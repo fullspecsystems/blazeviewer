@@ -340,6 +340,44 @@
 				<string>scad</string>
 			</array>
 		</dict>
+		<dict>
+			<!-- Offered under Open With, and never the program that a double-click starts (task #173). HTML and RTF are left out. -->
+			<key>CFBundleTypeName</key>
+			<string>Text Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>BlazeViewer</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.plain-text</string>
+				<string>public.json</string>
+				<string>public.xml</string>
+				<string>public.yaml</string>
+				<string>net.daringfireball.markdown</string>
+				<string>public.comma-separated-values-text</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>ANSI Art</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>BlazeViewer</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>ans</string>
+				<string>ice</string>
+				<string>xb</string>
+				<string>idf</string>
+				<string>tnd</string>
+			</array>
+		</dict>
 	</array>
 	<!-- Imported, not exported: if a slicer exports its own 3MF type, the system prefers
 	     that one and this declaration is only the fallback. -->
