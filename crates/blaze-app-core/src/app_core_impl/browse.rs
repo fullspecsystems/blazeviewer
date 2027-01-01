@@ -48,6 +48,7 @@ impl AppCore {
             self.share_tile_memory();
         } else {
             self.browse.has_keys = false;
+            self.browse.looking = None;
             self.share_tile_memory();
             self.browse.rest();
         }

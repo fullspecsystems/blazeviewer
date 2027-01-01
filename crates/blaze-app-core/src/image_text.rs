@@ -162,7 +162,8 @@ fn scene_text(
     item: usize,
     frame: crate::frame_capture::FrameKey,
 ) -> ImageText {
-    let bytes = source.bytes(item).map_err(|e| e.to_string());
+    // Never more than a piece has: a file of gigabytes with the ending isn't read.
+    let bytes = crate::scene_art::bytes(source, item).map_err(|e| e.to_string());
     let name = source.name(item);
     let text = bytes.and_then(|b| blaze_decode::scene_text(name, &b).map_err(|e| e.to_string()));
     match text {

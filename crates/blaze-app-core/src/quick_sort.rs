@@ -574,15 +574,10 @@ fn claim(picture: &str, companion_ext: &str) -> u8 {
     }
 }
 
-/// Whether a name is a photo's, which can have a film of its own as a Live Photo. Uses the same
-/// classifier the deck types items with, and to that one PDFs, drawings and 3D models are images as well.
+/// Whether a name is a photo's, which can have a film of its own as a Live Photo. The scan asks the same ([`crate::video::is_photo`]), so a film
+/// that's listed by itself is never taken along, and the other way round.
 fn is_photo_name(name: &str) -> bool {
-    use crate::video::{classify_library_file, LibraryItemKind};
-    matches!(
-        classify_library_file(Path::new(name)),
-        Some(LibraryItemKind::Image)
-    ) && !blaze_decode::pdf::is_pdf(name)
-        && !blaze_decode::is_drawn_to_fit(split_name(name).1.trim_start_matches('.'))
+    crate::video::is_photo(Path::new(name))
 }
 
 fn is_film_name(name: &str) -> bool {
@@ -591,8 +586,8 @@ fn is_film_name(name: &str) -> bool {
     matches!(kind, Some(LibraryItemKind::Video(_)))
 }
 
-/// A PDF, a drawing or a 3D model. Blaze shows it like a picture, and it's a document all the same: only a file that has the whole name in its own, such as
-/// `plan.pdf.xmp`, belongs to it.
+/// A PDF, a drawing, a 3D model or a piece of scene art. Blaze shows it like a picture, and it's a document all the same: only a file that has the whole
+/// name in its own, such as `plan.pdf.xmp`, belongs to it.
 fn is_drawn_name(name: &str) -> bool {
     use crate::video::{classify_library_file, LibraryItemKind};
     let kind = classify_library_file(Path::new(name));
@@ -2507,9 +2502,40 @@ mod tests {
         ] {
             assert!(found(name, &[name, "trip.mov"]).is_empty(), "{name}");
         }
+        // A piece of scene art is a picture in the deck and no photo: `intro.ans` beside
+        // `intro.mov` is a piece and a film (task #173).
+        for name in [
+            "intro.ans",
+            "intro.ICE",
+            "intro.xb",
+            "intro.idf",
+            "intro.tnd",
+        ] {
+            assert!(
+                found(name, &[name, "intro.mov", "intro.QT"]).is_empty(),
+                "{name}"
+            );
+        }
         for name in ["trip.CR3", "trip.png", "trip.avif"] {
             assert_eq!(found(name, &[name, "trip.mov"]), ["trip.mov"], "{name}");
         }
+    }
+
+    /// Filing a piece of scene art leaves the film of the same name where it is, and takes
+    /// what's named after the whole file.
+    #[test]
+    fn filing_scene_art_leaves_a_film_of_its_name_behind() {
+        let t = TempTree::new("scene-art-film");
+        let piece = t.write("src/intro.ans", "piece");
+        t.write("src/intro.mov", "a film");
+        t.write("src/intro.ans.xmp", "about the piece");
+        let dest = t.path("out");
+        let outcome = perform(&piece, &dest, SortMode::Move).expect("file the piece");
+        assert!(dest.join("intro.ans").exists() && !piece.exists());
+        assert!(t.path("src/intro.mov").exists(), "the film stays");
+        assert!(!dest.join("intro.mov").exists());
+        assert!(dest.join("intro.ans.xmp").exists(), "its own label follows");
+        assert_eq!(outcome.sidecars.len(), 1);
     }
 
     /// Where `A` and `a` are two files, each picture takes its own labels, and never two that

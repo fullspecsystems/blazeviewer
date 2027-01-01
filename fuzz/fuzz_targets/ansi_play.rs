@@ -23,6 +23,7 @@ fuzz_target!(|data: &[u8]| {
         Format::Diz,
         Format::Bin,
         Format::Xbin,
+        Format::Tundra,
     ] {
         let Ok(art) = open(format, data, &limits) else {
             continue;

@@ -1552,8 +1552,12 @@ fn a_text_without_an_ending_opens_in_blaze() {
 #[test]
 fn a_late_look_into_a_file_brings_nothing_back() {
     let (_dir, root, mut core) = with_others("trip");
-    std::fs::write(root.join("trip/minutes of today"), "We met at nine.").unwrap();
-    std::fs::write(root.join("trip/no words"), [0u8, 1, 2, 0, 0, 7]).unwrap();
+    // Each its own file: what a look has found is remembered.
+    let words: [&[u8]; 2] = [b"We met at nine.", &[0, 1, 2, 0, 0, 7]];
+    let tries: Vec<_> = (0..6).map(|n| (format!("try {n}"), n % 3)).collect();
+    for (n, (name, _)) in tries.iter().enumerate() {
+        std::fs::write(root.join("trip").join(name), words[n / 3]).unwrap();
+    }
     core.browse_set_all_files(true);
     core.browse_refresh();
     settle(&mut core);
@@ -1561,10 +1565,7 @@ fn a_late_look_into_a_file_brings_nothing_back() {
         .into_iter()
         .find(|n| n.ends_with(".jpg"))
         .unwrap();
-    for (name, leaves) in ["minutes of today", "no words"]
-        .into_iter()
-        .flat_map(|n| [(n, 0), (n, 1), (n, 2)])
-    {
+    for (name, leaves) in &tries {
         core.show_browse(true);
         core.browse_to(root.join("trip"));
         settle(&mut core);

@@ -152,3 +152,10 @@ path = "fuzz_targets/xbin.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "scene_editors"
+path = "fuzz_targets/scene_editors.rs"
+test = false
+doc = false
+bench = false
