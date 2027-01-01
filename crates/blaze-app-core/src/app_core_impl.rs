@@ -2366,10 +2366,11 @@ impl AppCore {
         let karaoke_wake = self.tick_karaoke(now);
         let blink_wake = self.tick_scene_blink(now);
         let modem_wake = self.tick_scene_play(now);
-        let art_form_wake = self.tick_art_form(now);
         let still_there_wake = self.tick_still_there(now);
         let file_news_wake = self.tick_file_news(now);
         let text_file_wake = self.tick_text_file(now);
+        // After the text's: a text that has just opened is looked into, and this waits for the answer.
+        let art_form_wake = self.tick_art_form(now);
         // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
         let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
         let browse_wake = self.tick_browse(now);

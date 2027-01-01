@@ -62,6 +62,10 @@ pub struct State {
     pub art_look: Option<ArtLook>,
     /// What that look said, and about which file.
     pub art_text: Option<(PathBuf, bool)>,
+    /// The text on screen that's becoming its picture, and since when.
+    pub art_turning: Option<(PathBuf, std::time::Instant)>,
+    /// The look (by when its wait ended) whose text was drawn after all, as it took too long.
+    pub art_waited: Option<std::time::Instant>,
 }
 
 /// A look into a text file, whether it's art: colour codes, or a record that says so.
@@ -70,6 +74,7 @@ pub struct ArtLook {
     pub answer: std::sync::mpsc::Receiver<bool>,
     /// Nobody waits for it any more.
     pub off: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub since: std::time::Instant,
 }
 
 impl Drop for ArtLook {

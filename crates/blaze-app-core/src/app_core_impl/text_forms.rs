@@ -312,15 +312,18 @@ impl AppCore {
     pub(super) fn text_waits_for_its_form(&self) -> bool {
         let making = self.open_text().and_then(|o| o.making.as_ref());
         making.is_some_and(|m| m.hides && self.now < m.since + SOON)
+            || self.text_waits_for_its_picture()
     }
 
     /// Take the other form when it's done. Returns whether it's still being made.
     pub(super) fn follow_making(&mut self) -> bool {
+        // A text that may be a picture for a text screen isn't drawn until a look has said, so this comes back for the answer.
+        let waits = self.follow_art_look();
         let Some(open) = &mut self.text_view.open else {
             return false;
         };
         let Some(making) = &open.making else {
-            return false;
+            return waits;
         };
         let Some(made) = making.asking.poll(Err(Not::Unread)) else {
             return true;
@@ -347,7 +350,7 @@ impl AppCore {
                 }
             }
         }
-        false
+        waits
     }
 
     fn say_why_not(&mut self, why: Not) {

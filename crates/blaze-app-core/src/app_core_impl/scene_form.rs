@@ -12,6 +12,11 @@ use super::*;
 use crate::scene_art::ArtLook;
 use crate::video::LibraryItemKind;
 
+/// A text that may be a picture in a moment isn't drawn for so long: its colour codes would
+/// flash up as letters before the picture otherwise. After that it shows as the text it is
+/// until the look has an answer, as on a drive that takes its time.
+const SOON: Duration = Duration::from_millis(250);
+
 impl AppCore {
     /// The file of the item on screen, if it's a picture that has a text's ending: only a
     /// look that found it to be art makes such a file a picture.
@@ -38,6 +43,23 @@ impl AppCore {
             .and_then(|open| self.source.path(open.item));
         let known = self.scene_art.art_text.as_ref();
         path.is_some() && known.is_some_and(|(of, art)| *art && Some(of.as_path()) == path)
+    }
+
+    /// Whether the text on screen isn't drawn yet: it's being looked into, or the look has
+    /// just said it's art and its picture is on the way. Only while such files open as
+    /// pictures, and never for long.
+    pub(super) fn text_waits_for_its_picture(&self) -> bool {
+        let path = self
+            .open_text()
+            .and_then(|open| self.source.path(open.item));
+        let (Some(path), true) = (path, self.text_view.opens.art()) else {
+            return false;
+        };
+        let soon = |since: Instant| self.now < since + SOON;
+        let looking = self.scene_art.art_look.as_ref();
+        let turning = self.scene_art.art_turning.as_ref();
+        looking.is_some_and(|look| look.path == path && soon(look.since))
+            || turning.is_some_and(|(of, since)| of == path && soon(*since))
     }
 
     /// A text has just opened. With one of scene art's endings, a worker looks whether it's
@@ -73,56 +95,84 @@ impl AppCore {
                     && crate::scene_art::text_file_is_art(&file);
                 let _ = tell.send(art);
             });
-        self.scene_art.art_look = Some(ArtLook { path, answer, off });
+        let since = self.now;
+        self.scene_art.art_look = Some(ArtLook {
+            path,
+            answer,
+            off,
+            since,
+        });
     }
 
-    /// Takes the look's answer, and keeps a file in the form the sitting shows such files in:
-    /// a text that's art becomes its picture, and a picture that's a text becomes its text
-    /// when Show Source was chosen last. Returns when it wants to be called next.
+    /// From the text's own tick: takes the look's answer when it's there. Returns whether the
+    /// text still waits for it, and isn't drawn.
+    pub(super) fn follow_art_look(&mut self) -> bool {
+        self.take_art_answer();
+        let now = self.now;
+        if let Some(until) = self.scene_art.art_look.as_ref().map(|l| l.since + SOON) {
+            // It has taken too long: the text is drawn as it is so far, and the host is told once.
+            if now >= until && self.scene_art.art_waited != Some(until) {
+                self.scene_art.art_waited = Some(until);
+                self.text_changed();
+            }
+        }
+        self.text_waits_for_its_picture()
+    }
+
+    /// Keeps a file in the form the sitting shows such files in: a picture that's a text
+    /// becomes its text when Show Source was chosen last. And comes back for a look's answer
+    /// for as long as it takes, which the text's own tick does only while it isn't drawn.
     pub(super) fn tick_art_form(&mut self, now: Instant) -> Option<Instant> {
-        let as_picture = self.text_view.opens.art();
-        // A picture made of a text, and somebody has chosen the text since.
-        if !as_picture && self.art_picture_on_screen() {
+        if !self.text_view.opens.art() && self.art_picture_on_screen() {
             self.show_art_as(false);
             return None;
         }
+        // Also with no text open, so that a look nobody waits for is let go.
+        self.take_art_answer();
+        self.scene_art.art_look.as_ref()?;
+        Some(now + self.frame_interval)
+    }
+
+    /// The look's answer, if it's there: a text that's art becomes its picture, while such
+    /// files open as pictures. What's about another file than the text on screen goes.
+    fn take_art_answer(&mut self) {
+        let now = self.now;
         let shown = self
             .open_text()
             .and_then(|open| self.source.path(open.item));
         let shown = shown.map(Path::to_path_buf);
-        // What was looked into is no longer the text on screen: nobody wants the answer.
         let stale = |of: &PathBuf| shown.as_ref() != Some(of);
-        if self
-            .scene_art
-            .art_look
-            .as_ref()
-            .is_some_and(|l| stale(&l.path))
-        {
-            self.scene_art.art_look = None;
+        let state = &mut self.scene_art;
+        if state.art_look.as_ref().is_some_and(|l| stale(&l.path)) {
+            state.art_look = None;
         }
-        if self
-            .scene_art
-            .art_text
-            .as_ref()
-            .is_some_and(|(of, _)| stale(of))
-        {
-            self.scene_art.art_text = None;
+        if state.art_text.as_ref().is_some_and(|(of, _)| stale(of)) {
+            state.art_text = None;
         }
-        let look = self.scene_art.art_look.as_ref()?;
+        let gone = |(of, since): &(PathBuf, Instant)| stale(of) || now >= *since + SOON;
+        if state.art_turning.as_ref().is_some_and(gone) {
+            state.art_turning = None;
+        }
+        let Some(look) = state.art_look.as_ref() else {
+            return;
+        };
         let art = match look.answer.try_recv() {
             Ok(art) => art,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return Some(now + self.frame_interval),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
         };
-        let look = self.scene_art.art_look.take()?;
-        self.scene_art.art_text = Some((look.path.clone(), art));
-        if art && as_picture {
+        let path = look.path.clone();
+        state.art_look = None;
+        state.art_text = Some((path.clone(), art));
+        if art && self.text_view.opens.art() {
+            // Its picture is on the way, and its letters stay away until then.
+            self.scene_art.art_turning = Some((path, now));
             self.show_art_as(true);
-        } else if art {
-            // Show Source has something to show now.
+        } else {
+            // It's drawn now, and Show Source may have something to show.
+            self.text_changed();
             self.emit_panels_changed();
         }
-        None
     }
 
     /// Shows the file on screen as its picture, or as its text: it's that kind of file to the
@@ -170,7 +220,8 @@ mod tests {
         b.core.mark_resolved(item);
     }
 
-    /// Ticks the text view and the look until both are still.
+    /// Ticks the text view, which follows the look, and what the whole of Blaze does about a
+    /// form, until both are still.
     fn settle(b: &mut crate::app_core_impl::text_file::tests::Bench) {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
@@ -185,17 +236,41 @@ mod tests {
         }
     }
 
+    /// Two jobs that keep the readers of a file's place busy until they're let go, so that a
+    /// look into it has to wait: a drive that takes its time.
+    fn busy(
+        b: &crate::app_core_impl::text_file::tests::Bench,
+        item: usize,
+    ) -> Vec<std::sync::mpsc::Sender<()>> {
+        let place = crate::readers::Place::of(&path_of(&b.core, item));
+        let hold = || {
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let off = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            b.core.scene_art.readers.run(place.clone(), off, move || {
+                let _ = wait.recv();
+            });
+            go
+        };
+        vec![hold(), hold()]
+    }
+
     /// An `.nfo` with colour codes becomes a picture once somebody has landed on it. A plain
     /// one stays the text it is, and has only its source.
     #[test]
     fn an_nfo_with_colour_codes_becomes_a_picture() {
-        let mut b = files(&[("group.nfo", COLOURED), ("plain.nfo", "just words\r\n")]);
-        let coloured = path_of(&b.core, 0);
+        let mut b = files(&[
+            ("first.txt", "words"),
+            ("group.nfo", COLOURED),
+            ("plain.nfo", "just words\r\n"),
+        ]);
+        // Nobody looks into a file that's only listed.
+        let coloured = path_of(&b.core, 1);
         assert!(matches!(
             classify_library_file(&coloured),
             Some(LibraryItemKind::Text(_))
         ));
         let before = b.core.content_gen;
+        land(&mut b, 1);
         settle(&mut b);
         assert_eq!(
             classify_library_file(&coloured),
@@ -203,15 +278,113 @@ mod tests {
         );
         assert!(b.core.content_gen > before, "and it's read anew as one");
         // The plain one is looked into as well, and nothing comes of it.
-        land(&mut b, 1);
+        land(&mut b, 2);
         settle(&mut b);
-        let plain = path_of(&b.core, 1);
+        let plain = path_of(&b.core, 2);
         assert!(matches!(
             classify_library_file(&plain),
             Some(LibraryItemKind::Text(_))
         ));
         assert_eq!(b.core.text_shows_source(), None);
         assert_eq!(b.core.scene_art.art_text, Some((plain, false)));
+    }
+
+    /// Its colour codes never flash up as letters before the picture: at no tick on the way
+    /// from landing on it to its picture is there a text to draw. A plain one shows once the
+    /// look has said so, and the text's own tick is all it takes: nothing else has to wake.
+    #[test]
+    fn its_letters_dont_flash_up_before_the_picture() {
+        let mut b = files(&[
+            ("first.txt", "words"),
+            ("group.nfo", COLOURED),
+            ("plain.nfo", "just words\r\n"),
+        ]);
+        land(&mut b, 1);
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut opened = false;
+        loop {
+            let now = Instant::now();
+            b.core.now = now;
+            let wake = b.core.tick_text_file(now);
+            opened |= b.core.open_text().is_some();
+            assert!(b.core.text_frame().is_none(), "its letters are drawn");
+            if wake.is_none() {
+                break;
+            }
+            assert!(now < end);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        assert!(opened, "it was a text on the way");
+        let coloured = path_of(&b.core, 1);
+        assert_eq!(
+            classify_library_file(&coloured),
+            Some(LibraryItemKind::Image)
+        );
+
+        land(&mut b, 2);
+        b.settle();
+        assert_eq!(b.texts(), ["just words"]);
+        assert_eq!(b.core.text_shows_source(), None);
+    }
+
+    /// On a drive that takes its time, the text shows after a quarter of a second, as the text
+    /// it is so far, and becomes its picture when the answer comes. With Show Source chosen,
+    /// nothing waits at all.
+    #[test]
+    fn a_look_that_takes_long_shows_the_text_meanwhile() {
+        let mut b = files(&[
+            ("first.txt", "words"),
+            ("group.nfo", COLOURED),
+            ("other.nfo", COLOURED),
+        ]);
+        let held = busy(&b, 1);
+        land(&mut b, 1);
+        let now = Instant::now();
+        b.core.now = now;
+        while b.core.scene_art.art_look.is_none() {
+            assert!(
+                b.core.tick_text_file(now).is_some(),
+                "it waits for its rows, then for the look"
+            );
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        assert!(
+            b.core.tick_text_file(now).is_some(),
+            "it comes back for the answer"
+        );
+        assert!(b.core.text_frame().is_none());
+        // A quarter of a second later there's still no answer: it's drawn, and the host is told.
+        let seq = b.core.text_seq();
+        b.core.now = now + SOON;
+        b.core.tick_text_file(now + SOON);
+        assert!(b.core.text_frame().is_some());
+        assert!(b.core.text_seq() > seq);
+        assert!(
+            b.core.tick_art_form(now + SOON).is_some(),
+            "and Blaze comes back for the answer"
+        );
+        // The drive answers.
+        drop(held);
+        settle(&mut b);
+        let coloured = path_of(&b.core, 1);
+        assert_eq!(
+            classify_library_file(&coloured),
+            Some(LibraryItemKind::Image)
+        );
+
+        // Text was chosen: the next one is drawn while it's looked into.
+        land(&mut b, 1);
+        b.core.dispatch_action(Action::ShowSource);
+        let held = busy(&b, 2);
+        land(&mut b, 2);
+        let now = Instant::now();
+        b.core.now = now;
+        while b.core.scene_art.art_look.is_none() {
+            b.core.tick_text_file(now);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        assert!(b.core.text_frame().is_some());
+        drop(held);
     }
 
     /// Show Source leads from the picture to its text and back, and what was chosen last is
