@@ -3413,6 +3413,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 438,
+        "title": "Look into the next archive ahead of time, so that its card comes with its list",
+        "description": "The owner, 2026-12-31, after the card's fade was removed: the card is there at once, but its contents come a moment later unless they've been shown before. tick_archive_look (archive_look.rs) begins only once the archive is on screen and no key is held. While parked, look into the next one in the direction of travel where reading the table of contents is cheap: never a cloud-only file, nothing that needs the whole archive read, and not over a slow share. In memory only, as now. If the card's growing bothers somebody, its top could stay in place instead. After 0.12.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
