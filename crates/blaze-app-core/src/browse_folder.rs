@@ -464,7 +464,8 @@ fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
     };
     let mut entries = entries;
     if looks {
-        crate::walk::look_again(&mut entries, |(entry, _)| entry);
+        let off = || off.load(std::sync::atomic::Ordering::Relaxed);
+        crate::walk::look_again(&mut entries, |(entry, _)| entry, &off);
     }
     crate::walk::place_texts(&mut entries, |(entry, _)| entry);
     let lets_in = match looks {

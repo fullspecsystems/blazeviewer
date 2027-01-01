@@ -817,6 +817,14 @@ pub fn resolve_source(
             (paths, root, scan_root, *recursive)
         }
         Source::Explicit(files) => {
+            // No folder is listed for these, so nobody else asks: one that somebody once looked into is asked whether it's still that file.
+            // One that nobody has looked into isn't looked into for being in a list: that's for the single file somebody opens.
+            for file in files {
+                if progress.is_some_and(|p| p.is_cancelled()) {
+                    break;
+                }
+                text_file::proven::look_again(file);
+            }
             let paths: Vec<PathBuf> = files
                 .iter()
                 // Somebody has chosen each of them, whatever a folder shows.
@@ -1029,7 +1037,12 @@ pub fn stream_scan(
             && r.file_name().is_some_and(|n| {
                 n.eq_ignore_ascii_case("BDMV") || n.eq_ignore_ascii_case("VIDEO_TS")
             });
-        let mut walk = folder_walker(&r, recursive || assets, discover && !inside && !assets);
+        let called_off = {
+            let progress = progress.clone();
+            move || progress.is_cancelled()
+        };
+        let walk = folder_walker(&r, recursive || assets, discover && !inside && !assets);
+        let mut walk = walk.until(called_off);
         while let Some(entry) = walk.next() {
             if progress.is_cancelled() {
                 break 'outer;

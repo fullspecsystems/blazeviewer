@@ -51,6 +51,9 @@ pub struct State {
     pub reduce_motion: bool,
     /// The piece that's being played at a modem's speed (`crate::scene_play`).
     pub play: Option<crate::scene_play::Playing>,
+    /// The Text tab's Copy was pressed while this piece was still being read: what's copied when it's there is what the
+    /// tab shows, and not all of the piece, which is the command's way.
+    pub copies_words_of: Option<usize>,
     /// The speed chosen in this sitting, as a place in `scene_play::BAUDS`. The usual one
     /// until somebody chooses.
     pub baud: Option<usize>,

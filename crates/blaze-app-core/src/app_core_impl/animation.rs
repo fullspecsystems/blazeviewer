@@ -134,6 +134,10 @@ impl AppCore {
         // prompt all come along unchanged. `Alt+Up` climbs back out to the folder
         // of doors (`open_parent_cmd` anchors on the source's container).
         if self.item_archive_kind(item).is_some() || self.pdf_openable(item) {
+            // The card may describe an archive that's gone: going in waits until it's about the one that's there.
+            if self.archive_card_is_unconfirmed() {
+                return;
+            }
             match self.source.path(item).map(Path::to_path_buf) {
                 Some(path) => self.open_plan(
                     blaze_core::open::Source::Archive(path),

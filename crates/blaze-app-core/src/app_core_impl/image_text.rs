@@ -20,6 +20,7 @@ impl AppCore {
     /// On a video or a playing animation it reads **the frame on screen** (task #81), and a
     /// cached reading is reused only if it came from that same frame.
     pub fn copy_image_text(&mut self) {
+        self.scene_art.copies_words_of = None;
         if self.reject_locked_pdf() {
             return;
         }
@@ -183,8 +184,12 @@ impl AppCore {
         if self.slot_content() == Some(SlotContent::Text) && self.displayed_item == Some(item) {
             self.show_overlay();
         }
-        if copy {
-            self.copy_recognized(item);
+        // The tab's button was pressed while it was being read: then it's what the tab shows now.
+        let words = self.scene_art.copies_words_of.take() == Some(item);
+        match (copy, words) {
+            (true, true) => self.copy_shown_of(item),
+            (true, false) => self.copy_recognized(item),
+            (false, _) => {}
         }
     }
 
@@ -212,24 +217,43 @@ impl AppCore {
 
     /// The Text tab's own Copy: what the tab shows. For a piece of scene art that's what it says, where the command
     /// [`Self::copy_image_text`] copies all of it. For anything else the two are the same.
+    ///
+    /// It's a copy like any other: one that's still on its way from before is called off, and doesn't replace this one
+    /// when it's done. While the piece is still being read, what's wanted is kept with the reading.
     pub fn copy_text_shown(&mut self) {
-        let read = self.displayed_item.and_then(|item| {
-            let read = self.recognized_text.get(&item)?;
-            (read.frame == self.frame_key(item)).then_some(read)
-        });
-        match read.filter(|read| read.whole.is_some() && !read.is_empty()) {
-            Some(read) => {
-                let (text, toast) = (read.clipboard_text(), Some(read.copy_toast()));
-                self.effects.push(contract::CoreEffect::WriteClipboard(
-                    contract::ClipboardPayload::Text { text, toast },
-                ));
-            }
-            // Nothing is read yet, or it isn't a piece, or the tab says that it has no text: as the command does it.
-            None => match read.is_some_and(|read| read.whole.is_some()) {
-                true => self.show_toast("No text found"),
-                false => self.copy_image_text(),
-            },
+        self.forget_other_copies();
+        self.scene_art.copies_words_of = None;
+        let Some(item) = self.displayed_item else {
+            return self.copy_image_text();
+        };
+        let read = self.recognized_text.get(&item);
+        if read.is_some_and(|read| read.frame == self.frame_key(item)) {
+            return self.copy_shown_of(item);
         }
+        // Nothing is read yet. The command begins it, and says to copy when it's done: here that's the tab's words.
+        self.copy_image_text();
+        let waits = |s: &crate::image_text::TextScan| s.item == item && s.copy_when_done;
+        if self.text_scan.as_ref().is_some_and(waits) {
+            self.scene_art.copies_words_of = Some(item);
+        }
+    }
+
+    /// What the tab shows of `item`, which has been read: its words if it's a piece of scene art, and "No text found" for one that
+    /// says nothing. Anything else as the command copies it.
+    fn copy_shown_of(&mut self, item: usize) {
+        let Some(read) = self.recognized_text.get(&item) else {
+            return;
+        };
+        if read.whole.is_none() {
+            return self.copy_recognized(item);
+        }
+        if read.is_empty() {
+            return self.show_toast("No text found");
+        }
+        let (text, toast) = (read.clipboard_text(), Some(read.copy_toast()));
+        self.effects.push(contract::CoreEffect::WriteClipboard(
+            contract::ClipboardPayload::Text { text, toast },
+        ));
     }
 }
 
@@ -281,6 +305,79 @@ mod tests {
             .map(|c| c.0)
             .collect();
         assert_eq!(copied, ["Pier 4", "Pier 4"]);
+    }
+
+    /// The tab's button while the piece is still being read: what's copied once it's there is what the tab shows then. It
+    /// was all of the piece, as only "copy when done" was kept, and that's the command's way (the third look at the
+    /// repairs, 2027-01-01). A piece that says nothing copies nothing, as its tab says.
+    #[test]
+    fn the_tabs_button_pressed_early_copies_what_the_tab_will_show() {
+        let piece = |lines: &[&str], whole: &str| crate::image_text::ImageText {
+            whole: Some(whole.into()),
+            ..text_result(&[], lines)
+        };
+        let copied = |core: &AppCore| -> Vec<String> {
+            clipboard_text_effects(core)
+                .into_iter()
+                .map(|c| c.0)
+                .collect()
+        };
+        let mut core = test_core();
+        core.displayed_item = Some(0);
+        feed_scan(
+            &mut core,
+            0,
+            false,
+            piece(&["hello there"], "██ hello  there ██"),
+        );
+        core.copy_text_shown();
+        core.poll_text_scan();
+        assert_eq!(copied(&core), ["hello there"]);
+        // Only drawn.
+        core.effects.clear();
+        core.recognized_text.remove(&0);
+        feed_scan(&mut core, 0, false, piece(&[], "████"));
+        core.copy_text_shown();
+        core.poll_text_scan();
+        assert!(copied(&core).is_empty());
+        // The command pressed early still copies all of it, also after the tab's button had been.
+        core.effects.clear();
+        core.recognized_text.remove(&0);
+        feed_scan(
+            &mut core,
+            0,
+            false,
+            piece(&["hello there"], "██ hello  there ██"),
+        );
+        core.copy_text_shown();
+        core.dispatch_action(Action::CopyImageText);
+        core.poll_text_scan();
+        assert_eq!(copied(&core), ["██ hello  there ██"]);
+    }
+
+    /// Another picture's words are still being read for Copy Text when somebody presses the tab's button on this one:
+    /// that's the newer copy, and the older one doesn't replace it when it's done at last.
+    #[test]
+    fn the_tabs_button_calls_off_an_older_copy_thats_still_being_read() {
+        let mut core = test_core();
+        core.displayed_item = Some(0);
+        let words = crate::image_text::ImageText {
+            whole: Some("██ these ██".into()),
+            ..text_result(&[], &["these"])
+        };
+        core.recognized_text.insert(0, words);
+        feed_scan(&mut core, 1, true, text_result(&[], &["the other photo's"]));
+        core.copy_text_shown();
+        core.poll_text_scan();
+        let copied: Vec<String> = clipboard_text_effects(&core)
+            .into_iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(copied, ["these"]);
+        assert!(
+            core.recognized_text.contains_key(&1),
+            "it's kept for the panel"
+        );
     }
 
     /// Install an in-flight scan whose result is already sitting in the channel.
