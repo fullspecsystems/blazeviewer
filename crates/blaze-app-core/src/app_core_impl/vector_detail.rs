@@ -141,9 +141,17 @@ impl AppCore {
                 self.vector_detail.in_flight = None;
             }
             if self.perf.enabled() {
-                // Durations and sizes only — never a path (privacy #2).
+                // Durations and sizes only — never a path (privacy #2). How long after the
+                // picture it lies under came on screen says how long a magnified picture was
+                // soft: that's what somebody sees of a long piece of scene art on landing.
+                let after = self.last_present.map_or(0.0, |shown| {
+                    Instant::now()
+                        .saturating_duration_since(shown)
+                        .as_secs_f64()
+                        * 1e3
+                });
                 eprintln!(
-                    "[perf] vector redraw: {}x{} in {:.1}ms{}",
+                    "[perf] vector redraw: {}x{} in {:.1}ms{}, {after:.0}ms after its picture",
                     d.region.out.0,
                     d.region.out.1,
                     d.took.as_secs_f64() * 1e3,

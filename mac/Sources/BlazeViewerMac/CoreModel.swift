@@ -708,6 +708,7 @@ final class CoreModel {
     @ObservationIgnored private var keyLossObserver: NSObjectProtocol?
     @ObservationIgnored private var frontObserver: NSObjectProtocol?
     @ObservationIgnored private var driveObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var motionObserver: NSObjectProtocol?
     @ObservationIgnored private var keyGainObserver: NSObjectProtocol?
     @ObservationIgnored private var menuTrackObservers: [NSObjectProtocol] = []
     /// Open menus being tracked (menu bar or context menu). While non-zero,
@@ -1071,6 +1072,18 @@ final class CoreModel {
                 MainActor.assumeIsolated { self?.aDrive(at, there: there) }
             }
             driveObservers.append(observer)
+        }
+        // Reduce Motion in System Settings: blinking text in scene art stands still with it on (task #173). The core is told now and
+        // whenever it changes.
+        core.set_reduce_motion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.core.set_reduce_motion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            }
         }
         keyLossObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification,

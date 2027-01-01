@@ -91,6 +91,129 @@ impl AppCore {
         true
     }
 
+    /// Less motion was asked for in the system's settings, or no longer. A shell says so at
+    /// its start and when it changes. Blinking text then stands still.
+    pub fn set_reduce_motion(&mut self, reduce: bool) {
+        self.scene_art.reduce_motion = reduce;
+    }
+
+    /// The piece whose text blinks now: scene art with blinking text, parked, and the whole of
+    /// it at its fit. Zoomed or at the window's width it stands still, as the sharp redraw that
+    /// lies over it then has only one of the halves.
+    fn blinking_item(&self) -> Option<usize> {
+        let item = self.displayed_item?;
+        let parked = self.target_item.is_none_or(|target| target == item);
+        let at_fit = self.view.zoom == 1.0 && self.view.room.is_none();
+        if !parked || !at_fit || self.scene_art.reduce_motion || !self.item_is_scene_art(item) {
+            return None;
+        }
+        let facts = self.meta_cache.get(&item)?.model.as_ref()?;
+        facts.scene.as_ref()?.blinks.then_some(item)
+    }
+
+    /// Blinking in time (task #173): changes the piece on screen over between the half with its
+    /// blinking text and the one without. Returns when it wants to be called next.
+    pub(super) fn tick_scene_blink(&mut self, now: Instant) -> Option<Instant> {
+        use crate::scene_art::{Blink, BlinkKey};
+        let half = blaze_decode::blaze_ansi::BLINK_HALF;
+        let Some(item) = self.blinking_item() else {
+            self.stop_scene_blink();
+            return None;
+        };
+        let key = BlinkKey {
+            item,
+            content_gen: self.content_gen,
+            epoch: self.epoch,
+            look_gen: blaze_decode::look_generation(),
+        };
+        if self.scene_art.blink.as_ref().is_some_and(|b| b.key != key) {
+            // Another piece, size or look: what was made is for nothing now, and what's on
+            // screen is a new still picture.
+            self.scene_art.blink = None;
+        }
+        let shown = self.last_present;
+        let blink = self.scene_art.blink.get_or_insert_with(|| {
+            // Made once, off the window's thread: the file is read and drawn twice.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (source, fit) = (Arc::clone(&self.source), self.fit);
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::scene_art::halves(source.as_ref(), item, fit));
+            });
+            Blink {
+                key,
+                halves: None,
+                making: Some(rx),
+                dark: false,
+                change_at: now + half,
+                over: shown,
+            }
+        });
+        if let Some(rx) = &blink.making {
+            match rx.try_recv() {
+                Ok(made) => {
+                    blink.halves = made;
+                    blink.making = None;
+                    // The text has been there since the piece came on screen.
+                    blink.change_at = blink.change_at.max(now);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    return Some(now + self.frame_interval)
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => blink.making = None,
+            }
+        }
+        let Some(halves) = &blink.halves else {
+            return None; // it can't be drawn twice: it stands still
+        };
+        // The still picture was put up again, as after a key: that's the half with the text.
+        if blink.over != shown {
+            blink.over = shown;
+            blink.dark = false;
+            blink.change_at = now + half;
+        }
+        if now < blink.change_at {
+            return Some(blink.change_at);
+        }
+        blink.dark = !blink.dark;
+        // Kept in step with the clock, not with how late this tick came.
+        while blink.change_at <= now {
+            blink.change_at += half;
+        }
+        let next = blink.change_at;
+        let picture = &halves[blink.dark as usize];
+        let srgb = render_color(&blaze_decode::ColorTransform::srgb());
+        if let Some(r) = self.renderer.as_mut() {
+            r.set_image(
+                &picture.rgba,
+                picture.width,
+                picture.height,
+                srgb,
+                false,
+                1.0,
+            );
+        }
+        self.draw();
+        Some(next)
+    }
+
+    /// Ends the blinking, and puts the half with the text back if the other one is on screen.
+    fn stop_scene_blink(&mut self) {
+        let Some(blink) = self.scene_art.blink.take() else {
+            return;
+        };
+        // Only over the still picture it was drawn over: a new one is already the right one.
+        if !blink.dark || blink.over != self.last_present {
+            return;
+        }
+        if let Some([lit, _]) = &blink.halves {
+            let srgb = render_color(&blaze_decode::ColorTransform::srgb());
+            if let Some(r) = self.renderer.as_mut() {
+                r.set_image(&lit.rgba, lit.width, lit.height, srgb, false, 1.0);
+            }
+            self.draw();
+        }
+    }
+
     /// Whether `item` is a piece of scene art: a picture with one of its endings. A `.bin` is a
     /// picture only after a look has said it's one, and an `.nfo` only with codes in it.
     pub(crate) fn item_is_scene_art(&self, item: usize) -> bool {
@@ -314,6 +437,243 @@ mod tests {
         assert!(!core.long_art_on_screen());
         assert_eq!(placed(&core), [1136, 0, 288, 1440]);
         assert!(!core.page_long_art(1.0));
+    }
+
+    /// What was put on screen outside the ring: the first pixel of each picture, which is in
+    /// the blinking cell.
+    #[derive(Default)]
+    struct Shown(std::sync::Mutex<Vec<[u8; 3]>>);
+
+    struct Screen(Arc<Shown>);
+
+    impl blaze_render::Renderer for Screen {
+        fn resize(&mut self, _: u32, _: u32) {}
+        fn set_image(
+            &mut self,
+            rgba: &[u8],
+            w: u32,
+            h: u32,
+            _: blaze_render::ColorTransform,
+            _: bool,
+            _: f32,
+        ) {
+            assert_eq!(rgba.len(), (w * h * 4) as usize);
+            self.0 .0.lock().unwrap().push([rgba[0], rgba[1], rgba[2]]);
+        }
+        fn clear_image(&mut self) {}
+        fn set_view(&mut self, _: blaze_render::ViewTransform) {}
+        fn set_overlay(&mut self, _: Option<(&[u8], u32, u32)>, _: u32, _: u32) {}
+        fn set_info_line(&mut self, _: Option<(&[u8], u32, u32)>, _: u32, _: blaze_render::HAlign) {
+        }
+        fn reserve_ring(&mut self, _: usize, _: u32, _: u32) {}
+        #[allow(clippy::too_many_arguments)]
+        fn upload_slot(
+            &mut self,
+            _: usize,
+            _: &[u8],
+            _: u32,
+            _: u32,
+            _: blaze_render::ColorTransform,
+            _: bool,
+            _: f32,
+            _: bool,
+            _: blaze_core::SlotIdentity,
+        ) -> bool {
+            true
+        }
+        fn present_slot(&mut self, _: usize, _: blaze_core::SlotIdentity) -> bool {
+            true
+        }
+        fn surface_size(&self) -> (u32, u32) {
+            (640, 400)
+        }
+        fn set_letterbox(&mut self, _: [u8; 3]) {}
+        fn set_toast(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
+        fn set_pie(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
+        fn set_tree(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
+        fn set_subtitle_overlay(&mut self, _: Option<(&[u8], u32, u32)>, _: [f32; 4]) {}
+        fn device(&self) -> &blaze_render::wgpu::Device {
+            unreachable!("headless test double")
+        }
+        fn queue(&self) -> &blaze_render::wgpu::Queue {
+            unreachable!("headless test double")
+        }
+        fn set_egui_overlay(&mut self, _: Option<&blaze_render::wgpu::Texture>) {}
+        fn image_size(&self) -> (u32, u32) {
+            (640, 400)
+        }
+        fn set_edr_headroom(&mut self, _: f32) {}
+        fn hdr_surface_wants_edr(&self) -> Option<bool> {
+            None
+        }
+        fn poll(&self) {}
+        fn render(&mut self) -> Result<bool, blaze_render::RenderError> {
+            Ok(true)
+        }
+    }
+
+    /// One file in memory, by name.
+    struct One(&'static str, Vec<u8>);
+
+    impl ItemSource for One {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            self.0
+        }
+        fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+            Ok(self.1.clone())
+        }
+    }
+
+    const WHITE: [u8; 3] = [255, 255, 255];
+    const BLACK: [u8; 3] = [0, 0, 0];
+
+    /// A screen of 80 by 25 whose first cell is a blinking white block, on screen in a window
+    /// of its own size. `flags` are its record's: 1 is iCE colours.
+    fn core_with_a_blinking_piece(flags: u8) -> (AppCore, Arc<Shown>) {
+        use blaze_decode::blaze_ansi::sauce;
+        let mut file = b"\x1b[5;1;37m\xdb\x1b[0m steady\x1b[25;80Hx".to_vec();
+        file.push(0x1A);
+        file.extend(sauce::record(
+            sauce::CHARACTER,
+            1,
+            [80, 25],
+            0b10010 | flags,
+            "",
+        ));
+        let shown = Arc::new(Shown::default());
+        let mut core = test_core();
+        core.fit = Some(blaze_decode::FitBox {
+            max_width: 640,
+            max_height: 400,
+        });
+        let img = blaze_decode::decode_named_bytes("blink.ans", &file, core.fit, false).unwrap();
+        core.source = Arc::new(One("blink.ans", file));
+        let meta = meta_for(core.source.as_ref(), 0, Path::new(""), &img);
+        core.meta_cache.insert(0, meta);
+        core.renderer = Some(Box::new(Screen(Arc::clone(&shown))));
+        core.view_for(0);
+        core.displayed_item = Some(0);
+        (core, shown)
+    }
+
+    /// Ticks until both halves are made (the worker is a real thread), without time passing.
+    fn until_made(core: &mut AppCore, now: Instant) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core
+            .scene_art
+            .blink
+            .as_ref()
+            .is_none_or(|b| b.halves.is_none())
+        {
+            assert!(Instant::now() < deadline, "the halves were never made");
+            assert!(core.tick_scene_blink(now).is_some(), "it waits for them");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Blinking text is there for a little under a quarter of a second, then gone as long, and
+    /// so on, in step with the clock.
+    #[test]
+    fn blinking_text_comes_and_goes_in_time() {
+        let half = blaze_decode::blaze_ansi::BLINK_HALF;
+        let (mut core, shown) = core_with_a_blinking_piece(0);
+        let t0 = core.now;
+        until_made(&mut core, t0);
+        let seen = || shown.0.lock().unwrap().clone();
+        assert!(
+            seen().is_empty(),
+            "the still picture has the text: nothing to change yet"
+        );
+        assert_eq!(core.tick_scene_blink(t0 + half / 2), Some(t0 + half));
+        assert!(seen().is_empty());
+        // Gone, there, gone: each time the next change is one half later.
+        assert_eq!(core.tick_scene_blink(t0 + half), Some(t0 + half * 2));
+        assert_eq!(seen(), [BLACK]);
+        assert_eq!(core.tick_scene_blink(t0 + half * 2), Some(t0 + half * 3));
+        assert_eq!(seen(), [BLACK, WHITE]);
+        // A tick that comes late changes once, and stays in step.
+        let late = t0 + half * 5 + half / 3;
+        assert_eq!(core.tick_scene_blink(late), Some(t0 + half * 6));
+        assert_eq!(seen(), [BLACK, WHITE, BLACK]);
+    }
+
+    /// Zoomed, the piece stands still with its text there, and blinks again at its fit.
+    #[test]
+    fn zoomed_it_stands_still_with_its_text() {
+        let half = blaze_decode::blaze_ansi::BLINK_HALF;
+        let (mut core, shown) = core_with_a_blinking_piece(0);
+        let t0 = core.now;
+        until_made(&mut core, t0);
+        core.tick_scene_blink(t0 + half);
+        assert_eq!(shown.0.lock().unwrap().last(), Some(&BLACK));
+        core.view.zoom = 2.0;
+        assert_eq!(core.tick_scene_blink(t0 + half + half / 2), None);
+        assert_eq!(
+            *shown.0.lock().unwrap(),
+            [BLACK, WHITE],
+            "the text is put back"
+        );
+        assert!(core.scene_art.blink.is_none());
+        // Nothing more while it's zoomed.
+        assert_eq!(core.tick_scene_blink(t0 + half * 4), None);
+        assert_eq!(shown.0.lock().unwrap().len(), 2);
+        core.view.zoom = 1.0;
+        assert!(core.tick_scene_blink(t0 + half * 5).is_some());
+    }
+
+    /// With less motion asked for in the system's settings, nothing blinks.
+    #[test]
+    fn with_less_motion_nothing_blinks() {
+        let half = blaze_decode::blaze_ansi::BLINK_HALF;
+        let (mut core, shown) = core_with_a_blinking_piece(0);
+        core.set_reduce_motion(true);
+        assert_eq!(core.tick_scene_blink(core.now), None);
+        assert_eq!(core.tick_scene_blink(core.now + half * 3), None);
+        assert!(core.scene_art.blink.is_none());
+        assert!(shown.0.lock().unwrap().is_empty());
+        core.set_reduce_motion(false);
+        assert!(core.tick_scene_blink(core.now).is_some());
+    }
+
+    /// With iCE colours the blink bit is a bright background, and nothing blinks. Nor does a
+    /// photo, or a piece on its way off the screen.
+    #[test]
+    fn only_blinking_text_that_stays_blinks() {
+        let (mut core, shown) = core_with_a_blinking_piece(1);
+        assert_eq!(core.tick_scene_blink(core.now), None);
+        assert!(core.scene_art.blink.is_none());
+        let (mut core, _) = core_with_a_blinking_piece(0);
+        core.target_item = Some(5);
+        assert_eq!(
+            core.tick_scene_blink(core.now),
+            None,
+            "another item is coming"
+        );
+        core.target_item = Some(0);
+        assert!(core.tick_scene_blink(core.now).is_some());
+        assert!(shown.0.lock().unwrap().is_empty());
+    }
+
+    /// When the still picture is put up again, as after a change of the window, that's the
+    /// half with the text, and the time starts anew.
+    #[test]
+    fn a_new_still_picture_has_the_text_again() {
+        let half = blaze_decode::blaze_ansi::BLINK_HALF;
+        let (mut core, shown) = core_with_a_blinking_piece(0);
+        let t0 = core.now;
+        until_made(&mut core, t0);
+        core.tick_scene_blink(t0 + half);
+        assert_eq!(*shown.0.lock().unwrap(), [BLACK]);
+        core.last_present = Some(t0 + half + half / 2);
+        let now = t0 + half + half / 2;
+        assert_eq!(core.tick_scene_blink(now), Some(now + half));
+        // Nothing was drawn: the still picture is there. Half a blink later the text goes.
+        assert_eq!(*shown.0.lock().unwrap(), [BLACK]);
+        core.tick_scene_blink(now + half);
+        assert_eq!(*shown.0.lock().unwrap(), [BLACK, BLACK]);
     }
 
     /// A photo is never touched by any of this.
