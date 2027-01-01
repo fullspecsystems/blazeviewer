@@ -51,7 +51,26 @@ struct BrowsePane: View {
         guard let gap, abs(tree + list - gap) <= 8, abs(tree + from - gap) > 8, gap - tree >= leastList else { return list }
         return gap - tree
     }
+
+    /// What becomes of the pane when its edge is dragged to `whole`, where the sidebar is there or can come back. `sidebar`: its room, with the line beside it. The edge stops where
+    /// the list is as narrow as it gets. Half of the sidebar's room further on the sidebar goes, as in Finder, and the list alone follows the pointer (the owner, 2026-12-31).
+    static func pulled(to whole: CGFloat, sidebar: CGFloat) -> (sidebar: Bool, whole: CGFloat) {
+        whole > leastList + sidebar / 2 ? (true, max(whole, leastList + sidebar)) : (false, max(whole, leastList))
+    }
+
+    private func pull(to asked: CGFloat) {
+        let widths = widths
+        let past = { (whole: CGFloat) in gap.map { whole > $0 + 0.5 } ?? false }
+        guard widths.tree != nil || browse.sidebarIsPulledAway else { return browse.chooseList(asked - widths.extra, past: past(asked)) }
+        let sidebar = widths.tree.map { $0 + 1 } ?? widths.extra
+        let to = Self.pulled(to: asked, sidebar: sidebar)
+        browse.chooseList(to.whole - sidebar, past: past(to.whole))
+        if to.sidebar != (widths.tree != nil) { browse.pullSidebar(shown: to.sidebar) }
+    }
+
     private var hasTree: Bool { widths.tree != nil }
+    /// The sidebar's room, with the line beside it.
+    private var side: CGFloat { widths.tree.map { $0 + 1 } ?? 0 }
     private var tree: CGFloat { widths.tree ?? 0 }
     private var list: CGFloat { widths.list }
 
@@ -106,15 +125,11 @@ struct BrowsePane: View {
         .overlay(alignment: .trailing) {
             ResizeHandle(
                 model: model,
-                // What's dragged is the list with the hidden sidebar's room in it. The list's own width is what's kept.
-                width: Binding(
-                    get: { list },
-                    set: { new in
-                        let ends = (hasTree ? tree + 1 : 0) + new
-                        browse.chooseList(new - widths.extra, past: gap.map { ends > $0 + 0.5 } ?? false)
-                    }),
-                minWidth: Self.leastList, maxWidth: max(Self.leastList, room - (hasTree ? tree : 0)), sign: 1,
-                catches: { Self.dragged($1, from: $0, tree: hasTree ? tree + 1 : 0, gap: model.toolbarIsSeen ? gap : nil) })
+                // What's dragged is the whole pane, as the sidebar can go and come back meanwhile. The list's own width is what's kept.
+                width: Binding(get: { side + list }, set: { pull(to: $0) }),
+                minWidth: Self.leastList, maxWidth: max(Self.leastList, room + (hasTree ? 1 : 0)), sign: 1,
+                catches: { side + Self.dragged($1 - side, from: $0 - side, tree: side, gap: model.toolbarIsSeen ? gap : nil) },
+                ended: { browse.letGoOfEdge() })
         }
         .arrowCursorOnHover()
     }

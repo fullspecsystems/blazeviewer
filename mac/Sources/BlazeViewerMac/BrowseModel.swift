@@ -261,6 +261,14 @@ final class BrowseModel {
     @ObservationIgnored weak var sidebarItem: NSMenuItem?
     func toggleSidebar() { self.do { core.browse_set_sidebar(!core.browse_sidebar()) } }
 
+    /// The drag that's going on has taken the sidebar away, so it can bring it back (`BrowsePane.pulled`). One that somebody has hidden otherwise stays hidden.
+    @ObservationIgnored private(set) var sidebarIsPulledAway = false
+    func pullSidebar(shown: Bool) {
+        sidebarIsPulledAway = !shown
+        self.do { core.browse_set_sidebar(shown) }
+    }
+    func letGoOfEdge() { sidebarIsPulledAway = false }
+
     /// `on`: for tests, which don't need the switch.
     init(
         core: AppCoreHandle, on: Bool = BrowseModel.isOn, places: BrowsePlaces? = nil, kept: UserDefaults? = nil,

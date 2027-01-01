@@ -940,7 +940,10 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(last.takes(try event(.leftMouseDown, x, 100)))
         XCTAssertTrue(last.takes(try event(.leftMouseDragged, 5, 100)))
         XCTAssertTrue(last.takes(try event(.leftMouseUp, 5, 100)))
-        XCTAssertGreaterThanOrEqual(browse.listWidth, 100)
+        settle()
+        XCTAssertFalse(browse.sidebar, "that far, the sidebar goes")
+        let strip = try XCTUnwrap(edges().last)
+        XCTAssertEqual(strip.convert(strip.bounds, to: nil).minX + ResizeEdge.inside, BrowsePane.leastList, accuracy: 1)
     }
 
     /// The row of what's viewed together comes in above the part of the sidebar that scrolls. Whoever has scrolled down there still sees the same rows in the
@@ -3737,6 +3740,82 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(try line(), 465, accuracy: 0.6, "it catches")
         XCTAssertFalse(browse.listIsPast, "and gives way from now on")
         try press(.leftMouseUp, began + 5)
+    }
+
+    /// Browse in a window of its own, with the mouse at its edge. `line`: where the edge is. `press`: the mouse there.
+    private func draggedPane(room: CGFloat, gap: CGFloat?) -> (line: () throws -> CGFloat, press: (NSEvent.EventType, CGFloat) throws -> Void) {
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        let pane = BrowsePane(model: model, browse: browse, room: room, gap: gap)
+        let view = NSHostingView(rootView: pane.frame(width: room, height: 400, alignment: .leading))
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: room, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        host.contentView = view
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); view.layoutSubtreeIfNeeded() }
+        settle()
+        func all(_ v: NSView) -> [ResizeEdge] { (v as? ResizeEdge).map { [$0] } ?? v.subviews.flatMap(all) }
+        func edge() throws -> ResizeEdge { try XCTUnwrap(all(view).max { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }) }
+        func line() throws -> CGFloat { settle(); return try edge().convert(edge().bounds, to: nil).minX + ResizeEdge.inside }
+        func press(_ type: NSEvent.EventType, _ x: CGFloat) throws {
+            let event = NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: x, y: 100), modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1)
+            XCTAssertTrue(try edge().takes(try XCTUnwrap(event)))
+            settle()
+        }
+        return (line, press)
+    }
+
+    /// Dragged on to the left, the edge stops where the list is as narrow as it gets, and then the sidebar goes, as in Finder. What's left is a strip that follows the pointer.
+    /// The same drag brings it back. Once let go, it's hidden as from the menu (the owner, 2026-12-31: "Feels like a bug to fix").
+    func testDraggingOnHidesTheSidebar() throws {
+        open("Iceland")
+        browse.treeWidth = 160
+        browse.chooseList(300, past: false)
+        let (line, press) = draggedPane(room: 740, gap: 640)
+        XCTAssertEqual(try line(), 461, accuracy: 0.6)
+        try press(.leftMouseDown, 461)
+        // To and fro in one drag, as often as somebody likes.
+        for round in 1...3 {
+            for (pointer, edge, sidebar) in [
+                (400, 400, true), (352, 352, true), (330, 351, true), (275, 351, true), // it stops
+                (268, 268, false), (200, 200, false), (120, 190, false), (262, 262, false), // it's gone
+                (280, 351, true), (400, 400, true),
+            ] as [(CGFloat, CGFloat, Bool)] {
+                try press(.leftMouseDragged, pointer)
+                XCTAssertEqual(try line(), edge, accuracy: 0.6, "round \(round), pointer at \(pointer)")
+                XCTAssertEqual(browse.sidebar, sidebar, "round \(round), pointer at \(pointer)")
+            }
+        }
+        try press(.leftMouseDragged, 200)
+        try press(.leftMouseUp, 200)
+        XCTAssertFalse(core.browse_sidebar(), "the core remembers, as with View > Hide Sidebar")
+        XCTAssertEqual(try line(), 200, accuracy: 0.6)
+        // Another drag makes the strip wider and brings nothing back that somebody has put away.
+        try press(.leftMouseDown, 200)
+        try press(.leftMouseDragged, 420)
+        try press(.leftMouseUp, 420)
+        XCTAssertFalse(browse.sidebar)
+        XCTAssertEqual(try line(), 420, accuracy: 0.6)
+        try press(.leftMouseDown, 420)
+        try press(.leftMouseDragged, 200)
+        try press(.leftMouseUp, 200)
+        browse.toggleSidebar()
+        XCTAssertTrue(browse.sidebar)
+        XCTAssertEqual(try line(), 351, accuracy: 0.6, "back beside the narrowest list")
+    }
+
+    /// In a narrow window the sidebar is gone by itself. A drag there doesn't turn it off for a wide one.
+    func testADragInANarrowWindowLeavesTheSidebarOn() throws {
+        open("Iceland")
+        browse.treeWidth = 160
+        browse.chooseList(300, past: false)
+        let (line, press) = draggedPane(room: 320, gap: nil)
+        XCTAssertEqual(try line(), 300, accuracy: 0.6)
+        try press(.leftMouseDown, 300)
+        try press(.leftMouseDragged, 100)
+        XCTAssertEqual(try line(), 190, accuracy: 0.6)
+        try press(.leftMouseUp, 100)
+        XCTAssertTrue(browse.sidebar && core.browse_sidebar())
     }
 
     /// Dragged once, a width stays what it is, also the next time.

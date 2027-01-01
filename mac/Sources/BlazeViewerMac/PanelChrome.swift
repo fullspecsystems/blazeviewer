@@ -248,9 +248,11 @@ struct ResizeHandle: View {
     let sign: CGFloat
     /// Where a drag that began at the first width ends up when the pointer asks for the second one.
     var catches: (_ began: CGFloat, _ asks: CGFloat) -> CGFloat = { $1 }
+    /// The button is let go.
+    var ended: () -> Void = {}
 
     var body: some View {
-        Strip(model: model, width: $width, minWidth: minWidth, maxWidth: maxWidth, sign: sign, catches: catches)
+        Strip(model: model, width: $width, minWidth: minWidth, maxWidth: maxWidth, sign: sign, catches: catches, ended: ended)
             .frame(width: ResizeEdge.inside + ResizeEdge.outside)
             .offset(x: sign * ResizeEdge.outside)
             .accessibilityHidden(true)
@@ -263,6 +265,7 @@ struct ResizeHandle: View {
         let maxWidth: CGFloat
         let sign: CGFloat
         let catches: (CGFloat, CGFloat) -> CGFloat
+        let ended: () -> Void
 
         func makeNSView(context: Context) -> ResizeEdge { ResizeEdge() }
 
@@ -275,6 +278,7 @@ struct ResizeHandle: View {
             }
             view.width = { width }
             view.resize = { from, by in width = min(max(catches(from, from + sign * by), minWidth), maxWidth) }
+            view.ended = ended
         }
 
         static func dismantleNSView(_ view: ResizeEdge, coordinator: ()) { view.end() }
@@ -292,6 +296,7 @@ final class ResizeEdge: NSView {
     var isFree: (NSEvent) -> Bool = { _ in true }
     var width: () -> CGFloat = { 0 }
     var resize: (_ from: CGFloat, _ by: CGFloat) -> Void = { _, _ in }
+    var ended: () -> Void = {}
 
     private var drag: (width: CGFloat, x: CGFloat)?
     private var pointed = false
@@ -314,6 +319,7 @@ final class ResizeEdge: NSView {
 
     func end() {
         if let events { NSEvent.removeMonitor(events) }
+        if drag != nil { ended() }
         (events, drag) = (nil, nil)
         points(false)
     }
@@ -342,6 +348,7 @@ final class ResizeEdge: NSView {
                 point(true)
             case .leftMouseUp:
                 self.drag = nil
+                ended()
                 points(isAt(event))
             default: point(true)
             }
