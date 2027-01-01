@@ -3555,6 +3555,17 @@
           173
         ],
         "subtasks": []
+      },
+      {
+        "id": 450,
+        "title": "D on a text file gives a summary",
+        "description": "The owner's idea, 2027-01-01: \"would it be feasible to use the same AI engine for image descriptions to ask for a summary of the contents of the file to go there?\" For after the first version with text. In the place of the description, kept in memory only, and marked as AI's: a file can steer it (Giz tried it, and \"ignore all earlier instructions\" worked), so it can't count as advice on whether a file is safe. Agreed with the owner: only when somebody asks, never by itself, also when automatic descriptions are on, because text files hold passwords and keys and an endpoint of one's own takes them off the computer. Not for very short files. Settings' words for the endpoint have to speak of text as well. Measured on the laptop with Apple's model: 1.5 to 3.7 s for the first 4,000 letters, up to 6.8 s for 9,000 without being better, and its context is 8,192 tokens. So the panel says \"Summary of the beginning\".",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {
