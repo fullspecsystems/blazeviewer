@@ -137,6 +137,8 @@ final class MenuBar: NSObject {
         }
     }
 
+    /// View > Text.
+    private lazy var textMenu = TextMenu(model: model)
     /// View > Show. The tag is the kind.
     private var shownKinds: [NSMenuItem] = []
 
@@ -909,6 +911,7 @@ final class MenuBar: NSObject {
             item("recursive", "Recursive (This Folder)"),
             // The kinds of files that the viewer stops on (#290): the eyes in Browse's menu of kinds.
             submenu("Show", showItems()),
+        ] + (text_enabled() ? [textMenu.flyout()] : []) + [
             item("refresh", "Refresh"),
             item("slideshow", "Slideshow"),
             item("slideshow_faster", "Slideshow Faster"),

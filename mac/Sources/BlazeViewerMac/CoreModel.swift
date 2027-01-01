@@ -455,15 +455,23 @@ final class CoreModel {
     private(set) var doorVisible = false
     /// A text file is on the screen (task #173), and the view that draws it.
     private(set) var textVisible = false
+    /// The page that was made from it, such as Markdown's. 0: its source is on the screen.
+    private(set) var textPageNumber: UInt64 = 0
+    @ObservationIgnored private(set) lazy var markdown = MarkdownView(source: text)
     @ObservationIgnored weak var textFile: TextFileView?
     @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
     @ObservationIgnored private(set) lazy var textFinder = TextFinder(text: text)
+
+    @ObservationIgnored private lazy var textMenu = TextMenu(model: self)
 
     /// View > Show: let the viewer stop on this kind of files, or pass over them.
     func viewKind(_ kind: Int, _ on: Bool) {
         core.view_kind(UInt8(kind), on)
         kick()
     }
+
+    /// Where a text begins: below the toolbar, and below the field that looks for words, so that it covers none.
+    var textTop: CGFloat { glassTopInsetPoints + (textFinder.shown ? 48 : 0) }
 
     func closeTextFinder() {
         textFinder.close()
@@ -700,6 +708,7 @@ final class CoreModel {
     @ObservationIgnored private var keyLossObserver: NSObjectProtocol?
     @ObservationIgnored private var frontObserver: NSObjectProtocol?
     @ObservationIgnored private var driveObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var motionObserver: NSObjectProtocol?
     @ObservationIgnored private var keyGainObserver: NSObjectProtocol?
     @ObservationIgnored private var menuTrackObservers: [NSObjectProtocol] = []
     /// Open menus being tracked (menu bar or context menu). While non-zero,
@@ -820,6 +829,8 @@ final class CoreModel {
                     + "target=\(event.window === hostWindow)"
             )
         }
+        // The menu of kinds is open: its window or the one behind it has the event, and the key is the menu's.
+        if event.type == .keyDown, let keys = browse.menuKeys, keys(event, position) { return nil }
         // Keys drive the viewer only while a native panel (NSOpenPanel), an alert, or
         // a dialog sheet doesn't own the keyboard (don't swallow the password field's
         // typing!) …
@@ -1061,6 +1072,18 @@ final class CoreModel {
                 MainActor.assumeIsolated { self?.aDrive(at, there: there) }
             }
             driveObservers.append(observer)
+        }
+        // Reduce Motion in System Settings: blinking text in scene art stands still with it on (task #173). The core is told now and
+        // whenever it changes.
+        core.set_reduce_motion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.core.set_reduce_motion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            }
         }
         keyLossObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification,
@@ -2659,6 +2682,8 @@ final class CoreModel {
             if core.text_has_selection() { add("copy", "Copy") }
             add("select_all", "Select All")
             menu.addItem(.separator())
+            textMenu.items(self, forBar: false).forEach(menu.addItem)
+            menu.addItem(.separator())
         }
         if pdfText.hasSelection {
             add("copy_pdf_text", "Copy Text")
@@ -4045,6 +4070,8 @@ final class CoreModel {
         // next photo for a dozen frames (the owner, 2026-12-31).
         if door.visible != doorVisible { doorVisible = door.visible }
         if core.text_presented() != textVisible { textVisible.toggle() }
+        let page = core.text_page_number()
+        if page != textPageNumber { textPageNumber = page }
         // The decode-failure placeholder (task #127): also content, pulled here for the same
         // reason as the door card — it tracks the item actually on screen (which lands from
         // the decode pool on no marker). Compare-then-assign so an unchanged state doesn't

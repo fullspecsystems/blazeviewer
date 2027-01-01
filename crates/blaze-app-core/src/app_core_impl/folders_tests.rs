@@ -1111,6 +1111,15 @@ fn back_leads_back_from_everywhere() {
 }
 
 /// What the host is told about a file that another program would open.
+/// A file that somebody opens is looked into first: it may be a text.
+fn look(core: &mut AppCore) {
+    while core.browse.looking.is_some() {
+        core.now = Instant::now();
+        core.tick_browse(core.now);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn elsewhere(core: &mut AppCore) -> Vec<String> {
     let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
     let told = |e| match e {
@@ -1119,6 +1128,7 @@ fn elsewhere(core: &mut AppCore) -> Vec<String> {
         contract::CoreEffect::RevealPath(p) => Some(format!("show {}", name(&p))),
         _ => None,
     };
+    look(core);
     core.effects.drain(..).filter_map(told).collect()
 }
 
@@ -1127,7 +1137,7 @@ fn elsewhere(core: &mut AppCore) -> Vec<String> {
 fn another_program_gets_a_file_only_after_a_yes() {
     use crate::elsewhere::{Answer, Usual};
     let (_dir, root, mut core) = with_others("trip");
-    std::fs::write(root.join("trip/setup.pkg"), "echo").unwrap();
+    std::fs::write(root.join("trip/setup.pkg"), b"xar!\0\x1c\0\x01").unwrap();
     core.browse_set_all_files(true);
     core.browse_refresh();
     settle(&mut core);
@@ -1138,6 +1148,7 @@ fn another_program_gets_a_file_only_after_a_yes() {
     core.effects.clear();
     let row = at(&core, "plan.docx", 0);
     core.browse_open(row);
+    look(&mut core);
     assert!(core.dialog_open);
     assert_eq!(
         core.elsewhere_question(word).unwrap().title,
@@ -1152,6 +1163,7 @@ fn another_program_gets_a_file_only_after_a_yes() {
     for (name, starts) in [("setup.pkg", false), ("plan.docx", true)] {
         let row = at(&core, name, 0);
         core.browse_open(row);
+        look(&mut core);
         core.elsewhere_answer(Answer::Open, starts);
         assert_eq!(
             elsewhere(&mut core),
@@ -1159,6 +1171,7 @@ fn another_program_gets_a_file_only_after_a_yes() {
             "it isn't started"
         );
         core.browse_open(row);
+        look(&mut core);
         core.elsewhere_answer(Answer::Show, starts);
         assert_eq!(
             elsewhere(&mut core),
@@ -1513,4 +1526,24 @@ fn what_somebody_sees_goes_only_when_its_selected() {
             "all files: {all}"
         );
     }
+}
+
+/// A file whose name says nothing opens in Blaze when it's a text, and the other texts stay with it.
+#[test]
+fn a_text_without_an_ending_opens_in_blaze() {
+    let (_dir, root, mut core) = with_others("trip");
+    std::fs::write(root.join("trip/minutes of today"), "We met at nine.").unwrap();
+    core.browse_set_all_files(true);
+    core.browse_refresh();
+    settle(&mut core);
+    core.effects.clear();
+    core.browse_open(at(&core, "minutes of today", 0));
+    look(&mut core);
+    let to = core.effects.iter().find_map(|e| match e {
+        contract::CoreEffect::BeginDirScan { cursor, .. } => Some(cursor.clone()),
+        _ => None,
+    });
+    let file = root.join("trip/minutes of today");
+    assert_eq!(to, Some(blaze_core::open::Cursor::At(file)));
+    assert!(elsewhere(&mut core).is_empty() && !core.dialog_open);
 }

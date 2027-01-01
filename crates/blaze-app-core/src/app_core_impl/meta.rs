@@ -81,6 +81,8 @@ impl AppCore {
         let mut fields = Vec::new();
         if let Some(label) = &model.label {
             fields.push(("Dimensions", crate::meta::label_size(label, false)));
+        } else if let Some(scene) = &model.scene {
+            fields.push(("Dimensions", crate::scene_art::dimensions(scene)));
         } else if let Some(g) = &model.geometry {
             fields.push(("Dimensions", meta.model_dimensions(g, false)));
             if let Some(v) = self
@@ -112,6 +114,10 @@ impl AppCore {
             "File Size",
             format!("{} bytes", hud::format_thousands(model.source_bytes)),
         ));
+        // What a piece of scene art says about itself, and how it's drawn (task #173).
+        if let Some(scene) = &model.scene {
+            fields.extend(crate::scene_art::fields(scene));
+        }
         // What isn't as the program that made the label would have it.
         if let Some(label) = &model.label {
             if label.shows_today {
@@ -449,8 +455,12 @@ impl AppCore {
                 return;
             }
         }
-        // The facts of a model or a label arrived with the still. Never reread a mesh looking for EXIF.
-        if self.item_is_model(item) || blaze_decode::is_label(self.source.name(item)) {
+        // The facts of a model, a label or a piece of scene art arrived with the still. Never
+        // reread a mesh looking for EXIF.
+        if self.item_is_model(item)
+            || blaze_decode::is_label(self.source.name(item))
+            || self.item_is_scene_art(item)
+        {
             return;
         }
         // A video's encoded bytes never enter RAM here (only playback fetches them):
@@ -1204,6 +1214,49 @@ mod tests {
         assert_eq!(copied.matches("File Size").count(), 1, "{copied}");
     }
 
+    /// A piece of scene art says who made it in the record at its end, and Details shows that
+    /// with its size in characters, in the panel and in the copy. None of it is read a second
+    /// time: it came with the picture.
+    #[test]
+    fn scene_art_details_come_with_the_picture() {
+        use blaze_decode::blaze_ansi::sauce;
+        let mut file = b"\x1b[1;5;33;44mHi\x1a".to_vec();
+        let mut record = sauce::record(sauce::CHARACTER, 1, [80, 1], 0b01100, "IBM VGA");
+        record[7..16].copy_from_slice(b"Two Words");
+        record[42..50].copy_from_slice(b"Somebody");
+        record[62..69].copy_from_slice(b"A Group");
+        record[82..90].copy_from_slice(b"19960901");
+        file.extend(record);
+        let mut core = displayed_model("hello.ANS", &file);
+        assert!(core.item_is_scene_art(0));
+        assert!(core.exif_cache.is_empty(), "nothing was read for it");
+        let text = core.details_panel().copy_text();
+        for expected in [
+            "Dimensions: 80 × 1 characters, 720 × 22 px",
+            "Format: ANSI",
+            "Title: Two Words",
+            "Artist: Somebody",
+            "Group: A Group",
+            "Date: 1996-09-01",
+            "Font: IBM VGA",
+            "Cells: 9 px wide, DOS screen",
+            "Colors: Some text blinks",
+        ] {
+            assert!(text.contains(expected), "{expected} is missing in:\n{text}");
+        }
+        assert!(!text.contains("3MF"), "{text}");
+        core.copy_image_details();
+        let copied = core.effects.iter().find_map(|e| match e {
+            contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Text {
+                text, ..
+            }) => Some(text.clone()),
+            _ => None,
+        });
+        let copied = copied.expect("copied at once");
+        assert!(copied.contains("Artist: Somebody"), "{copied}");
+        assert_eq!(copied.matches("File Size").count(), 1, "{copied}");
+    }
+
     #[test]
     fn details_say_when_a_label_shows_todays_date() {
         let mut core = displayed_model("tape.lbx", include_bytes!("../../testdata/parts.lbx"));
@@ -1217,6 +1270,7 @@ mod tests {
                 shows_today: true,
                 ..old.label.clone().unwrap()
             }),
+            scene: None,
         }));
         let text = core.details_panel().copy_text();
         assert!(text.contains("Date: Today's, set when printed"), "{text}");

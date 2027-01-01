@@ -175,6 +175,8 @@ final class BrowseModel {
     /// The pane is there. By itself, for those who only have to know that.
     private(set) var isShown = false
     private(set) var kinds: [BrowseKind] = []
+    /// While the menu of kinds is open, the keys are its own.
+    @ObservationIgnored var menuKeys: ((NSEvent, String) -> Bool)?
     /// Only this kind is listed for now.
     private(set) var onlyKind: BrowseKind?
     /// Files that are usually there aren't, because somebody has unchecked their kind.

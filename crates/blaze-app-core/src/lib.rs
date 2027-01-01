@@ -169,6 +169,7 @@ pub mod retry;
 mod rights;
 pub mod save_rotation;
 pub mod scan;
+pub mod scene_art;
 pub mod secret;
 pub mod selection;
 pub mod settings;

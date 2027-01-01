@@ -18,6 +18,8 @@ libfuzzer-sys = "0.4"
 blaze-decode = { path = "../crates/blaze-decode", features = ["fuzz-internals"] }
 blaze-source = { path = "../crates/blaze-source", features = ["fuzz-internals"] }
 blaze-mesh = { path = "../crates/blaze-mesh" }
+# Scene art (task #173): the ANSI player, SAUCE and XBIN.
+blaze-ansi = { path = "../crates/blaze-ansi" }
 blaze-tags = { path = "../crates/blaze-tags" }
 # Blaze's fork of pdftext (task #182), fuzzed directly: it is platform-independent.
 pdftext = { path = "../crates/blaze-decode/vendor/pdftext" }
@@ -126,6 +128,27 @@ bench = false
 [[bin]]
 name = "name_pattern"
 path = "fuzz_targets/name_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ansi_play"
+path = "fuzz_targets/ansi_play.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sauce"
+path = "fuzz_targets/sauce.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xbin"
+path = "fuzz_targets/xbin.rs"
 test = false
 doc = false
 bench = false

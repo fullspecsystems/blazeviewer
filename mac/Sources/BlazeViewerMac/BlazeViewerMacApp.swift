@@ -476,6 +476,11 @@ struct ContentView: View {
                     TextFile(model: model)
                         .ignoresSafeArea()
                         .transition(.identity)
+                    if model.textPageNumber != 0 {
+                        MarkdownPage(model: model, number: model.textPageNumber)
+                            .ignoresSafeArea()
+                            .transition(.identity)
+                    }
                 }
             }
             .overlay(alignment: .topTrailing) {

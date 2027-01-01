@@ -1,0 +1,16 @@
+[package]
+name = "blaze-ansi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Blaze Viewer's scene art (task #173): ANSI, BinaryText and XBIN files played into a grid of cells, and the grid drawn into a picture at any size. Pure: no I/O, no unsafe code."
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"
+# Only to check that the font tables are still the ones that were traced.
+sha2 = "0.10"
+# To read the font that's made from the bitmaps.
+ttf-parser = "0.25"

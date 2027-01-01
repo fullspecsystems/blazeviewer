@@ -4,14 +4,19 @@ use crate::contract::{CoreEvent, Modifiers};
 use crate::settings::AsFits;
 use crate::text_file::{force, Forced};
 
-struct Bench {
-    core: AppCore,
+pub(in crate::app_core_impl) struct Bench {
+    pub core: AppCore,
     _on: Forced,
     dir: tempfile::TempDir,
 }
 
 /// These files in a folder, with the first one on the screen.
-fn files(files: &[(&str, &str)]) -> Bench {
+pub(in crate::app_core_impl) fn files(files: &[(&str, &str)]) -> Bench {
+    let bytes: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
+    byte_files(&bytes)
+}
+
+fn byte_files(files: &[(&str, &[u8])]) -> Bench {
     let on = force(true);
     let dir = tempfile::tempdir().unwrap();
     let paths: Vec<_> = files.iter().map(|(n, _)| dir.path().join(n)).collect();
@@ -20,6 +25,7 @@ fn files(files: &[(&str, &str)]) -> Bench {
     }
     let mut core = test_core();
     core.native_toast = true;
+    core.draws_text_pages();
     core.source = Arc::new(FsSource::new(paths));
     core.playlist = Playlist::new(files.len(), 0);
     core.text_resize(10.0, 60);
@@ -34,7 +40,7 @@ fn numbered(lines: usize) -> String {
 }
 
 impl Bench {
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             let now = Instant::now();
@@ -47,7 +53,7 @@ impl Bench {
         }
     }
 
-    fn key(&mut self, key: BlazeKey) {
+    pub fn key(&mut self, key: BlazeKey) {
         let mods = Modifiers::NONE;
         self.core.handle(CoreEvent::KeyDown {
             key,
@@ -58,12 +64,12 @@ impl Bench {
         self.settle();
     }
 
-    fn texts(&self) -> Vec<String> {
+    pub fn texts(&self) -> Vec<String> {
         let frame = self.core.text_frame().expect("a text");
         frame.lines.into_iter().map(|l| l.text).collect()
     }
 
-    fn details(&self) -> Vec<(String, String)> {
+    pub fn details(&self) -> Vec<(String, String)> {
         let pair = |row| match row {
             DetailRow::Pair { label, value } => Some((label, value)),
             _ => None,
@@ -412,4 +418,90 @@ fn finding_goes_to_the_nearest_one_and_on_from_there() {
         .lines
         .iter()
         .all(|l| l.found.is_empty()));
+}
+
+/// The menu's switches are for now, and for the kind of text that's on the screen.
+#[test]
+fn wrapping_and_line_numbers_can_be_switched_for_now() {
+    let long = "word ".repeat(100);
+    let mut b = files(&[("a.txt", &long), ("b.rs", &long)]);
+    assert!(b.core.text_wraps() && !b.core.text_has_numbers());
+    b.core.toggle_text_wrap();
+    b.core.toggle_text_numbers();
+    b.settle();
+    assert!(!b.core.text_wraps() && b.core.text_margin() > 0);
+    assert_eq!(b.core.text_frame().unwrap().lines.len(), 1);
+    assert_eq!(
+        b.core.settings.text_wrap,
+        AsFits::Automatic,
+        "the settings stay"
+    );
+    b.core.mark_resolved(1);
+    b.settle();
+    assert!(
+        !b.core.text_wraps() && b.core.text_has_numbers(),
+        "code goes its own way"
+    );
+    b.core.toggle_text_wrap();
+    b.settle();
+    assert!(b.core.text_frame().unwrap().lines.len() > 1);
+    let settings = &b.core.settings;
+    let chosen = TextSettings {
+        font: String::new(),
+        size: settings.text_size,
+        line_numbers: settings.text_line_numbers,
+        wrap: settings.text_wrap,
+        ligatures: true,
+    };
+    b.core.set_text_settings(chosen);
+    assert!(!b.core.text_wraps(), "what's set counts again");
+}
+
+#[test]
+fn a_page_goes_to_the_browser_from_a_disk() {
+    let b = files(&[("page.HTML", "<p>"), ("a.txt", "")]);
+    assert!(b
+        .core
+        .text_for_a_browser()
+        .is_some_and(|p| p.ends_with("page.HTML")));
+    let b = files(&[("a.txt", "")]);
+    assert_eq!(b.core.text_for_a_browser(), None);
+}
+
+/// Another encoding can be tried, and Automatic is what the file itself says once more.
+#[test]
+fn an_encoding_can_be_chosen_and_given_up() {
+    let mut b = files(&[("a.txt", "Größe")]);
+    let first = b.texts();
+    b.core.choose_text_encoding(Some(Encoding::Windows1252));
+    b.settle();
+    assert_eq!(b.texts(), ["GrÃ¶ÃŸe"]);
+    b.core.choose_text_encoding(None);
+    b.settle();
+    assert_eq!(b.texts(), first);
+    assert_eq!(b.core.text_encoding(), Some((Encoding::Utf8, false)));
+}
+
+/// Files of the DOS days have their own font, 80 columns in the middle and no wrapping, or their pictures of letters break.
+#[test]
+fn a_file_from_dos_looks_like_one() {
+    let art = [&[0xDB; 90][..], b"\r\n\xB0\xB1\xB2 hi\r\n"].concat();
+    let b = byte_files(&[("a.nfo", &art)]);
+    assert!(b.core.text_is_dos() && !b.core.text_wraps());
+    assert_eq!((b.core.text_measure(), b.core.text_margin()), (80, 0));
+    assert_eq!(b.texts()[1], "░▒▓ hi");
+    assert!(
+        byte_files(&[("READ.ME", &art)]).core.text_is_dos(),
+        "by its letters"
+    );
+    assert!(files(&[("file_id.diz", "plain words")]).core.text_is_dos());
+    for (name, text) in [
+        ("film.nfo", "\u{feff}<?xml version=\"1.0\"?>"),
+        ("a.txt", "words"),
+        ("a.asc", "-----BEGIN PGP"),
+    ] {
+        let b = files(&[(name, text)]);
+        assert!(!b.core.text_is_dos(), "{name}");
+    }
+    assert_eq!(files(&[("a.txt", "words")]).core.text_measure(), MEASURE);
 }

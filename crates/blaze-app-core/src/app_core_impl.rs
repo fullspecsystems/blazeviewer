@@ -89,6 +89,7 @@ mod rename;
 pub mod rename_many;
 mod save_rotation;
 mod scad_watch;
+mod scene_art;
 mod secret;
 mod selection;
 mod slide_motion;
@@ -98,6 +99,7 @@ pub mod speakers;
 pub(crate) mod still_there;
 mod subtitles;
 pub mod text_file;
+pub mod text_forms;
 mod thumbs;
 mod toast;
 mod tools;
@@ -472,6 +474,7 @@ impl AppCore {
             folder_tree_counts: None,
             tree_readers: Default::default(),
             text_view: Default::default(),
+            scene_art: Default::default(),
             still_there: Default::default(),
             fs_tree: None,
             fs_tree_io: None,
@@ -842,6 +845,8 @@ impl AppCore {
             Action::FavoriteSelected => self.toggle_favorite(true),
             Action::TogglePanels => self.toggle_panels(),
             Action::OpenParent => self.open_parent_cmd(),
+            // With a long piece of scene art on screen, the Page keys move through it (task #173).
+            Action::PrevFolder if self.page_long_art(-1.0) => {}
             Action::PrevFolder => self.open_sibling_cmd(-1),
             // One key for "go to…": a page in a PDF, a date in a photo library.
             Action::GoToPage => {
@@ -855,6 +860,7 @@ impl AppCore {
             }
             Action::GoToFirst => self.go_to_first(),
             Action::GoToLast => self.go_to_last(),
+            Action::NextFolder if self.page_long_art(1.0) => {}
             Action::NextFolder => self.open_sibling_cmd(1),
             Action::SlideshowToggle => self.toggle_slideshow(),
             // Menu clicks jump between round values; the keys never get here (they
@@ -977,6 +983,7 @@ impl AppCore {
             // Scanning dialog (the ambient pill replaced it), and the macOS Scanning-sheet Cancel
             // closes itself via `DialogResult::ScanningCancelled` — an unconditional `CloseDialog`
             // here would close whatever *unrelated* dialog happened to be up (the rev-1 bug).
+            Action::ShowSource => self.toggle_text_source(),
             Action::CancelScan => {
                 if self.cancel_scan_command() {
                     self.show_toast("Scan stopped");
@@ -1653,7 +1660,10 @@ impl AppCore {
                 }
             }
         }
-        let zooms = self.settings.scroll_action == settings::ScrollAction::Zoom;
+        // A long piece of scene art is read by scrolling (task #173), whatever the wheel does to
+        // photos. Ctrl still zooms.
+        let zooms = self.settings.scroll_action == settings::ScrollAction::Zoom
+            && !self.long_art_on_screen();
         let zoom = zooms != self.mods.ctrl;
         match delta {
             ScrollDelta::Pixels { x, y } => {
@@ -2344,6 +2354,7 @@ impl AppCore {
         let notes_wake = self.tick_module_notes(now);
         let archive_wake = self.tick_archive_look(now);
         let karaoke_wake = self.tick_karaoke(now);
+        let blink_wake = self.tick_scene_blink(now);
         let still_there_wake = self.tick_still_there(now);
         let file_news_wake = self.tick_file_news(now);
         let text_file_wake = self.tick_text_file(now);
@@ -2357,6 +2368,7 @@ impl AppCore {
             file_news_wake,
             text_file_wake,
             karaoke_wake,
+            blink_wake,
             parked_wake,
             transcription_wake,
             transcript_wake,
@@ -4312,6 +4324,9 @@ impl AppCore {
             .is_some_and(blaze_decode::is_vector_extension)
             || ext.as_deref().is_some_and(blaze_decode::is_model_extension)
             || self.is_raw_item(item)
+            // Scene art is drawn from its cells at whatever size is on screen, like a vector
+            // picture (task #173): there's no original to hold.
+            || self.item_is_scene_art(item)
         {
             return false;
         }

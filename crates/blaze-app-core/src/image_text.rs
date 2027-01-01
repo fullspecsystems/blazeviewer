@@ -104,6 +104,13 @@ pub fn scan_job(
     if blaze_decode::is_label(source.name(item)) {
         return label_text(source, item, frame.key());
     }
+    let picture = matches!(
+        crate::video::item_kind(source, item),
+        crate::video::LibraryItemKind::Image
+    );
+    if picture && crate::scene_art::is_art_name(source.name(item)) {
+        return scene_text(source, item, frame.key());
+    }
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let img = match crate::frame_capture::capture(source, item, frame, &cancel) {
         Ok(img) => img,
@@ -145,6 +152,30 @@ fn label_text(
         lines: text.lines,
         ocr_error: error,
         frame,
+    }
+}
+
+/// A piece of scene art is made of characters, so its text is in the file (task #173): exact, and
+/// there at once. Rows are kept as lines, as the spaces between words are part of the drawing.
+fn scene_text(
+    source: &dyn ItemSource,
+    item: usize,
+    frame: crate::frame_capture::FrameKey,
+) -> ImageText {
+    let bytes = source.bytes(item).map_err(|e| e.to_string());
+    let name = source.name(item);
+    let text = bytes.and_then(|b| blaze_decode::scene_text(name, &b).map_err(|e| e.to_string()));
+    match text {
+        Ok(text) => ImageText {
+            lines: vec![text.trim_end_matches('\n').to_string()],
+            frame,
+            ..ImageText::default()
+        },
+        Err(e) => ImageText {
+            ocr_error: Some(format!("Can't read this file ({e})")),
+            frame,
+            ..ImageText::default()
+        },
     }
 }
 
@@ -555,6 +586,71 @@ mod tests {
             .ocr_error
             .unwrap()
             .starts_with("Can't read this label"));
+    }
+
+    /// A piece of scene art is characters: Copy Text gets them from the file, row by row, with
+    /// the spaces that are part of the drawing and without its colour codes.
+    #[test]
+    fn scene_arts_text_comes_from_its_file() {
+        struct One(&'static str, &'static [u8]);
+        impl ItemSource for One {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                self.0
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                Ok(self.1.to_vec())
+            }
+        }
+        let read = |name, bytes| {
+            let still = crate::frame_capture::FrameSource::Still;
+            scan_job(&One(name, bytes), 0, &still, Rotation::default())
+        };
+        let text = read("hello.ANS", b"\x1b[1;33m  Hi\x1b[0m\r\n\xdb\xdb there");
+        assert_eq!(text, result(&[], &["  Hi\n██ there"]));
+        let empty = read("empty.ans", b"\r\n");
+        assert!(empty.is_empty());
+        assert!(empty.ocr_error.unwrap().starts_with("Can't read this file"));
+    }
+
+    /// The privacy rule (AGENTS.md): a piece of scene art is played into memory and drawn from
+    /// there, as a thumbnail, at the display's size and for Copy Text. Nothing is written.
+    #[test]
+    fn viewing_a_piece_of_scene_art_writes_nothing_to_disk() {
+        use crate::decode_pool::Purpose;
+        let dir = tempfile::tempdir().unwrap();
+        let piece = dir.path().join("piece.ans");
+        std::fs::write(&piece, b"\x1b[1;33;44m scene \x1b[0m\r\n\xdb\xb0\xb1\xb2").unwrap();
+        let seen = || {
+            let file = std::fs::metadata(&piece).unwrap();
+            (std::fs::read(&piece).unwrap(), file.modified().unwrap())
+        };
+        let before = seen();
+        let source = blaze_source::FsSource::new(vec![piece.clone()]);
+        let fit = |edge| {
+            Some(blaze_decode::FitBox {
+                max_width: edge,
+                max_height: edge,
+            })
+        };
+        let go = std::sync::atomic::AtomicBool::new(false);
+        for (purpose, edge) in [(Purpose::Thumb, 200), (Purpose::Display, 2000)] {
+            let img = crate::engine::decode_item_for(&source, 0, fit(edge), true, purpose, &go);
+            let img = img.unwrap();
+            // Drawn to the box, larger than its own 640 pixels where the box is.
+            assert_eq!(img.width, edge, "{purpose:?}");
+            assert!(img.model.is_some_and(|facts| facts.scene.is_some()));
+        }
+        let still = crate::frame_capture::FrameSource::Still;
+        assert!(!scan_job(&source, 0, &still, Rotation::default()).is_empty());
+        assert_eq!(seen(), before);
+        let names = std::fs::read_dir(dir.path()).unwrap().flatten();
+        assert_eq!(
+            names.map(|e| e.file_name()).collect::<Vec<_>>(),
+            ["piece.ans"]
+        );
     }
 
     /// The privacy rule (AGENTS.md): a label is a package that's unpacked in memory, with fonts from all over the system.

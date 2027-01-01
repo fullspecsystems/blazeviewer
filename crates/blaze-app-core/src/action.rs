@@ -208,6 +208,8 @@ pub enum Action {
     ShowAudio,
     /// Look again: read the folder, or the photo library's album, from scratch and stay at the photo.
     Refresh,
+    /// Go between a file as it's written and as it's meant to be read: JSON and Markdown (task #173).
+    ShowSource,
     /// Stop an in-flight folder scan, keeping whatever has streamed in so far. Only
     /// meaningful while a scan is running (the menu item disables otherwise); unbound by
     /// default — Esc stays Quit.
@@ -346,6 +348,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::ShowArchives,
     Action::ShowAudio,
     Action::Refresh,
+    Action::ShowSource,
     Action::CancelScan,
     Action::SlideshowToggle,
     Action::SlideshowFaster,
@@ -535,6 +538,7 @@ impl Action {
             Action::ShowArchives => "show_archives",
             Action::ShowAudio => "show_audio",
             Action::Refresh => "refresh",
+            Action::ShowSource => "show_source",
             Action::CancelScan => "cancel_scan",
             Action::SlideshowToggle => "slideshow",
             Action::SlideshowFaster => "slideshow_faster",
@@ -688,6 +692,7 @@ impl Action {
             Action::ShowArchives => "Show archives",
             Action::ShowAudio => "Show audio files",
             Action::Refresh => "Refresh",
+            Action::ShowSource => "Show source or formatted text",
             Action::CancelScan => "Stop scanning",
             Action::SlideshowToggle => "Slideshow",
             Action::SlideshowFaster => "Slideshow faster",

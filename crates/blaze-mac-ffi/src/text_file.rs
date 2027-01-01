@@ -3,8 +3,11 @@
 
 use std::time::Instant;
 
-use blaze_app_core::app_core_impl::text_file::{TextSettings, MEASURE};
+use blaze_app_core::app_core_impl::text_file::TextSettings;
+use blaze_app_core::app_core_impl::text_forms::PageMove;
 use blaze_app_core::settings::AsFits;
+use blaze_app_core::text_file::encoding::Encoding;
+use blaze_app_core::text_file::markdown::Leads;
 use blaze_app_core::text_file::shown::Stands;
 use blaze_app_core::text_file::theme;
 
@@ -28,6 +31,10 @@ fn utf8(text: &str, at: usize) -> usize {
 
 pub(crate) fn text_switch(on: bool) {
     blaze_app_core::text_file::switch(on);
+}
+
+pub(crate) fn text_dos_font() -> Vec<u8> {
+    blaze_app_core::text_file::dos_font().to_vec()
 }
 
 pub(crate) fn text_enabled() -> bool {
@@ -93,7 +100,8 @@ impl AppCoreHandle {
             thumb_at: frame.thumb.0,
             thumb_size: frame.thumb.1,
             margin: self.core.text_margin(),
-            measure: if self.core.text_is_set() { MEASURE } else { 0 },
+            measure: self.core.text_measure(),
+            dos: self.core.text_is_dos(),
             widest: frame.widest,
             font_size: settings.text_size,
             ligatures: settings.text_ligatures,
@@ -189,6 +197,111 @@ impl AppCoreHandle {
             done: search.done,
             covered: search.covered,
         }
+    }
+
+    pub(crate) fn text_page_number(&self) -> u64 {
+        self.core.text_page_number()
+    }
+
+    pub(crate) fn text_page_key(&self) -> String {
+        self.core.text_page_key()
+    }
+
+    pub(crate) fn text_page_json(&self) -> String {
+        let page = self.core.text_page();
+        page.map_or(String::new(), |p| p.json())
+    }
+
+    pub(crate) fn text_page_moves(&mut self) -> Vec<i32> {
+        let two = |m| match m {
+            PageMove::Lines(n) => [0, n],
+            PageMove::Pages(n) => [1, n],
+            PageMove::Top => [2, 0],
+            PageMove::End => [3, 0],
+            PageMove::SelectAll => [4, 0],
+            PageMove::Copy => [5, 0],
+        };
+        self.core
+            .take_page_moves()
+            .into_iter()
+            .flat_map(two)
+            .collect()
+    }
+
+    pub(crate) fn text_page_selected(&mut self, something: bool) {
+        self.core.page_selected(something);
+    }
+
+    pub(crate) fn text_follow_link(&mut self, link: &str) -> String {
+        self.core.now = Instant::now();
+        match self.core.follow_link(link) {
+            Leads::Out(address) => address,
+            Leads::Here(heading) => format!("#{heading}"),
+            Leads::File(_) | Leads::Nowhere => String::new(),
+        }
+    }
+
+    pub(crate) fn text_page_picture(&self, link: &str) -> String {
+        let file = self.core.page_picture(link);
+        file.map_or(String::new(), |f| f.to_string_lossy().into_owned())
+    }
+
+    pub(crate) fn text_shows_source(&self) -> u8 {
+        match self.core.text_shows_source() {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        }
+    }
+
+    pub(crate) fn text_wraps(&self) -> bool {
+        self.core.text_wraps()
+    }
+
+    pub(crate) fn text_has_numbers(&self) -> bool {
+        self.core.text_has_numbers()
+    }
+
+    pub(crate) fn toggle_text_wrap(&mut self) {
+        self.core.now = Instant::now();
+        self.core.toggle_text_wrap();
+    }
+
+    pub(crate) fn toggle_text_numbers(&mut self) {
+        self.core.now = Instant::now();
+        self.core.toggle_text_numbers();
+    }
+
+    /// The names for the menu. 0 says what's used while nobody has chosen, and "" comes after the last one.
+    pub(crate) fn text_encoding_name(&self, number: u32) -> String {
+        if let Some(at) = number.checked_sub(1) {
+            let encoding = Encoding::ALL.get(at as usize);
+            return encoding.map_or(String::new(), |e| e.name().into());
+        }
+        match self.core.text_encoding() {
+            Some((encoding, false)) => format!("Automatic ({})", encoding.name()),
+            _ => "Automatic".into(),
+        }
+    }
+
+    pub(crate) fn text_encoding_chosen(&self) -> u32 {
+        let Some((encoding, true)) = self.core.text_encoding() else {
+            return 0;
+        };
+        let at = Encoding::ALL.iter().position(|e| *e == encoding);
+        at.map_or(0, |at| at as u32 + 1)
+    }
+
+    pub(crate) fn choose_text_encoding(&mut self, number: u32) {
+        self.core.now = Instant::now();
+        let chosen = number.checked_sub(1);
+        let chosen = chosen.and_then(|at| Encoding::ALL.get(at as usize));
+        self.core.choose_text_encoding(chosen.copied());
+    }
+
+    pub(crate) fn text_for_a_browser(&self) -> String {
+        let page = self.core.text_for_a_browser();
+        page.map_or(String::new(), |p| p.to_string_lossy().into_owned())
     }
 
     pub(crate) fn text_font(&self) -> String {

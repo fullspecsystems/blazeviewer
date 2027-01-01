@@ -1,0 +1,318 @@
+// Markdown as a page (task #173). The core reads the file into blocks, and a text view of the system's sets them, which brings selecting, right-to-left
+// writing and VoiceOver. Nothing is fetched: a picture on a server is its name, and a link leads somewhere only when somebody clicks it.
+
+import AppKit
+import BlazeMacFfi
+import SwiftUI
+
+/// `text_file::markdown::Page`, as JSON.
+struct MarkdownBlocks: Decodable {
+    struct Run: Decodable {
+        var text: String
+        var bold, italic, struck, code: Bool?
+        var link, picture: String?
+        var colours: [UInt32]?
+    }
+
+    struct Block: Decodable {
+        var kind: String
+        var level, indent, quotes: Int
+        var marker, anchor: String
+        var words: [Run]
+        var rows: [[[Run]]]
+        var sides: [Int]
+    }
+
+    var blocks: [Block]
+}
+
+struct MarkdownPage: NSViewRepresentable {
+    let model: CoreModel
+    /// Another page has another number.
+    let number: UInt64
+
+    func makeNSView(context: Context) -> MarkdownView { model.markdown }
+    func updateNSView(_ view: MarkdownView, context: Context) {
+        view.top = model.textTop
+        view.follow()
+    }
+}
+
+@MainActor final class MarkdownView: NSView, NSTextViewDelegate {
+    private let source: TextFileCore
+    private let scroll = NSScrollView()
+    let text: MarkdownText
+    /// Room for the toolbar.
+    var top: CGFloat = 0 { didSet { if top != oldValue { needsLayout = true } } }
+
+    private var number: UInt64 = 0
+    private var look: MarkdownLook?
+    private var blocks: [MarkdownBlocks.Block] = []
+    private var anchors: [String: Int] = [:]
+    /// Where somebody was in each file, as a letter of its page. For as long as Blaze runs.
+    private var places: [String: Int] = [:]
+    private var key = ""
+    private var found: [NSRange] = []
+    private var at: Int?
+    private var looksFor = ""
+
+    init(source: TextFileCore) {
+        self.source = source
+        text = MarkdownText(usingTextLayoutManager: false)
+        super.init(frame: .zero)
+        text.source = source
+        text.isEditable = false
+        text.isRichText = true
+        text.drawsBackground = false
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.autoresizingMask = [.width]
+        text.textContainer?.widthTracksTextView = true
+        text.layoutManager?.allowsNonContiguousLayout = true
+        text.delegate = self
+        // None of these may say a word of the file to anybody.
+        text.isAutomaticDataDetectionEnabled = false
+        text.isAutomaticLinkDetectionEnabled = false
+        text.isGrammarCheckingEnabled = false
+        text.isContinuousSpellCheckingEnabled = false
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.borderType = .noBorder
+        addSubview(scroll)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        scroll.frame = bounds
+        scroll.contentInsets.top = top
+        scroll.scrollerInsets.top = 0
+        // A column in the middle, as wide as somebody reads well.
+        let wide = look.map { $0.size * 48 } ?? 720
+        let side = max((bounds.width - wide) / 2, 28)
+        text.textContainerInset = NSSize(width: side, height: 20)
+    }
+
+    /// Something has changed: the page, the size of its letters, the colours, or a key was pressed.
+    func follow() {
+        let core = source.core
+        let now = core.text_page_number()
+        guard now != 0 else { return }
+        let look = MarkdownLook(core.text_take(), family: source.textFont)
+        if now != number || look != self.look {
+            let same = now == number
+            if !same {
+                if !key.isEmpty { places[key] = topLetter }
+                key = core.text_page_key().toString()
+                blocks = (try? JSONDecoder().decode(MarkdownBlocks.self, from: Data(core.text_page_json().toString().utf8)))?.blocks ?? []
+            }
+            let place = same ? topLetter : places[key] ?? 0
+            (number, self.look) = (now, look)
+            let page = MarkdownSetter(look).set(blocks)
+            anchors = page.anchors
+            text.textStorage?.setAttributedString(page.text)
+            text.selectedTextAttributes = [.backgroundColor: look.selection]
+            scroll.backgroundColor = look.background
+            scroll.verticalScroller?.knobStyle = look.background.brightnessComponent < 0.5 ? .light : .dark
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            show(letter: place, atTop: true)
+            if !looksFor.isEmpty { find(looksFor) }
+            loadPictures(page.pictures)
+        }
+        let moves = core.text_page_moves()
+        for i in stride(from: 0, to: moves.count - 1, by: 2) { move(moves[i], CGFloat(moves[i + 1])) }
+    }
+
+    // MARK: Moving
+
+    private func move(_ kind: Int32, _ n: CGFloat) {
+        let line = (look?.size ?? 15) * 1.5
+        switch kind {
+        case 0: scroll(by: 3 * n * line)
+        case 1: scroll(by: n * (bounds.height - top - 2 * line))
+        case 2: scroll(to: -top)
+        case 3: scroll(to: .greatestFiniteMagnitude)
+        case 4: text.selectAll(nil)
+        case 5: copy(to: .general)
+        default: break
+        }
+    }
+
+    /// The words as they are in a mail, and as plain text without the signs that only set the page.
+    func copy(to board: NSPasteboard) {
+        guard let storage = text.textStorage, text.selectedRange().length > 0 else { return }
+        let part = storage.attributedSubstring(from: text.selectedRange())
+        board.clearContents()
+        board.setString(part.string.replacingOccurrences(of: "\u{2028}", with: "\n").replacingOccurrences(of: "\u{FFFC}", with: ""), forType: .string)
+        if let rich = part.rtf(from: NSRange(location: 0, length: part.length)) { board.setData(rich, forType: .rtf) }
+    }
+
+    private func scroll(by y: CGFloat) { scroll(to: scroll.contentView.bounds.minY + y) }
+
+    private func scroll(to y: CGFloat) {
+        // Below the part that's set, its height is a guess. The end has to be known for the End key.
+        if y > text.frame.height - 2 * bounds.height, let box = text.textContainer { text.layoutManager?.ensureLayout(for: box) }
+        let last = max(text.frame.height - bounds.height, -top)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(y, -top), last)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// The first letter below the toolbar.
+    private var topLetter: Int {
+        text.characterIndexForInsertion(at: NSPoint(x: text.textContainerInset.width, y: scroll.contentView.bounds.minY + top + 4))
+    }
+
+    /// `atTop`: with this letter on top, or else only so that it can be seen.
+    private func show(letter: Int, atTop: Bool) {
+        guard let manager = text.layoutManager, let box = text.textContainer, let count = text.textStorage?.length, count > 0 else { return }
+        if letter <= 0, atTop { return scroll(to: -top) }
+        let glyphs = manager.glyphRange(forCharacterRange: NSRange(location: min(letter, count - 1), length: 1), actualCharacterRange: nil)
+        let line = manager.boundingRect(forGlyphRange: glyphs, in: box).offsetBy(dx: 0, dy: text.textContainerInset.height)
+        let sight = scroll.contentView.bounds
+        if atTop {
+            scroll(to: line.minY - top - 4)
+        } else if line.minY < sight.minY + top + 50 || line.maxY > sight.maxY - 20 {
+            scroll(to: line.midY - top - (bounds.height - top) / 3)
+        }
+    }
+
+    // MARK: Links, and what's selected
+
+    func textView(_ view: NSTextView, clickedOnLink link: Any, at index: Int) -> Bool {
+        guard let link = link as? String else { return true }
+        let to = source.core.text_follow_link(link).toString()
+        if let heading = anchors[String(to.dropFirst())], to.hasPrefix("#") {
+            show(letter: heading, atTop: true)
+        } else if !to.isEmpty, !to.hasPrefix("#"), let url = URL(string: to) ?? URL(string: to.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? "") {
+            NSWorkspace.shared.open(url)
+        }
+        source.moved()
+        return true
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        source.core.text_page_selected(text.selectedRange().length > 0)
+    }
+
+    // MARK: Looking for something. It stays off the pasteboard that programs share for it.
+
+    func find(_ words: String) {
+        looksFor = words
+        guard let manager = text.layoutManager, let all = text.textStorage?.string as NSString? else { return }
+        manager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: all.length))
+        (found, at) = ([], nil)
+        guard !words.isEmpty, let look else { return }
+        var from = 0
+        while from < all.length, found.count < 10_000 {
+            let next = all.range(of: words, options: .caseInsensitive, range: NSRange(location: from, length: all.length - from))
+            if next.length == 0 { break }
+            found.append(next)
+            from = NSMaxRange(next)
+        }
+        for range in found { manager.addTemporaryAttribute(.backgroundColor, value: look.found.withAlphaComponent(0.35), forCharacterRange: range) }
+        let here = topLetter
+        if let first = found.firstIndex(where: { $0.location >= here }) ?? found.indices.first { go(to: first) }
+    }
+
+    func findNext(back: Bool) {
+        guard !found.isEmpty else { return }
+        go(to: at.map { ($0 + (back ? found.count - 1 : 1)) % found.count } ?? 0)
+    }
+
+    private func go(to n: Int) {
+        guard let manager = text.layoutManager, let look else { return }
+        if let at { manager.addTemporaryAttribute(.backgroundColor, value: look.found.withAlphaComponent(0.35), forCharacterRange: found[at]) }
+        at = n
+        manager.addTemporaryAttribute(.backgroundColor, value: look.found, forCharacterRange: found[n])
+        show(letter: found[n].location, atTop: false)
+    }
+
+    var search: TextFileCore.Search? {
+        looksFor.isEmpty ? nil : .init(at: at.map { $0 + 1 } ?? 0, count: found.count, more: found.count == 10_000)
+    }
+
+    // MARK: Pictures beside the file
+
+    private func loadPictures(_ pictures: [(range: NSRange, link: String)]) {
+        let files = pictures.prefix(200).compactMap { it -> (NSRange, URL)? in
+            let path = source.core.text_page_picture(it.link).toString()
+            return path.isEmpty ? nil : (it.range, URL(filePath: path, directoryHint: .notDirectory))
+        }
+        guard !files.isEmpty else { return }
+        let (mine, wide) = (number, 1600)
+        Task.detached(priority: .utility) { [weak self] in
+            for (place, file) in files {
+                guard let image = Self.picture(file, wide) else { continue }
+                await self?.put(image, at: place, page: mine)
+            }
+        }
+    }
+
+    private nonisolated static func picture(_ file: URL, _ most: Int) -> CGImage? {
+        guard let size = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .ubiquitousItemDownloadingStatusKey]),
+            size.isRegularFile == true, size.fileSize ?? 0 < 50 << 20, size.ubiquitousItemDownloadingStatus != .notDownloaded,
+            let source = CGImageSourceCreateWithURL(file as CFURL, nil)
+        else { return nil }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: most, kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+    }
+
+    /// In place of the sign before its name.
+    private func put(_ image: CGImage, at range: NSRange, page: UInt64) {
+        guard page == number, let storage = text.textStorage, NSMaxRange(range) <= storage.length else { return }
+        let scale = window?.backingScaleFactor ?? 2
+        let room = max(text.frame.width - 2 * text.textContainerInset.width - 10, 100)
+        let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        let fit = min(1, room / size.width)
+        let shown = NSTextAttachment()
+        shown.image = NSImage(cgImage: image, size: size)
+        shown.bounds = CGRect(x: 0, y: 0, width: size.width * fit, height: size.height * fit)
+        let keep = topLetter
+        storage.beginEditing()
+        storage.addAttribute(.attachment, value: shown, range: NSRange(location: range.location, length: 1))
+        // Its name isn't needed any more, but nothing may move.
+        storage.addAttributes([.font: NSFont.systemFont(ofSize: 0.1), .foregroundColor: NSColor.clear], range: NSRange(location: range.location + 1, length: range.length - 1))
+        storage.endEditing()
+        if keep > range.location { show(letter: keep, atTop: true) }
+    }
+}
+
+/// The text view itself. The keys stay with the viewer: Space is the next file, here too.
+final class MarkdownText: NSTextView {
+    weak var source: TextFileCore?
+
+    override var acceptsFirstResponder: Bool { false }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        source?.textMenu(at: event, in: self)
+        return nil
+    }
+}
+
+/// The sizes and colours of a page. They go with those of the plain text, so nothing flashes between the two.
+struct MarkdownLook: Equatable {
+    var size: CGFloat
+    var background, foreground, selection, faint, found: NSColor
+    var mono: NSFont
+    var dark: Bool
+
+    init(_ page: TextPageFfi, family: String) {
+        size = (CGFloat(page.font_size) * 1.15).rounded()
+        background = NSColor(rgba: page.background)
+        foreground = NSColor(rgba: page.foreground)
+        selection = NSColor(rgba: page.selection)
+        // The line numbers' grey is too dark for a list's numbers.
+        faint = NSColor(rgba: page.foreground).withAlphaComponent(0.6)
+        found = NSColor(rgba: page.found)
+        mono = TextStyle.font(family, size: (size * 0.9).rounded())
+        dark = background.brightnessComponent < 0.5
+    }
+}

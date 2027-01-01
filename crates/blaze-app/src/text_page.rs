@@ -15,7 +15,6 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use blaze_app_core::action::Action;
-use blaze_app_core::app_core_impl::text_file::MEASURE;
 use blaze_app_core::contract::{CoreEvent, ScrollDelta};
 use blaze_app_core::text_file::theme;
 use blaze_app_core::text_file::view::{Drawn, Frame};
@@ -347,7 +346,7 @@ impl TextPage {
         };
         let set = Set {
             margin: core.text_margin(),
-            measure: if core.text_is_set() { MEASURE } else { 0 },
+            measure: core.text_measure(),
             widest: frame.widest,
         };
         let cell = cell.unwrap_or(Cell {

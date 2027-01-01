@@ -303,6 +303,15 @@ and in the public domain, in the 95-character ASCII subset Paul Bourke compiled
 (https://paulbourke.net/dataformats/hershey/). No license text is required; this is
 acknowledgement.
 
+## VGA fonts (scene art) — public domain
+
+ANSI art, BinaryText, XBIN and DOS text are drawn in **VGA's 8x16, 8x14 and 8x8 fonts**, embedded as data
+in `crates/blaze-ansi/src/fonts` (task #173). IBM drew them for the VGA's ROM. The tables are the
+ones in the VGA BIOS that Bochs, QEMU and SeaBIOS share (`vgafonts.h`), which says they come from
+Joseph Gil's `fntcol16.zip` and that "the individual fonts are public domain". No license text is
+required; this is acknowledgement. What was left out for want of such a statement (the text mode's
+narrower letters, the Amiga fonts) is listed in `crates/blaze-ansi/src/fonts/README.md`.
+
 ## Sparkle (macOS auto-update) — MIT
 
 Embedded as `Sparkle.framework` in `Blaze Viewer.app/Contents/Frameworks` (task #65). **macOS
@@ -435,6 +444,17 @@ The names and time zones for where a photo was taken come from [GeoNames](https:
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `crates/blaze-app-core/assets/places.bin` is made from
 its `cities500`, `admin1CodesASCII` and `countryInfo` files of 2026-12-23 by `scripts/build-places.py`, which leaves
 out abandoned places and shortens the names of some city districts.
+
+## Text files and program code — MIT, BSD, Apache-2.0
+
+- **Colours for code** come from [syntect](https://github.com/trishume/syntect) (MIT, © 2016 Tristan Hume,
+  `licenses/syntect-LICENSE.txt`) with the Sublime Text grammars that [bat](https://github.com/sharkdp/bat) and
+  [two-face](https://github.com/CosmicHorrorDev/two-face) collect. Their authors' licences, all of them MIT, BSD, Apache-2.0 or freer,
+  are in `licenses/syntax-grammars-LICENSES.md`, which a test compares with the grammars that are built in.
+- **The two themes** are variants of [Dracula](https://draculatheme.com) (MIT, `licenses/dracula-LICENSE.txt`).
+- **Markdown** is read with [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) (MIT), and **old encodings** with
+  [encoding_rs](https://github.com/hsivonen/encoding_rs) ((Apache-2.0 OR MIT) AND BSD-3-Clause) and
+  [chardetng](https://github.com/hsivonen/chardetng) (Apache-2.0 OR MIT).
 
 ## Rust crate dependencies
 

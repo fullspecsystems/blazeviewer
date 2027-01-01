@@ -107,7 +107,11 @@ impl Kinds {
         match classify_library_file(path) {
             Some(LibraryItemKind::Audio(_)) => self.songs = true,
             Some(LibraryItemKind::Video(_)) => self.films = true,
-            Some(LibraryItemKind::Image) if !blaze_decode::is_drawn_to_fit(&ending) => {
+            // A piece of scene art is a picture, but nothing in it says when or where either.
+            Some(LibraryItemKind::Image)
+                if !blaze_decode::is_drawn_to_fit(&ending)
+                    && !crate::scene_art::is_art_name(&path.to_string_lossy()) =>
+            {
                 self.photos = true
             }
             _ => self.others = true,

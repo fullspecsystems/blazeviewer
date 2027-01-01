@@ -6,10 +6,13 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use super::encoding::{sniff, Known, Sniffed};
 use super::names::TextKind;
+use crate::readers::{Place, Readers};
 use crate::video::{LibraryItemKind, VideoContainer};
 
 /// So many files are remembered at most.
@@ -49,11 +52,12 @@ pub fn look(path: &Path) {
         return;
     }
     let sample = || -> std::io::Result<(Vec<u8>, bool)> {
-        let file = std::fs::File::open(path)?;
-        let about = file.metadata()?;
-        if !about.is_file() {
+        let about = std::fs::metadata(path)?;
+        // Nothing is downloaded for it, and nobody waits for a pipe.
+        if !about.is_file() || crate::browse_counts::in_the_cloud(&about) {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
+        let file = std::fs::File::open(path)?;
         let mut sample = Vec::new();
         file.take(SAMPLE).read_to_end(&mut sample)?;
         let whole = sample.len() as u64 == about.len();
@@ -68,6 +72,39 @@ pub fn look(path: &Path) {
         }
         Sniffed::Text(..) => say(path, LibraryItemKind::Text(kind(path, &sample))),
         _ => {}
+    }
+}
+
+/// A file that's being looked into, because somebody has opened it in Browse.
+pub(crate) struct Looking {
+    pub path: PathBuf,
+    answer: Receiver<()>,
+    until: Instant,
+}
+
+impl Looking {
+    /// Long enough for a slow share. After that it's a file like any that Blaze doesn't know.
+    const LONGEST: Duration = Duration::from_secs(4);
+
+    pub fn at(path: PathBuf, readers: &Readers, now: Instant) -> Self {
+        let (tell, answer) = mpsc::channel();
+        let file = path.clone();
+        readers.run(Place::of(&path), Default::default(), move || {
+            look(&file);
+            let _ = tell.send(());
+        });
+        let until = now + Self::LONGEST;
+        Looking {
+            path,
+            answer,
+            until,
+        }
+    }
+
+    /// `None`: it isn't known yet.
+    pub fn is_text(&self, now: Instant) -> Option<bool> {
+        let waits = matches!(self.answer.try_recv(), Err(TryRecvError::Empty));
+        (!waits || now >= self.until).then(|| known(&self.path).is_some())
     }
 }
 
