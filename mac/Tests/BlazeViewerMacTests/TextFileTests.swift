@@ -298,20 +298,19 @@ import XCTest
         XCTAssertEqual(MarkdownPicture.next(all, 0..<500, most: 35), 0)
     }
 
-    func testAPageHasItsPicturesAndLeavesTheKeysToTheViewer() throws {
+    func testAPageHasThePicturesInItsFolder() throws {
         let image = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
         try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
         try FileManager.default.createSymbolicLink(at: folder.appending(path: "b.png"), withDestinationURL: folder.appending(path: "a.png"))
         let page = try page("a.md", "One ![first](a.png) and ![second](b.png)\n")
-        let text = try XCTUnwrap(page.text.textStorage)
-        func shown(_ word: String) -> Bool {
-            let at = (text.string as NSString).range(of: word).location - 1
-            return (text.attribute(.attachment, at: at, effectiveRange: nil) as? NSTextAttachment)?.image?.size == NSSize(width: 20, height: 10)
-                || (text.attribute(.attachment, at: at, effectiveRange: nil) as? NSTextAttachment)?.image?.size == NSSize(width: 40, height: 20)
-        }
-        try settle { shown("first") }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-        XCTAssertFalse(shown("second"), "a link can lead to another computer")
+        let end = Date(timeIntervalSinceNow: 20)
+        while page.pictures.contains(where: { $0.state == .new }), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        guard case .here(let bytes) = page.pictures[0].state else { return XCTFail("no picture") }
+        XCTAssertGreaterThanOrEqual(bytes, 40 * 20 * 4)
+        let shown = page.text.textStorage?.attribute(.attachment, at: page.pictures[0].range.location, effectiveRange: nil) as? NSTextAttachment
+        XCTAssertEqual(shown?.image?.size, NSSize(width: 20, height: 10))
+        XCTAssertEqual(page.pictures[1].state, .asked, "a link can lead to another computer")
     }
 
     func testAPageIsSearchedAndCopied() throws {

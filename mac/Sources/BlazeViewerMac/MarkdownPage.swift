@@ -55,7 +55,7 @@ struct MarkdownPage: NSViewRepresentable {
     private var found: [NSRange] = []
     private var at: Int?
     private var looksFor = ""
-    private var pictures: [MarkdownPicture] = []
+    private(set) var pictures: [MarkdownPicture] = []
     private var folder = ""
     private var loading: Task<Void, Never>?
 
