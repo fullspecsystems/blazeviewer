@@ -6,23 +6,25 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
-**Unreleased · Rowan, Fabio, Armin · Text files, scene art and the menu of kinds (Mac first, Windows and Linux being built)**
+**Unreleased · Rowan, Fabio, Armin · Text files, scene art and the menu of kinds (all platforms)**
 
-Not for the site yet. It isn't in a release, and Windows and Linux don't have all of it.
+Not for the site yet, as it isn't in a release. All three systems have it.
 
-- **Text files** open like photos: documents, code, logs, data. Read-only. Select, copy, find (Command-F, Command-G), wrap lines, line numbers, 18 encodings (View > Text). Settings > Text has the font, its
-  size, line numbers, wrapping, ligatures, and whether code and data show in folders. Command with + and - changes the size. Up, Down, Page Up, Page Down, Home and End move through the text. Space, Left and Right
+- **Text files** open like photos: documents, code, logs, data. Read-only. Select, copy, find (Command-F and Command-G, or Ctrl+F and F3 on Windows and Linux), wrap lines, line numbers, 18 encodings (View > Text). Settings > Text has the font, its
+  size, line numbers, wrapping, ligatures, and whether code and data show in folders. Command or Ctrl with + and - changes the size, and with 0 it's the usual one. Up, Down, Page Up, Page Down, Home and End move through the text. Space, Left and Right
   change files, as with photos.
 - **Limits worth saying:** colors up to 4 MB, formatted JSON up to 16 MB, Markdown pages up to 2 MB, a text in an archive up to 64 MB, 64 MB for one copy. There's no limit for a plain file on a drive.
-- **Markdown** opens as a page, JSON as its source. Option-Command-U goes between the two. Nothing is fetched: a picture on the web is its name until somebody clicks it.
+- **Markdown** opens as a page, JSON as its source. Option-Command-U, or Ctrl+U on Windows and Linux, goes between the two. Nothing is fetched: a picture on the web is its name until somebody clicks it.
 - **HTML** shows its source. Open in Web Browser is in View > Text and in the right-click menu.
 - **.nfo and FILE_ID.DIZ** are drawn in the letters of a DOS screen, and can still be selected and searched.
 - **Scene art:** .ans, .ice, .xb, .idf, .tnd, and .bin or .adf when that's what they are. They count as photos. P plays a piece made of codes as it arrived by modem, at 2,400, 14,400 or 28,800 baud (the
   speed keys). It never starts by itself.
 - **What shows:** documents always. Code and data in a folder that's mostly text. The captions of photos (0001.png with 0001.txt), subtitles of films and other sidecars only under Other Files.
-- **The menu of kinds** takes the place of Viewable Files, All Files and the filter by type in the file browser. A check lists a kind, an eye lets the viewer stop on it, Option-click lists only that kind. The eyes are the
+- **The menu of kinds** takes the place of Viewable Files, All Files and the filter by type in the file browser. A check lists a kind, an eye lets the viewer stop on it, Option-click (Alt+click on Windows and Linux) lists only that kind. The eyes are the
   same as View > Show.
 - **Slideshows** pass over text files.
+- **What differs on Windows and Linux:** the keys above. Code that goes by the folder is "Code & Data (Automatic)" in View > Show, where the Mac has a dash. Copying from a Markdown page gives its words, and on the Mac their look,
+  too. On Linux the commands of View > Text are in a menu of their own, Text, as long as a text is open.
 - **Guides affected when it ships:** supported formats, the file browser (its filter menu), shortcuts, settings, slideshow, privacy (what a Markdown page may load). **Pictures:** every picture with the filter menu open. A scene
   piece in a picture needs its author's permission. Fabio has pieces of his own.
 

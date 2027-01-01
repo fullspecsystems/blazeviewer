@@ -20,6 +20,7 @@ const MOST: usize = 256 << 20;
 pub enum State {
     #[default]
     New,
+    /// It's being read, or there's nothing to show.
     Asked,
     /// With so many bytes.
     Here(usize),
@@ -60,29 +61,38 @@ impl Picture {
     }
 }
 
-/// The one to load now: near the screen, the nearest first. One that had to go comes back only when there's room for it beside the
-/// nearer ones.
-fn next(all: &[Picture], screen: &Range<usize>, most: usize) -> Option<usize> {
+/// Those near the screen, the nearest first. `all` is in the order of the page, and no others are looked at.
+fn around(all: &[Picture], screen: &Range<usize>) -> Vec<usize> {
     let near = 3 * screen.len() + 2000;
-    let wanted = |p: &Picture| {
-        let far = p.far(screen);
-        far <= near
-            && match p.state {
-                State::New => true,
-                State::Gone(bytes) => {
-                    let nearer = all.iter().filter(|o| o.far(screen) <= far);
-                    bytes + nearer.map(Picture::bytes).sum::<usize>() <= most
-                }
-                State::Asked | State::Here(_) => false,
-            }
+    let first = all.partition_point(|p| p.letters.end + near < screen.start);
+    let after = all.partition_point(|p| p.letters.start <= screen.end + near);
+    let mut around: Vec<usize> = (first..after.max(first)).collect();
+    around.sort_by_key(|n| all[*n].far(screen));
+    around
+}
+
+/// The ones to load, in this order. One that had to go comes back only when there's room for it beside the nearer ones.
+fn wanted(all: &[Picture], screen: &Range<usize>, most: usize) -> Vec<usize> {
+    let mut sum = 0;
+    let mut wants = |n: &usize| match all[*n].state {
+        State::New => true,
+        State::Gone(bytes) => sum + bytes <= most,
+        State::Asked => false,
+        State::Here(bytes) => {
+            sum += bytes;
+            false
+        }
     };
-    let wanted = all.iter().enumerate().filter(|(_, p)| wanted(p));
-    wanted.min_by_key(|(_, p)| p.far(screen)).map(|(n, _)| n)
+    let around = around(all, screen);
+    around.into_iter().filter(|n| wants(n)).collect()
 }
 
 /// Those that have to go, from the farthest one on. What's on the screen stays.
 fn too_many(all: &[Picture], screen: &Range<usize>, most: usize) -> Vec<usize> {
     let mut sum: usize = all.iter().map(Picture::bytes).sum();
+    if sum <= most {
+        return Vec::new();
+    }
     let mut away: Vec<usize> = (0..all.len())
         .filter(|n| all[*n].bytes() > 0 && all[*n].far(screen) > 0)
         .collect();
@@ -146,10 +156,10 @@ impl Pictures {
         wake: &Wake,
     ) {
         let Some(folder) = folder else { return };
-        while self.coming.is_none() {
-            let Some(n) = next(&self.all, screen, MOST) else {
-                return;
-            };
+        if self.coming.is_some() {
+            return;
+        }
+        for n in wanted(&self.all, screen, MOST) {
             self.all[n].state = State::Asked;
             let Some(file) = path(n) else { continue };
             let (give, take) = std::sync::mpsc::channel();
@@ -162,6 +172,7 @@ impl Pictures {
                 });
             if started.is_ok() {
                 self.coming = Some((n, take));
+                return;
             }
         }
     }
@@ -269,12 +280,40 @@ mod tests {
     fn the_nearest_one_comes_first_and_far_ones_not_at_all() {
         let pictures = all(&[State::New; 40]);
         let screen = 10_100..10_900;
-        assert_eq!(next(&pictures, &screen, MOST), Some(10));
+        assert_eq!(wanted(&pictures, &screen, MOST).first(), Some(&10));
         let mut some = pictures.clone();
         for p in &mut some[6..16] {
             p.state = State::Asked;
         }
-        assert_eq!(next(&some, &screen, MOST), None, "3 screens and 2000 away");
+        assert!(
+            wanted(&some, &screen, MOST).is_empty(),
+            "3 screens and 2000 away"
+        );
+    }
+
+    /// Each address is looked at once, and only near the screen: a list of badges can have thousands that nothing may be fetched for.
+    #[test]
+    fn thousands_from_servers_take_no_time() {
+        let one = |n: usize| Picture::new(n * 40..n * 40 + 10);
+        let mut pictures = Pictures::new((0..200_000).map(one).collect());
+        let asked = std::cell::RefCell::new(std::collections::HashSet::new());
+        let path = |n| {
+            assert!(asked.borrow_mut().insert(n), "{n} was asked for twice");
+            None
+        };
+        let wake: Wake = std::sync::Arc::new(|| ());
+        let started = std::time::Instant::now();
+        for n in 0..10 {
+            let screen = n * 800_000..n * 800_000 + 2_000;
+            for _ in 0..2 {
+                pictures.ask(&screen, Some(Path::new("/page")), path, 1.0, &wake);
+                assert!(pictures.tidy(&screen).is_empty());
+            }
+        }
+        // 2,000 letters on the screen, and 8,000 on either side.
+        assert!((3_000..5_000).contains(&asked.borrow().len()));
+        let took = started.elapsed();
+        assert!(took.as_millis() < 500, "{took:?}");
     }
 
     #[test]
@@ -297,9 +336,9 @@ mod tests {
         pictures[3].state = State::Gone(100);
         let screen = 2_000..2_100;
         // The one on the screen is nearer, and the others are farther away: it takes their place.
-        assert_eq!(next(&pictures, &screen, 150), None);
-        assert_eq!(next(&pictures, &screen, 200), Some(3));
-        assert_eq!(next(&pictures, &(3_000..3_100), 100), Some(3));
+        assert!(wanted(&pictures, &screen, 150).is_empty());
+        assert_eq!(wanted(&pictures, &screen, 200).first(), Some(&3));
+        assert_eq!(wanted(&pictures, &(3_000..3_100), 100).first(), Some(&3));
     }
 
     #[test]

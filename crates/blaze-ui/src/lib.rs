@@ -162,7 +162,7 @@ pub const KEY_FIELD_FITS: [&str; 6] = [
     "Ctrl+Shift+A",
     "Ctrl+Shift+C",
 ];
-/// Gap between [`tab_bar`] labels. Deliberately roomy (a full [`SPACE_6`]) so a pivot
+/// Gap between [`tab_bar`] labels, where there's room. Deliberately roomy (a full [`SPACE_6`]) so a pivot
 /// reads as section navigation rather than a packed button group.
 pub const TAB_GAP: f32 = SPACE_6;
 /// The selected/hovered [`tab_bar`] underline thickness — a thin accent indicator, never
@@ -175,7 +175,7 @@ pub const TAB_INDICATOR_OVERHANG: f32 = SPACE_1;
 /// it is comfortably larger than the text rather than a peer of it.
 const TAB_ICON_SIZE: f32 = 22.0;
 /// A [`tab_bar`] label's text size — the quiet description tier, deliberately smaller than
-/// the icon above it. Stacking is what lets six tabs fit a 560px Settings window: a cell is
+/// the icon above it. Stacking is what lets seven tabs fit a 560px Settings window: a cell is
 /// `max(icon, label)` wide instead of `icon + gap + label`, and the shorter label shrinks it
 /// further. See [`tab_label`].
 const TAB_LABEL_SIZE: f32 = 12.5;
@@ -1159,8 +1159,8 @@ pub fn segmented<T: Copy + PartialEq>(
 /// full-width hairline; the rest are quiet [`text_secondary`](Palette::text_secondary)
 /// labels that brighten on hover. Holding the accent to a thin indicator (never a filled
 /// pill) is the whole point — it stops the active tab reading as a second
-/// [`primary_button`]. The strip is **centered** in the available width, with `min_inset`
-/// as a floor so a too-wide strip still lines up with the page's content column; the
+/// [`primary_button`]. The strip is **centered** in the available width, and its tabs
+/// move together before it gets nearer to the edges than `min_inset`, the page's margin; the
 /// hairline always spans the full width, so the active tab connects to the content below
 /// it. Returns `true` if the selection changed this frame.
 pub fn tab_bar<T: Copy + PartialEq>(
@@ -1171,16 +1171,14 @@ pub fn tab_bar<T: Copy + PartialEq>(
     tabs: &[(T, &str, Option<crate::icon::Icon>)],
 ) -> bool {
     let mut changed = false;
-    // Center the strip in the available width. Stacking freed real horizontal room (six
-    // tabs now leave ~100px spare in the Settings window), and a left-hugging strip under
-    // all that space reads as an accident rather than a decision. `min_inset` becomes a
-    // floor, so a strip too wide to center still lines up with the content column below.
-    let total: f32 = tabs
-        .iter()
-        .map(|(_, label, _)| tab_width(ui, label))
-        .sum::<f32>()
-        + TAB_GAP * tabs.len().saturating_sub(1) as f32;
-    let lead = ((ui.available_width() - total) * 0.5).max(min_inset);
+    // Center the strip in the available width: a left-hugging one under so much space reads as an accident rather than a decision.
+    // When there's less room, as with seven tabs in Linux's wide font, the tabs move together first and `min_inset` stays. Only then does
+    // the strip take from the margins as well, so that the last tab isn't cut off.
+    let room = ui.available_width();
+    let widths: f32 = tabs.iter().map(|(_, l, _)| tab_width(ui, l)).sum();
+    let gaps = tabs.len().saturating_sub(1).max(1) as f32;
+    let gap = ((room - 2.0 * min_inset - widths) / gaps).clamp(SPACE_2, TAB_GAP);
+    let lead = ((room - widths - gap * gaps) * 0.5).max(SPACE_2);
 
     // Lay the labels out first, remembering each one's rect + state, so the indicators can
     // be painted *after* the hairline — they need to sit on top of it (connecting the tab
@@ -1189,7 +1187,7 @@ pub fn tab_bar<T: Copy + PartialEq>(
     let row = ui
         .horizontal(|ui| {
             ui.add_space(lead);
-            ui.spacing_mut().item_spacing.x = TAB_GAP;
+            ui.spacing_mut().item_spacing.x = gap;
             for &(value, label, icon) in tabs {
                 let selected = *current == value;
                 let resp = tab_label(ui, p, selected, label, icon);
@@ -1365,6 +1363,57 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+
+    /// Every tab can be read and clicked in a window as narrow as Settings', also with a font as wide as Linux's DejaVu Sans. (The one
+    /// that egui brings, made larger, is as wide.) With room, they stand as far apart as ever.
+    #[test]
+    fn tabs_share_the_room_there_is() {
+        let labels = [
+            "General",
+            "Appearance",
+            "Text",
+            "Playback",
+            "AI",
+            "Quick Sort",
+            "Shortcuts",
+        ];
+        // How far the last tab reaches, and how far it is between the first two.
+        let strip = |window: f32, count: usize, larger: f32| {
+            let ctx = egui::Context::default();
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.get_mut("Hack").unwrap().tweak.scale = larger;
+            let family = FontFamily::Name(SEMIBOLD.into());
+            fonts.families.insert(family, vec!["Hack".into()]);
+            ctx.set_fonts(fonts);
+            let icon = crate::icon::Icon::Film;
+            let tabs: Vec<_> = (0..count).map(|n| (n, labels[n], Some(icon))).collect();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(window, 300.0));
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let seen = std::cell::Cell::new((0.0, 0.0));
+            let frame = egui::Frame::none();
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+                    let widths: f32 = tabs.iter().map(|t| tab_width(ui, t.1)).sum();
+                    let p = Palette::new(true);
+                    let row = ui.scope(|ui| tab_bar(ui, &p, &mut 0, PAGE_MARGIN, &tabs));
+                    let wide = row.response.rect.width();
+                    let lead = (window - wide).max(0.0);
+                    let gap = (wide - lead - widths) / (count - 1) as f32;
+                    seen.set((wide, gap));
+                });
+            });
+            seen.get()
+        };
+        assert!((strip(900.0, 7, 1.0).1 - TAB_GAP).abs() < 0.5);
+        for larger in [1.0, 1.15, 1.25] {
+            let (wide, gap) = strip(560.0, 7, larger);
+            assert!(wide <= 560.0 - SPACE_2, "{larger}: {wide}");
+            assert!(gap >= SPACE_2 - 0.5, "{larger}: {gap}");
+        }
+    }
 
     /// A field and a button beside each other are equally tall, whatever the screen's scale and however tall the font's lines are.
     #[test]

@@ -43,7 +43,8 @@ pub fn size_near(size: f32) -> f32 {
     }
 }
 
-/// Whether text files and scene art are part of the library (task #173). `BLAZE_TEXT=1` and `BLAZE_TEXT=0` say so for a try.
+/// Whether text files and scene art are part of the library (task #173). `BLAZE_TEXT=0` takes them out again, should somebody need that before a
+/// release has shown that nobody does. Then it can go.
 pub fn enabled() -> bool {
     // Every test runs with text files, as people will.
     #[cfg(test)]
@@ -51,12 +52,7 @@ pub fn enabled() -> bool {
     #[cfg(not(test))]
     match SWITCHED.load(Ordering::Relaxed) {
         0 => {
-            // On Windows and Linux, once they have all of it.
-            let on = match std::env::var("BLAZE_TEXT").as_deref() {
-                Ok("1") => true,
-                Ok("0") => false,
-                _ => cfg!(target_os = "macos"),
-            };
+            let on = std::env::var("BLAZE_TEXT").as_deref() != Ok("0");
             switch(on);
             on
         }

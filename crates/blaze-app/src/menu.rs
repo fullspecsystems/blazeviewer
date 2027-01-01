@@ -924,8 +924,7 @@ pub struct BuiltMenu {
     /// The Playback ▸ Audio Track flyout (task #99) — same rebuilt-per-file contract
     /// (and the same ⚠ never-disable-the-holder rule) as `subtitle_tracks`.
     pub audio_tracks: Submenu,
-    /// View > Text, filled for the file on the screen by [`fill_text`].
-    pub text: Submenu,
+    pub text: TextItems,
     pub speeds: SpeedMenu,
     pub chapters: Submenu,
     pub titles: Submenu,
@@ -1056,15 +1055,28 @@ pub fn fill_quick_sort(
     let _ = sub.append(&item(ids::QUICK_SORT_SETTINGS, "Configure Slots\u{2026}"));
 }
 
-/// Fill View > Text. `None`: the file on the screen isn't a text.
+/// What goes by the text on the screen.
+pub struct TextItems {
+    /// View > Text.
+    sub: Submenu,
+    /// Image > Rotate Right and Rotate Left. A text has neither.
+    rotate: [MenuItem; 2],
+}
+
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-pub fn fill_text(sub: &Submenu, text: Option<&text_menu::State>, source_keys: &str) {
-    while sub.remove_at(0).is_some() {}
-    match text {
-        Some(text) => append_text(&text.rows(true, source_keys), |row| _ = sub.append(row)),
-        None => {
-            let none = MenuItem::with_id("text_none", "No Text File", false, None);
-            let _ = sub.append(&none);
+impl TextItems {
+    /// `None`: the file on the screen isn't a text.
+    pub fn show(&self, text: Option<&text_menu::State>, source_keys: &str) {
+        let photo = text_menu::is_photo(text);
+        self.rotate.iter().for_each(|i| i.set_enabled(photo));
+        let sub = &self.sub;
+        while sub.remove_at(0).is_some() {}
+        match text {
+            Some(text) => append_text(&text.rows(true, source_keys), |row| _ = sub.append(row)),
+            None => {
+                let none = MenuItem::with_id("text_none", "No Text File", false, None);
+                let _ = sub.append(&none);
+            }
         }
     }
 }
@@ -1654,6 +1666,11 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         ids::PLAY_PAUSE,
         &labeled(keymap, PLAY_PAUSE_LABEL, Action::PlayPause),
     );
+    let rotate = [
+        (ids::ROTATE_RIGHT, "Rotate Right", Action::RotateCw),
+        (ids::ROTATE_LEFT, "Rotate Left", Action::RotateCcw),
+    ]
+    .map(|(id, words, action)| item(id, &labeled(keymap, words, action)));
     let image = Submenu::new("&Image", true);
     let _ = image.append_items(&[
         &next,
@@ -1664,14 +1681,8 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
             &labeled(keymap, "Previous Random", Action::RandomPrev),
         ),
         &sep(),
-        &item(
-            ids::ROTATE_RIGHT,
-            &labeled(keymap, "Rotate Right", Action::RotateCw),
-        ),
-        &item(
-            ids::ROTATE_LEFT,
-            &labeled(keymap, "Rotate Left", Action::RotateCcw),
-        ),
+        &rotate[0],
+        &rotate[1],
         &sep(),
         &compare_pin,
         &compare_toggle,
@@ -1784,7 +1795,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         quick_sort,
         selection,
         audio_tracks,
-        text,
+        text: TextItems { sub: text, rotate },
         speeds,
         chapters,
         titles,
@@ -2247,12 +2258,12 @@ pub fn menu_bar_spec(
                 item(
                     MenuAction::RotateRight,
                     &l("Rotate Right", Action::RotateCw),
-                    true,
+                    text_menu::is_photo(text),
                 ),
                 item(
                     MenuAction::RotateLeft,
                     &l("Rotate Left", Action::RotateCcw),
-                    true,
+                    text_menu::is_photo(text),
                 ),
                 sep(),
                 check(
@@ -2657,7 +2668,7 @@ pub fn build_context_menu(
     let sep = || PredefinedMenuItem::separator();
 
     // What belongs to a text leads, as on the Mac (task #173).
-    let photo = text.is_none_or(|t| t.picture);
+    let photo = text_menu::is_photo(text);
     if let Some(text) = text {
         if text_selected && !photo {
             let _ = menu.append(&item(ids::COPY, "Copy\tCtrl+C"));
@@ -3247,6 +3258,24 @@ mod tests {
             Some(MenuAction::SortSelected(3))
         );
         assert_eq!(action_for("sort_selected:x"), None);
+    }
+
+    /// A text can't be rotated. Its picture can, and a photo.
+    #[test]
+    fn a_text_has_no_rotate() {
+        let built = build_menu(&Keymap::defaults());
+        let mut text = text_menu::State::SAMPLE;
+        let can = || built.text.rotate.each_ref().map(|i| i.is_enabled());
+        assert_eq!(can(), [true; 2]);
+        built.text.show(Some(&text), "");
+        assert_eq!(can(), [false; 2]);
+        text.picture = true;
+        built.text.show(Some(&text), "");
+        assert_eq!(can(), [true; 2]);
+        text.picture = false;
+        built.text.show(Some(&text), "");
+        built.text.show(None, "");
+        assert_eq!(can(), [true; 2]);
     }
 
     /// View > Show: every kind that's switched on has an item, whose id leads back to it. What Blaze can't show has none.

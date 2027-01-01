@@ -278,7 +278,7 @@ JD said yes to a mock-up on 1 January 2027.
 
 1 January 2027, Rowan: Phase 1, on the branch `text-support`. The order is loose files first, then the thin slice on the Mac, then the other encodings. Scene art can be built beside them.
 
-**State at 1 January 2027, Rowan, later the same day.** On `next`. On the Mac text is on by itself, and `BLAZE_TEXT=0` switches it off. On Windows and Linux it's behind `BLAZE_TEXT=1` until the shells are done. Tests always run with text on. `docs/where-code-goes.md` says where everything is.
+**State at 1 January 2027, Rowan, later the same day.** On `next`. Text is on by itself on all three systems, and `BLAZE_TEXT=0` switches it off. That switch can go once a release with it has been out for a while. Tests always run with text on. `docs/where-code-goes.md` says where everything is.
 
 Done in the core, for every system:
 
@@ -291,11 +291,11 @@ Done in the core, for every system:
 - **JSON** (phase 5) with a line for each value, and its source first. **Markdown** (phase 6) as a page first. Option-Command-U or Ctrl+U goes between the two (`Action::ShowSource`), as browsers show a page's source.
 - **DOS files** look as they did: VGA's font is made into a TrueType font in memory (`blaze-ansi/src/outline.rs`).
 
-Done on the Mac: the text view, its Text tab, the field for finding, View > Text and the menu of a right-click, Browse's menu of kinds, and Markdown's page. Armin builds all of that for Windows and Linux. The text view itself is there.
+Done on the Mac: the text view, its Text tab, the field for finding, View > Text and the menu of a right-click, Browse's menu of kinds, and Markdown's page. All of that is there on Windows and Linux as well.
 
 Still to do:
 
-- **On Windows and Linux:** the menu of kinds, View > Text, Markdown's page, what Narrator reads, and Reduce Motion on Linux. The text view, its Text tab, finding, the DOS font and Reduce Motion on Windows are there.
+- **On Windows and Linux:** what Narrator and Orca read of a text, and Reduce Motion on Linux. Then, in the real window: touch, an input method, AltGr, full screen, and Browse beside a text. Opening a Markdown page of 1.7 MB holds the window's thread for 66 ms, once.
 - **VoiceOver** reads the lines on the screen, and not past them.
 - **An `.nfo` with colour codes inside an archive** stays text. What a look into a file has said is kept by its place on a drive, and an entry has none.
 - **A picture's text beside it.** It needs a mock-up first.
@@ -304,11 +304,19 @@ Still to do:
 - **The gate:** in an optimized build on a Mac Studio, a text that nobody has opened has its first lines in the core 0.38 ms after the key (p99 of 299), and a step of scrolling takes 0.03 ms (p99 of 20,000). Not measured: what the view adds to that, and the next photo's latency in a mixed folder.
 - **Before a release:** whether Blaze offers itself for text files in Finder and Explorer.
 
-**Scene art, state at 1 January 2027, Fabio.** Phase 7, on the branch `scene-art`, behind `BLAZE_TEXT=1` like the rest.
+**Windows and Linux, state at 1 January 2027, Armin.** Everything is in `crates/blaze-app`, and the two systems share all but what's named here.
+
+- **The page** (`text_page.rs`, `text_page/`) is drawn into a texture of its own, below every other layer. `blaze-hud/src/text_lines.rs` has the fonts and places the letters with cosmic-text.
+- **Markdown** (`text_page/markdown/`): `sheet.rs` makes the core's blocks into pieces, `lay.rs` places those near the screen, `roll.rs` scrolls with guessed heights for the others, `pictures.rs` reads the pictures of the page's own folder, and `paint.rs` draws.
+- **The menu of kinds:** `kinds_menu.rs` has the rows and the keys. Windows draws it in `browse_native/kinds.rs`, a window of its own with real check boxes for Narrator, and egui in `browse_egui/kinds.rs`.
+- **View > Text** and the menu of a right-click: `text_menu.rs`. Linux has a Text menu instead, as its menus have no flyouts.
+- Tried in the ARM64 VM with real mouse and keys, light and dark: the page and its scroll bar, selecting, copying, Find, the Text tab, the menu of kinds, View > Text, Markdown's links and headings, and the picture of an `.nfo`. On Linux only the tests have run, and nobody has seen it there.
+
+**Scene art, state at 1 January 2027, Fabio.** Phase 7, on by itself like the rest.
 
 - `crates/blaze-ansi`: bytes in, cells out, and any part of the picture drawn at any size from the cells. ANSI with SAUCE, BinaryText, XBIN, and the files of Artworx (`.adf`), iCE Draw (`.idf`) and TundraDraw (`.tnd`). No I/O, no unsafe code, no dependencies, and every size is checked before anything is allocated. Four fuzz targets (`ansi_play`, `sauce`, `xbin`, `scene_editors`), run by hand so far, without a crash.
 - `blaze-decode/src/scene.rs` gives Blaze the picture. `.ans`, `.ice`, `.xb`, `.idf` and `.tnd` are pictures by name. A `.bin` is one when it has a record, XBIN's magic or looks like a screen's memory, and is asked after the karaoke song and the disc image. An `.adf` is one when it begins as Artworx does, as an Amiga disk has that ending too. `.nfo`, `.diz` and `.asc` are text, and a picture only with colour codes or a record that says so.
-- In the viewer: Details from the record, Copy Text from the cells, a sharp redraw when zoomed. A piece at least two windows tall starts as wide as the window, from its top: Up, Down, the wheel and the Page keys move through it, Left and Right change files, Fit shows the whole and Fit again the width. `BLAZE_LONG_ART=0` switches that off. Blinking text blinks while the whole piece is on screen, and stands still when zoomed or with Reduce Motion (Mac only so far).
+- In the viewer: Details from the record, Copy Text from the cells, a sharp redraw when zoomed. A piece at least two windows tall starts as wide as the window, from its top: Up, Down, the wheel and the Page keys move through it, Left and Right change files, Fit shows the whole and Fit again the width. `BLAZE_LONG_ART=0` switches that off. Blinking text blinks while the whole piece is on screen, and stands still when zoomed or with Reduce Motion (Mac and Windows so far).
 - P plays a piece at a modem's speed: 2,400, 14,400 (where it starts) or 28,800 baud, with Shift+, and Shift+. for a slower or faster one. Only pieces made of codes play. A long one plays on the rows the window holds and scrolls like a terminal. It never starts by itself, and anything that changes the view or the item ends it. `scene_play.rs` has the part without a clock and the worker.
 - A ZIP's `FILE_ID.DIZ`, core only: the worker that looks into a ZIP for its card reads it too (at its top, 8 KB at most, unencrypted, one file unpacked) and draws it in the DOS font into `Inside.diz`, a small picture and its words. Neither shell shows it yet.
 - Two findings of the review of the text branch, fixed: a piece no longer takes a film of its name for its own (`video::is_photo` is the one rule for the scan and the filing), and a file over 16 MB with one of the endings is refused by its size before it's read.
@@ -319,4 +327,4 @@ Still to do:
 - Measured on a Mac Studio: the corpus's 2,500-column piece fitted to 2,560 by 1,440 in 121 ms with 25 MB for the process. In the macOS 27 test Mac a long piece is sharp 35 to 45 ms after it lands.
 - Seen in the macOS 27 test Mac with pieces of my own: landing, Page Down and Up, Fit both ways, blinking, Details, a `.bin`, and playing (the hint, both messages, pause, a faster modem, the scrolling, the end, once more, and Esc). Not tried there: the wheel, and the message Fit shows.
 
-Still to do: the DIZ on the card in both shells (`DoorCardView.swift`, `panels_ui::door_card`), once JD has seen the mock-up, and Reduce Motion on Windows and Linux (Armin). The speed of playing isn't kept between sittings, and VT100 animations are another terminal and not played. The plan's "two looks, one toggle" is a setting, `ansi_art_look` (as the file says, DOS screen, square pixels), and the core follows it: the decoder is told at the start and on every change, and the pieces, and only they, are drawn again. It has no row in either Settings window yet, so today it's a line in `settings.toml`: the Mac's row in Settings > Text waits for JD's yes, and egui's comes after it. Blinking against bright backgrounds stays as each file says: the engine can be told, and nothing tells it (Rowan, 2027-01-01). While the half without the text is up, or a piece plays, a change of the window's size finds a picture of its own on screen and stashes nothing (the renderer says so once). All of it is behind `BLAZE_TEXT=1`, so nothing is in the changelog or the website handoff yet. A `.bin` or an `.adf` inside an archive isn't listed. Nothing of this has run on Windows or Linux beyond the type check.
+Still to do: the DIZ on the card in both shells (`DoorCardView.swift`, `panels_ui::door_card`), once JD has seen the mock-up, and Reduce Motion on Linux (Armin). Windows has it. The speed of playing isn't kept between sittings, and VT100 animations are another terminal and not played. The plan's "two looks, one toggle" is a setting, `ansi_art_look` (as the file says, DOS screen, square pixels), and the core follows it: the decoder is told at the start and on every change, and the pieces, and only they, are drawn again. It has no row in either Settings window yet, so today it's a line in `settings.toml`: the Mac's row in Settings > Text waits for JD's yes, and egui's comes after it. Blinking against bright backgrounds stays as each file says: the engine can be told, and nothing tells it (Rowan, 2027-01-01). While the half without the text is up, or a piece plays, a change of the window's size finds a picture of its own on screen and stashes nothing (the renderer says so once). All of it is behind `BLAZE_TEXT=1`, so nothing is in the changelog or the website handoff yet. A `.bin` or an `.adf` inside an archive isn't listed. Nothing of this has run on Windows or Linux beyond the type check.

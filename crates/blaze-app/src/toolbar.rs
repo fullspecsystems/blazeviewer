@@ -78,6 +78,8 @@ pub struct ToolbarState {
     pub browse: Option<bool>,
     /// The current item is an individual file that can be deleted.
     pub can_delete: bool,
+    /// A text can't be rotated (task #173).
+    pub can_rotate: bool,
 }
 
 /// How far the accent color has filled the slideshow's button, in its own steps: the state is compared each
@@ -545,7 +547,7 @@ pub fn toolbar(
                         &p,
                         Icon::RotateLeft,
                         false,
-                        true,
+                        st.can_rotate,
                         false,
                         None,
                         &tip("Rotate left", Action::RotateCcw),
@@ -559,7 +561,7 @@ pub fn toolbar(
                         &p,
                         Icon::RotateRight,
                         false,
-                        true,
+                        st.can_rotate,
                         false,
                         None,
                         &tip("Rotate right", Action::RotateCw),
@@ -692,6 +694,7 @@ fn sample(dark: bool, part: f32) -> ToolbarState {
         tree_visible: false,
         browse: None,
         can_delete: true,
+        can_rotate: true,
     }
 }
 
