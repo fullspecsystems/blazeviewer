@@ -394,9 +394,15 @@ mod tests {
         let started = std::time::Instant::now();
         let flow = font.flow(&text, &kinds, &rooms, PLAIN);
         let took = started.elapsed();
-        // How many are in the last one, and whether a tall one is among them, goes by the computer's font.
-        let (_, full) = flow.rows.split_last().unwrap();
-        assert!(full.iter().all(|r| r.height > 60.0), "each has its room");
+        // A paragraph this long is wrapped in parts, and each part ends with a short row. How many pictures that one has goes by the computer's font.
+        for row in &flow.rows {
+            let begun = rooms.iter().skip_while(|r| r.from < row.from);
+            let mut begun = begun.take_while(|r| r.from < row.to);
+            assert!(begun.all(|r| r.height <= row.baseline), "each has its room");
+        }
+        let low = flow.rows.iter().filter(|r| r.height <= 60.0).count();
+        println!("{} rows, {low} low", flow.rows.len());
+        assert!(low < flow.rows.len() / 20, "{low}");
         assert!(took < 12 * plain, "{took:?}, and {plain:?} without them");
     }
 
