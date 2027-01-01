@@ -79,6 +79,8 @@ mod foreground;
 mod hud_gallery;
 #[cfg(windows)]
 mod keyboard_layout;
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+mod kinds_menu;
 mod live_audio;
 mod md;
 mod menu;
@@ -4328,6 +4330,7 @@ impl App {
         // tracks it through the same per-tick MenuState diff.
         state.show_archives = self.core.settings.show_archives;
         state.show_audio = self.core.settings.show_audio;
+        (state.viewed, state.code_by_folder) = self.core.viewed_kinds();
         state.play_folder = self.core.settings.play_folder;
         state.go_to_page_enabled = self.core.pdf_page_count() > 1;
         // A live video owns Space (task #94), so the menu's Next / Play/Pause hints swap
@@ -4357,9 +4360,13 @@ impl App {
             c.fullscreen.set_checked(state.fullscreen);
             c.slideshow.set_checked(state.slideshow);
             c.toolbar.set_checked(state.show_toolbar);
-            c.show_archives.set_checked(state.show_archives);
-            if let Some(a) = &c.show_audio {
-                a.set_checked(state.show_audio);
+            for (kind, item) in &c.shown {
+                let (words, on) = menu::kind_state(*kind, state);
+                item.set_checked(on);
+                // Only these words ever change.
+                if *kind == blaze_app_core::media::Media::Code {
+                    item.set_text(menu::mnemonic_safe(&words));
+                }
             }
             if let Some(p) = &c.play_folder {
                 p.set_checked(state.play_folder);
@@ -4634,6 +4641,11 @@ impl App {
             }
             MenuAction::Browse => {
                 self.core.toggle_browse();
+                self.sync_browse();
+            }
+            MenuAction::ShowKind(kind) => {
+                let on = self.core.viewed_kinds().0.has(kind);
+                self.core.view_kind(kind, !on);
                 self.sync_browse();
             }
             // muda flips a check item by itself when it's chosen: Browse as List chosen while it's a list would be
@@ -8763,7 +8775,7 @@ mod tests {
     fn resolve_explicit_filters_unsupported_and_keeps_order() {
         let src = Source::Explicit(vec![
             PathBuf::from("/p/a.jpg"),
-            PathBuf::from("/p/notes.txt"),
+            PathBuf::from("/p/notes.xyz"),
             PathBuf::from("/p/b.png"),
         ]);
         let (paths, root, scan_root, recursive) =
@@ -8790,7 +8802,7 @@ mod tests {
             "a/one.png",
             "a/b/two.webp",
             "a/b/c/three.gif",
-            "a/notes.txt",
+            "a/notes.xyz",
         ] {
             fs::write(dir.join(rel), b"x").expect("seed");
         }
@@ -8811,7 +8823,7 @@ mod tests {
                 dir.join("a/one.png"),
                 dir.join("top.jpg"),
             ],
-            "a recursive scan finds every image (sorted), ignoring the .txt"
+            "a recursive scan finds every image (sorted), ignoring the .xyz"
         );
 
         let _ = fs::remove_dir_all(&dir);
@@ -8838,7 +8850,7 @@ mod tests {
         for rel in images {
             fs::write(dir.join(rel), b"x").expect("seed");
         }
-        fs::write(dir.join("notes.txt"), b"x").expect("seed"); // non-image, must be skipped
+        fs::write(dir.join("notes.xyz"), b"x").expect("seed"); // non-image, must be skipped
 
         let got = sorted_image_walk(&dir, true);
 
@@ -8848,7 +8860,7 @@ mod tests {
         expected.sort_by(|a, b| scan::path_cmp(a, b));
         assert_eq!(
             got, expected,
-            "streaming walk order must equal the deck sort (path_cmp), skipping the .txt"
+            "streaming walk order must equal the deck sort (path_cmp), skipping the .xyz"
         );
         // Spell out the load-bearing boundary: a folder's own photos come before anything in
         // its subfolders — so the root files `a.jpg` / `z.jpg` precede the subfolder photos.
@@ -8921,7 +8933,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("blaze_scan_progress_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sub")).expect("mkdir");
-        for rel in ["a.jpg", "b.png", "sub/c.webp", "notes.txt"] {
+        for rel in ["a.jpg", "b.png", "sub/c.webp", "notes.xyz"] {
             fs::write(dir.join(rel), b"x").expect("seed");
         }
 
@@ -8929,7 +8941,7 @@ mod tests {
         let mut out = Vec::new();
         scan::collect_images(&dir, true, scan::Shown::ALL, Some(&progress), &mut out);
 
-        assert_eq!(out.len(), 3, "three supported images (the .txt is skipped)");
+        assert_eq!(out.len(), 3, "three supported images (the .xyz is skipped)");
         assert_eq!(
             progress.found(),
             out.len(),

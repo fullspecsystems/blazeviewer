@@ -176,6 +176,8 @@ windows = { version = "0.62", features = [
     # IDropTarget's key state: files dropped on Browse (task #360).
     "Win32_System_SystemServices",
     "Win32_Graphics_Gdi",
+    # Round corners for the menu of kinds.
+    "Win32_Graphics_Dwm",
     # Which monitors the drawing card drives, so a restored window is first made on one of them (src/render_monitor.rs).
     "Win32_Graphics_Dxgi",
     # GlobalMemoryStatusEx / MEMORYSTATUSEX: query available physical RAM for the

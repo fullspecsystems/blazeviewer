@@ -18,6 +18,7 @@
 //! registered accelerator would double-fire.
 
 use blaze_app_core::command_target::{FileCommand, FileCommands};
+use blaze_app_core::media::Media;
 use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 
 use crate::action::Action;
@@ -95,6 +96,8 @@ pub mod ids {
     pub const SHOW_ARCHIVES: &str = "show_archives";
     /// Matches `Action::ShowAudio.id()` (task #179).
     pub const SHOW_AUDIO: &str = "show_audio";
+    /// View ▸ Show: a kind of files without an action of its own, followed by its number (task #290).
+    pub const SHOW_KIND_PREFIX: &str = "show_kind_";
     /// Matches `Action::PlayFolder.id()` (task #179).
     pub const PLAY_FOLDER: &str = "play_folder";
     /// Matches `Action::ShowTranscript.id()` (task #293).
@@ -414,6 +417,8 @@ pub enum MenuAction {
     Recursive,
     ShowArchives,
     ShowAudio,
+    /// View ▸ Show: the viewer stops on this kind of files, or passes over them.
+    ShowKind(Media),
     PlayFolder,
     ShowTranscript,
     Refresh,
@@ -469,6 +474,7 @@ pub fn shell_runs(action: MenuAction) -> bool {
         MenuAction::NewFolder | MenuAction::PutChecked(_) | MenuAction::Browse => true,
         MenuAction::Selection(Action::BrowseGrid | Action::BrowseList) => true,
         MenuAction::BrowseSidebar | MenuAction::SelectChecked => true,
+        MenuAction::ShowKind(_) => true,
         #[cfg(all(unix, not(target_os = "macos")))]
         MenuAction::DiscTitles => true,
         _ => false,
@@ -497,6 +503,7 @@ impl MenuAction {
             MenuAction::SelectChecked => Action::SelectAll,
             MenuAction::NewFolder
             | MenuAction::BrowseSidebar
+            | MenuAction::ShowKind(_)
             | MenuAction::Browse
             | MenuAction::PutChecked(_) => Action::Refresh,
             MenuAction::Exit => Action::Quit,
@@ -676,18 +683,54 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
                 | Action::BrowseList
                 | Action::GoToFolder),
             ) => MenuAction::Selection(a),
-            _ => {
-                let slot = other.strip_prefix(SORT_SELECTED_PREFIX)?.parse().ok()?;
-                MenuAction::SortSelected(slot)
-            }
+            _ => match other.strip_prefix(SHOW_KIND_PREFIX) {
+                Some(kind) => {
+                    let kind: usize = kind.parse().ok()?;
+                    MenuAction::ShowKind(*Media::ALL.get(kind)?)
+                }
+                None => {
+                    let slot = other.strip_prefix(SORT_SELECTED_PREFIX)?.parse().ok()?;
+                    MenuAction::SortSelected(slot)
+                }
+            },
         },
     };
     Some(action)
 }
 
+/// The kinds of files in View ▸ Show (task #290), as far as they're switched on. Each one's item: archives and audio have an
+/// action, which somebody can give a key. What Blaze can't show isn't in it.
+pub fn shown_kinds() -> impl Iterator<Item = (Media, MenuAction)> {
+    let on = |kind: &Media| match kind {
+        Media::Audio => blaze_app_core::audio::enabled(),
+        Media::Code => blaze_app_core::text_file::enabled(),
+        Media::Other => false,
+        _ => true,
+    };
+    Media::ALL.into_iter().filter(on).map(|kind| {
+        let action = match kind {
+            Media::Archive => MenuAction::ShowArchives,
+            Media::Audio => MenuAction::ShowAudio,
+            _ => MenuAction::ShowKind(kind),
+        };
+        (kind, action)
+    })
+}
+
+/// A kind's words there, and whether it has a check mark. Code and data can go by the folder, which is neither on nor off. Neither
+/// Windows' menus nor ours have a mark for that, as the Mac's do, so the words say it, with the word that Settings has.
+pub fn kind_state(kind: Media, s: &crate::contract::MenuState) -> (String, bool) {
+    let by_folder = kind == Media::Code && s.code_by_folder;
+    let words = match by_folder {
+        true => format!("{} (Automatic)", kind.words()),
+        false => kind.words().into(),
+    };
+    (words, s.viewed.has(kind) && !by_folder)
+}
+
 /// A folder's name may hold an `&`, which a Windows menu would take for the next letter's
 /// underline ("Beta & Co" showed as "Beta  Co" with the C underlined). muda passes it through.
-fn mnemonic_safe(name: &str) -> String {
+pub fn mnemonic_safe(name: &str) -> String {
     name.replace('&', "&&")
 }
 
@@ -796,10 +839,8 @@ pub struct ViewChecks {
     pub fill: CheckMenuItem,
     pub original: CheckMenuItem,
     pub recursive: CheckMenuItem,
-    /// View ▸ Show ▸ Archives (task #104): checked while archives show as folder doors.
-    pub show_archives: CheckMenuItem,
-    /// View ▸ Show ▸ Audio Files (task #179), only while audio is switched on.
-    pub show_audio: Option<CheckMenuItem>,
+    /// View ▸ Show: the kinds of files that the viewer stops on (task #290).
+    pub shown: Vec<(Media, CheckMenuItem)>,
     /// Playback ▸ Play Folder (task #179), likewise.
     pub play_folder: Option<CheckMenuItem>,
     pub fullscreen: CheckMenuItem,
@@ -1418,17 +1459,25 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         ids::RECURSIVE,
         &labeled(keymap, "Recursive (This Folder)", Action::Recursive),
     );
-    // Show archives as browsable folder doors (task #104) — unbound by default, so no hint.
-    let show_archives = check_item(ids::SHOW_ARCHIVES, "Archives");
-    // View ▸ Show: what browsing lists besides pictures and videos. Audio Files only while
-    // audio is switched on (task #179).
-    let show_audio =
-        blaze_app_core::audio::enabled().then(|| check_item(ids::SHOW_AUDIO, "Audio Files"));
+    // View ▸ Show: the kinds of files that the viewer stops on (task #290).
     let show = Submenu::new("Show", true);
-    let _ = show.append(&show_archives);
-    if let Some(a) = &show_audio {
-        let _ = show.append(a);
-    }
+    let shown: Vec<_> = shown_kinds()
+        .map(|(kind, action)| {
+            let words = mnemonic_safe(kind.words());
+            let item = match action {
+                MenuAction::ShowKind(_) => {
+                    let number = kind as usize;
+                    check_item(&format!("{}{number}", ids::SHOW_KIND_PREFIX), &words)
+                }
+                _ => {
+                    let action = action.to_action();
+                    check_item(action.id(), &labeled(keymap, &words, action))
+                }
+            };
+            let _ = show.append(&item);
+            (kind, item)
+        })
+        .collect();
     // Derive the hint from the keymap (F is the primary now, cross-platform), not a hardcoded
     // F11 — so the menu, the help overlay, and the toolbar's exit toast all advertise one key.
     let fullscreen = check_item(
@@ -1693,8 +1742,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
             fill,
             original,
             recursive,
-            show_archives,
-            show_audio,
+            shown,
             play_folder,
             fullscreen,
             slideshow,
@@ -2009,19 +2057,8 @@ pub fn menu_bar_spec(
                     s.recursive,
                 ),
                 // Windows has these in a View ▸ Show submenu; this menu has no submenus, so they
-                // keep their full names here.
-                check(
-                    MenuAction::ShowArchives,
-                    "Show Archives",
-                    true,
-                    s.show_archives,
-                ),
-                check(
-                    MenuAction::ShowAudio,
-                    "Show Audio Files",
-                    true,
-                    s.show_audio,
-                ),
+                // keep their full names here. All of them are put in this one's place below.
+                check(MenuAction::ShowArchives, "", true, false),
                 item(MenuAction::Refresh, &l("Refresh", Action::Refresh), true),
                 check(MenuAction::Slideshow, "Slideshow\tS", true, s.slideshow),
                 // Retitled in Export mode, where `[` / `]` step the quality (task #89).
@@ -2296,14 +2333,29 @@ pub fn menu_bar_spec(
             });
         }
     }
-    // Audio Files only while audio is switched on (task #179).
+    // The kinds of files, as in View ▸ Show on Windows (task #290).
+    for g in &mut groups {
+        let here = |r: &MenuRow| matches!(r, MenuRow::Item { action, .. } if *action == MenuAction::ShowArchives);
+        if let Some(at) = g.items.iter().position(here) {
+            let kinds = shown_kinds().map(|(kind, action)| {
+                let (words, on) = kind_state(kind, s);
+                let hint = match action {
+                    MenuAction::ShowKind(_) => String::new(),
+                    _ => l("", action.to_action()),
+                };
+                check(action, &format!("Show {words}{hint}"), true, on)
+            });
+            g.items.splice(at..=at, kinds);
+        }
+    }
+    // Play Folder only while audio is switched on (task #179).
     if !blaze_app_core::audio::enabled() {
         for g in &mut groups {
             g.items.retain(|r| {
                 !matches!(
                     r,
                     MenuRow::Item {
-                        action: MenuAction::ShowAudio | MenuAction::PlayFolder,
+                        action: MenuAction::PlayFolder,
                         ..
                     }
                 )

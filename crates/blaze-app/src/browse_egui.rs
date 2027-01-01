@@ -17,6 +17,8 @@ use crate::browse_pane::{self, Event, EDGE_IN, EDGE_OUT};
 use crate::browse_places;
 use blaze_app_core::browse_picks::Pick;
 
+mod kinds;
+
 const ROW_H: f32 = 24.0;
 /// The line at the foot: the count and the size.
 const FOOT_H: f32 = 30.0;
@@ -83,6 +85,10 @@ pub struct EguiBrowse {
     row_h: Option<f32>,
     /// The row clicked last, and when: a double-click is two clicks on the same one, close together.
     last_click: Option<(u64, usize, std::time::Instant)>,
+    /// The menu of kinds, while it's open.
+    kinds_open: Option<kinds::Open>,
+    /// Where its button was last drawn.
+    kinds_at: Option<Rect>,
 }
 
 /// The rows' version, how many are selected and how many checked: when those change, the row menu's Check is asked again.
@@ -134,10 +140,11 @@ impl EguiBrowse {
         self.address_text = Some(text);
     }
 
-    /// A field of the pane has the keyboard: the filter, or a row's name.
+    /// A field of the pane has the keyboard: the filter, or a row's name. Or the menu of kinds.
     pub fn typing(&self) -> bool {
         self.filter_focused
             || self.address_focused
+            || self.kinds_open.is_some()
             || self.renaming.as_ref().is_some_and(|r| r.focused)
     }
 }
@@ -183,6 +190,10 @@ pub fn pane(
         egui::pos2(width.min(screen.width()), screen.bottom()),
     );
     let view = core.browse_view();
+    // A press that closes it does nothing else.
+    let menu_was_open = state.kinds_open.is_some();
+    let of_menu = || crate::kinds_menu::rows(core, view.all_files);
+    kinds::menu(ctx, &p, of_menu, state, events);
     // A name's field goes with its file when the rows change, and ends when the file isn't listed any more. Not while the
     // folder is being read, when there may be no rows for a moment.
     if let Some(n) = state.renaming.as_mut() {
@@ -307,6 +318,7 @@ pub fn pane(
                     rect.contains(at) && !checked_bar_rect.is_some_and(|b| b.contains(at))
                 })
                 && !state.filter_focused
+                && !menu_was_open
             {
                 events.push(Event::TakeKeys(true));
             }
@@ -521,7 +533,8 @@ fn filter(
         .x;
     let view_w = view_w.max((usual + 24.0).clamp(80.0, 220.0));
     let words_w = viewed_w(ui) + 6.0;
-    let own_line = ui.available_width() - 2.0 * PAD - view_w - words_w - 12.0 < 140.0;
+    let kinds = 6.0 + kinds::SIDE;
+    let own_line = ui.available_width() - 2.0 * PAD - view_w - words_w - 12.0 - kinds < 140.0;
     let eye_alone = own_line && ui.available_width() - 2.0 * PAD < words_w + view_w;
     ui.horizontal(|ui| {
         ui.add_space(PAD);
@@ -531,6 +544,8 @@ fn filter(
         } else {
             current_w + view_w + 8.0
         };
+        let kinds = crate::kinds_menu::Button::of(core);
+        let beside = beside + 6.0 + kinds::width(ui, kinds);
         let width = ui.available_width() - 2.0 * PAD - 16.0 - beside;
         let field =
             blaze_ui::text_field(ui, &mut state.filter, "Filter by name").desired_width(width);
@@ -573,6 +588,8 @@ fn filter(
                 events.push(Event::Escape);
             }
         }
+        ui.add_space(6.0);
+        kinds::button(ui, p, kinds, state);
         if !own_line {
             ui.add_space(8.0);
             view_buttons(ui, p, core, view, eye_alone, events);
@@ -2561,6 +2578,9 @@ mod tests {
 
     impl Bench {
         fn new(files: usize) -> Self {
+            // As on the window's thread. Without it, asking Windows for the name of a file's type now and then ends the program.
+            #[cfg(windows)]
+            let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
             let folder = tempfile::tempdir().unwrap();
             let mut core = AppCore::new_host(blaze_app_core::Viewport {
                 width: 1400,
@@ -2691,6 +2711,31 @@ mod tests {
                 Event::Rename { what, name } => Some((what.name(), name.clone())),
                 _ => None,
             })
+        }
+
+        /// Where the menu of kinds' button is, by where it was last drawn.
+        fn kinds_button(&self) -> egui::Pos2 {
+            self.state.kinds_at.unwrap().center()
+        }
+
+        /// The menu's left upper corner.
+        fn kinds_corner(&self) -> egui::Pos2 {
+            let x = self.state.kinds_at.unwrap().right() - crate::kinds_menu::WIDTH as f32;
+            egui::pos2(x, self.state.kinds_at.unwrap().bottom() + 4.0)
+        }
+
+        fn kinds_asked(&mut self) -> Vec<crate::kinds_menu::Asked> {
+            let asked = self.events.iter().filter_map(|e| match e {
+                Event::Kinds(asked) => Some(*asked),
+                _ => None,
+            });
+            asked.collect()
+        }
+
+        fn apply(&mut self) {
+            for event in std::mem::take(&mut self.events) {
+                browse_pane::apply(&mut self.core, event);
+            }
         }
 
         fn press(&mut self, at: egui::Pos2) {
@@ -2872,5 +2917,90 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Where the menu of kinds draws these words.
+    fn said(bench: &mut Bench, words: &str) -> bool {
+        bench.texts().iter().any(|t| t.0 == words)
+    }
+
+    /// Two pictures, a film and a text, with the menu open.
+    fn kinds_bench() -> Bench {
+        blaze_app_core::text_file::switch(true);
+        let mut bench = Bench::new(2);
+        bench.write("clip.mp4");
+        bench.write("notes.txt");
+        bench.core.browse_refresh();
+        bench.until(4);
+        bench.frames();
+        assert!(!said(&mut bench, "In the Viewer"));
+        let button = bench.kinds_button();
+        bench.press(button);
+        assert!(said(&mut bench, "In the Viewer"));
+        bench
+    }
+
+    #[test]
+    fn the_menu_of_kinds_has_the_keys_and_stays_for_a_second_one() {
+        use crate::kinds_menu::Asked;
+        use blaze_app_core::media::Media;
+        let mut bench = kinds_bench();
+        assert!(bench.state.typing(), "the keys are the menu's");
+        bench.events.clear();
+        // All Files, Photos, and Space unchecks them.
+        for key in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::Space] {
+            bench.key(key);
+        }
+        let asked = bench.kinds_asked();
+        assert_eq!(asked, [Asked::List(Media::Photo, false)], "once");
+        bench.apply();
+        bench.until(2);
+        bench.frames();
+        assert!(said(&mut bench, "In the Viewer"), "it's still open");
+        bench.key(egui::Key::Space);
+        assert_eq!(bench.kinds_asked(), [Asked::List(Media::Photo, true)]);
+        bench.apply();
+        bench.key(egui::Key::ArrowRight);
+        bench.key(egui::Key::Enter);
+        assert_eq!(bench.kinds_asked(), [Asked::View(Media::Photo, false)]);
+        assert!(!said(&mut bench, "In the Viewer"), "Return closes it");
+        assert!(!bench.state.typing());
+    }
+
+    #[test]
+    fn a_click_beside_the_menu_of_kinds_only_closes_it() {
+        let mut bench = kinds_bench();
+        bench.events.clear();
+        // On the rows, far from the menu.
+        bench.press(egui::pos2(300.0, 300.0));
+        assert!(!said(&mut bench, "In the Viewer"));
+        assert_eq!(bench.events, [], "nothing was selected or opened by it");
+        let button = bench.kinds_button();
+        bench.press(button);
+        bench.events.clear();
+        assert!(said(&mut bench, "In the Viewer"));
+        bench.key(egui::Key::Escape);
+        assert!(!said(&mut bench, "In the Viewer"));
+        assert!(bench.events.is_empty(), "Esc is for the menu alone");
+    }
+
+    #[test]
+    fn a_click_in_the_menu_of_kinds_checks_it() {
+        use crate::kinds_menu::{self as model, Asked};
+        use blaze_app_core::media::Media;
+        let mut bench = kinds_bench();
+        bench.events.clear();
+        let rows = model::rows(&bench.core, bench.core.browse_view().all_files);
+        let (tops, _) = model::tops(&rows);
+        let video = rows.iter().position(|r| r.kind == Some(Media::Video));
+        let y = tops[video.unwrap()] + model::ROW / 2.0;
+        let corner = bench.kinds_corner();
+        let at = |x: f64| corner + egui::vec2(x as f32, y as f32);
+        bench.press(at(60.0));
+        assert_eq!(bench.kinds_asked(), [Asked::List(Media::Video, false)]);
+        bench.events.clear();
+        bench.press(at(model::WIDTH - 20.0));
+        assert_eq!(bench.kinds_asked(), [Asked::View(Media::Video, false)]);
+        assert!(said(&mut bench, "In the Viewer"));
     }
 }
