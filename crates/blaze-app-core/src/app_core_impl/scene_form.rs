@@ -160,8 +160,9 @@ impl AppCore {
         if state.art_text.as_ref().is_some_and(|(of, _)| stale(of)) {
             state.art_text = None;
         }
-        let gone = |(of, since): &(PathBuf, Instant)| stale(of) || now >= *since + SOON;
-        if state.art_turning.as_ref().is_some_and(gone) {
+        // For as long as its picture takes: until then nobody has seen the file, and nothing
+        // is done with it (`art_is_on_its_way`). Only its letters stop waiting after a while.
+        if state.art_turning.as_ref().is_some_and(|(of, _)| stale(of)) {
             state.art_turning = None;
         }
         let Some(look) = state.art_look.as_ref() else {
@@ -203,7 +204,10 @@ impl AppCore {
         match picture {
             true => crate::text_file::proven::say(&path, LibraryItemKind::Image),
             // Its name counts again, and that says it's a text.
-            false => crate::text_file::proven::unsay(&path),
+            false => {
+                crate::text_file::proven::unsay(&path);
+                self.scene_art.art_turning = None;
+            }
         }
         // The look's answer stays: as a text again, Show Source leads back to the picture.
         self.scene_art.art_text = Some((path, true));
@@ -225,8 +229,10 @@ mod tests {
         core.source.path(item).unwrap().to_path_buf()
     }
 
-    /// Item `item` is what's on screen now, with nothing else on its way.
+    /// Item `item` is what's on screen now, with nothing else on its way: the deck is at it,
+    /// so that it's also where Blaze is when the file is read anew.
     fn land(b: &mut crate::app_core_impl::text_file::tests::Bench, item: usize) {
+        b.core.playlist.jump_to(item);
         b.core.target_item = Some(item);
         b.core.mark_resolved(item);
     }
@@ -341,6 +347,34 @@ mod tests {
         b.settle();
         assert_eq!(b.texts(), ["just words"]);
         assert_eq!(b.core.text_shows_source(), None);
+    }
+
+    /// On a drive that takes its time, the picture may be long in coming after the look has
+    /// said it's art. Nobody has seen the file for all that time, so nothing is done with it,
+    /// and its letters aren't what's shown meanwhile either: the text is closed.
+    #[test]
+    fn a_picture_thats_long_in_coming_is_unseen_until_its_there() {
+        let mut b = files(&[("first.txt", "words"), ("group.nfo", COLOURED)]);
+        land(&mut b, 1);
+        b.settle();
+        assert!(b.core.scene_art.art_turning.is_some());
+        for later in [SOON, SOON * 4, Duration::from_secs(30)] {
+            let now = b.core.now + later;
+            b.core.now = now;
+            b.core.tick_art_form(now);
+            b.core.tick_text_file(now);
+            assert!(b.core.art_is_on_its_way(), "after {later:?}");
+            assert_eq!(b.core.displayed_item_for_file_action(), None);
+            assert!(b.core.open_text().is_none() && b.core.text_frame().is_none());
+        }
+        land(&mut b, 1);
+        assert!(!b.core.art_is_on_its_way());
+        assert_eq!(b.core.displayed_item_for_file_action(), Some(1));
+        // Another file, and it's forgotten.
+        land(&mut b, 0);
+        let now = b.core.now;
+        b.core.tick_art_form(now);
+        assert!(b.core.scene_art.art_turning.is_none());
     }
 
     /// On a drive that takes its time, the text shows after a quarter of a second, as the text
