@@ -407,6 +407,31 @@ foreach ($name in $runtimeNeeded.Keys) {
 }
 Write-Host "==> staged the VC++ runtime from ${RedistArch}: $(($runtimeNeeded.Keys | Sort-Object) -join ', ')"
 
+# ── 6a'''. Nothing in the package may import a DLL that is neither in the package nor part of Windows. A PC that has
+#       Microsoft's VC++ package hides a missing runtime file, and the build box always has it, so this is the only
+#       place that sees the gap before a user does (0.12.0 on a Windows 10 PC without it). The VC++ runtime and its
+#       debug builds never count as Windows', even where this box's System32 has them; API sets (api-ms-*, ext-ms-*)
+#       do. It can't tell a DLL that only newer Windows has: that still needs a try on the oldest Windows we support.
+$System32 = Join-Path $env:SystemRoot "System32"
+$packaged = @{}
+Get-ChildItem $Stage -File | ForEach-Object { $packaged[$_.Name.ToLower()] = $true }
+$unresolved = [System.Collections.Generic.List[string]]::new()
+Get-ChildItem $Stage -File | Where-Object Extension -in ".exe", ".dll" | ForEach-Object {
+    $file = $_.Name
+    & dumpbin /nologo /dependents $_.FullName | ForEach-Object {
+        if ($_ -notmatch '^\s{4}(\S+\.dll)\s*$') { return }
+        $d = $Matches[1].ToLower()
+        if ($packaged.ContainsKey($d) -or $d -like "api-ms-*" -or $d -like "ext-ms-*") { return }
+        $vcRuntime = $Runtime.ContainsKey($d) -or $d -match '^(vcruntime|msvcp|vcomp|concrt|vccorlib|mfc|ucrtbased)'
+        if (-not $vcRuntime -and (Test-Path (Join-Path $System32 $d))) { return }
+        $unresolved.Add("$file imports $d")
+    }
+}
+if ($unresolved.Count) {
+    throw "The package would not start on a PC without these DLLs:`n  $($unresolved -join "`n  ")`nStage them (6a-6a'') or drop the import."
+}
+Write-Host "==> every import in the package is in it or part of Windows"
+
 # Third-party license notices ship next to the exe — dav1d's BSD-2 (and friends) require the
 # license text to accompany binary distributions (see THIRD-PARTY-NOTICES.md, task #76).
 Copy-Item (Join-Path $RepoRoot "THIRD-PARTY-NOTICES.md") $Stage -Force
