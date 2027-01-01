@@ -873,6 +873,8 @@ pub fn build(
     let content = photo;
     if let Some(card) = &frame.door {
         door_card(ctx, &p, alpha, content, card, actions);
+    } else {
+        diz::forget(ctx);
     }
     // A song's card and waveform are its content too (task #179).
     if let Some(notes) = &frame.notes {
@@ -1433,6 +1435,7 @@ const INFO_BAR_KNOB_R: f32 = 4.5;
 const INFO_BAR_HIT_PAD: f32 = 6.0;
 mod caption;
 mod date_pill;
+mod diz;
 mod module_notes;
 mod playback;
 mod selection;
@@ -2559,33 +2562,28 @@ fn door_card_with_contents(
     card: &blaze_app_core::app_core::DoorCard,
     actions: &mut Vec<PanelAction>,
 ) {
-    const WIDTH: f32 = 320.0;
+    use diz::{AROUND, HEAD, LINE};
     const PAD: f32 = 14.0;
     const ART: f32 = 58.0;
-    const HEAD: f32 = 80.0;
-    const LINE: f32 = 24.0;
-    /// Above the names and below them.
-    const AROUND: f32 = 7.0;
     let name_font = FontId::new(15.0, FontFamily::Proportional);
     let row_font = FontId::new(13.0, FontFamily::Proportional);
     let small_font = FontId::new(12.0, FontFamily::Proportional);
     let room = content.shrink(EDGE);
-    let width = WIDTH.min(room.width()).max(200.0);
     let opens = card.contents.can_be_opened();
-    let button = if opens { OPEN_BTN_H + 2.0 * 12.0 } else { 0.0 };
-    let fixed = HEADER_H + 1.0 + HEAD + button;
-    let lines = ((room.height() - fixed - 1.0 - 2.0 * AROUND) / LINE).max(0.0) as usize;
+    let rooms = diz::rooms(room.size(), &card.contents, ctx.pixels_per_point());
+    let diz::Rooms {
+        lines,
+        list,
+        button,
+        width,
+        height,
+        ..
+    } = rooms;
     let (rows, more) = match &card.contents {
         Contents::Known(inside) if lines > 0 => inside.fit(lines),
         _ => (&[][..], String::new()),
     };
     let note = card.contents.note().filter(|_| lines > 1);
-    let count = rows.len() + usize::from(!more.is_empty()) + if note.is_some() { 2 } else { 0 };
-    let list = match count {
-        0 => 0.0,
-        n => 1.0 + 2.0 * AROUND + n as f32 * LINE,
-    };
-    let height = fixed + list;
     // From a size that's computed, as the plain card's is, so that its first frame is in the middle already.
     let top_left = content.center() - egui::vec2(width, height) / 2.0;
     let offset = top_left - ctx.screen_rect().left_top();
@@ -2649,7 +2647,15 @@ fn door_card_with_contents(
             ui.painter()
                 .galley(egui::pos2(x, below), what, p.text_secondary);
 
-            if count > 0 {
+            if let (Some(part), Contents::Known(inside)) = (rooms.diz, &card.contents) {
+                groove(ui, p);
+                let block = area(ui, rooms.block - 1.0);
+                if let Some(diz) = &inside.diz {
+                    diz::show(ui, diz, part, block);
+                }
+            }
+
+            if list > 0.0 {
                 groove(ui, p);
                 let body = area(ui, list - 1.0);
                 let line = |n: usize| body.top() + AROUND + (n as f32 + 0.5) * LINE;
