@@ -436,6 +436,15 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   strip, and what's measured is the strip. To see Browse make its own, view a photo in one folder and list another one, by its row in the sidebar or the address bar. The same
   goes for black or empty tiles that one person sees and another doesn't. (Hit 2026-12-31.)
 
+- **A macOS test machine in Parallels stands still: clicks do nothing, and every picture of it is the same.** The display of the Mac around it had gone to sleep,
+  and the machine's own window server waits for it. `caffeinate -d -i` on the Mac before the test, and look at the clock in the picture. (Hit 2027-01-01.)
+- **A build fails, or an app has half of a change, and the code is fine.** Somebody, often the same person, changed files while it was being built. Long builds and
+  checks go into a second working copy at a commit (`git worktree add --detach`), and work goes on in the first one. (Hit 2027-01-01.)
+- **An app that was copied for a test lacks the change it was built for.** The build was still going on, and the old app was in its place. Wait for the
+  build's own last line, and look for a word of the change in the program (`strings APP | grep WORD`). (Hit 2027-01-01.)
+- **A font that's right by every test is drawn with its letters moved to the left.** The test read the outlines only. Systems move each glyph to the left side bearing
+  in `hmtx`, and it was 0 for all of them. (Hit 2027-01-01.)
+
 ## Comparing pictures with a reference
 
 - **Nearly every picture matches its reference, and real files still come out wrong.** Three things together hid that most labels were

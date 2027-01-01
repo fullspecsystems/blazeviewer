@@ -180,4 +180,27 @@ mod tests {
             assert!(to_known, "{from}: {to}");
         }
     }
+
+    /// The licences that ship with Blaze are those of the grammars in use. After an update, `BLAZE_WRITE_NOTICES=1` writes them anew.
+    #[test]
+    fn the_notices_are_those_of_the_grammars() {
+        let mut want = String::from("# The grammars that colour program code\n\nFrom `two-face`, which has them from `bat`.\n");
+        for license in two_face::acknowledgement::listing().for_syntaxes() {
+            want.push('\n');
+            license.write_md(&mut want);
+        }
+        let lines: Vec<&str> = want.lines().map(str::trim_end).collect();
+        let want = lines.join("\n").trim_end().to_string() + "\n";
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../licenses/syntax-grammars-LICENSES.md"
+        );
+        if std::env::var_os("BLAZE_WRITE_NOTICES").is_some() {
+            std::fs::write(file, &want).unwrap();
+        }
+        let has = std::fs::read_to_string(file)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert!(has == want, "run this test with BLAZE_WRITE_NOTICES=1");
+    }
 }
