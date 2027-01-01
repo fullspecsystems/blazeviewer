@@ -32,11 +32,12 @@ fn why_no_list(path: &Path) -> OpenError {
 ///
 /// Reads the ZIP's table of contents and that one file, so only on a worker. Nothing else in
 /// the ZIP is unpacked, and of a file that turns out larger than its entry says, no more than
-/// `most` bytes are.
-pub fn zip_small_file(path: &Path, name: &str, most: u64) -> Option<Vec<u8>> {
+/// `most` bytes are. A ZIP whose end says that it has more than `most_entries` entries,
+/// folders and all, isn't gone through: that's asked before anything else is read.
+pub fn zip_small_file(path: &Path, name: &str, most: u64, most_entries: u64) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut file = BufReader::new(File::open(path).ok()?);
-    if crate::zip_directory(&mut file)?.entries > MOST {
+    if crate::zip_directory(&mut file)?.entries > MOST.min(most_entries) {
         return None;
     }
     let mut archive = zip::ZipArchive::new(file).ok()?;
@@ -149,37 +150,43 @@ mod tests {
             None,
         );
         assert_eq!(
-            zip_small_file(&pack, "file_id.diz", 4096).unwrap(),
+            zip_small_file(&pack, "file_id.diz", 4096, u64::MAX).unwrap(),
             b"a pack of art"
         );
         assert_eq!(
-            zip_small_file(&pack, "FILE_ID.DIZ", 13).unwrap(),
+            zip_small_file(&pack, "FILE_ID.DIZ", 13, u64::MAX).unwrap(),
             b"a pack of art"
         );
         assert_eq!(
-            zip_small_file(&pack, "FILE_ID.DIZ", 12),
+            zip_small_file(&pack, "FILE_ID.DIZ", 12, u64::MAX),
             None,
             "one byte too many"
         );
-        assert_eq!(zip_small_file(&pack, "art.ans", 4096), None);
-        assert_eq!(zip_small_file(&pack, "nothing.diz", 4096), None);
+        assert_eq!(zip_small_file(&pack, "art.ans", 4096, u64::MAX), None);
+        assert_eq!(zip_small_file(&pack, "nothing.diz", 4096, u64::MAX), None);
         // Written by an old Windows program, with a backslash before it.
         let old = zip_of("old.zip", &[("\\FILE_ID.DIZ", b"from DOS")], None);
         assert_eq!(
-            zip_small_file(&old, "file_id.diz", 4096).unwrap(),
+            zip_small_file(&old, "file_id.diz", 4096, u64::MAX).unwrap(),
             b"from DOS"
         );
         let only_inside = zip_of("inside.zip", &[("sub/FILE_ID.DIZ", b"another")], None);
-        assert_eq!(zip_small_file(&only_inside, "file_id.diz", 4096), None);
-        let locked = zip_of("locked.zip", &[("FILE_ID.DIZ", b"a secret")], Some("pw"));
-        assert_eq!(zip_small_file(&locked, "file_id.diz", 4096), None);
         assert_eq!(
-            zip_small_file(&dir.path().join("gone.zip"), "file_id.diz", 4096),
+            zip_small_file(&only_inside, "file_id.diz", 4096, u64::MAX),
+            None
+        );
+        let locked = zip_of("locked.zip", &[("FILE_ID.DIZ", b"a secret")], Some("pw"));
+        assert_eq!(zip_small_file(&locked, "file_id.diz", 4096, u64::MAX), None);
+        assert_eq!(
+            zip_small_file(&dir.path().join("gone.zip"), "file_id.diz", 4096, u64::MAX),
             None
         );
         let no_zip = dir.path().join("not.zip");
         std::fs::write(&no_zip, b"FILE_ID.DIZ is only mentioned here").unwrap();
-        assert_eq!(zip_small_file(&no_zip, "file_id.diz", 4096), None);
+        assert_eq!(zip_small_file(&no_zip, "file_id.diz", 4096, u64::MAX), None);
+        // The pack has three entries: with room for two only, it isn't gone through.
+        assert!(zip_small_file(&pack, "file_id.diz", 4096, 3).is_some());
+        assert_eq!(zip_small_file(&pack, "file_id.diz", 4096, 2), None);
     }
 
     /// The same three files in each kind of archive that can say so.

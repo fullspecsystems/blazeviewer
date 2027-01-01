@@ -338,10 +338,11 @@ pub const DIZ_BYTES: u64 = 8 << 10;
 pub const DIZ_ROWS: u32 = 16;
 /// The name it has, in any case.
 const DIZ_NAME: &str = "file_id.diz";
-/// A ZIP with more files than this has none read. Finding the file means going through the
-/// ZIP's table of contents once more, which took 0.3 ms for a pack of 40 files and 0.6 ms for
-/// 2,000 (measured on a Mac's own disk, 2027-01-01, `how_long_a_diz_takes`). So the card of
-/// any ZIP waits a millisecond or two for it at most, and a pack is never this large.
+/// A ZIP with more entries than this, folders and all, has none read. Finding the file means
+/// going through the ZIP's table of contents once more, which took 0.3 ms for a pack of 40
+/// files and 0.6 ms for 2,000 (measured on a Mac's own disk, 2027-01-01,
+/// `how_long_a_diz_takes`). So the card of any ZIP waits a millisecond or two for it at most,
+/// and a pack is never this large. The ZIP's own end says how many it has.
 pub const DIZ_FILES: usize = 10_000;
 
 /// The `FILE_ID.DIZ` at the top of the ZIP at `path`, for its card. `files` is the ZIP's
@@ -364,7 +365,10 @@ pub fn diz_of(
     }
     #[cfg(test)]
     read_for_tests::note(path);
-    diz_from(&blaze_source::zip_small_file(path, DIZ_NAME, DIZ_BYTES)?)
+    let most = DIZ_FILES as u64;
+    diz_from(&blaze_source::zip_small_file(
+        path, DIZ_NAME, DIZ_BYTES, most,
+    )?)
 }
 
 /// Which ZIPs had their `FILE_ID.DIZ` read, for the tests that say when that mustn't happen:
@@ -900,6 +904,38 @@ mod tests {
 
     /// A `FILE_ID.DIZ` becomes a small picture in the DOS font, one pixel for each of the
     /// font's, and its words.
+    /// The limit is about what's in the ZIP's table of contents, folders and all, as that's
+    /// what is gone through to find the file. The list that's handed in has only the files
+    /// Blaze cares for: a ZIP of ten thousand empty folders and a DIZ has one (the review of
+    /// 2027-01-01).
+    #[test]
+    fn folders_count_for_the_most_a_zip_may_have() {
+        use blaze_source::{ArchiveKind, Listed};
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let pack = |folders: usize| {
+            let path = dir.path().join(format!("{folders}.zip"));
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let how = zip::write::SimpleFileOptions::default();
+            for folder in 0..folders {
+                zip.add_directory(format!("f{folder}"), how).unwrap();
+            }
+            zip.start_file("FILE_ID.DIZ", how).unwrap();
+            zip.write_all(b"A pack of mine").unwrap();
+            zip.finish().unwrap();
+            path
+        };
+        let files = [Listed {
+            name: "FILE_ID.DIZ".into(),
+            size: 14,
+            encrypted: false,
+        }];
+        let fits = pack(DIZ_FILES - 1);
+        assert!(diz_of(&fits, ArchiveKind::Zip, &files).is_some());
+        let over = pack(DIZ_FILES);
+        assert_eq!(diz_of(&over, ArchiveKind::Zip, &files), None);
+    }
+
     #[test]
     fn every_diz_thats_drawn_has_a_number_of_its_own() {
         // The same file twice is two pictures: a host that asks by the number fetches the
