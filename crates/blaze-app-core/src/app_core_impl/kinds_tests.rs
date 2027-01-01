@@ -210,3 +210,58 @@ fn a_folder_says_when_its_files_arent_listed() {
     settle(&mut core);
     assert!(!core.browse_hides_some());
 }
+
+/// Nothing but photos was left, so they stayed on the screen although their eye was closed. Once the films are back, the photos go.
+#[test]
+fn what_was_only_left_over_goes_when_another_kind_is_back() {
+    let _on = force(true);
+    let (mut core, dir) = folder(&["a.jpg", "b.jpg", "c.mp4"]);
+    let places = |core: &mut AppCore| {
+        let asked = core.effects.drain(..).filter_map(|e| match e {
+            contract::CoreEffect::BeginDirScan { source, cursor, .. } => Some((source, cursor)),
+            _ => None,
+        });
+        asked.collect::<Vec<_>>().pop()
+    };
+    core.view_kind(Media::Video, false);
+    let paths = ["a.jpg", "b.jpg"].map(|n| dir.path().join(n)).to_vec();
+    core.source = Arc::new(FsSource::new(paths));
+    core.view_kind(Media::Photo, false);
+    places(&mut core);
+    core.view_kind(Media::Video, true);
+    let (source, cursor) = places(&mut core).expect("the folder is read again");
+    let found = crate::scan::resolve_scan(&source, &cursor, core.settings.shown(), None);
+    let names: Vec<_> = (0..found.source.len())
+        .map(|i| found.source.name(i).to_string())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(names[0].ends_with("c.mp4"), "{names:?}");
+}
+
+/// Somebody has chosen each of these files, whatever a folder shows.
+#[test]
+fn files_that_somebody_has_chosen_show_with_their_eye_closed() {
+    let _on = force(true);
+    let (mut core, dir) = folder(&["a.jpg", "b.jpg", "c.mp4"]);
+    core.view_kind(Media::Photo, false);
+    let files = ["a.jpg", "b.jpg"].map(|n| dir.path().join(n)).to_vec();
+    let source = blaze_core::open::Source::Explicit(files);
+    let first = blaze_core::open::Cursor::First;
+    let found = crate::scan::resolve_scan(&source, &first, core.settings.shown(), None);
+    assert_eq!(found.source.len(), 2);
+}
+
+/// "View 1 File" is one file. The caption beside the photo has a row among the other files, and isn't counted.
+#[test]
+fn viewing_what_was_found_leaves_its_captions_out() {
+    let _on = force(true);
+    let (mut core, _dir) = folder(&["cat.jpg", "dog.jpg", "dog.txt"]);
+    core.list_kind(Media::Other, true);
+    settle(&mut core);
+    core.browse_set_filter("dog");
+    settle(&mut core);
+    assert_eq!(listed(&core), ["dog.jpg", "dog.txt"]);
+    let found = core.found_to_view();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].ends_with("dog.jpg"));
+}

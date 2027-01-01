@@ -58,17 +58,37 @@ impl Contents {
 /// An archive as it was in the listing: another file with its name has another size, nearly always.
 type Which = (PathBuf, Option<u64>);
 
+/// What a look found, and in which version of the file. Another file can be put under the same name at any time, even one of the same size, and
+/// then this is about the old one: a card that says what the old one had in it leads somebody to move or delete the new one (the review of
+/// 2027-01-01). So it's only shown as confirmed once a worker has asked the disk whether the file is still that one.
+struct Known {
+    contents: Contents,
+    /// The file as it was before it was read. `None`: the disk didn't say, or the file was changed while it was read. Then it's looked into
+    /// again the next time.
+    was: Option<blaze_source::Revision>,
+}
+
+/// What a worker says about the archive on screen.
+enum Answer {
+    /// It's still the file that was looked into before.
+    Same,
+    Found(Contents, Option<blaze_source::Revision>),
+}
+
 struct Looking {
     at: Which,
-    answer: Receiver<Contents>,
+    answer: Receiver<Answer>,
     progress: Arc<OpenProgress>,
     off: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
 pub struct ArchiveLook {
-    known: HashMap<Which, Contents>,
+    known: HashMap<Which, Known>,
     looking: Option<Looking>,
+    /// The archive on screen, once a worker has said that what's known is about the file that's there now: for as long as it stays on screen in
+    /// this deck. Whoever comes back to it asks again.
+    confirmed: Option<(Which, u64)>,
     readers: Readers,
 }
 
@@ -79,6 +99,9 @@ impl ArchiveLook {
     /// It's another file now.
     pub(super) fn forget(&mut self, path: &Path) {
         self.known.retain(|(known, _), _| known != path);
+        if self.confirmed.as_ref().is_some_and(|(at, _)| at.0 == path) {
+            self.confirmed = None;
+        }
         if self.looking.as_ref().is_some_and(|l| l.at.0 == path) {
             self.stop();
         }
@@ -91,13 +114,14 @@ impl ArchiveLook {
         }
     }
 
-    fn begin(&mut self, at: Which, kind: ArchiveKind) {
+    /// `was`: the file that what's in memory is about. If it's still that one, nothing is read.
+    fn begin(&mut self, at: Which, kind: ArchiveKind, was: Option<blaze_source::Revision>) {
         let (tell, answer) = std::sync::mpsc::channel();
         let progress = Arc::new(OpenProgress::new());
         let off = Arc::<AtomicBool>::default();
         let (path, theirs) = (at.0.clone(), progress.clone());
         self.readers.run(Place::of(&at.0), off.clone(), move || {
-            let _ = tell.send(look(&path, kind, &theirs));
+            let _ = tell.send(confirm_or_look(&path, kind, &theirs, was));
         });
         self.looking = Some(Looking {
             at,
@@ -111,6 +135,31 @@ impl ArchiveLook {
 impl Drop for ArchiveLook {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Asks the disk whether the archive is still the file `was`, and looks into it if it isn't, or if that can't be told. What's found is kept
+/// with the file as it was before the first byte was read. If it's another one after the last, the names and the `FILE_ID.DIZ` may be two
+/// files', and nothing of them is kept.
+fn confirm_or_look(
+    path: &Path,
+    kind: ArchiveKind,
+    progress: &OpenProgress,
+    was: Option<blaze_source::Revision>,
+) -> Answer {
+    use blaze_source::Revision;
+    let before = Revision::at(path).ok();
+    if was.zip(before).is_some_and(|(was, now)| was.holds(&now)) {
+        return Answer::Same;
+    }
+    let found = look(path, kind, progress);
+    let after = Revision::at(path).ok();
+    match before
+        .zip(after)
+        .is_some_and(|(before, after)| !before.is_another(&after))
+    {
+        true => Answer::Found(found, before),
+        false => Answer::Found(Contents::Unknown, None),
     }
 }
 
@@ -148,29 +197,74 @@ impl AppCore {
         let Some((at, _)) = self.archive_to_look_into() else {
             return Contents::Unknown;
         };
-        let known = self.archive_look.known.get(&at).cloned();
-        known.unwrap_or(Contents::Coming)
+        let known = self.archive_look.known.get(&at);
+        known.map_or(Contents::Coming, |known| known.contents.clone())
+    }
+
+    /// The `FILE_ID.DIZ` of the ZIP on screen (task #173), once somebody has stopped at it and a worker has looked. Its pixels are shared, so asking is cheap,
+    /// and the same look gives the same ones.
+    pub fn door_diz(&self) -> Option<crate::scene_art::Diz> {
+        match self.archive_contents() {
+            Contents::Known(inside) => inside.diz.clone(),
+            _ => None,
+        }
+    }
+
+    /// Whether the card on screen is from memory and nobody has asked the disk yet whether the archive is still the
+    /// one it was about. Nothing is done with the file until then.
+    pub fn archive_card_is_unconfirmed(&self) -> bool {
+        let Some((at, _)) = self.archive_to_look_into() else {
+            return false;
+        };
+        let look = &self.archive_look;
+        look.known.contains_key(&at) && !look.confirmed.as_ref().is_some_and(|(it, _)| *it == at)
+    }
+
+    /// One step of the look, for a host's tests: the core's tick does the same, among everything else.
+    #[doc(hidden)]
+    pub fn look_into_the_archive_on_screen(&mut self) {
+        self.tick_archive_look(self.now);
     }
 
     /// Look into the archive on screen. While somebody holds a key and archives fly by, nobody looks into any.
     pub(super) fn tick_archive_look(&mut self, now: Instant) -> Option<Instant> {
         let here = self.archive_to_look_into();
+        let deck = self.content_gen;
         let look = &mut self.archive_look;
+        // Another archive is on screen, or none, or another deck: what was confirmed was about the stay before.
+        let stays =
+            |(at, of): &(Which, u64)| here.as_ref().is_some_and(|(it, _)| it == at) && *of == deck;
+        if !look.confirmed.as_ref().is_some_and(stays) {
+            look.confirmed = None;
+        }
         if let Some(l) = &look.looking {
             let news = match l.answer.try_recv() {
                 Ok(found) => Some(found),
-                Err(TryRecvError::Disconnected) => Some(Contents::Unknown),
+                Err(TryRecvError::Disconnected) => Some(Answer::Found(Contents::Unknown, None)),
                 Err(TryRecvError::Empty) => None,
             };
             let ours = here.as_ref().is_some_and(|(at, _)| *at == l.at);
             match news {
-                Some(found) => {
-                    if look.known.len() >= KEPT {
-                        look.known.clear();
-                    }
+                Some(answer) => {
                     let l = look.looking.take().expect("it was there");
-                    look.known.insert(l.at, found);
-                    if ours {
+                    // Whether the card has something else to say now. The same file, or the same contents again, changes nothing on it.
+                    let (news, holds) = match answer {
+                        Answer::Same => (false, look.known.contains_key(&l.at)),
+                        Answer::Found(contents, was) => {
+                            if look.known.len() >= KEPT {
+                                look.known.clear();
+                            }
+                            let new = Known { contents, was };
+                            let same = |old: &Known| old.contents == new.contents;
+                            let news = !look.known.get(&l.at).is_some_and(same);
+                            look.known.insert(l.at.clone(), new);
+                            (news, true)
+                        }
+                    };
+                    if ours && holds {
+                        look.confirmed = Some((l.at, deck));
+                    }
+                    if ours && news {
                         self.emit_panels_changed();
                     }
                 }
@@ -179,11 +273,13 @@ impl AppCore {
             }
         }
         let (at, kind) = here?;
-        if self.archive_look.known.contains_key(&at) {
+        let look = &self.archive_look;
+        if look.confirmed.as_ref().is_some_and(|(it, _)| *it == at) {
             return None;
         }
         if self.held_nav().is_none() {
-            self.archive_look.begin(at, kind);
+            let was = look.known.get(&at).and_then(|known| known.was);
+            self.archive_look.begin(at, kind, was);
         }
         Some(now + self.frame_interval)
     }

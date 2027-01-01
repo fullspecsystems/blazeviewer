@@ -559,6 +559,8 @@ pub struct Browse {
     pub(crate) address: crate::address::Bar,
     /// A file that somebody opened, and that may be a text whatever its name is.
     pub(crate) looking: Option<crate::text_file::proven::Looking>,
+    /// Somebody has just come to a file whose name says nothing, and since when. It's looked into if they stay.
+    pub(crate) lands: Option<(PathBuf, std::time::Instant)>,
     pub(crate) watch: crate::app_core_impl::browse_watch::Watch,
     pub(crate) has_keys: bool,
     /// How many tiles there are side by side in the grid.

@@ -108,6 +108,9 @@ impl AppCore {
             self.show_toast("Nothing to ask about");
             return;
         }
+        if self.says_its_a_text() {
+            return;
+        }
         if !self.library_photo_is_up() {
             return;
         }

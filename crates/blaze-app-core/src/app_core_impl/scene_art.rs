@@ -107,11 +107,14 @@ impl AppCore {
 
     /// The piece whose text blinks now: scene art with blinking text, parked, and the whole of
     /// it at its fit. Zoomed or at the window's width it stands still, as the sharp redraw that
-    /// lies over it then has only one of the halves.
+    /// lies over it then has only one of the halves. In Original 1:1 and Crop to Fill it does too:
+    /// the halves are drawn for the fit, so by their own pixels they had another size than the
+    /// still picture, and the piece jumped with each change (the owner, 2027-01-01).
     fn blinking_item(&self) -> Option<usize> {
         let item = self.displayed_item?;
         let parked = self.target_item.is_none_or(|target| target == item);
-        let at_fit = self.view.zoom == 1.0 && self.view.room.is_none();
+        let at_fit = self.view.mode == blaze_render::ScaleMode::Fit;
+        let at_fit = at_fit && self.view.zoom == 1.0 && self.view.room.is_none();
         // While it's played, the screen's picture has the text.
         let still = parked && at_fit && !self.scene_art_playing();
         if !still || self.scene_art.reduce_motion || !self.item_is_scene_art(item) {
@@ -290,6 +293,18 @@ impl AppCore {
         if old.ansi_art_look != self.settings.ansi_art_look {
             self.redraw_scene_art();
         }
+    }
+
+    /// Settings > Text > ANSI Art: somebody has chosen how it's drawn. The pieces are drawn
+    /// anew at once, and the choice is kept like the others of that tab.
+    pub fn set_ansi_art_look(&mut self, look: crate::settings::AnsiArtLook) {
+        if self.settings.ansi_art_look == look {
+            return;
+        }
+        self.settings.ansi_art_look = look;
+        self.set_scene_look();
+        self.redraw_scene_art();
+        self.save_settings_soon();
     }
 
     /// The look was chosen anew, and every piece that's already drawn is in the old one. The
@@ -550,6 +565,30 @@ mod tests {
         assert!(!core.scene_still_outdated(&photo));
         // One that's drawn afterwards is in the new look.
         assert!(!core.scene_still_outdated(&landed(&core, 4)));
+    }
+
+    /// The row in Settings > Text: the pieces are drawn anew at once, the choice is kept, and
+    /// choosing what's chosen already does nothing.
+    #[test]
+    fn the_row_in_settings_draws_the_pieces_anew_and_keeps_the_choice() {
+        use crate::settings::AnsiArtLook;
+        let _look = own_look();
+        let mut core = mixed_deck(1);
+        core.set_ansi_art_look(AnsiArtLook::AsFile);
+        assert!(core.geometry_save_at.is_none() && core.scene_art.stills_look == 0);
+        assert!(core.ring.slot_for(0).is_some(), "nothing was chosen");
+        core.set_ansi_art_look(AnsiArtLook::Square);
+        assert_eq!(core.settings.ansi_art_look, AnsiArtLook::Square);
+        assert_eq!(
+            blaze_decode::scene_look().0,
+            blaze_decode::SceneLook::Square
+        );
+        assert!(
+            core.ring.slot_for(0).is_none(),
+            "the pieces are drawn again"
+        );
+        assert!(core.ring.slot_for(1).is_some(), "and the photo isn't");
+        assert!(core.geometry_save_at.is_some(), "it's written soon");
     }
 
     /// When Blaze starts, the decoder is told what Settings has before anything is drawn.
@@ -937,6 +976,28 @@ mod tests {
         let late = t0 + half * 5 + half / 3;
         assert_eq!(core.tick_scene_blink(late), Some(t0 + half * 6));
         assert_eq!(seen(), [BLACK, WHITE, BLACK]);
+    }
+
+    /// The halves have the size of the fit, and the still picture can have another one. By their own pixels the piece would jump.
+    #[test]
+    fn in_any_other_size_than_its_fit_it_stands_still_with_its_text() {
+        use blaze_render::ScaleMode::{Fill, Fit, Original};
+        let half = blaze_decode::blaze_ansi::BLINK_HALF;
+        let (mut core, shown) = core_with_a_blinking_piece(0);
+        let mut now = core.now;
+        for mode in [Original, Fill, Original] {
+            until_made(&mut core, now);
+            core.tick_scene_blink(now + half);
+            assert_eq!(shown.0.lock().unwrap().last(), Some(&BLACK), "{mode:?}");
+            core.view.mode = mode;
+            now += half * 2;
+            for _ in 0..4 {
+                assert_eq!(core.tick_scene_blink(now), None);
+                now += half;
+            }
+            assert_eq!(shown.0.lock().unwrap().last(), Some(&WHITE), "{mode:?}");
+            core.view.mode = Fit;
+        }
     }
 
     /// Zoomed, the piece stands still with its text there, and blinks again at its fit.

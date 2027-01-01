@@ -4,6 +4,8 @@
 
 use std::borrow::Cow;
 
+#[path = "fonts/dos_8x16_letters.rs"]
+mod dos_8x16_letters;
 #[path = "fonts/vga_8x14.rs"]
 mod vga_8x14;
 #[path = "fonts/vga_8x16.rs"]
@@ -19,19 +21,36 @@ pub const MAX_HEIGHT: u32 = 32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Font {
     height: u32,
+    /// The glyphs as they're drawn with cells 9 pixels wide, and with 8 too where there's no
+    /// other table.
     glyphs: Cow<'static, [u8]>,
-    /// The same table with the letters VGA's text mode swaps for narrower ones, for cells 9
-    /// pixels wide.
-    narrow: Option<Vec<u8>>,
+    /// The same table with narrower letters where the font has them, for cells 8 pixels
+    /// wide: a letter that fills all 8 columns touches the next one there.
+    narrow: Option<Cow<'static, [u8]>>,
+}
+
+/// VGA's 8 by 16 for cells 8 pixels wide: the table for 9 with the 42 glyphs that the font of
+/// MS-DOS's code page 437 has otherwise. Made once.
+fn vga16_for_8_pixels() -> &'static [u8] {
+    static TABLE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = vga_8x16::VGA_8X16.to_vec();
+        for entry in dos_8x16_letters::LETTERS_FOR_8_PIXELS.chunks_exact(17) {
+            let at = entry[0] as usize * 16;
+            table[at..at + 16].copy_from_slice(&entry[1..]);
+        }
+        table
+    })
 }
 
 impl Font {
-    /// VGA's 8 by 16, the font of the 25-line screen.
+    /// VGA's 8 by 16, the font of the 25-line screen. With cells 9 pixels wide it's what a VGA
+    /// showed. With 8 it has the narrower letters that ANSI art is drawn with today.
     pub fn vga16() -> Font {
         Font {
             height: 16,
             glyphs: Cow::Borrowed(&vga_8x16::VGA_8X16),
-            narrow: None,
+            narrow: Some(Cow::Borrowed(vga16_for_8_pixels())),
         }
     }
 
@@ -65,9 +84,9 @@ impl Font {
         })
     }
 
-    /// The font with the letters a VGA shows instead in its text mode, where cells are 9 pixels
-    /// wide: `narrow` lists them as the ROM does, a code and then the glyph's rows, each entry
-    /// `1 + height` bytes. Entries that don't fit are left out.
+    /// The font with other letters for cells 8 pixels wide, in place of any it has: `narrow`
+    /// lists them, a code and then the glyph's rows, each entry `1 + height` bytes. Entries
+    /// that don't fit are left out. For trying another set beside the one that's built in.
     pub fn with_narrow_letters(mut self, narrow: &[u8]) -> Font {
         let height = self.height as usize;
         let mut table = self.glyphs.to_vec();
@@ -75,7 +94,7 @@ impl Font {
             let at = entry[0] as usize * height;
             table[at..at + height].copy_from_slice(&entry[1..]);
         }
-        self.narrow = Some(table);
+        self.narrow = Some(Cow::Owned(table));
         self
     }
 
@@ -88,11 +107,12 @@ impl Font {
         (self.glyphs.len() / self.height as usize) as u32
     }
 
-    /// A glyph's rows. `nine` asks for the text mode's letters where the font has them. A code
-    /// the font doesn't have wraps around, as it would on the screen.
+    /// A glyph's rows. `nine` says that cells are 9 pixels wide. With 8, the font's narrower
+    /// letters are used where it has them. A code the font doesn't have wraps around, as it
+    /// would on the screen.
     pub fn glyph(&self, code: u16, nine: bool) -> &[u8] {
         let table: &[u8] = match (&self.narrow, nine) {
-            (Some(narrow), true) => narrow,
+            (Some(narrow), false) => narrow,
             _ => &self.glyphs,
         };
         let height = self.height as usize;
@@ -136,6 +156,56 @@ mod tests {
             sha256(&vga_8x8::VGA_8X8),
             "75c79a7e7fa423dda67ec6d6d76cec86b63f85677726368750c75b0920ddf319"
         );
+        assert_eq!(
+            sha256(&dos_8x16_letters::LETTERS_FOR_8_PIXELS),
+            "61206297a21464110a54b26402f43628e3ed3e6fb0c799d8c9dce35e64dd4941"
+        );
+        // With them, the table for cells 8 pixels wide is libansilove's `font_pc_80x25` and
+        // Linux's `font_8x16`, byte for byte.
+        assert_eq!(
+            sha256(vga16_for_8_pixels()),
+            "ff3640ffffdd774ec56ee7ecacf7bce8324a67071155ade07f4c6380fa879025"
+        );
+    }
+
+    /// Which columns a glyph uses, the first and the last, counted from 1.
+    fn columns(glyph: &[u8]) -> (u32, u32) {
+        let all = glyph.iter().fold(0u8, |all, row| all | row);
+        (all.leading_zeros() + 1, 8 - all.trailing_zeros())
+    }
+
+    /// With cells 9 pixels wide, VGA's wide letters fill all 8 columns, and the ninth keeps
+    /// them apart. With 8 they'd touch the next letter, so the narrower ones are drawn there:
+    /// 42 glyphs differ, and everything that joins across cells is the same in both.
+    #[test]
+    fn letters_are_narrower_with_cells_of_8_pixels() {
+        let font = Font::vga16();
+        for letter in "0MTVWXYZmvwx".bytes() {
+            let (nine, eight) = (
+                font.glyph(letter.into(), true),
+                font.glyph(letter.into(), false),
+            );
+            assert_eq!(columns(nine), (1, 8), "{}", letter as char);
+            assert!(
+                columns(eight).1 <= 7,
+                "{} touches the next one",
+                letter as char
+            );
+        }
+        let differ = |code: &u16| font.glyph(*code, true) != font.glyph(*code, false);
+        let other: Vec<u16> = (0..256).filter(differ).collect();
+        assert_eq!(other.len(), 42);
+        // Lines, blocks and shades are one thing at both widths, or pictures would change.
+        assert!(!other.iter().any(|code| (0xB0..=0xDF).contains(code)));
+        assert!(font.glyph(0xDB, false).iter().all(|&row| row == 0xFF));
+        // The other fonts have one table, and so has a file's own.
+        for font in [
+            Font::vga14(),
+            Font::vga8(),
+            Font::from_table(16, &[7; 4096]).unwrap(),
+        ] {
+            assert!((0..256).all(|code| font.glyph(code, true) == font.glyph(code, false)));
+        }
     }
 
     #[test]
@@ -163,21 +233,23 @@ mod tests {
         assert_eq!(font.glyph(0x141, false), font.glyph(0x41, false));
     }
 
-    /// The text mode's letters are only used with 9 pixels, and only where the list has one.
+    /// Another list of narrow letters takes the place of the one that's built in. They're
+    /// used with 8 pixels only, and only where the list has one.
     #[test]
-    fn narrow_letters_replace_their_glyphs_with_nine_pixels_only() {
+    fn another_list_of_narrow_letters_is_used_with_8_pixels_only() {
         let mut list = vec![b'M'];
         list.extend([0x3C; 16]);
         list.extend([b'T', 1, 2]); // An entry cut short: left out.
         let font = Font::vga16().with_narrow_letters(&list);
         let plain = Font::vga16();
-        assert_eq!(font.glyph(b'M' as u16, true), [0x3C; 16]);
+        assert_eq!(font.glyph(b'M' as u16, false), [0x3C; 16]);
         assert_eq!(
-            font.glyph(b'M' as u16, false),
-            plain.glyph(b'M' as u16, false)
+            font.glyph(b'M' as u16, true),
+            plain.glyph(b'M' as u16, true)
         );
+        // What the list doesn't have is as it is with 9 pixels: the list is all there is.
         assert_eq!(
-            font.glyph(b'T' as u16, true),
+            font.glyph(b'T' as u16, false),
             plain.glyph(b'T' as u16, true)
         );
     }

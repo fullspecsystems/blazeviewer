@@ -19,6 +19,8 @@ struct TextPane: View {
     let text: TextFileCore
     @State private var look = TextLook()
     @State private var loaded = false
+    /// How ANSI art is drawn (task #173): 0 automatic, 1 a DOS screen, 2 square pixels. It's about pictures, so it goes its own way to the core.
+    @State private var ansiLook = 0
     @State private var fonts: [String] = []
 
     var body: some View {
@@ -42,24 +44,47 @@ struct TextPane: View {
                 }
                 sample
             }
-            Section("Lines") {
+            Section {
                 fits("Line numbers", "Automatic leaves them out for documents of fewer than 100 lines.", $look.lineNumbers)
                 fits("Wrap lines", "Automatic wraps documents, and not code or data.", $look.wrap)
+            } header: {
+                Text("Lines")
+            } footer: {
+                // The owner asked how the two go together (2027-01-01).
+                Text("View > Text has both as well, and changes them only until you quit Blaze.")
             }
             Section("Folders") {
                 fits(
                     "Show code and data", "Automatic shows them in folders that are mostly text, and not among photos.",
                     $look.code)
             }
+            Section("ANSI Art") {
+                Picker(selection: $ansiLook) {
+                    Text("Automatic").tag(0)
+                    Text("DOS screen").tag(1)
+                    Text("Square pixels").tag(2)
+                } label: {
+                    Text("Look")
+                    Text("Automatic goes by what the file says, and by its year if it says nothing. A DOS screen has wider letters and taller pixels.")
+                }
+                .pickerStyle(.menu)
+            }
         }
         .formStyle(.grouped)
         .onAppear {
             look = text.look
+            ansiLook = Int(text.core.ansi_art_look())
             loaded = true
         }
         // ⌘+ and ⌘− change the size as well, in the viewer behind this window.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in look = text.look }
         .onChange(of: look) { _, new in if loaded, new != text.look { text.look = new } }
+        // The pieces in the viewer behind this window are drawn anew at once.
+        .onChange(of: ansiLook) { _, new in
+            guard loaded, new != Int(text.core.ansi_art_look()) else { return }
+            text.core.set_ansi_art_look(UInt8(new))
+            text.moved()
+        }
         .task { fonts = await TextFonts.all() }
     }
 
@@ -76,11 +101,8 @@ struct TextPane: View {
     }
 
     private var sample: some View {
-        let font = TextStyle.font(look.font, size: look.size)
-        var words = AttributedString("if size != 0 { a -> b } // 0O 1lI")
-        words.appKit.ligature = look.ligatures ? 1 : 0
-        return Text(words)
-            .font(Font(font))
+        Text(verbatim: "if size != 0 { a -> b } // 0O 1lI")
+            .font(Font(TextStyle.font(look.font, size: look.size, ligatures: look.ligatures)))
             .lineLimit(1)
             .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
             .accessibilityHidden(true)

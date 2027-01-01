@@ -1287,6 +1287,7 @@ impl App {
             // takes the whole `Settings` precisely so the style can't be forgotten either.
             subtitles: blaze_app_core::subtitle_engine::SubtitleEngine::from_settings(&settings),
             recognized_text: Default::default(),
+            captions: Default::default(),
             frame_capture: Default::default(),
             text_scan: None,
             text_gen: 0,

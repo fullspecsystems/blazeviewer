@@ -78,9 +78,7 @@ impl AppCore {
         }
 
         let job = SortJob {
-            // Whoever sees every file there is means exactly this one (the owner, 2026-12-31).
-            alone: self.sees_all_files(),
-            chosen: Default::default(),
+            along: self.along(self.sees_all_files(), &[&src]),
             batch: None,
             undo_place: self.undo_stack.reserve(),
             index: Some(item),
@@ -579,8 +577,7 @@ mod tests {
             core.native_toast = true;
             core.source = Arc::new(FsSource::new(vec![a.clone()]));
             let job = SortJob {
-                alone: false,
-                chosen: Default::default(),
+                along: Default::default(),
                 makes_folder: true,
                 name: None,
                 batch: None,
@@ -604,7 +601,7 @@ mod tests {
         assert_eq!(
             said(
                 moving,
-                file_photo(&a, &t.path("out"), moving, None, None, None)
+                file_photo(&a, &t.path("out"), moving, None, None, &Default::default())
             ),
             "Couldn't move a.jpg to “Keepers”. Another program has changed it."
         );
@@ -632,8 +629,7 @@ mod tests {
         core.mark_resolved(0);
         core.pending_delete = Some((core.now, 0)); // the keypress retired it
         let job = SortJob {
-            alone: false,
-            chosen: Default::default(),
+            along: Default::default(),
             makes_folder: true,
             name: None,
             batch: None,

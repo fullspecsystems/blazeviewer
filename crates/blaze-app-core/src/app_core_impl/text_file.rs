@@ -4,6 +4,7 @@
 //! An item's picture is a single clear pixel, as an archive's is. The host draws [`AppCore::text_frame`] over all of the window.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::text_forms::PageMove;
 use super::*;
@@ -51,6 +52,9 @@ pub struct TextViewing {
     numbers: [Option<bool>; 2],
     /// Which files open as they're meant to be read.
     pub(super) opens: super::text_forms::Opens,
+    pub(super) drawing: super::text_forms::DrawingLook,
+    /// A drawing that nobody had seen when it changed its side.
+    pub(super) turning: Option<usize>,
     pub(super) moves: Vec<super::text_forms::PageMove>,
     /// How many pages were made.
     pub(super) pages: u64,
@@ -78,8 +82,12 @@ pub(super) struct Open {
     pub(super) making: Option<super::text_forms::Making>,
     /// What somebody was looking for when they chose another encoding.
     looks_again: Option<String>,
+    /// Nobody is holding a key down to go past it.
+    stays: Arc<AtomicBool>,
     /// Whether it should open formatted has been looked at.
     pub(super) asked_form: bool,
+    /// A program has put it into a few endless lines.
+    pub(super) squeezed: bool,
 }
 
 /// A text with its place, its selection and what was looked for in it.
@@ -232,9 +240,13 @@ impl AppCore {
     }
 
     pub fn text_wraps(&self) -> bool {
-        let document = self.text_is_document() && !self.text_is_dos();
-        let now = self.text_view.wraps[usize::from(document)];
-        now.unwrap_or_else(|| self.settings.text_wrap.or(document))
+        let now = self.text_view.wraps[self.wraps_as()];
+        now.unwrap_or_else(|| self.settings.text_wrap.or(self.wraps_as() == 1))
+    }
+
+    /// 1: as documents do. A text from the days of DOS has its own line breaks.
+    fn wraps_as(&self) -> usize {
+        usize::from(self.text_is_document() && !self.text_is_dos())
     }
 
     pub fn text_has_numbers(&self) -> bool {
@@ -247,8 +259,8 @@ impl AppCore {
 
     /// View > Text > Wrap Lines. It's for this kind of text, and only for now: the settings say what's usual.
     pub fn toggle_text_wrap(&mut self) {
-        let (wraps, document) = (self.text_wraps(), self.text_is_document());
-        self.text_view.wraps[usize::from(document)] = Some(!wraps);
+        let (wraps, kind) = (self.text_wraps(), self.wraps_as());
+        self.text_view.wraps[kind] = Some(!wraps);
         self.text_settings_changed();
     }
 
@@ -345,6 +357,10 @@ impl AppCore {
             self.text_changed();
             self.emit_panels_changed();
         }
+        if self.held_nav().is_none() {
+            let open = self.text_view.open.as_ref()?;
+            open.stays.store(true, Ordering::Relaxed);
+        }
         self.text_view.open.as_ref()?;
         self.take_copied_text();
         let open = self.text_view.open.as_mut()?;
@@ -433,11 +449,12 @@ impl AppCore {
             self.text_view.places_of = self.content_gen;
         }
         let top = self.text_view.places.get(&item).copied().unwrap_or(0);
+        let stays = Arc::new(AtomicBool::new(self.held_nav().is_none()));
         self.text_view.open = Some(Open {
             item,
             of: self.content_gen,
             session: Session::new(
-                Input::of(&self.source, item),
+                Input::of(&self.source, item).until(&stays),
                 self.text_view.readers.clone(),
             ),
             view: View::new(top),
@@ -449,7 +466,9 @@ impl AppCore {
             made: false,
             making: None,
             looks_again: None,
+            stays,
             asked_form: false,
+            squeezed: false,
         });
         self.fit_text();
         self.go_on_reading(false);
@@ -556,6 +575,21 @@ impl AppCore {
         true
     }
 
+    /// Copy with nothing selected in a text means the file. There's no picture of it, and a clear pixel went to the clipboard as one.
+    pub(super) fn copy_text_as_file(&mut self) -> bool {
+        let Some(item) = self.displayed_item.filter(|&i| self.item_is_text(i)) else {
+            return false;
+        };
+        if self.displayed_item_for_file_action().is_none() {
+            return true; // nobody has seen it yet
+        }
+        match self.source.path(item).map(Path::to_path_buf) {
+            Some(path) => self.copy_files(vec![path], false),
+            None => self.show_toast("Select some text to copy it"), // it's in an archive
+        }
+        true
+    }
+
     /// A command that means the text while there's one. Returns whether it was for the text.
     pub(super) fn text_command(&mut self, action: Action) -> bool {
         if !self.text_presented() || self.open_text().is_none() {
@@ -621,13 +655,19 @@ impl AppCore {
             wrap,
             ligatures,
         } = chosen;
+        // What the menu has switched for now gives way to what's chosen here, and only to that. Another size leaves the lines as they are.
+        if wrap != self.settings.text_wrap {
+            self.text_view.wraps = Default::default();
+        }
+        if line_numbers != self.settings.text_line_numbers {
+            self.text_view.numbers = Default::default();
+        }
         let settings = &mut self.settings;
         settings.text_font = font;
         settings.text_size = size_near(size);
         settings.text_line_numbers = line_numbers;
         settings.text_wrap = wrap;
         settings.text_ligatures = ligatures;
-        (self.text_view.wraps, self.text_view.numbers) = Default::default();
         self.save_settings_soon();
         self.text_settings_changed();
     }
@@ -837,9 +877,7 @@ impl AppCore {
     /// Read the file in this encoding. `None`: as its beginning says.
     pub fn choose_text_encoding(&mut self, encoding: Option<Encoding>) {
         // It's about the file, so that's what's shown. What was made from it was made in the old one.
-        if self.text_shows_source() == Some(false) {
-            self.toggle_text_source();
-        }
+        self.show_the_source();
         if let Some(open) = &mut self.text_view.open {
             (open.other, open.page, open.making) = (None, None, None);
             // Its places were in the old encoding. It looks for the same words again once the file is read anew.

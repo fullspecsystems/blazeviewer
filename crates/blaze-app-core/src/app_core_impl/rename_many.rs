@@ -27,7 +27,7 @@ pub struct RenameMany {
     /// The files and folders it's about, and what was asked last, for when something has happened to them.
     of: (Vec<PathBuf>, Vec<PathBuf>),
     /// Only those get new names, and nothing that belongs to them ([`AppCore::sees_all_files`] when the command was given).
-    exactly: bool,
+    along: crate::quick_sort::Along,
     asked: Option<(Way, Extras)>,
     /// The last plan that the host was told about.
     seen: u64,
@@ -162,16 +162,24 @@ impl AppCore {
         }
         let offset = std::sync::Arc::new(crate::dates::local_offset);
         let of = (files.clone(), folders.clone());
+        let these: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+        let along = self.along(exactly, &these);
         // In its window there may be other files, and now it's about these.
         let last = self.rename_many.desk.as_ref().map(|d| d.plan().0);
         let desk = match last {
-            Some(last) => Desk::again(files, folders, exactly, offset, last),
-            None => Desk::open(files, folders, exactly, offset, std::sync::Arc::new(|| {})),
+            Some(last) => Desk::again(files, folders, along.clone(), offset, last),
+            None => Desk::open(
+                files,
+                folders,
+                along.clone(),
+                offset,
+                std::sync::Arc::new(|| {}),
+            ),
         };
         match desk {
             Ok(desk) => {
                 self.rename_many.desk = Some(desk);
-                (self.rename_many.of, self.rename_many.exactly) = (of, exactly);
+                (self.rename_many.of, self.rename_many.along) = (of, along);
                 self.rename_many.asked = None;
                 self.rename_many.seen = 0;
                 self.dialog_open = !self.rename_many.has_window;
@@ -216,7 +224,7 @@ impl AppCore {
     /// Advanced Rename for the file on screen.
     pub(super) fn advanced_rename_shown(&mut self) {
         if let Some(path) = self.shown_to_rename() {
-            // The viewer shows no files beside its photo, so what belongs to that goes along, whatever the list shows meanwhile.
+            // By the photo it's never about Browse's rows, so what belongs to it goes along, whatever the list shows meanwhile (#414).
             self.rename_these(vec![path], Vec::new(), false);
         }
     }
@@ -297,7 +305,7 @@ impl AppCore {
         };
         let offset = std::sync::Arc::new(crate::dates::local_offset);
         let (files, folders) = many.of.clone();
-        if let Ok(mut desk) = Desk::again(files, folders, many.exactly, offset, last) {
+        if let Ok(mut desk) = Desk::again(files, folders, many.along.clone(), offset, last) {
             if let Some((way, extras)) = many.asked.clone() {
                 desk.ask(way, extras);
             }

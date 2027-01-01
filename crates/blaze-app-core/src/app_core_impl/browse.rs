@@ -48,7 +48,7 @@ impl AppCore {
             self.share_tile_memory();
         } else {
             self.browse.has_keys = false;
-            self.browse.looking = None;
+            (self.browse.looking, self.browse.lands) = (None, None);
             self.share_tile_memory();
             self.browse.rest();
         }
@@ -183,6 +183,34 @@ impl AppCore {
         self.browse_visible()
             && (self.all_files() == Some(true)
                 || self.all_files().is_some() && self.browse_lists().others)
+    }
+
+    /// What goes along with these files, for a command that's given now. `exactly`: somebody sees every file there is.
+    pub(super) fn along(&self, exactly: bool, files: &[&Path]) -> crate::quick_sort::Along {
+        use crate::quick_sort::{begins, may_belong, Along};
+        let all: HashSet<&Path> = files.iter().copied().collect();
+        if exactly {
+            let chosen = Arc::new(files.iter().map(|f| f.to_path_buf()).collect());
+            return Along {
+                exactly,
+                chosen,
+                ..Default::default()
+            };
+        }
+        // A photo and its notes can be in the viewer as two files: somebody has opened both, or looks at a list of them.
+        let name = |path: &Path| Some(begins(path.file_name()?.to_str()?));
+        let alike: HashSet<String> = files.iter().filter_map(|f| name(f)).collect();
+        let deck = (0..self.source.len()).filter_map(|i| self.source.path(i));
+        let apart = deck
+            .filter(|p| may_belong(p) && !all.contains(p))
+            // An `.xmp` is never a file of its own there, whoever put it in.
+            .filter(|p| crate::video::classify_library_file(p).is_some())
+            .filter(|p| name(p).is_some_and(|n| alike.contains(&n)))
+            .map(Path::to_path_buf);
+        Along {
+            apart: Arc::new(apart.collect()),
+            ..Default::default()
+        }
     }
 
     /// What's said when there are no rows, and whether there are files to list that Blaze can't show.
@@ -1112,6 +1140,7 @@ impl AppCore {
             }
         }
         self.play_whats_opened();
+        self.look_into_where_they_stay();
         self.open_whats_looked_into();
         // The row on screen is marked. While somebody holds a key and photos go by, only that moves ([`Follow`]), and the
         // host has a whole view again with the last one.
@@ -1151,6 +1180,7 @@ impl AppCore {
             b.address.asking.as_ref().map(|a| a.asked),
             b.address.going.as_ref().map(|a| a.asked),
             b.looking.as_ref().map(|_| self.now),
+            b.lands.as_ref().map(|l| l.1),
             self.browse_tree_waits(),
         ];
         let soon = b.arranging() || tiles.working();
@@ -1703,7 +1733,8 @@ impl AppCore {
     /// double-click.
     pub(super) fn browse_look(&mut self) {
         self.browse.looks_soon = false;
-        self.browse.looking = None; // they've gone on from that file, also when this one is on the screen already
+        // They've gone on from that file, also when this one is on the screen already.
+        (self.browse.looking, self.browse.lands) = (None, None);
         let view = self.browse_view();
         let Some(row) = view.focus.filter(|_| !self.space_toggles_video()) else {
             return;
@@ -1711,11 +1742,40 @@ impl AppCore {
         // The one on screen has to be shown, too, when another one is on its way: the last click counts.
         let left = self.target_item.is_some() && self.target_item != self.displayed_item;
         let left = left || self.something_opens() || self.reads_here_again().is_some();
-        let shows = |row: Row| !row.is_folder && !row.is_other && (!row.here || left);
-        let shows = self.browse_row(row).is_some_and(shows);
-        if shows {
-            let version = view.version;
-            self.show_row(At { version, row });
+        let version = view.version;
+        let at = At { version, row };
+        let Some(row) = self.browse_row(row).filter(|r| !r.is_folder) else {
+            return;
+        };
+        if row.here && !left {
+            return;
+        }
+        if !row.is_other {
+            self.show_row(at);
+        } else if let Some(path) = self.row_path(at).filter(|_| crate::text_file::enabled()) {
+            self.browse.lands = Some((path, self.now));
+        }
+    }
+
+    /// Where a row's file is on a disk.
+    fn row_path(&self, at: At) -> Option<PathBuf> {
+        let spot = self.browse_spot(at)?;
+        let path = self.browse_rows()?.listing()?.path(spot.entry)?;
+        Some(path.to_path_buf())
+    }
+
+    /// Whoever stops at a file that Blaze doesn't know sees it if it's a text, whatever its name (the owner, 2027-01-01). On the way past nothing is
+    /// read, and another program only ever gets a file that somebody opens.
+    fn look_into_where_they_stay(&mut self) {
+        const STAYS: Duration = Duration::from_millis(120);
+        let now = self.now;
+        let lands = &mut self.browse.lands;
+        let stays = lands.take_if(|l| now.saturating_duration_since(l.1) >= STAYS);
+        if let Some((path, _)) = stays {
+            let before = self.what_is_looked_at();
+            let mut looking = Looking::at(path, &self.tree_readers, now, before);
+            looking.opens = false;
+            self.browse.looking = Some(looking);
         }
     }
 
@@ -1723,7 +1783,7 @@ impl AppCore {
     /// play**, as Return does there. An archive opens. A folder is looked into, which the viewer doesn't notice. `false` when
     /// the file is gone, or when the row was drawn before the rows changed.
     pub fn browse_open(&mut self, at: At) -> bool {
-        self.browse.looking = None; // that was for another file
+        (self.browse.looking, self.browse.lands) = (None, None); // that was for another file
         if let Some(folder) = self.row_folder(at) {
             self.browse_focus(at);
             self.go_into(&folder);
@@ -1745,10 +1805,7 @@ impl AppCore {
         let row = self.browse_row(at.row).filter(|_| id.is_some());
         if let Some(row) = row.as_ref().filter(|r| r.is_other) {
             let name = crate::browse_picks::short(&row.name);
-            let path = self.browse_spot(at).and_then(|spot| {
-                let path = self.browse_rows()?.listing()?.path(spot.entry)?;
-                Some(path.to_path_buf())
-            });
+            let path = self.row_path(at);
             self.browse_focus(at);
             match path {
                 // Its name says nothing. It can be a text all the same.
@@ -1800,9 +1857,13 @@ impl AppCore {
         let Some(text) = looking.is_text(self.now) else {
             return;
         };
-        let path = looking.path.clone();
+        let (path, opens) = (looking.path.clone(), looking.opens);
         self.browse.looking = None;
-        if !text {
+        if !text && !opens {
+            // The viewer keeps what it has, and that isn't the file that's selected.
+            let name = crate::browse_picks::short(&crate::fs_tree::display_name(&path));
+            self.show_toast(&format!("Blaze can't show “{name}”"));
+        } else if !text {
             self.open_elsewhere(path);
         } else if self.browse.is_nested() {
             self.look_among_the_others(path);
@@ -1836,7 +1897,7 @@ impl AppCore {
     /// Show a file in the viewer.
     fn show_row(&mut self, at: At) -> bool {
         self.browse.plays = None;
-        self.browse.looking = None; // somebody wants to see this one
+        (self.browse.looking, self.browse.lands) = (None, None); // somebody wants to see this one
         let Some(spot) = self.browse_spot(at) else {
             return false;
         };

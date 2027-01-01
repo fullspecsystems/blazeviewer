@@ -450,7 +450,7 @@ fn wrapping_and_line_numbers_can_be_switched_for_now() {
         font: String::new(),
         size: settings.text_size,
         line_numbers: settings.text_line_numbers,
-        wrap: settings.text_wrap,
+        wrap: AsFits::Never,
         ligatures: true,
     };
     b.core.set_text_settings(chosen);
@@ -689,4 +689,122 @@ fn a_screen_reader_gets_the_lines_around() {
     // However many somebody wants, only those that are loaded.
     let (all, _) = b.core.text_lines_around(100_000).unwrap();
     assert!(all.len() < 900, "{}", all.len());
+}
+
+/// Somebody chooses another background for photos while a text is open. The text gets it at once.
+#[test]
+fn a_text_follows_the_background_of_photos() {
+    let mut b = files(&[("a.txt", "one")]);
+    let paper = || crate::text_file::theme::page(true).background;
+    b.core.refresh_theme();
+    let (before, seq) = (paper(), b.core.text_seq());
+    b.core.refresh_theme();
+    assert_eq!(
+        (paper(), b.core.text_seq()),
+        (before, seq),
+        "nothing changed"
+    );
+    b.core.settings.letterbox = [0, 0, 40];
+    b.core.refresh_theme();
+    assert_eq!(paper(), 0x0000_28FF);
+    assert!(b.core.text_seq() > seq);
+}
+
+/// Ninety-nine thousand texts between two photos. A slideshow goes past all of them at once.
+#[test]
+fn a_slideshow_goes_past_a_hundred_thousand_texts() {
+    let _on = crate::text_file::force(true);
+    let mut core = test_core();
+    let names = (1..99_999).map(|n| format!("/trip/m{n:05}.txt"));
+    let all = std::iter::once("/trip/a.jpg".to_string()).chain(names);
+    let all = all.chain(["/trip/z.jpg".to_string()]).map(PathBuf::from);
+    let deck = Arc::new(FsSource::new(all.collect()));
+    core.install_playlist(deck, "/trip".into(), None, false, 0, false);
+    let last = core.source.len() - 1;
+    let began = Instant::now();
+    core.move_playlist(Nav::Forward);
+    core.pass_over_songs(Nav::Forward, Some(0));
+    let took = began.elapsed();
+    assert_eq!(core.playlist.current(), Some(last));
+    // It was 58 ms on the Studio, once between two slides.
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+/// Somebody holds the key down through a folder whose texts are only in the cloud. Each would be downloaded on the way. The one they stop at is read.
+#[test]
+fn a_text_in_the_cloud_is_read_when_somebody_stops_at_it() {
+    let _on = crate::text_file::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = dir.path().join(crate::browse_counts::TEST_CLOUD);
+    std::fs::create_dir(&cloud).unwrap();
+    let paths = [
+        cloud.join("a.txt"),
+        dir.path().join("here.txt"),
+        cloud.join("b.txt"),
+    ];
+    paths
+        .iter()
+        .for_each(|p| std::fs::write(p, "words").unwrap());
+    let mut core = test_core();
+    core.source = Arc::new(FsSource::new(paths.to_vec()));
+    core.playlist = Playlist::new(3, 0);
+    core.draws_text_pages();
+    core.text_resize(10.0, 60);
+    let shows = |core: &mut AppCore, time: u64| {
+        let end = Instant::now() + Duration::from_millis(time);
+        loop {
+            core.now = Instant::now();
+            core.tick_text_file(core.now);
+            let there = core.text_frame().is_some_and(|f| !f.lines.is_empty());
+            if there || Instant::now() > end {
+                return there;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    core.pointer_nav = Some(Action::Next);
+    core.mark_resolved(0);
+    assert!(!shows(&mut core, 150), "they only go past it");
+    core.mark_resolved(1);
+    assert!(shows(&mut core, 20_000), "one that's here shows on the way");
+    core.mark_resolved(2);
+    assert!(!shows(&mut core, 150));
+    core.pointer_nav = None;
+    assert!(shows(&mut core, 20_000), "they've stopped");
+}
+
+/// A DOS text and a document are switched apart, and another size in Settings leaves what the menu has switched.
+#[test]
+fn the_menus_wrapping_is_for_one_kind_until_settings_say_otherwise() {
+    let mut b = files(&[("a.nfo", "greets"), ("b.txt", "words")]);
+    let show = |b: &mut Bench, item: usize| {
+        b.core.displayed_item = Some(item);
+        b.settle();
+        b.core.text_wraps()
+    };
+    assert!(!show(&mut b, 0) && b.core.text_is_dos());
+    b.core.toggle_text_wrap();
+    assert!(b.core.text_wraps(), "the one it was for");
+    assert!(show(&mut b, 1), "as before");
+    b.core.toggle_text_wrap();
+    assert!(
+        !b.core.text_wraps() && show(&mut b, 0),
+        "and not the other one"
+    );
+    let chosen = |b: &Bench, size, wrap| {
+        let s = &b.core.settings;
+        TextSettings {
+            font: s.text_font.clone(),
+            size,
+            line_numbers: s.text_line_numbers,
+            wrap,
+            ligatures: s.text_ligatures,
+        }
+    };
+    let bigger = chosen(&b, 20.0, b.core.settings.text_wrap);
+    b.core.set_text_settings(bigger);
+    assert!(b.core.text_wraps() && !show(&mut b, 1));
+    let always = chosen(&b, 20.0, AsFits::Always);
+    b.core.set_text_settings(always);
+    assert!(b.core.text_wraps() && show(&mut b, 0));
 }

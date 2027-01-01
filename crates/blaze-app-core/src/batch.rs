@@ -182,8 +182,9 @@ pub(crate) fn is_stop(why: &str) -> bool {
 
 /// By its name: whether the words can say "photo".
 pub(crate) fn is_picture(path: &Path) -> bool {
-    // A document that somebody has pasted here isn't one, nor is anything else that Blaze doesn't show.
-    if crate::video::classify_library_file(path).is_none() {
+    // A document that somebody has pasted here isn't one, nor is a text, or anything else that Blaze doesn't show.
+    let kind = crate::video::classify_library_file(path);
+    if kind != Some(crate::video::LibraryItemKind::Image) {
         return false;
     }
     // Not the whole path: an Amiga module says what it is at the start of its name.

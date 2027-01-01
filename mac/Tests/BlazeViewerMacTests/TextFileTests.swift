@@ -209,6 +209,18 @@ import XCTest
         XCTAssertNil(TextFinder.key(for: "A", shift: false, composing: false))
     }
 
+    /// The switch turned off only a part of them, and nothing at all in Settings' sample. Hoefler Text comes with macOS and joins "fi".
+    func testWithoutLigaturesEachSignStandsAlone() {
+        for text in ["fi", "ffl"] {
+            let signs = { (ligatures: Bool) in
+                let font = TextStyle.font("Hoefler Text", size: 20, ligatures: ligatures)
+                return CTLineGetGlyphCount(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font])))
+            }
+            XCTAssertLessThan(signs(true), text.count)
+            XCTAssertEqual(signs(false), text.count)
+        }
+    }
+
     func testFontsWithEvenLettersAreFound() {
         let fonts = TextFonts.look()
         XCTAssertTrue(fonts.contains("Menlo"))
@@ -430,5 +442,77 @@ import XCTest
                 try data.write(to: URL(filePath: out).appending(path: "\(n)-\(dark ? "dark" : "light").png"))
             }
         }
+    }
+
+    /// A scroller by itself never shows its knob where bars lie over the text, as with a trackpad. Nobody with a mouse saw that.
+    func testTheBarCanBeSeenWithATrackpad() throws {
+        // What's on the screen is the layer. `cacheDisplay` paints the view and its layer, one over the other.
+        let drawn = { (bar: TextBar) throws -> NSBitmapImageRep in
+            let layer = try XCTUnwrap(bar.layer)
+            layer.setNeedsDisplay()
+            layer.displayIfNeeded()
+            let size = (w: Int(bar.bounds.width), h: Int(bar.bounds.height))
+            let picture = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: size.w, pixelsHigh: size.h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: picture)).cgContext
+            context.translateBy(x: 0, y: bar.bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            layer.render(in: context)
+            return picture
+        }
+        let dark = { (bar: TextBar) throws -> Int in
+            let picture = try drawn(bar)
+            return (0..<picture.pixelsHigh).filter { (picture.colorAt(x: 11, y: $0)?.alphaComponent ?? 0) > 0.3 }.count
+        }
+        // A busy Mac takes its time for a fade.
+        let goes = { (bar: TextBar) in
+            let end = Date() + 20
+            while bar.alphaValue > 0.01, Date() < end { RunLoop.main.run(until: Date() + 0.05) }
+            XCTAssertLessThan(bar.alphaValue, 0.01)
+        }
+        let bar = TextBar(frame: NSRect(x: 0, y: 0, width: 16, height: 400))
+        bar.isEnabled = true
+        bar.stays = 0.05
+        bar.lie(false)
+        XCTAssertEqual(bar.alphaValue, 1)
+        bar.lie(true)
+        XCTAssertEqual(bar.alphaValue, 0)
+        // A file of gigabytes: a knob of its true size would be too small to see.
+        bar.set(part: 0.000001, at: 0.5)
+        bar.show()
+        XCTAssertEqual(bar.alphaValue, 1)
+        XCTAssertGreaterThan(try dark(bar), 25)
+        XCTAssertLessThan(try dark(bar), 60)
+        bar.set(part: 0.5, at: 0)
+        XCTAssertGreaterThan(try dark(bar), 150)
+        // It's drawn here, thin and without a track, and not as the system draws one that has room of its own.
+        bar.knobStyle = .dark
+        let picture = try drawn(bar)
+        let at = { (x: Int, y: Int) in picture.colorAt(x: x, y: y)?.alphaComponent ?? 0 }
+        XCTAssertEqual(at(11, 100), 0.5, accuracy: 0.02)
+        XCTAssertEqual(at(3, 100), 0, "the letters beside it")
+        XCTAssertEqual(at(11, 300), 0, "no track")
+        if let shots = ProcessInfo.processInfo.environment["BLAZE_SHOTS"] {
+            for (name, over, style) in [("light", NSColor.black, NSScroller.KnobStyle.light), ("dark", .white, .dark)] {
+                bar.knobStyle = style
+                let whole = NSImage(size: bar.bounds.size, flipped: false) { all in
+                    over.setFill()
+                    all.fill()
+                    return (try? drawn(bar))?.draw(in: all) ?? false
+                }
+                try whole.tiffRepresentation?.write(to: URL(fileURLWithPath: shots).appendingPathComponent("bar-\(name).tiff"))
+            }
+            bar.knobStyle = .default
+        }
+        goes(bar)
+        // The pointer comes to the edge, and it stays as long as it's there.
+        let event = try XCTUnwrap(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        bar.mouseEntered(with: event)
+        RunLoop.main.run(until: Date() + 0.4)
+        XCTAssertEqual(bar.alphaValue, 1)
+        bar.mouseExited(with: event)
+        goes(bar)
     }
 }

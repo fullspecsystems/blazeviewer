@@ -303,14 +303,21 @@ and in the public domain, in the 95-character ASCII subset Paul Bourke compiled
 (https://paulbourke.net/dataformats/hershey/). No license text is required; this is
 acknowledgement.
 
-## VGA fonts (scene art) — public domain
+## VGA fonts (scene art) — public domain, BSD-2-Clause
 
 ANSI art, BinaryText, XBIN and DOS text are drawn in **VGA's 8x16, 8x14 and 8x8 fonts**, embedded as data
 in `crates/blaze-ansi/src/fonts` (task #173). IBM drew them for the VGA's ROM. The tables are the
 ones in the VGA BIOS that Bochs, QEMU and SeaBIOS share (`vgafonts.h`), which says they come from
 Joseph Gil's `fntcol16.zip` and that "the individual fonts are public domain". No license text is
-required; this is acknowledgement. What was left out for want of such a statement (the text mode's
-narrower letters, the Amiga fonts) is listed in `crates/blaze-ansi/src/fonts/README.md`.
+required for those; this is acknowledgement.
+
+With cells 8 pixels wide, **42 glyphs of the 8x16 font** are drawn as the font of MS-DOS's code page 437
+has them, which is what ANSI art is drawn with today. They were taken from
+[libansilove](https://github.com/ansilove/libansilove)'s `font_pc_80x25.h` (BSD-2-Clause, © 2011-2026 Stefan Vogt,
+Brian Cassidy and Frederic Cambus, `licenses/libansilove-LICENSE.txt`). The same table is in Linux as
+`lib/fonts/font_8x16.c`. Neither project drew the letters, and nobody has made a statement about the letters
+themselves. What was compared, and what was left out for want of any statement (the Amiga fonts), is in
+`crates/blaze-ansi/src/fonts/README.md`.
 
 ## Sparkle (macOS auto-update) — MIT
 

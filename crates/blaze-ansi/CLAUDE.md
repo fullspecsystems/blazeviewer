@@ -23,9 +23,11 @@ into a picture. `blaze-decode`'s `scene.rs` makes Blaze's picture of it.
 
 ## Checked against
 
-The 15 reference renders of the test corpus (not in the repository), on 1 January 2027: six pixel for pixel,
-five that are stretched for a DOS screen cell for cell, and four with Amiga fonts in size only. The six need
-libansilove's font table, which has the text mode's narrow letters (see the fonts' README).
+The 15 reference renders of the test corpus (not in the repository), on 1 January 2027, with nothing loaded from
+outside the repository: five pixel for pixel, five that are stretched for a DOS screen cell for cell, and four
+with Amiga fonts in size only. One that the site drew with cells 9 pixels wide differs in 74 of its 30,080
+cells, all of them letters: with 9-pixel cells the site draws the font of MS-DOS's code page, and Blaze what a
+VGA showed. With 8-pixel cells Blaze draws the code page's letters too (see the fonts' README).
 
 ## Not built yet
 

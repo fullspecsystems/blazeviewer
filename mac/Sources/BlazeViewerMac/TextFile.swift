@@ -82,18 +82,17 @@ struct TextStyle: Equatable {
     /// The width of a letter and the height of a line.
     var cell: CGSize
     var baseline: CGFloat
-    var ligatures: Bool
     var background, foreground, selection, numbers, standIn, found, onFound: NSColor
 
     init(page: TextPageFfi, family: String, scale: CGFloat) {
         // Each pixel of the DOS screen is a whole number of this one's, or its edges would be soft.
         let pixel = max((CGFloat(page.font_size) * 1.25 * scale / 16).rounded(), 1) / scale
-        font = page.dos ? Self.dos(size: 16 * pixel) : Self.font(family, size: CGFloat(page.font_size))
-        let manager = NSFontManager.shared
-        bold = page.dos ? font : manager.convert(font, toHaveTrait: .boldFontMask)
-        italic = page.dos ? font : manager.convert(font, toHaveTrait: .italicFontMask)
-        both = page.dos ? font : manager.convert(bold, toHaveTrait: .italicFontMask)
-        ligatures = page.ligatures
+        let words = Self.named(family, size: CGFloat(page.font_size))
+        let with = { (traits: [NSFontTraitMask]) in
+            page.dos ? Self.dos(size: 16 * pixel)
+                : Self.joining(page.ligatures, traits.reduce(words) { NSFontManager.shared.convert($0, toHaveTrait: $1) })
+        }
+        (font, bold, italic, both) = (with([]), with([.boldFontMask]), with([.italicFontMask]), with([.boldFontMask, .italicFontMask]))
         let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
         let (up, down) = (font.ascender, -font.descender)
         // Whole pixels, so that every line looks the same.
@@ -122,7 +121,20 @@ struct TextStyle: Equatable {
     }
 
     /// The one with this name if it's installed, or the system's own.
-    static func font(_ family: String, size: CGFloat) -> NSFont {
+    static func font(_ family: String, size: CGFloat, ligatures: Bool) -> NSFont {
+        joining(ligatures, named(family, size: size))
+    }
+
+    /// Fonts for code join their signs in different ways, and most do it by `calt`, which the attribute for ligatures leaves on. So it's the font itself
+    /// that does without, as in editors. Everything that's drawn with it follows then, SwiftUI's words as well.
+    private static func joining(_ ligatures: Bool, _ font: NSFont) -> NSFont {
+        guard !ligatures else { return font }
+        let off = ["liga", "clig", "calt"].map { [kCTFontOpenTypeFeatureTag: $0, kCTFontOpenTypeFeatureValue: 0] as [CFString: Any] }
+        let without = CTFontDescriptorCreateWithAttributes([kCTFontFeatureSettingsAttribute: off] as CFDictionary)
+        return CTFontCreateCopyWithAttributes(font, font.pointSize, nil, without) as NSFont
+    }
+
+    private static func named(_ family: String, size: CGFloat) -> NSFont {
         let own = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         guard !family.isEmpty else { return own }
         return NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size) ?? NSFont(name: family, size: size) ?? own
@@ -135,7 +147,7 @@ struct TextStyle: Equatable {
     }
 
     func attributes(_ color: NSColor) -> [NSAttributedString.Key: Any] {
-        [.font: font, .foregroundColor: color, .ligature: ligatures ? 1 : 0]
+        [.font: font, .foregroundColor: color]
     }
 }
 
@@ -263,8 +275,9 @@ final class TextFileView: NSView {
     private let paper = CALayer()
     private var drawn: [TextLine.Name: TextLineLayer] = [:]
     private var free: [TextLineLayer] = []
-    private let bar = NSScroller(frame: NSRect(x: 0, y: 0, width: 16, height: 100))
-    private var barRest: Timer?
+    let bar = TextBar(frame: NSRect(x: 0, y: 0, width: 16, height: 100))
+    /// The line on top, and how much of it is above the edge. In a file of gigabytes, the bar doesn't move for a line.
+    private var onTop: (TextLine.Name, Float)?
     private let trouble = TextTroubleView()
     /// How far the lines are scrolled to the left, in points.
     private var sideways: CGFloat = 0
@@ -287,7 +300,6 @@ final class TextFileView: NSView {
         paper.masksToBounds = true
         bar.target = self
         bar.action = #selector(barMoved)
-        bar.scrollerStyle = NSScroller.preferredScrollerStyle
         addSubview(bar)
         addSubview(trouble)
         setAccessibilityElement(true)
@@ -414,34 +426,27 @@ final class TextFileView: NSView {
     // MARK: Scrolling
 
     private func placeBar(_ page: TextPageFfi) {
-        let width = NSScroller.scrollerWidth(for: .regular, scrollerStyle: bar.scrollerStyle)
+        let width = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
         bar.frame = CGRect(x: bounds.width - width, y: top, width: width, height: bounds.height - top)
         let all = page.thumb_size >= 1
-        bar.isHidden = all
+        if bar.isHidden != all {
+            bar.isHidden = all
+            window?.invalidateCursorRects(for: self)
+        }
         bar.isEnabled = !all
         bar.knobStyle = style.map { $0.background.brightnessComponent < 0.5 ? .light : .dark } ?? .default
-        bar.knobProportion = max(CGFloat(page.thumb_size), 0.02)
         let way = 1 - page.thumb_size
-        let at = way > 0 ? min(page.thumb_at / way, 1) : 0
-        if abs(bar.doubleValue - at) > 1e-7 {
-            bar.doubleValue = at
-            showBar()
-        }
-    }
-
-    /// One that lies over the text goes away when nothing moves.
-    private func showBar() {
-        bar.alphaValue = 1
-        barRest?.invalidate()
-        guard bar.scrollerStyle == .overlay else { return }
-        barRest = .scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.bar.animator().alphaValue = 0 }
+        bar.set(part: CGFloat(page.thumb_size), at: way > 0 ? min(page.thumb_at / way, 1) : 0)
+        let now = lines.first.map { ($0.name, page.off) }
+        if let now, onTop.map({ $0 == now }) != true {
+            onTop = now
+            bar.show()
         }
     }
 
     @objc private func barMoved() {
         guard let page else { return }
-        showBar()
+        bar.show()
         switch bar.hitPart {
         case .decrementPage: source.textScroll(lines: -pageOfLines)
         case .incrementPage: source.textScroll(lines: pageOfLines)
@@ -467,7 +472,11 @@ final class TextFileView: NSView {
 
     // MARK: Selecting
 
-    override func resetCursorRects() { addCursorRect(paperFrame, cursor: .iBeam) }
+    override func resetCursorRects() {
+        let words = bar.isHidden ? paperFrame : paperFrame.divided(atDistance: bar.frame.width, from: .maxXEdge).remainder
+        addCursorRect(words, cursor: .iBeam)
+        if !bar.isHidden { addCursorRect(bar.frame, cursor: .arrow) }
+    }
 
     /// The line at this place, and the letter in it. Above the first line it's that one's beginning.
     private func place(of event: NSEvent) -> (line: Int, at: Int)? {
@@ -534,7 +543,6 @@ final class TextFileView: NSView {
         super.viewDidMoveToWindow()
         if window == nil {
             mouseUp(with: NSEvent())
-            barRest?.invalidate()
         }
     }
 }

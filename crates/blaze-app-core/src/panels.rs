@@ -187,6 +187,8 @@ pub enum TextBody {
 /// The Inspector ▸ Text tab: recognized text + QR payloads for the displayed photo.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TextPanel {
+    /// The text file beside the picture that belongs to it. It has a section of its own, above what's in the picture.
+    pub caption: Option<crate::caption::Caption>,
     pub body: TextBody,
     /// The PDF page's own text, shown separately from OCR (task #182, Windows and Linux).
     pub page_text: Option<std::sync::Arc<str>>,
@@ -202,6 +204,10 @@ impl TextPanel {
     /// panel the HUD drew before the model extraction. Retires with the HUD tab.
     pub fn lines(&self) -> Vec<(String, bool)> {
         let mut lines = vec![(Self::TITLE.to_string(), true)];
+        if let Some(c) = &self.caption {
+            lines = vec![(c.name.clone(), true), (c.text.clone(), false)];
+            lines.extend([(String::new(), false), (Self::TITLE.to_string(), true)]);
+        }
         match &self.body {
             TextBody::NoPhoto => {}
             TextBody::Scanning => lines.push(("Reading text…".to_string(), false)),
@@ -328,6 +334,7 @@ mod tests {
             },
             page_text: None,
             page_text_note: None,
+            caption: None,
         };
         let lines = panel.lines();
         assert_eq!(lines[0], (TextPanel::TITLE.to_string(), true));
@@ -348,6 +355,7 @@ mod tests {
             },
             page_text: None,
             page_text_note: None,
+            caption: None,
         };
         assert_eq!(ready(vec![], vec![], None).lines()[1].0, "No text found");
         assert_eq!(
@@ -361,12 +369,14 @@ mod tests {
             body: TextBody::Scanning,
             page_text: None,
             page_text_note: None,
+            caption: None,
         };
         assert_eq!(busy.lines()[1].0, "Reading text…");
         let none = TextPanel {
             body: TextBody::NoPhoto,
             page_text: None,
             page_text_note: None,
+            caption: None,
         };
         assert_eq!(none.lines().len(), 1, "headline only on the empty deck");
     }

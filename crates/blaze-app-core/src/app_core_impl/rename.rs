@@ -61,8 +61,7 @@ impl AppCore {
         let id = self.next_batch();
         self.open_batch(id, What::Rename, 1, is_picture(path));
         let job = SortJob {
-            alone: asked.as_ref().is_some_and(Asked::is_exact),
-            chosen: Default::default(),
+            along: self.along(asked.as_ref().is_some_and(Asked::is_exact), &[path]),
             index,
             src: path.to_path_buf(),
             dest_dir: folder,
@@ -89,6 +88,7 @@ impl AppCore {
             .iter()
             .map(|(old, new)| (path_id(old), path_id(new)))
             .collect();
+        crate::text_file::proven::follow(renamed);
         self.selection.rename(renamed, &ids);
         self.rename_window_follows(|p| {
             let new = renamed.iter().find(|(old, _)| old == p);

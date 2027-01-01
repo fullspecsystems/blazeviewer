@@ -116,9 +116,12 @@ fn usable(
             Value::Array(items) => {
                 let empty = Value::Table(Table::new());
                 let one = |v: &Value| holds(Value::Array(vec![v.clone()]));
-                let items = items
-                    .into_iter()
-                    .map(|v| if one(&v) { v } else { empty.clone() });
+                // In a list of words, such as the kinds of files that don't show, one that only a newer version knows is left out.
+                let words = !one(&empty);
+                let items = items.into_iter().filter_map(|v| match one(&v) {
+                    true => Some(v),
+                    false => (!words).then(|| empty.clone()),
+                });
                 let items = Value::Array(items.collect());
                 if holds(items.clone()) {
                     kept.insert(key, items);
@@ -266,5 +269,19 @@ folder = "/Rejects"
         let r = read(&text).unwrap();
         assert_eq!((r.settings, r.unusable), (Settings::default(), vec![]));
         assert!(read("").unwrap().unusable.is_empty());
+    }
+
+    /// A newer version knows another kind of file. What this one knows still counts.
+    #[test]
+    fn one_unknown_kind_of_file_leaves_the_others() {
+        use crate::media::Media;
+        let file =
+            "viewer_skips = [\"photo\", \"hologram\", \"audio\"]\nbrowse_hides = [\"hologram\"]\n";
+        let r = read(file).unwrap();
+        assert_eq!(r.settings.viewer_skips, [Media::Photo, Media::Audio]);
+        assert_eq!(r.settings.browse_hides, []);
+        let mut unusable = r.unusable;
+        unusable.sort();
+        assert_eq!(unusable, ["browse_hides", "viewer_skips"]);
     }
 }

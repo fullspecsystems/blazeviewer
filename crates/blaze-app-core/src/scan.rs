@@ -135,6 +135,17 @@ fn without_songs_graphics(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
 
 /// The texts in an archive, too, show as they do in a folder: none that's only about a picture beside it, and no code among photos.
 fn without_asides(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
+    let aside = asides(source.as_ref());
+    if aside.is_empty() {
+        return source;
+    }
+    Arc::new(blaze_source::ScopedSource::without_for_now(source, |i| {
+        aside.contains(&i)
+    }))
+}
+
+/// The texts in an archive that don't show. By their names alone: nothing is read.
+fn asides(source: &dyn ItemSource) -> std::collections::HashSet<usize> {
     use text_file::beside::{in_their_folders, shows};
     let folder = |name: &'_ str| {
         name.rsplit_once('/')
@@ -147,14 +158,14 @@ fn without_asides(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
         let here = here.get(&i).copied().unwrap_or_default();
         kind.is_some_and(|k| !shows(k, here, true, AsFits::Automatic))
     };
-    let aside: std::collections::HashSet<usize> =
-        here.keys().copied().filter(|i| aside(*i)).collect();
-    if aside.is_empty() {
-        return source;
-    }
-    Arc::new(blaze_source::ScopedSource::without_for_now(source, |i| {
-        aside.contains(&i)
-    }))
+    here.keys().copied().filter(|i| aside(*i)).collect()
+}
+
+/// Whether something that shows in this ZIP is locked. A photo's notes don't show, and nobody is asked for a password on their account:
+/// the photo is there without one.
+fn shown_is_locked(zip: &ZipSource) -> bool {
+    let aside = asides(zip);
+    (0..zip.len()).any(|i| zip.item_is_encrypted(i) && !aside.contains(&i))
 }
 
 /// A message from the streaming scan worker (`stream_scan`). The walk runs off the event loop and
@@ -589,6 +600,9 @@ fn for_the_shelf(mut titles: Titles) -> Titles {
     titles
 }
 
+/// So many text files in a folder say nothing about whether it's a shelf of discs.
+const A_FEW_NOTES: usize = 16;
+
 fn folder_walker(root: &Path, recursive: bool, disc_first: bool) -> Walk {
     let order = move |a: &Entry, b: &Entry| {
         if disc_first && a.depth() == 1 && (a.is_folder() || b.is_folder()) {
@@ -791,7 +805,8 @@ pub fn resolve_source(
         Source::Explicit(files) => {
             let paths: Vec<PathBuf> = files
                 .iter()
-                .filter(|p| admits_library_file(p, shown.with_audio()))
+                // Somebody has chosen each of them, whatever a folder shows.
+                .filter(|p| admits_library_file(p, Shown::ALL))
                 .cloned()
                 .collect();
             let root = files
@@ -819,6 +834,9 @@ pub fn resolve_scan(
     shown: Shown,
     progress: Option<&ScanProgress>,
 ) -> Resolved {
+    if let Source::Scan { roots, recursive } = source {
+        (roots.iter()).for_each(|r| text_file::proven::look_again_in(r, *recursive));
+    }
     if let open::Cursor::At(p) = cursor {
         text_file::proven::look(p);
     }
@@ -929,6 +947,7 @@ pub fn stream_scan(
     progress: ScanProgress,
     tx: std::sync::mpsc::Sender<(u64, ScanUpdate)>,
 ) {
+    (roots.iter()).for_each(|r| text_file::proven::look_again_in(r, recursive));
     if let open::Cursor::At(p) = &cursor {
         text_file::proven::look(p);
     }
@@ -961,6 +980,10 @@ pub fn stream_scan(
     // of its own is an ordinary one, and its folders aren't searched for discs (#202).
     let mut shelf = false;
     let mut has_files = false;
+    // Text files among them. Before Blaze showed texts, nobody saw them here, so a few of them don't make the folder an
+    // ordinary one. More than a few do: a folder of texts isn't searched for discs folder by folder, and what's in it
+    // isn't held back until the search is over.
+    let mut notes = 0;
     // A disc on it that can't be played as a film. Its clips are still files to browse.
     let mut unusable: Option<(PathBuf, ScanUpdate)> = None;
     let snapshot = |paths: &[PathBuf], features: &Titles, shelf: bool| {
@@ -1121,9 +1144,13 @@ pub fn stream_scan(
                 if features.iter().any(|movie| movie.includes(entry.path())) {
                     continue;
                 }
-                has_files |= !unusable
-                    .as_ref()
-                    .is_some_and(|(disc, _)| entry.path().starts_with(disc));
+                // A note or two says nothing about the folder: a shelf with a README beside its discs is still one.
+                let note = entry.here() != Here::Else;
+                notes += usize::from(note);
+                has_files |= (!note || notes > A_FEW_NOTES)
+                    && !unusable
+                        .as_ref()
+                        .is_some_and(|(disc, _)| entry.path().starts_with(disc));
                 for p in filter.push(entry.into_path()) {
                     progress.incr_found();
                     if gated && target.as_ref() == Some(&p) {
@@ -1299,8 +1326,8 @@ fn load_archive_impl(
         ArchiveKind::Zip => {
             let has_password = password.is_some();
             let zs = ZipSource::open(path, password, is_supported_archive_entry)?;
-            // Encrypted but no password supplied -> prompt for one.
-            if zs.needs_password() {
+            // Encrypted but no password supplied -> prompt for one, if it's for something that shows.
+            if zs.needs_password() && shown_is_locked(&zs) {
                 return Err(crate::archive::ArchiveOpenError::PasswordRequired);
             }
             // A password was supplied but it doesn't decrypt -> prompt again (open
@@ -1498,6 +1525,56 @@ pub(crate) mod archive_video_tests {
         }
         zw.finish().unwrap();
         path
+    }
+
+    /// Some files of a ZIP locked with a password, and the others not.
+    fn write_partly_locked_zip(tag: &str, open: &[&str], locked: &[&str]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "blaze_scan_part_{tag}_{}_{}.zip",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("t").len()
+        ));
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let plain = zip::write::SimpleFileOptions::default();
+        let secret = plain.with_aes_encryption(zip::AesMode::Aes256, "pw123");
+        let files = open.iter().map(|name| (name, plain));
+        for (name, how) in files.chain(locked.iter().map(|name| (name, secret))) {
+            zw.start_file(*name, how).unwrap();
+            zw.write_all(b"what's in it").unwrap();
+        }
+        zw.finish().unwrap();
+        path
+    }
+
+    /// A password is asked for when something that shows is locked. A photo's notes don't
+    /// show: they're only about the photo. Since text files are files, a locked `p.jpg.json`
+    /// beside an open `p.jpg` made Blaze ask before it showed the photo, and Cancel left the
+    /// archive closed (the review of 2027-01-01). In 0.12.0 nobody saw the notes.
+    #[test]
+    fn a_locked_file_that_doesnt_show_asks_for_no_password() {
+        let _text = text_file::force(true);
+        let prog = blaze_source::OpenProgress::new();
+        let open = |zip: &Path| {
+            let opened = load_archive(zip, ArchiveKind::Zip, None, &prog);
+            let _ = std::fs::remove_file(zip);
+            opened.map(|deck| {
+                let names = (0..deck.source.len()).map(|i| deck.source.name(i).to_owned());
+                names.collect::<Vec<_>>()
+            })
+        };
+        // The photo's notes are locked: the photo shows.
+        let notes = write_partly_locked_zip("notes", &["p.jpg"], &["p.jpg.json", "p.txt"]);
+        assert_eq!(open(&notes).unwrap(), ["p.jpg"]);
+        // A photo is locked, or a text that has a place of its own: that's asked for.
+        for (tag, locked) in [("photo", "q.jpg"), ("story", "a story.txt")] {
+            let zip = write_partly_locked_zip(tag, &["p.jpg"], &[locked]);
+            let asked = open(&zip);
+            let needs = matches!(
+                asked,
+                Err(crate::archive::ArchiveOpenError::PasswordRequired)
+            );
+            assert!(needs, "{locked}: {asked:?}");
+        }
     }
 
     /// The auto-try helper (session-archive-password-cache): unencrypted opens with no
@@ -2453,6 +2530,35 @@ mod stream_video_tests {
             assert!((0..shelf.len()).all(|i| shelf.feature(i).unwrap().is_main()));
             assert_eq!(shelf.disc_episode_count(), 0);
         }
+        // A note beside the discs, or in a folder among them, doesn't make the shelf an ordinary
+        // folder: before there were text files, nobody saw it (the review of 2027-01-01). It's
+        // after the discs, as any file on a shelf is.
+        let notes = tmp.path().join("About");
+        fs::create_dir(&notes).unwrap();
+        fs::write(notes.join("where they're from.txt"), "A shop").unwrap();
+        fs::write(tmp.path().join("README.txt"), "About these films").unwrap();
+        for (recursive, films) in [
+            (false, &["A Film", "Movie", "README.txt"][..]),
+            (
+                true,
+                &[
+                    "A Film",
+                    "Movie",
+                    "Another",
+                    "README.txt",
+                    "where they're from.txt",
+                ],
+            ),
+        ] {
+            let (shelf, warn) = scan(tmp.path(), open::Cursor::First, recursive);
+            assert!(!warn && shelf.is_disc_library(), "recursive: {recursive}");
+            let names: Vec<_> = (0..shelf.len())
+                .map(|i| shelf.name(i).split(" · ").next().unwrap())
+                .collect();
+            assert_eq!(names, films);
+        }
+        fs::remove_dir_all(&notes).unwrap();
+        fs::remove_file(tmp.path().join("README.txt")).unwrap();
         let found = |dir: &Path, recursive| {
             let deadline = Instant::now() + Duration::from_secs(5);
             dir_has_image(
@@ -2521,6 +2627,19 @@ mod stream_video_tests {
             assert!(deck.feature(0).is_none() && deck.path(0) == Some(loose.as_path()));
         }
         fs::remove_file(loose).unwrap();
+        // So is a folder of texts: more than a few of them, and its folders aren't searched for discs.
+        for n in 0..=A_FEW_NOTES {
+            fs::write(tmp.path().join(format!("chapter {n:02}.txt")), "Once").unwrap();
+        }
+        for recursive in [false, true] {
+            let looks = DISCS_SOUGHT.with(std::cell::Cell::get);
+            let (deck, _) = scan(tmp.path(), open::Cursor::First, recursive);
+            assert!(!deck.is_disc_library() && deck.feature(0).is_none());
+            assert_eq!(DISCS_SOUGHT.with(std::cell::Cell::get), looks);
+        }
+        for n in 0..=A_FEW_NOTES {
+            fs::remove_file(tmp.path().join(format!("chapter {n:02}.txt"))).unwrap();
+        }
         for name in ["A Film", "Shows"] {
             fs::remove_dir_all(tmp.path().join(name)).unwrap();
         }

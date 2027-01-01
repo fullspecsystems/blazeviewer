@@ -280,3 +280,59 @@ fn only_pictures_of_the_web_are_pictures_of_a_page() {
         assert_eq!(is_picture(Path::new(name)), is, "{name}");
     }
 }
+
+/// For each bracket that closes, all of it was counted again: a file of a few kilobytes held a reader for minutes.
+#[test]
+fn an_address_with_a_million_brackets_takes_no_time() {
+    let begun = std::time::Instant::now();
+    let text = format!("https://a.example/{}", ")".repeat(1_000_000));
+    let page = page(&text).unwrap();
+    assert_eq!(page.blocks[0].words[0].link, "https://a.example/");
+    let many = "http://(".repeat(100_000);
+    assert!(super::page(&many).is_some());
+    assert!(begun.elapsed().as_secs() < 5, "{:?}", begun.elapsed());
+}
+
+/// Small files that ask for millions of cells, pictures or lines, which a host would lay out while its window waits.
+#[test]
+fn what_no_host_could_lay_out_is_only_its_source() {
+    let row = |cell: &str, n: usize| format!("|{}\n", format!("{cell}|").repeat(n));
+    let table = |columns: usize, rows: usize| {
+        row("x", columns) + &row("---", columns) + &row("y", columns).repeat(rows)
+    };
+    let pictures = |n: usize| "![x](a.png)".repeat(n);
+    for (what, fits, never) in [
+        ("columns", table(100, 1), table(101, 1)),
+        ("cells", table(50, 900), table(50, 1_100)),
+        ("rows", table(1, 49_000), table(1, 51_000)),
+        (
+            "pictures in a cell",
+            row("x", 2) + &row("---", 2) + &row(&pictures(100), 2),
+            row("x", 2) + &row("---", 2) + &row(&pictures(101), 2),
+        ),
+        (
+            "pictures",
+            (pictures(50) + "\n\n").repeat(39),
+            (pictures(50) + "\n\n").repeat(41),
+        ),
+        (
+            "lines of code",
+            format!("```\nx{}y\n```", "\n".repeat(49_000)),
+            format!("```\nx{}y\n```", "\n".repeat(51_000)),
+        ),
+        (
+            "lines of HTML",
+            format!("<div>\n{}</div>", "x\n".repeat(49_000)),
+            format!("<div>\n{}</div>", "x\n".repeat(51_000)),
+        ),
+        ("blocks", "a\n\n".repeat(49_000), "a\n\n".repeat(51_000)),
+        (
+            "words in a row",
+            row("x", 2) + &row("---", 2) + &row(&"word ".repeat(6_000), 2).repeat(3),
+            row("x", 2) + &row("---", 2) + &row(&"word ".repeat(7_000), 2),
+        ),
+    ] {
+        assert!(page(&fits).is_some(), "{what}");
+        assert!(page(&never).is_none(), "{what}");
+    }
+}

@@ -171,6 +171,11 @@ fn profiled_still(
     item: usize,
     rot: blaze_render::Rotation,
 ) -> Option<(DecodedImage, Vec<u8>)> {
+    // Art for a text screen has no profile, and Export doesn't read it. It may be a file of gigabytes that only has the
+    // ending: the viewer's own way reads no more of it than a piece can have.
+    if crate::scene_art::is_art_name(source.name(item)) {
+        return None;
+    }
     let bytes = source.bytes(item).ok()?;
     let src = blaze_decode::decode_named_bytes_for_export(
         &crate::engine::item_decode_name(source, item),

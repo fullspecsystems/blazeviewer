@@ -4,6 +4,7 @@
 //! away, touching it ends the process.
 
 pub mod beside;
+pub mod drawing;
 pub mod encoding;
 pub mod find;
 pub mod grammar;
@@ -12,6 +13,7 @@ pub mod lines;
 pub mod markdown;
 pub mod names;
 pub mod paint;
+pub mod pretty;
 pub mod proven;
 pub mod rows;
 pub mod session;
@@ -91,9 +93,9 @@ impl Drop for Forced {
 
 /// What a file called `name` holds, if text files are [`enabled`] and that's one.
 pub fn kind_of(name: &str) -> Option<names::TextKind> {
-    if enabled() {
-        names::kind_of(name)
-    } else {
-        None
+    if !enabled() {
+        return None;
     }
+    let design = || drawing::is_only_text(name).then_some(names::TextKind::Code);
+    names::kind_of(name).or_else(design)
 }

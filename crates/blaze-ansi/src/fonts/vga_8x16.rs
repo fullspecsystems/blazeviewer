@@ -1,5 +1,7 @@
-//! VGA's 8 by 16 font as it's used with cells 8 pixels wide: 256 glyphs of 16 rows, one byte a
-//! row, the leftmost pixel in the highest bit. Where it comes from is in `README.md` beside
+//! VGA's 8 by 16 font as a VGA shows it in its text mode, with cells 9 pixels wide: 256 glyphs
+//! of 16 rows, one byte a row, the leftmost pixel in the highest bit. Eighteen of its letters
+//! fill all 8 columns, which is right with a ninth beside them. With cells 8 pixels wide,
+//! `dos_8x16_letters.rs` has narrower ones. Where it comes from is in `README.md` beside
 //! this file. Don't edit it by hand: `the_tables_are_the_ones_that_were_traced` checks it.
 
 #[rustfmt::skip]

@@ -14,7 +14,12 @@ Not for the site yet, as it isn't in a release. All three systems have it.
   size, line numbers, wrapping, ligatures, and whether code and data show in folders. Command or Ctrl with + and - changes the size, and with 0 it's the usual one. Up, Down, Page Up, Page Down, Home and End move through the text. Space, Left and Right
   change files, as with photos.
 - **Limits worth saying:** colors up to 4 MB, formatted JSON up to 16 MB, Markdown pages up to 2 MB, a text in an archive up to 64 MB, 64 MB for one copy. There's no limit for a plain file on a drive.
-- **Markdown** opens as a page, JSON as its source. Option-Command-U, or Ctrl+U on Windows and Linux, goes between the two. Nothing is fetched: a picture on the web is its name until somebody clicks it.
+- **Markdown** opens as a page (one with more than 50,000 lines or 2,000 pictures only as its source), JSON as its source. Option-Command-U, or Ctrl+U on Windows and Linux, goes between that and the other look. Nothing is fetched: a picture on the web is its name until somebody clicks it.
+- **Minified files:** JSON, XML, SVG and CSS whose first lines are far longer than anybody writes open formatted, with a line for each value or tag. Option-Command-U or Ctrl+U shows what's really in the file, and Copy copies what's on the screen. JavaScript and HTML aren't formatted.
+- **The background of a text** is the one around photos (Settings > Appearance). On one that makes the words hard to read, such as a middle gray, the theme's own is used. ANSI art keeps its black screen.
+- **The switch between Preview and Source** (the Mac so far) is there for SVG, OpenSCAD, Markdown, JSON, other formatted files and an `.nfo` with color codes. The second side is called Formatted where that's what it is, and a minified SVG has all three. Over a picture it comes while the pointer is near the top and goes when it rests. Over a text it has its own room above the lines. Whoever goes through a folder of SVGs in Source stays in Source until Blaze closes, and a slideshow goes back to the pictures. The key works on all three systems.
+- **Captions** (the Mac so far): `0001.txt` or `0001.png.txt` beside `0001.png` shows in the Text tab above the words found in the picture, with Copy. Only the first 64 KB, only for a picture somebody has stopped at, and nothing is downloaded for it. Not for PDFs and drawings, whose `.txt` is a document of its own.
+- **Open With** lists Blaze for text files on the Mac. It doesn't make itself the default.
 - **HTML** shows its source. Open in Web Browser is in View > Text and in the right-click menu.
 - **.nfo and FILE_ID.DIZ** are drawn in the letters of a DOS screen, and can still be selected and searched.
 - **Scene art:** .ans, .ice, .xb, .idf, .tnd, and .bin or .adf when that's what they are. They count as photos. P plays a piece made of codes as it arrived by modem, at 2,400, 14,400 or 28,800 baud (the
@@ -110,7 +115,7 @@ Folder, Undo, deleting or moving files.
 - **The list and the grid** (no grid on Linux): columns by right-clicking the headings, sizes with Command-Plus and Command-Minus or the slider. On the Mac, the switch between
   the two is at the bottom left of the list, on the slider's line (since 2026-12-31, so pictures with it beside the filter are out of date). On Windows it's at the top.
   Right Arrow opens a folder in the list, Left Arrow closes it. A click shows a photo. Double-click or Return opens a folder.
-- **Filter:** Command-F or Ctrl+F by name, and a menu for the types of files. Esc clears it.
+- **Filter:** Command-F or Ctrl+F by name, and a menu for the types of files. Esc clears it and goes back to the list, where the next Esc closes Blaze.
 - **Numbers at the folders:** as many as Browse would list in there, one level down. None for Desktop, Documents, Downloads, other drives, other
   programs' data and cloud folders that aren't downloaded, until somebody has opened them. That's so that no permission question appears because
   of a number. Worth a sentence in the guide, because people will ask.

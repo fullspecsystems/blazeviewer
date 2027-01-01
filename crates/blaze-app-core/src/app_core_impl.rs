@@ -44,6 +44,7 @@ mod clipboard;
 pub(crate) mod command_target;
 pub(crate) mod compare;
 pub(crate) use compare::item_id;
+mod caption;
 mod dates;
 mod delete;
 mod describe;
@@ -359,6 +360,7 @@ impl AppCore {
             poster_audio: None,
             subtitles: crate::subtitle_engine::SubtitleEngine::from_settings(&settings),
             recognized_text: Default::default(),
+            captions: Default::default(),
             frame_capture: Default::default(),
             text_scan: None,
             text_gen: 0,
@@ -693,6 +695,7 @@ impl AppCore {
             // An off-thread text scan (OCR + QR, task #45) keeps polling so
             // `poll_text_scan` picks up the result promptly.
             || self.text_scan.is_some()
+            || self.captions.is_reading()
             // An off-thread describe (task #44) keeps polling so `poll_describe_scan`
             // installs the result promptly.
             || self.describe_scan.is_some()
@@ -797,7 +800,7 @@ impl AppCore {
             Action::CompareToggle => self.compare_toggle_cmd(),
             // A PDF text selection first (#182), else the picture.
             Action::Copy => {
-                if !self.copy_pdf_text() {
+                if !self.copy_pdf_text() && !self.copy_text_as_file() {
                     self.copy_image();
                 }
             }
@@ -1108,6 +1111,7 @@ impl AppCore {
                 self.refresh_theme();
             }
             CoreEvent::FocusLost => {
+                self.captions.look_again(); // somebody may edit it in another program
                 self.held.clear();
                 self.export_flick_release_all();
                 self.pointer_nav = None; // mouse-up normally ends it; this is the safety net
@@ -1829,6 +1833,7 @@ impl AppCore {
         // 1c. Pick up a finished off-thread text scan (OCR + QR, task #45): cache it,
         // refresh the `T` panel's busy state, run a deferred copy.
         self.poll_text_scan();
+        self.captions.take();
         self.poll_details_probe();
         // 1c'. Rebuild the subtitle overlay for the playhead (task #90). Cheap when nothing
         // changed, and free unless a *video* is showing — with `always_forced` on (the
@@ -2371,6 +2376,7 @@ impl AppCore {
         let text_file_wake = self.tick_text_file(now);
         // After the text's: a text that has just opened is looked into, and this waits for the answer.
         let art_form_wake = self.tick_art_form(now);
+        let drawing_wake = self.tick_drawing_look(now, blazing);
         // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
         let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
         let browse_wake = self.tick_browse(now);
@@ -2378,6 +2384,7 @@ impl AppCore {
             model_list_wake,
             art_wake,
             archive_wake,
+            drawing_wake,
             file_news_wake,
             text_file_wake,
             karaoke_wake,

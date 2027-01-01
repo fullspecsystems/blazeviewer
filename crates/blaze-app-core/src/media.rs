@@ -10,7 +10,7 @@ use blaze_source::ItemSource;
 use serde::{Deserialize, Serialize};
 
 use crate::text_file::names::TextKind;
-use crate::video::{item_kind, LibraryItemKind};
+use crate::video::{file_kind, LibraryItemKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -46,7 +46,7 @@ impl Media {
     ];
 
     pub fn of(source: &dyn ItemSource, item: usize) -> Self {
-        Self::of_name(source.name(item), item_kind(source, item))
+        Self::of_name(source.name(item), file_kind(source, item))
     }
 
     /// For a file that's called `name`, once it's known what `kind` it is.

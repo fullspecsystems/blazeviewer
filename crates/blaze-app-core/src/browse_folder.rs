@@ -287,16 +287,16 @@ impl Listing {
 
     /// Whether it's a file that others are packed in. Goes by the name alone.
     pub fn is_archive(&self, entry: usize) -> bool {
-        use crate::video::{item_kind, LibraryItemKind};
-        let kind = self.item(entry).map(|i| item_kind(self.files.as_ref(), i));
+        use crate::video::{file_kind, LibraryItemKind};
+        let kind = self.item(entry).map(|i| file_kind(self.files.as_ref(), i));
         matches!(kind, Some(LibraryItemKind::Archive(_)))
     }
 
     /// Whether there can be a small picture of it. An archive or a photo library is only ever a sign for what's in there: the
     /// decoder's stand-in for one is a clear dot, which hid the icon.
     pub fn has_picture(&self, entry: usize) -> bool {
-        use crate::video::{item_kind, LibraryItemKind};
-        let kind = self.item(entry).map(|i| item_kind(self.files.as_ref(), i));
+        use crate::video::{small_kind, LibraryItemKind};
+        let kind = self.item(entry).map(|i| small_kind(self.files.as_ref(), i));
         let sign = |k| {
             matches!(
                 k,

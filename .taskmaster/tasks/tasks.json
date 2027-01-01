@@ -1040,7 +1040,7 @@
             "id": 2,
             "title": "Virtualized read-only text view on Mac and winit: visible lines only, select and copy",
             "description": "",
-            "status": "in-progress",
+            "status": "done",
             "dependencies": [
               1
             ]
@@ -1066,8 +1066,8 @@
           {
             "id": 5,
             "title": "OpenSCAD: grammar or ported tokenizer, and where .scad source shows beside its render",
-            "description": "The grammar is in. Where a .scad's or an .svg's source shows beside its picture is JD's to say.",
-            "status": "pending",
+            "description": "The grammar is in. Where a .scad's or an .svg's source shows beside its picture is JD's to say. 2027-01-01: a switch between Preview and Source for .svg and .scad, on the Mac. JavaScript's colours stand in, as no grammar has OpenSCAD. egui's switch is still to do.",
+            "status": "in-progress",
             "dependencies": [
               3
             ]
@@ -1075,26 +1075,26 @@
           {
             "id": 6,
             "title": "Windows and Linux: the menu of kinds, View > Text, Markdown's page, Narrator",
-            "description": "Armin, on armin/text-windows. The text view, the Text tab, Find and the DOS font are in. Then text goes on by itself there.",
-            "status": "in-progress"
+            "description": "Armin, on armin/text-windows. The text view, the Text tab, Find and the DOS font are in. Then text goes on by itself there. 2027-01-01: Narrator reads texts and Markdown pages. Headings have no level in Windows until egui comes with a newer AccessKit (see #445).",
+            "status": "done"
           },
           {
             "id": 7,
             "title": "Scene art: a ZIP's FILE_ID.DIZ on its card, and .nfo files with colour codes as pictures",
-            "description": "Fabio, on scene-art. Drawing, blinking and playing at a modem's speed are in. The card needs a mock-up for JD first.",
+            "description": "Fabio, on scene-art. Drawing, blinking and playing at a modem's speed are in. The card needs a mock-up for JD first. 2027-01-01: done on the Mac, with the owner's yes. egui's card is still to do.",
             "status": "in-progress"
           },
           {
             "id": 8,
             "title": "A picture's own text beside it, in the Text tab",
-            "description": "Captions such as 0001.txt beside 0001.png. The mock-up waits for JD.",
-            "status": "pending"
+            "description": "Captions such as 0001.txt beside 0001.png. The mock-up waits for JD. 2027-01-01: done on the Mac (caption.rs). egui's section is still to do.",
+            "status": "in-progress"
           },
           {
             "id": 9,
             "title": "Offer Blaze for text files in Finder and File Explorer",
-            "description": "In Open With, never as the default. JD decides before a release.",
-            "status": "pending"
+            "description": "In Open With, never as the default. JD decides before a release. 2027-01-01: done on the Mac with public.text alone, so Blaze is the default for none of them. Windows is still to do.",
+            "status": "in-progress"
           },
           {
             "id": 10,
@@ -3510,7 +3510,7 @@
       {
         "id": 445,
         "title": "Update all dependencies at the start of the next version",
-        "description": "Checked on 2027-01-01 before 0.12.0: no published security report needed a newer crate, and FFmpeg 8.1.4, libheif 1.23.7 and libde265 1.1.3 were the newest. Left for a quiet moment with the full tests on every system: cargo update (about 270 compatible updates, several in parsers such as zune-jpeg, exr, image-webp, sevenz-rust2 and zip), Sparkle 2.11.2 (its sign_update is a new program, so macOS asks the owner once for the key), dav1d 1.6.0 (then scripts/patches/blaze-dav1d-emu-edge.patch goes), velopack 1.x instead of 0.0.70 (which brings zip 0.6.6), and the accesskit and egui releases that replace zbus 4.",
+        "description": "Checked on 2027-01-01 before 0.12.0: no published security report needed a newer crate, and FFmpeg 8.1.4, libheif 1.23.7 and libde265 1.1.3 were the newest. Left for a quiet moment with the full tests on every system: cargo update (about 270 compatible updates, several in parsers such as zune-jpeg, exr, image-webp, sevenz-rust2 and zip), Sparkle 2.11.2 (its sign_update is a new program, so macOS asks the owner once for the key), dav1d 1.6.0 (then scripts/patches/blaze-dav1d-emu-edge.patch goes), velopack 1.x instead of 0.0.70 (which brings zip 0.6.6), and the accesskit and egui releases that replace zbus 4. egui's AccessKit 0.16 doesn't give Windows the level of a heading, so Narrator's H finds none on a Markdown page (#173). Look at that again after the update.",
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
@@ -3538,6 +3538,70 @@
         "id": 448,
         "title": "RTF files as formatted text",
         "description": "JD, 2027-01-01, for the backlog with low priority. In the text files plan under \"Later: RTF\", after Markdown (#173), as both need the same formatted page. Embedded objects are never opened, and Word files stay out of scope. No parser has been tried for it.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 449,
+        "title": "Markdown pages: a button that loads the pictures from the web",
+        "description": "The owner's idea, 2027-01-01: \"should we do the thing that mail clients do and put a button to elect to load web assets?\" For after the first version with text. A slim bar, only on a page with pictures from the web: how many, from which sites, and Load Pictures. Nothing loads by itself, and it's forgotten when the page closes. Pictures only, kept in memory, without cookies or a referrer, https only, and nothing at an address in the local network, also not by a redirect. Badges are often SVG: drawn without scripts and without loading anything further. The plan, the changelog and the website say that nothing is fetched, and need the new words then.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 450,
+        "title": "D on a text file gives a summary",
+        "description": "The owner's idea, 2027-01-01: \"would it be feasible to use the same AI engine for image descriptions to ask for a summary of the contents of the file to go there?\" For after the first version with text. In the place of the description, kept in memory only, and marked as AI's: a file can steer it (Giz tried it, and \"ignore all earlier instructions\" worked), so it can't count as advice on whether a file is safe. Agreed with the owner: only when somebody asks, never by itself, also when automatic descriptions are on, because text files hold passwords and keys and an endpoint of one's own takes them off the computer. Not for very short files. Settings' words for the endpoint have to speak of text as well. Measured on the laptop with Apple's model: 1.5 to 3.7 s for the first 4,000 letters, up to 6.8 s for 9,000 without being better, and its context is 8,192 tokens. So the panel says \"Summary of the beginning\".",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 451,
+        "title": "The thumbnail strip downloads nothing from the cloud",
+        "description": "Found by the third review of the text work (2027-01-01), and older than that. The file browser's small pictures leave out what's only in the cloud, the strip's don't: the decode pool only asks for what's far from the photo on screen. So opening the strip in a OneDrive or iCloud folder can download the neighbours. The strip should have the browser's rule: an icon for what isn't here, and the small picture once somebody has looked at the photo.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 452,
+        "title": "A card in the viewer for a selected file that Blaze can't show",
+        "description": "The owner, 2027-01-01: with All Files on, going to a file that Blaze can't show leaves the photo from before in the viewer, so the row says one file and the viewer shows another. Since then a message says so. A card with the file's name, its system's icon and perhaps a button for the other program would be clearer. Selecting never starts another program. It's new and visible, so a mock-up for the owner comes first.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 453,
+        "title": "Blinking ANSI art in Original 1:1",
+        "description": "The two halves are made for the fit, so the piece blinks only there and stands still in every other size (2027-01-01). 1:1 is the truest look for DOS art. Both halves would have to be made at the piece's full size, and a long piece is large: measure the memory first.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 454,
+        "title": "Find in a text: match case and regular expressions",
+        "description": "The owner, 2027-01-01: \"having a regex option in search (and maybe a case-sensitive option) might be a nice touch, if a nerdy one\". After the first version with text. Two small buttons at the end of the field, Aa and .*, with names for a screen reader and a tip, on until Blaze closes. Whole words are left out, \\b does that. Match case leaves out the other spellings in `text_file/find.rs`. For patterns (Giz): the `regex` crate can't run away. A match stays within a line and under a limit, because parts are joined by the longest match. Patterns are made of the file's own bytes, which is easy for UTF-8 and one-byte encodings and hard for UTF-16 and Shift JIS, where the option is dimmed at first. An unfinished pattern says so quietly and keeps the places from before. One that matches nothing at all (a*) has no places. What's looked for is kept nowhere. The owner wants the style of Advanced Rename (\"we also have regular expression supported in the advanced rename dialog. So this would be somewhat consistent if we use the same style\"). Both use the same crate already. Take over `rename_signs.rs`: the pattern's colours and its words for an unfinished one. Rename tells capitals apart unless a pattern begins with (?i), and plain text there doesn't: decided by the owner: in Find an Aa button decides for both, off at first, the pattern has Advanced Rename's colours, and Rename gets the same button later. For \\w, \\d and . to mean the same, patterns for UTF-8 files need Unicode on.",
         "status": "pending",
         "priority": "low",
         "dependencies": [

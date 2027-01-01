@@ -631,6 +631,8 @@ pub struct AppCore {
     /// The in-flight off-thread text scan, or `None`. Polled by the tick
     /// (`poll_text_scan`); superseded by replacing it (the old receiver drops).
     pub text_scan: Option<crate::image_text::TextScan>,
+    /// The text file that belongs to the picture on the screen (task #173).
+    pub captions: crate::caption::Captions,
     /// Text-scan generation: bumped whenever playlist indices are reassigned so a
     /// late scan result can't cache under a recycled index.
     pub text_gen: u64,

@@ -76,10 +76,13 @@ impl AppCore {
         self.browse_does(meaning)
     }
 
-    /// Esc in the filter's own field. What's typed there goes first, and the list has the keys then. With nothing in it, it's the same as
-    /// anywhere else.
+    /// Esc in the filter's own field ends the typing: what's typed there goes, and the list has the keys. With nothing in it, the list only gets the
+    /// keys, as in the field that finds words in a text (the owner, 2027-01-01). In the list and by the photo, Esc closes Blaze.
     pub fn browse_escape(&mut self) {
         self.browse_take_keys(true);
+        if self.browse_view().filter.is_empty() {
+            return self.emit_panels_changed();
+        }
         self.handle(crate::CoreEvent::KeyDown {
             key: BlazeKey::Escape,
             mods: contract::Modifiers::NONE,

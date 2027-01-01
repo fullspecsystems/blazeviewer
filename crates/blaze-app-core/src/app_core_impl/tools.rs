@@ -184,7 +184,8 @@ impl AppCore {
                     || self.file_not_here(item)
                     || self.pdf_text.key.is_some()
                     || waits;
-                (!odd).then(|| self.recognized_text.version())
+                // Both only go up, so their sum is another one whenever one of them is.
+                (!odd).then(|| self.recognized_text.version() + self.captions.version())
             }
             Tool::Describe => {
                 let busy = self.describe_scan.as_ref().is_some_and(|s| s.item == item);
@@ -232,6 +233,11 @@ impl AppCore {
                 if let Some(item) = self.displayed_item {
                     self.ensure_exif_cached(item);
                 }
+            }
+            if shows(Tool::Text) {
+                self.ensure_caption(); // what a file says is no analysis either
+            } else {
+                self.captions.leave();
             }
             if asked(Tool::Text) && self.text_scan.is_none() {
                 self.ensure_text_scan();

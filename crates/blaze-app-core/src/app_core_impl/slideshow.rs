@@ -25,6 +25,7 @@ impl AppCore {
         let on = self.slideshow.toggle();
         if on {
             self.last_present = Some(self.now);
+            self.show_drawings(false); // it passes over texts, and a drawing's source is one
         }
         self.show_toast(if on { "Slideshow" } else { "Slideshow Stopped" });
     }

@@ -1132,6 +1132,52 @@ fn elsewhere(core: &mut AppCore) -> Vec<String> {
     core.effects.drain(..).filter_map(told).collect()
 }
 
+/// Somebody goes through the list, with All Files on. A text shows whatever its name is, as soon as they stop at it. What isn't one says so, and no
+/// other program ever gets it by that (the owner, 2027-01-01).
+#[test]
+fn whoever_stops_at_an_unknown_file_sees_it_if_its_a_text() {
+    let _on = crate::text_file::force(true);
+    let (_dir, root, mut core) = with_others("trip");
+    let at_trip = |name: &str| root.join("trip").join(name);
+    std::fs::write(at_trip("without an ending"), "words").unwrap();
+    std::fs::write(at_trip("old.qqq"), "more words").unwrap();
+    std::fs::write(at_trip("blob.zzz"), b"\0\x01\x02\0\xFF\0").unwrap();
+    core.browse_set_all_files(true);
+    core.browse_refresh();
+    settle(&mut core);
+    core.native_toast = true;
+    // What the click, the arrows and Space all end in.
+    let stop_at = |core: &mut AppCore, name: &str| {
+        (core.toast_native, core.now) = (None, Instant::now());
+        core.effects.clear();
+        let row = at(core, name, 0);
+        core.browse_click(row);
+        core.tick_browse(core.now);
+        assert!(core.browse.looking.is_none(), "they may only go past it");
+        core.now += Duration::from_millis(200);
+        core.tick_browse(core.now);
+        look(core);
+        let told: Vec<_> = core.effects.drain(..).collect();
+        assert!(!told.iter().any(|e| matches!(
+            e,
+            contract::CoreEffect::AskOpenElsewhere(_) | contract::CoreEffect::OpenElsewhere(_)
+        )));
+        let opens = told.into_iter().find_map(|e| match e {
+            contract::CoreEffect::BeginDirScan { cursor, .. } => Some(cursor),
+            _ => None,
+        });
+        (opens, core.toast_native.is_some())
+    };
+    for name in ["without an ending", "old.qqq"] {
+        let (opens, said) = stop_at(&mut core, name);
+        let here = blaze_core::open::Cursor::At(at_trip(name));
+        assert_eq!((opens, said), (Some(here), false), "{name}");
+    }
+    let (opens, said) = stop_at(&mut core, "blob.zzz");
+    assert!(opens.is_none());
+    assert!(said, "it says that it can't");
+}
+
 /// Another program gets a file only after somebody has said yes to that very question, and never one that could start something, whatever the answer is.
 #[test]
 fn another_program_gets_a_file_only_after_a_yes() {

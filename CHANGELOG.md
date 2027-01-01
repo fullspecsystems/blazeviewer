@@ -10,16 +10,23 @@ with any pre-release suffix carried only by the tag.
 ### Added
 
 - **Text files.** Blaze opens documents, program code, logs and data, as fast as it opens photos. Even a log of many
-  gigabytes is there at once. Code has colors for more than 200 languages, in a light and a dark theme. You can select and
-  copy, but not edit. Settings has a Text tab for the font, its size, line numbers, wrapping and ligatures.
+  gigabytes is there at once. Code has colors for more than 200 languages, in a light and a dark theme, on the same
+  background as your photos. You can select and copy, but not edit. Settings has a Text tab for the font, its size, line
+  numbers, wrapping and ligatures.
 - **Find words in a text** with Command-F, or Ctrl+F on Windows and Linux. Command-G or F3 goes on. What you look for is
   kept nowhere.
 - **Markdown as a page,** with headings, lists, tables, code and the pictures in its folder. Nothing is fetched from
   the internet. Option-Command-U shows the source, or Ctrl+U on Windows and Linux.
 - **JSON with a line for each value.** Option-Command-U or Ctrl+U goes between that and the source, and numbers keep every
-  digit.
+  digit. JSON, XML, SVG and CSS that somebody has squeezed into one long line open formatted right away.
 - **Old texts.** Blaze recognizes 18 encodings, and View > Text > Text Encoding has them all. An .nfo or a FILE_ID.DIZ
   is drawn in the letters of a DOS screen.
+- **See the source of an SVG or an OpenSCAD file.** A switch at the top goes between Preview and Source, for Markdown,
+  formatted files and ANSI art in .nfo files, too. Over a picture, it only shows while the pointer is near. Option-Command-U or
+  Ctrl+U does the same. (Windows and Linux have the key so far, and no switch.)
+- **Captions.** When a picture has a text file with the same name, such as 0001.txt beside 0001.png, the Text tab shows
+  it above the text found in the picture. (Mac)
+- **FILE_ID.DIZ.** The card of an old ZIP shows the small picture made of text that came in it. (Mac)
 - **ANSI art.** .ans, .ice, .xb, .bin, .idf, .tnd and .adf files are drawn as they looked on a DOS screen, blinking
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
   old modem. Shift+, and Shift+. choose 2,400, 14,400 or 28,800 baud. An .nfo with color codes is drawn that way, too, and
@@ -35,8 +42,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- Esc in the file browser's filter goes back to the list, also when nothing is typed. In the list, it still closes Blaze.
 - **View > Show** has every kind of file now, not only archives and audio files.
-- In the file browser, a file without an extension opens in Blaze if it's a text.
+- In the file browser with All Files on, a text shows as soon as you stop at it, whatever its extension is, and also
+  without one.
 - Slideshows pass over text files.
 
 ### Fixed

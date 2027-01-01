@@ -62,10 +62,14 @@ is linked, and why that linkage complies). It points here; this is the legal tex
 | `stb_vorbis-LICENSE.txt` | stb_vorbis, in libopenmpt (Ogg Vorbis samples) | MIT (or public domain; MIT chosen) |
 | `whisper.cpp-LICENSE.txt` | whisper.cpp 1.9.6 with ggml (transcription on Windows and Linux; only in builds with it) | MIT |
 | `silero-vad-LICENSE.txt` | Silero VAD 6.2.0, the voice detector downloaded with the speech engine (as ggml-org converted it) | MIT |
+| `libansilove-LICENSE.txt` | libansilove, for 42 glyphs of its 8x16 font table (ANSI art with cells 8 pixels wide) | BSD-2-Clause |
 
 ## Provenance
 
 `oxideav-dvd-MIT.txt` is the unmodified `LICENSE` from the oxideav-dvd 0.0.6 crate.
+
+`libansilove-LICENSE.txt` is the unmodified `LICENSE` of <https://github.com/ansilove/libansilove>, fetched on 1 January 2027
+with the font table the glyphs were taken from (`crates/blaze-ansi/src/fonts/README.md` has the trace).
 
 Copied verbatim from the pinned upstream sources — the same trees the shipped binaries are
 built from (the vcpkg commit recorded in `scripts/setup-libheif.ps1 -VcpkgRef`, the pinned

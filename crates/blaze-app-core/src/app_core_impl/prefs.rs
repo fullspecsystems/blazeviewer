@@ -63,6 +63,11 @@ impl AppCore {
         // the renderer stands up on both shells, before any model is decoded.
         blaze_decode::set_model_color(self.settings.model_color);
         blaze_decode::set_model_cut_color(self.settings.model_cut_color);
+        // A text lies on the same colour (task #173).
+        let (light, dark_one) = (self.settings.letterbox_light, self.settings.letterbox);
+        if crate::text_file::theme::lies_on(light, dark_one) {
+            self.text_changed();
+        }
         // And how ANSI art is drawn (task #173), for the same reason.
         self.set_scene_look();
         if dark != self.hud_dark {

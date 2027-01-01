@@ -340,6 +340,41 @@
 				<string>scad</string>
 			</array>
 		</dict>
+		<dict>
+			<!-- Offered under Open With, and never the program that a double-click starts (task #173). Only the most general type
+			     does that: with public.json, public.yaml, Markdown's or CSV's own type here, Blaze took them over from TextEdit,
+			     which only has the general ones (measured on macOS 27, 2027-01-01). -->
+			<key>CFBundleTypeName</key>
+			<string>Text Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>BlazeViewer</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.text</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>ANSI Art</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>BlazeViewer</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>ans</string>
+				<string>ice</string>
+				<string>xb</string>
+				<string>idf</string>
+				<string>tnd</string>
+			</array>
+		</dict>
 	</array>
 	<!-- Imported, not exported: if a slicer exports its own 3MF type, the system prefers
 	     that one and this declaration is only the fallback. -->

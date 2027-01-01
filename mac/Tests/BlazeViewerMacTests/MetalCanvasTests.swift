@@ -192,4 +192,20 @@ final class MetalCanvasTests: XCTestCase {
         canvas.detachVideoLayer()
         XCTAssertNil(backing?.superlayer)
     }
+
+    /// It hears of every move of the pointer, also where a text lies over it. There the pointer is the text's.
+    @MainActor
+    func testWhatLiesOnTopHasThePointer() {
+        let all = NSRect(x: 0, y: 0, width: 200, height: 100)
+        let window = NSWindow(contentRect: all, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let content = NSView(frame: all)
+        let canvas = MetalCanvasNSView(frame: all)
+        window.contentView = content
+        content.addSubview(canvas)
+        XCTAssertFalse(canvas.isCovered(at: NSPoint(x: 20, y: 50)))
+        content.addSubview(NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)))
+        XCTAssertTrue(canvas.isCovered(at: NSPoint(x: 20, y: 50)))
+        XCTAssertFalse(canvas.isCovered(at: NSPoint(x: 150, y: 50)))
+    }
 }

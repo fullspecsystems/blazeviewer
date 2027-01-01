@@ -58,7 +58,9 @@ impl Beside {
         names: impl Iterator<Item = &'a OsStr> + Clone,
     ) -> Option<Self> {
         let text = |name: &OsStr| name.to_str().and_then(super::kind_of);
-        if !super::enabled() || !names.clone().any(|n| text(n).is_some()) {
+        // One whose name says nothing can be known as a text, because somebody has opened it.
+        let known = || folder.is_some_and(super::proven::knows_texts_in);
+        if !super::enabled() || !(names.clone().any(|n| text(n).is_some()) || known()) {
             return None;
         }
         let mut here = Beside::default();
@@ -116,17 +118,19 @@ impl Beside {
             let only = self.stems.get(stem).is_some_and(|s| s.songs == 1);
             return only || self.names.get(stem) == Some(&true);
         }
-        if crate::quick_sort::TEXTS.contains(&ending) {
+        if crate::quick_sort::SIDECAR_EXTS.contains(&ending) {
             let sure = self.stems.get(stem).is_some_and(|s| !s.unsure);
             return sure || self.names.contains_key(stem);
         }
         if !is_subtitle(&name) {
             return false;
         }
-        // `film.en.forced.srt` belongs to `film.mkv`. Any other file has exactly the name.
+        // `film.en.forced.srt` belongs to `film.mkv`. Any other file has exactly the name. Each step reads the whole name, so there are
+        // only so many: a name can have tens of thousands of dots, in an archive.
+        let mut tags = 0;
         while !self.stems.contains_key(stem) {
-            match stem.rsplit_once('.') {
-                Some((shorter, _)) => stem = shorter,
+            match stem.rsplit_once('.').filter(|_| tags < MOST_TAGS) {
+                Some((shorter, _)) => (stem, tags) = (shorter, tags + 1),
                 None => return false,
             }
         }
@@ -134,11 +138,14 @@ impl Beside {
     }
 
     pub fn is(&self, name: &OsStr) -> Here {
-        let Some(name) = name.to_str().filter(|n| super::kind_of(n).is_some()) else {
+        let Some(name) = name.to_str() else {
             return Here::Else;
         };
+        // A photo's `.xmp` is that, also when somebody has opened it once and Blaze knows it's a text.
         if self.is_sidecar(name) {
             Here::Sidecar
+        } else if super::kind_of(name).is_none() {
+            Here::Else
         } else if self.texts > self.others {
             Here::Fits
         } else {
@@ -146,6 +153,10 @@ impl Beside {
         }
     }
 }
+
+/// The most tags between a film's name and its subtitle's ending that anybody looks through: a language, `forced`, `sdh` and the like are
+/// two or three.
+const MOST_TAGS: usize = 8;
 
 fn is_subtitle(name: &str) -> bool {
     let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
@@ -207,6 +218,72 @@ mod tests {
         all.iter()
             .find(|(n, _)| n == name)
             .map_or(Here::Else, |(_, h)| *h)
+    }
+
+    /// Somebody has opened a photo's `.xmp` once, so Blaze knows that it's a text. It still belongs to the photo, goes along with it, and so has no
+    /// place of its own in the viewer.
+    #[test]
+    fn a_photos_edits_stay_its_own_after_somebody_has_read_them() {
+        let _on = super::super::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        for name in ["p.jpg", "p.xmp", "q.xmp"] {
+            std::fs::write(at(name), "<x:xmpmeta/>").unwrap();
+        }
+        let deck = || {
+            let source = blaze_core::open::Source::Scan {
+                roots: vec![dir.path().into()],
+                recursive: false,
+            };
+            let (first, all) = (blaze_core::open::Cursor::First, crate::scan::Shown::ALL);
+            let found = crate::scan::resolve_scan(&source, &first, all, None).source;
+            let name = |i| found.path(i).unwrap().file_name().unwrap().to_owned();
+            let mut names: Vec<_> = (0..found.len()).map(name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(deck(), ["p.jpg"]);
+        for name in ["p.xmp", "q.xmp"] {
+            super::super::proven::look(&at(name));
+        }
+        assert_eq!(
+            deck(),
+            ["p.jpg", "q.xmp"],
+            "the other one belongs to nothing"
+        );
+    }
+
+    /// A subtitle belongs to the film whose name it begins with, whatever tags follow:
+    /// `film.en.forced.srt` is `film.mkv`'s. Looking for the film takes one step for each
+    /// tag, and each step reads the whole name, so a name of tens of thousands of tags cost
+    /// hundreds of megabytes of work for each subtitle, and a ZIP may have such names (the
+    /// review of 2027-01-01: two minutes on the window's thread for a ZIP of a few megabytes).
+    /// No subtitle has more than a handful of tags, so that's as far as anybody looks.
+    #[test]
+    fn a_subtitles_film_is_looked_for_a_few_tags_back_and_no_further() {
+        let film = here(&["film.mkv", "film.en.forced.srt", "film.srt", "other.srt"]);
+        assert_eq!(of(&film, "film.en.forced.srt"), Here::Sidecar);
+        assert_eq!(of(&film, "film.srt"), Here::Sidecar);
+        assert_ne!(of(&film, "other.srt"), Here::Sidecar);
+        // As many tags as any subtitle has, and one more than anybody looks through.
+        let tags = |count: usize| format!("film{}.srt", ".a".repeat(count));
+        let (most, over) = (tags(MOST_TAGS), tags(MOST_TAGS + 1));
+        let tagged = here(&["film.mkv", &most, &over]);
+        assert_eq!(of(&tagged, &most), Here::Sidecar);
+        assert_ne!(of(&tagged, &over), Here::Sidecar);
+
+        // The ZIP of the review, a tenth of it: ten names of 60,000 letters each.
+        let long: Vec<String> = (0..10)
+            .map(|i| format!("{i}{}.srt", ".a".repeat(30_000)))
+            .collect();
+        let mut names: Vec<&str> = long.iter().map(String::as_str).collect();
+        names.push("photo.jpg");
+        let began = std::time::Instant::now();
+        let all = here(&names);
+        let took = began.elapsed();
+        assert!(all.iter().all(|(_, here)| *here != Here::Sidecar));
+        // It was 9 GB of hashing, which took over three seconds here (two such names: 0.64 s). Now it's a few megabytes.
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
     }
 
     #[test]
