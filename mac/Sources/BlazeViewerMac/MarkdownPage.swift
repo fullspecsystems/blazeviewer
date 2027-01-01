@@ -63,6 +63,7 @@ struct MarkdownPage: NSViewRepresentable {
         self.source = source
         text = MarkdownText(usingTextLayoutManager: false)
         super.init(frame: .zero)
+        wantsLayer = true
         text.source = source
         text.isEditable = false
         text.isRichText = true
@@ -95,9 +96,8 @@ struct MarkdownPage: NSViewRepresentable {
 
     override func layout() {
         super.layout()
-        scroll.frame = bounds
-        scroll.contentInsets.top = top
-        scroll.scrollerInsets.top = 0
+        // Below the toolbar, as the plain text is. Words that run under it would be in the way of its buttons and the file's name.
+        scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
         // A column in the middle, as wide as somebody reads well.
         let wide = look.map { $0.size * 48 } ?? 720
         let side = max((bounds.width - wide) / 2, 28)
@@ -124,6 +124,7 @@ struct MarkdownPage: NSViewRepresentable {
             text.textStorage?.setAttributedString(page.text)
             text.selectedTextAttributes = [.backgroundColor: look.selection]
             scroll.backgroundColor = look.background
+            layer?.backgroundColor = look.background.cgColor // behind the toolbar
             scroll.verticalScroller?.knobStyle = look.background.brightnessComponent < 0.5 ? .light : .dark
             needsLayout = true
             layoutSubtreeIfNeeded()
@@ -141,8 +142,8 @@ struct MarkdownPage: NSViewRepresentable {
         let line = (look?.size ?? 15) * 1.5
         switch kind {
         case 0: scroll(by: 3 * n * line)
-        case 1: scroll(by: n * (bounds.height - top - 2 * line))
-        case 2: scroll(to: -top)
+        case 1: scroll(by: n * (scroll.frame.height - 2 * line))
+        case 2: scroll(to: 0)
         case 3: scroll(to: .greatestFiniteMagnitude)
         case 4: text.selectAll(nil)
         case 5: copy(to: .general)
@@ -163,28 +164,28 @@ struct MarkdownPage: NSViewRepresentable {
 
     private func scroll(to y: CGFloat) {
         // Below the part that's set, its height is a guess. The end has to be known for the End key.
-        if y > text.frame.height - 2 * bounds.height, let box = text.textContainer { text.layoutManager?.ensureLayout(for: box) }
-        let last = max(text.frame.height - bounds.height, -top)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(y, -top), last)))
+        if y > text.frame.height - 2 * scroll.frame.height, let box = text.textContainer { text.layoutManager?.ensureLayout(for: box) }
+        let last = max(text.frame.height - scroll.frame.height, 0)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(y, 0), last)))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    /// The first letter below the toolbar.
+    /// The first letter on the screen.
     private var topLetter: Int {
-        text.characterIndexForInsertion(at: NSPoint(x: text.textContainerInset.width, y: scroll.contentView.bounds.minY + top + 4))
+        text.characterIndexForInsertion(at: NSPoint(x: text.textContainerInset.width, y: scroll.contentView.bounds.minY + 4))
     }
 
     /// `atTop`: with this letter on top, or else only so that it can be seen.
     private func show(letter: Int, atTop: Bool) {
         guard let manager = text.layoutManager, let box = text.textContainer, let count = text.textStorage?.length, count > 0 else { return }
-        if letter <= 0, atTop { return scroll(to: -top) }
+        if letter <= 0, atTop { return scroll(to: 0) }
         let glyphs = manager.glyphRange(forCharacterRange: NSRange(location: min(letter, count - 1), length: 1), actualCharacterRange: nil)
         let line = manager.boundingRect(forGlyphRange: glyphs, in: box).offsetBy(dx: 0, dy: text.textContainerInset.height)
         let sight = scroll.contentView.bounds
         if atTop {
-            scroll(to: line.minY - top - 4)
-        } else if line.minY < sight.minY + top + 50 || line.maxY > sight.maxY - 20 {
-            scroll(to: line.midY - top - (bounds.height - top) / 3)
+            scroll(to: line.minY - 4)
+        } else if line.minY < sight.minY + 50 || line.maxY > sight.maxY - 20 {
+            scroll(to: line.midY - scroll.frame.height / 3)
         }
     }
 
