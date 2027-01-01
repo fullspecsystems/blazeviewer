@@ -22,4 +22,5 @@ function Name-At($n){ $root=[Windows.Automation.AutomationElement]::FromHandle($
  if(-not $li){ return }; $e=$li.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty),'System.ItemNameDisplay')); $r=if($e){$e.Current.BoundingRectangle}else{$li.Current.BoundingRectangle}; if($r.IsEmpty){ return }; [int]($r.Left+[Math]::Min(40,$r.Width/2)); [int]($r.Top+$r.Height/2) }
 # To the top of the windows, without taking the keyboard. A window that a script opens can come up behind others.
 function Raise($h){ [void][B]::SetWindowPos($h,[IntPtr](-1),0,0,0,0,0x13); [void][B]::SetWindowPos($h,[IntPtr](-2),0,0,0,0,0x13) }
-function Click-Title($h){ $r=New-Object B+RECT;[void][B]::GetWindowRect($h,[ref]$r); $x=[int](($r.L+$r.R)/2); $y=$r.T+22; if([B]::At($x,$y) -ne $h){ throw 'another window is over the title bar' }; To $x $y; Tap-Mouse; Pump 700 }
+# Explorer's is left of its three buttons: in the middle of a narrow window is the button for a new tab, and that one then shows Home.
+function Click-Title($h){ $r=New-Object B+RECT;[void][B]::GetWindowRect($h,[ref]$r); $x=if($ex -and $h -eq $ex){ $r.R-[int](175*[B]::GetDpiForWindow($h)/96) }else{ [int](($r.L+$r.R)/2) }; $y=$r.T+22; if([B]::At($x,$y) -ne $h){ throw 'another window is over the title bar' }; To $x $y; Tap-Mouse; Pump 700 }

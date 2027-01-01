@@ -141,11 +141,14 @@ public static void RealKey(int vk,bool down){held.Remove(vk);if(down)held.Add(vk
 // of its, which PowerShell does whenever it likes. "" if the button went up over the window it was meant for. The button never stays down: a thread sees to that.
 public static string RealDrag(int x0,int y0,int x1,int y1,IntPtr onto,bool stop){return RealDrag(x0,y0,x1,y1,onto,stop,0);}
 // hold: a key that goes down once the drag has begun, and up after the drop, such as Shift for moving.
-public static string RealDrag(int x0,int y0,int x1,int y1,IntPtr onto,bool stop,int hold){
+public static string RealDrag(int x0,int y0,int x1,int y1,IntPtr onto,bool stop,int hold){var s=RealHold(x0,y0,x1,y1,onto,stop,hold);if(s=="")RealDrop(hold);return s;}
+// The two halves of it: until the button is over its place, and letting go of it there. In between there are a few seconds to look at the screen; LetGo calls it off.
+public static string RealHold(int x0,int y0,int x1,int y1,IntPtr onto,bool stop,int hold){
  RealMove(x0,y0);System.Threading.Thread.Sleep(150);uint mark=LastInput();RealButton(true);System.Threading.Thread.Sleep(150);mark=LastInput();
  var net=new System.Threading.Thread(()=>{for(int i=0;i<60&&button;i++)System.Threading.Thread.Sleep(100);if(button)LetGo();});net.IsBackground=true;net.Start();
  for(int s=1;s<=20;s++){if(stop&&LastInput()!=mark){LetGo();return "somebody";}if(hold!=0&&s==6)RealKey(hold,true);RealMove(x0+(x1-x0)*s/20,y0+(y1-y0)*s/20);System.Threading.Thread.Sleep(25);mark=LastInput();}
- System.Threading.Thread.Sleep(250);if(stop&&LastInput()!=mark){LetGo();return "somebody";}var over=At(x1,y1);if(over!=onto){uint op;GetWindowThreadProcessId(over,out op);var or=new RECT();GetWindowRect(over,out or);LetGo();return "covered by a window of class "+Cls(over)+", process "+op+", at "+or.L+","+or.T+" to "+or.R+","+or.B;}RealButton(false);if(hold!=0){System.Threading.Thread.Sleep(150);RealKey(hold,false);}return "";}
+ System.Threading.Thread.Sleep(250);if(stop&&LastInput()!=mark){LetGo();return "somebody";}var over=At(x1,y1);if(over!=onto){uint op;GetWindowThreadProcessId(over,out op);var or=new RECT();GetWindowRect(over,out or);LetGo();return "covered by a window of class "+Cls(over)+", process "+op+", at "+or.L+","+or.T+" to "+or.R+","+or.B;}return "";}
+public static void RealDrop(int hold){RealButton(false);if(hold!=0){System.Threading.Thread.Sleep(150);RealKey(hold,false);}}
 // Whatever is still held. A drag is called off with Esc before the button goes up, so that nothing is dropped anywhere.
 // However a run goes wrong, it ends (a later call takes the place of the one before): the button and the keys are let go, and the tested Blaze goes with it.
 static int turn;public static void Limit(int ms,int blaze){int mine=++turn;var t=new System.Threading.Thread(()=>{System.Threading.Thread.Sleep(ms);if(mine!=turn)return;try{LetGo();}catch{}RealButton(false);try{System.Diagnostics.Process.GetProcessById(blaze).Kill();}catch{}Environment.Exit(3);});t.IsBackground=true;t.Start();}
