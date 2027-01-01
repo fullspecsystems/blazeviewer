@@ -318,6 +318,40 @@ import XCTest
         XCTAssertLessThan(Date().timeIntervalSince(began), 1)
     }
 
+    /// A page begins at its top, also when the window gets its size only after the page, and its pictures after that.
+    func testAPageBeginsAtItsTop() throws {
+        let image = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
+        let words = "# Top\n\n" + String(repeating: "Words that go on for more than one line in any window that somebody has.\n\n", count: 12) + "![a](a.png)\n\n" + String(repeating: "More words.\n\n", count: 20)
+        try open("a.md", words)
+        try settle { core.text_page_number() != 0 }
+        for sizes in [[NSSize.zero, NSSize(width: 1020, height: 640)], [NSSize(width: 1020, height: 640)], [NSSize(width: 300, height: 100), NSSize(width: 1200, height: 800), NSSize(width: 1020, height: 640)]] {
+            let page = MarkdownView(source: source)
+            page.top = 52
+            for (n, size) in sizes.enumerated() {
+                page.frame = NSRect(origin: .zero, size: size)
+                if n == 0 { page.follow() }
+                page.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            }
+            let end = Date(timeIntervalSinceNow: 20)
+            while page.pictures.contains(where: { $0.state == .new || $0.state == .asked }), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            XCTAssertEqual(page.text.enclosingScrollView!.contentView.bounds.minY, 0, "\(sizes)")
+            // Somebody has read on. In another size of the window the same words are on top.
+            let clip = page.text.enclosingScrollView!.contentView, words = page.text.string as NSString
+            let place = words.range(of: "More words.").location + 60
+            clip.scroll(to: NSPoint(x: 0, y: page.text.layoutManager!.boundingRect(forGlyphRange: NSRange(location: place, length: 1), in: page.text.textContainer!).minY + 16))
+            for size in [NSSize(width: 420, height: 300), NSSize(width: 1020, height: 300)] {
+                page.frame = NSRect(origin: .zero, size: size)
+                page.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+                let top = page.text.characterIndexForInsertion(at: NSPoint(x: page.text.textContainerInset.width, y: clip.bounds.minY + 4))
+                XCTAssertEqual(Double(top), Double(place), accuracy: 12, "\(size)")
+            }
+        }
+    }
+
     func testAPageHasThePicturesInItsFolder() throws {
         let image = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
         try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
@@ -349,8 +383,13 @@ import XCTest
         page.find("needle")
         XCTAssertEqual(page.search, .init(at: 1, count: 2))
         XCTAssertGreaterThan(page.text.enclosingScrollView!.contentView.bounds.minY, 500, "it's shown")
+        // The one it's at has letters that can be read on its colour, and the one before loses them again.
+        let words = page.text.string as NSString, layout = try XCTUnwrap(page.text.layoutManager)
+        func lettered(_ word: String) -> Bool { layout.temporaryAttribute(.foregroundColor, atCharacterIndex: words.range(of: word).location, effectiveRange: nil) != nil }
+        XCTAssertTrue(lettered("Needle") && !lettered("needle"))
         page.findNext(back: true)
         XCTAssertEqual(page.search?.at, 2)
+        XCTAssertTrue(!lettered("Needle") && lettered("needle"))
         page.find("")
         XCTAssertNil(page.search)
         // On a pasteboard of its own: nobody's clipboard changes.

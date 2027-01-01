@@ -52,6 +52,9 @@ struct MarkdownPage: NSViewRepresentable {
     /// Where somebody was in each file, as a letter of its page. For as long as Blaze runs.
     private var places: [String: Int] = [:]
     private var key = ""
+    /// The letter on top. Somebody has scrolled there, and it stays there when the window gets another size or a picture comes in above it.
+    private var onTop = 0
+    private var settles = false
     private var found: [NSRange] = []
     private var at: Int?
     private var looksFor = ""
@@ -91,7 +94,19 @@ struct MarkdownPage: NSViewRepresentable {
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     }
 
-    @objc private func scrolled() { loadNext() }
+    @objc private func scrolled() {
+        if !settles { onTop = scroll.contentView.bounds.minY <= 0 ? 0 : topLetter }
+        loadNext()
+    }
+
+    /// Do something that moves the letters, and leave the one on top where it is.
+    private func keepingPlace(_ act: () -> Void) {
+        let was = settles
+        settles = true
+        act()
+        show(letter: onTop, atTop: true)
+        settles = was
+    }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
@@ -99,12 +114,20 @@ struct MarkdownPage: NSViewRepresentable {
 
     override func layout() {
         super.layout()
+        let (frame, side) = place()
+        guard frame != scroll.frame || side != text.textContainerInset.width else { return }
+        keepingPlace {
+            scroll.frame = frame
+            text.textContainerInset = NSSize(width: side, height: 20)
+        }
+    }
+
+    private func place() -> (CGRect, CGFloat) {
         // Below the toolbar, as the plain text is. Words that run under it would be in the way of its buttons and the file's name.
-        scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
+        let frame = CGRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
         // A column in the middle, as wide as somebody reads well.
         let wide = look.map { $0.size * 48 } ?? 720
-        let side = max((bounds.width - wide) / 2, 28)
-        text.textContainerInset = NSSize(width: side, height: 20)
+        return (frame, max((bounds.width - wide) / 2, 28))
     }
 
     /// Something has changed: the page, the size of its letters, the colours, or a key was pressed.
@@ -116,22 +139,24 @@ struct MarkdownPage: NSViewRepresentable {
         if now != number || look != self.look {
             let same = now == number
             if !same {
-                if !key.isEmpty { places[key] = topLetter }
+                if !key.isEmpty { places[key] = onTop }
                 key = core.text_page_key().toString()
                 blocks = (try? JSONDecoder().decode(MarkdownBlocks.self, from: Data(core.text_page_json().toString().utf8)))?.blocks ?? []
             }
-            let place = same ? topLetter : places[key] ?? 0
+            if !same { onTop = places[key] ?? 0 }
             (number, self.look) = (now, look)
             let page = MarkdownSetter(look).set(blocks)
             anchors = page.anchors
+            settles = true
             text.textStorage?.setAttributedString(page.text)
+            settles = false
             text.selectedTextAttributes = [.backgroundColor: look.selection]
             scroll.backgroundColor = look.background
             layer?.backgroundColor = look.background.cgColor // behind the toolbar
             scroll.verticalScroller?.knobStyle = look.background.brightnessComponent < 0.5 ? .light : .dark
             needsLayout = true
             layoutSubtreeIfNeeded()
-            show(letter: place, atTop: true)
+            keepingPlace {}
             if !looksFor.isEmpty { find(looksFor) }
             loadPictures(page.pictures)
         }
@@ -219,7 +244,7 @@ struct MarkdownPage: NSViewRepresentable {
     func find(_ words: String) {
         looksFor = words
         guard let manager = text.layoutManager, let all = text.textStorage?.string as NSString? else { return }
-        manager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: all.length))
+        for key in [NSAttributedString.Key.backgroundColor, .foregroundColor] { manager.removeTemporaryAttribute(key, forCharacterRange: NSRange(location: 0, length: all.length)) }
         (found, at) = ([], nil)
         guard !words.isEmpty, let look else { return }
         var from = 0
@@ -241,9 +266,12 @@ struct MarkdownPage: NSViewRepresentable {
 
     private func go(to n: Int) {
         guard let manager = text.layoutManager, let look else { return }
-        if let at { manager.addTemporaryAttribute(.backgroundColor, value: look.found.withAlphaComponent(0.35), forCharacterRange: found[at]) }
+        if let at {
+            manager.addTemporaryAttribute(.backgroundColor, value: look.found.withAlphaComponent(0.35), forCharacterRange: found[at])
+            manager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: found[at])
+        }
         at = n
-        manager.addTemporaryAttribute(.backgroundColor, value: look.found, forCharacterRange: found[n])
+        manager.addTemporaryAttributes([.backgroundColor: look.found, .foregroundColor: look.onFound], forCharacterRange: found[n])
         show(letter: found[n].location, atTop: false)
     }
 
@@ -323,13 +351,14 @@ struct MarkdownPage: NSViewRepresentable {
         let shown = NSTextAttachment()
         shown.image = NSImage(cgImage: image, size: size)
         shown.bounds = CGRect(x: 0, y: 0, width: size.width * fit, height: size.height * fit)
-        let keep = topLetter
+        settles = true
         storage.beginEditing()
         storage.addAttribute(.attachment, value: shown, range: NSRange(location: range.location, length: 1))
         // Its name isn't needed any more, but nothing may move.
         storage.addAttributes([.font: NSFont.systemFont(ofSize: 0.1), .foregroundColor: NSColor.clear], range: NSRange(location: range.location + 1, length: range.length - 1))
         storage.endEditing()
-        if keep > range.location { show(letter: keep, atTop: true) }
+        settles = false
+        if onTop > range.location { keepingPlace {} }
     }
 
     /// Far from the screen, a picture leaves only its room.
@@ -417,7 +446,7 @@ final class MarkdownText: NSTextView {
 /// The sizes and colours of a page. They go with those of the plain text, so nothing flashes between the two.
 struct MarkdownLook: Equatable {
     var size: CGFloat
-    var background, foreground, selection, faint, found: NSColor
+    var background, foreground, selection, faint, found, onFound: NSColor
     var mono: NSFont
     var dark: Bool
 
@@ -429,6 +458,7 @@ struct MarkdownLook: Equatable {
         // The line numbers' grey is too dark for a list's numbers.
         faint = NSColor(rgba: page.foreground).withAlphaComponent(0.6)
         found = NSColor(rgba: page.found)
+        onFound = NSColor(rgba: page.on_found)
         mono = TextStyle.font(family, size: (size * 0.9).rounded())
         dark = background.brightnessComponent < 0.5
     }
