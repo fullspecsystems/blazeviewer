@@ -1,6 +1,6 @@
-//! **Scene art** (task #173, phase 7): the ANSI, BinaryText and XBIN files of the BBS years, and
-//! the `.nfo` and `.diz` texts that came with them, read into a grid of cells and drawn into a
-//! picture in the DOS font.
+//! **Scene art** (task #173, phase 7): the ANSI, BinaryText and XBIN files of the BBS years, the
+//! files of three drawing programs (Artworx, iCE Draw, TundraDraw) and the `.nfo` and `.diz`
+//! texts that came with them, read into a grid of cells and drawn into a picture in the DOS font.
 //!
 //! ```text
 //! bytes ──open──▶ Art (grid of cells, font, palette, what the file says) ──draw──▶ RGBA
@@ -21,6 +21,7 @@ mod ansi;
 mod bin;
 pub mod cp437;
 mod draw;
+mod editors;
 mod font;
 mod grid;
 mod palette;
@@ -29,6 +30,7 @@ mod xbin;
 
 pub use bin::{looks_like_binary_text, USUAL_WIDTH};
 pub use draw::{MAX_PIXELS, MAX_SIDE};
+pub use editors::{is_adf, is_idf, is_tundra};
 pub use font::{joins_its_neighbour, Font};
 pub use grid::{Cell, Grid, Ink};
 pub use palette::{Palette, VGA};
@@ -63,7 +65,7 @@ pub enum Error {
     Empty,
     /// It asks for more cells or columns than the limits allow.
     TooLarge,
-    /// An XBIN whose header and parts don't fit together.
+    /// A file whose header and parts don't fit together, or that isn't what its name says.
     Malformed(&'static str),
     /// Not a part of the picture, or not a size, that can be drawn.
     BadRegion,
@@ -74,7 +76,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::Empty => f.write_str("nothing is drawn in this file"),
             Error::TooLarge => f.write_str("the file asks for a larger picture than is allowed"),
-            Error::Malformed(why) => write!(f, "not a readable XBIN: {why}"),
+            Error::Malformed(why) => write!(f, "not readable: {why}"),
             Error::BadRegion => f.write_str("not a drawable part or size"),
         }
     }
@@ -99,6 +101,12 @@ pub enum Format {
     Bin,
     /// `.xb`: XBIN.
     Xbin,
+    /// `.adf`: Artworx. Only its name says so, and that it begins like one.
+    Adf,
+    /// `.idf`: iCE Draw.
+    Idf,
+    /// `.tnd`: TundraDraw.
+    Tundra,
 }
 
 impl Format {
@@ -111,6 +119,9 @@ impl Format {
             "diz" => Format::Diz,
             "bin" => Format::Bin,
             "xb" => Format::Xbin,
+            "adf" => Format::Adf,
+            "idf" => Format::Idf,
+            "tnd" => Format::Tundra,
             _ => return None,
         })
     }
@@ -122,6 +133,9 @@ pub enum Kind {
     Ansi,
     BinaryText,
     Xbin,
+    Artworx,
+    IceDraw,
+    Tundra,
 }
 
 /// How long blinking text is there, and then how long it's gone: VGA changes over every 16
@@ -206,6 +220,25 @@ pub fn open(format: Format, bytes: &[u8], limits: &Limits) -> Result<Art, Error>
         let ice = x.ice || x.palette.is_some();
         palette = x.palette.unwrap_or(palette);
         (x.canvas, Kind::Xbin, ice)
+    } else if let Some(kind) = editor_of(format, body) {
+        let drawn = match kind {
+            Kind::Artworx => editors::read_adf(body, limits)?,
+            Kind::IceDraw => editors::read_idf(body, limits)?,
+            _ => {
+                // Before a record, the last byte is the end-of-file mark and no character.
+                let body = match body {
+                    [art @ .., 0x1A] if sauce.is_some() => art,
+                    _ => body,
+                };
+                editors::read_tundra(body, told.unwrap_or(80), limits)?
+            }
+        };
+        own_font = drawn.font.is_some();
+        font = drawn.font.unwrap_or(font);
+        // Sixteen colours of their own to paint with: the top bit is a bright background.
+        let ice = drawn.palette.is_some();
+        palette = drawn.palette.unwrap_or(palette);
+        (drawn.canvas, kind, ice)
     } else if is_binary_text(format, sauce.as_ref()) {
         let canvas = bin::read(body, told.unwrap_or(USUAL_WIDTH), limits)?;
         let ice = sauce.as_ref().is_some_and(Sauce::ice);
@@ -285,6 +318,19 @@ impl Script<'_> {
     }
 }
 
+/// Which drawing program's file this is, if one's: iCE Draw's and TundraDraw's say so in their
+/// first bytes under any name, and those names mean nothing else. An Artworx file has only its
+/// name, so with that name it's read as one or not at all.
+fn editor_of(format: Format, body: &[u8]) -> Option<Kind> {
+    if editors::is_idf(body) || format == Format::Idf {
+        Some(Kind::IceDraw)
+    } else if editors::is_tundra(body) || format == Format::Tundra {
+        Some(Kind::Tundra)
+    } else {
+        (format == Format::Adf).then_some(Kind::Artworx)
+    }
+}
+
 /// A record decides, and without one the name does.
 fn is_binary_text(format: Format, sauce: Option<&Sauce>) -> bool {
     match sauce.map(|s| s.data_type) {
@@ -326,21 +372,25 @@ fn longest_line(body: &[u8]) -> u32 {
 impl Art {
     /// The look the file asks for. Its flags say, each for itself. Where they don't, the year
     /// does, as the 16colo.rs archive has it: until 2000 pieces were drawn for the DOS screen,
-    /// since then for square pixels and 8-pixel cells. Without a year, an ANSI or BinaryText
-    /// file counts as old and a text or XBIN as new. An XBIN gets 8 pixels unless it says 9.
+    /// since then for square pixels and 8-pixel cells. Without a year, an ANSI, BinaryText,
+    /// Artworx or iCE Draw file counts as old and a text, XBIN or TundraDraw file as new. A
+    /// file with a font of its own gets 8 pixels unless it says 9.
     pub fn look(&self) -> Look {
         let says = self.sauce.as_ref();
         let old = match says.and_then(|s| s.date) {
             Some(date) => date.year < 2000,
-            None => {
-                matches!(self.format, Format::Ansi | Format::Ice | Format::Bin)
-                    && self.kind != Kind::Xbin
-            }
+            // Artworx and iCE Draw were DOS programs. TundraDraw came later, for Windows.
+            None => match self.kind {
+                Kind::Xbin | Kind::Tundra => false,
+                Kind::Artworx | Kind::IceDraw => true,
+                _ => matches!(self.format, Format::Ansi | Format::Ice | Format::Bin),
+            },
         };
         Look {
+            // A file with a font of its own was drawn for that font's eight pixels.
             nine: says
                 .and_then(Sauce::nine)
-                .unwrap_or(old && self.kind != Kind::Xbin),
+                .unwrap_or(old && matches!(self.kind, Kind::Ansi | Kind::BinaryText)),
             dos_aspect: says.and_then(Sauce::dos_aspect).unwrap_or(old),
             ice: self.ice,
             blink_off: false,
@@ -514,6 +564,100 @@ mod tests {
         file
     }
 
+    /// Sixteen colours that are nobody's default: each is its number in red and green.
+    const OWN: [[u8; 3]; 16] = {
+        let mut own = [[0u8; 3]; 16];
+        let mut i = 0;
+        while i < 16 {
+            own[i] = [i as u8 * 4, 63 - i as u8 * 4, 21];
+            i += 1;
+        }
+        own
+    };
+
+    /// The colour of a drawn picture's first pixel, at the font's own size.
+    fn first_pixel(art: &Art) -> [u8; 3] {
+        let look = art.look();
+        let rgba = art
+            .draw(look, [0.0, 0.0, 1.0, 1.0], art.native_size(look))
+            .unwrap();
+        [rgba[0], rgba[1], rgba[2]]
+    }
+
+    /// An Artworx and an iCE Draw file paint with their own sixteen colours in their own
+    /// font: the attribute's top bit is a bright background, cells are 8 pixels wide, and
+    /// without a date they're taken for the DOS screen they were drawn on.
+    #[test]
+    fn artworx_and_ice_draw_bring_their_font_and_colours() {
+        use crate::editors::tests::{adf, idf};
+        // One cell: a blank on background 15, in a font with nothing in it.
+        let files = [
+            (
+                Format::Adf,
+                adf(&OWN, [0; 16], &[b' ', 0xF0]),
+                Kind::Artworx,
+                80,
+            ),
+            (
+                Format::Idf,
+                idf(1, &[b' ', 0xF0], [0; 16], &OWN),
+                Kind::IceDraw,
+                1,
+            ),
+        ];
+        for (format, file, kind, columns) in files {
+            let art = open_as(format, &file);
+            assert_eq!(art.kind, kind);
+            assert_eq!((art.grid.width(), art.grid.height()), (columns, 1));
+            // The top bit is set in a cell, and it's a colour here.
+            assert!(art.own_font && art.ice && art.has_blink);
+            let look = art.look();
+            assert_eq!((look.nine, look.dos_aspect, look.ice), (false, true, true));
+            // 60 of 63 in red, 3 of 63 in green: colour 15, not a blinking 7.
+            assert_eq!(first_pixel(&art), [243, 12, 85], "{kind:?}");
+            assert!(Playback::new(format, &file, &Limits::default()).is_none());
+        }
+    }
+
+    /// An iCE Draw or TundraDraw file is known by how it begins, under any name. A file with
+    /// one of the three names that doesn't begin like one is not played as ANSI instead.
+    #[test]
+    fn a_drawing_programs_file_is_known_by_its_first_bytes() {
+        use crate::editors::tests::{idf, tundra};
+        let ice_draw = idf(2, &[b'a', 0x07, b'b', 0x07], [0; 16], &OWN);
+        assert_eq!(open_as(Format::Ansi, &ice_draw).kind, Kind::IceDraw);
+        let tundra = tundra(&[2, b'T', 0, 1, 2, 3]);
+        assert_eq!(open_as(Format::Bin, &tundra).kind, Kind::Tundra);
+        for format in [Format::Adf, Format::Idf, Format::Tundra] {
+            let other = open(format, b"\x1b[1;31mjust an ANSI file", &Limits::default());
+            assert!(matches!(other, Err(Error::Malformed(_))), "{format:?}");
+        }
+        // An Artworx file has nothing but its name.
+        let artworx = crate::editors::tests::adf(&OWN, [0; 16], &[b'x', 7]);
+        assert_eq!(open_as(Format::Ansi, &artworx).kind, Kind::Ansi);
+    }
+
+    /// A TundraDraw file has colours of 24 bits, square pixels and the screen's font, and is
+    /// as wide as its record says.
+    #[test]
+    fn a_tundra_file_is_drawn_in_its_own_colours() {
+        use crate::editors::tests::tundra;
+        let body = tundra(&[4, b' ', 0, 200, 100, 50, b'a', b'b', b'c']);
+        let art = open_as(Format::Tundra, &body);
+        assert_eq!(
+            (art.kind, art.grid.width(), art.grid.height()),
+            (Kind::Tundra, 80, 1)
+        );
+        assert!(!art.own_font && !art.ice && !art.has_blink);
+        let look = art.look();
+        assert_eq!((look.nine, look.dos_aspect), (false, false));
+        assert_eq!(first_pixel(&art), [200, 100, 50]);
+        let narrow = with_record(&body, sauce::record(sauce::CHARACTER, 1, [3, 2], 0, ""));
+        let art = open_as(Format::Tundra, &narrow);
+        assert_eq!((art.grid.width(), art.grid.height()), (3, 2));
+        assert_eq!(art.grid.text(), " ab\nc\n");
+    }
+
     #[test]
     fn endings_name_formats() {
         for (extension, format) in [
@@ -525,6 +669,9 @@ mod tests {
             ("DIZ", Format::Diz),
             ("bin", Format::Bin),
             ("xb", Format::Xbin),
+            ("adf", Format::Adf),
+            ("IDF", Format::Idf),
+            ("tnd", Format::Tundra),
         ] {
             assert_eq!(
                 Format::from_extension(extension),

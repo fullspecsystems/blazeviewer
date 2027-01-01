@@ -1,12 +1,14 @@
-//! **Scene art in the library** (task #173, phase 7): which files are ANSI, BinaryText and XBIN
-//! pictures, what Details says about one, and how a piece much longer than the window is framed.
+//! **Scene art in the library** (task #173, phase 7): which files are ANSI, BinaryText, XBIN and
+//! the drawing programs' pictures, what Details says about one, and how a piece much longer than
+//! the window is framed.
 //! The `AppCore` half is `app_core_impl/scene_art.rs` (two-halves rule). Reading and drawing are
 //! `blaze-ansi` and `blaze-decode`'s `scene.rs`.
 //!
-//! A piece is a picture to the library, a photo by [`crate::media::Media`]. `.ans`, `.ice` and
-//! `.xb` are known by their names. A `.bin` is much else besides, so somebody looks into it, and
-//! only after the looks for a karaoke song and a disc ([`look_into_bin`]). `.nfo`, `.diz` and
-//! `.asc` are text, and the text view's.
+//! A piece is a picture to the library, a photo by [`crate::media::Media`]. `.ans`, `.ice`,
+//! `.xb`, `.idf` and `.tnd` are known by their names. A `.bin` is much else besides, so somebody
+//! looks into it, and only after the looks for a karaoke song and a disc ([`look_into_bin`]).
+//! An `.adf` is an Amiga disk as well, and is looked into too ([`look_into_adf`]). `.nfo`,
+//! `.diz` and `.asc` are text, and the text view's.
 //!
 //! Until it's been seen, all of this is behind the same switch as text files.
 
@@ -25,7 +27,7 @@ pub fn enabled() -> bool {
 /// Whether an ending (no dot, any case) is a picture of scene art by itself.
 pub fn is_picture_ending(ext: &str) -> bool {
     enabled()
-        && ["ans", "ice", "xb"]
+        && ["ans", "ice", "xb", "idf", "tnd"]
             .iter()
             .any(|e| e.eq_ignore_ascii_case(ext))
 }
@@ -185,9 +187,37 @@ static LOOKED: Mutex<Option<HashMap<PathBuf, bool>>> = Mutex::new(None);
 /// record says so, it begins as an XBIN, or it's a screen's memory. If so it's a picture from
 /// now on. Reads at most 1.3 MB, and of a larger file 136 bytes, so only on a worker.
 pub fn look_into_bin(path: &Path) {
-    if !enabled() {
+    if enabled() {
+        look(path, || {
+            sample(path).is_some_and(|bytes| blaze_decode::is_scene_file("a.bin", &bytes))
+        });
+    }
+}
+
+/// Looks into an `.adf`, which is an Artworx picture or an Amiga disk: its first 193 bytes
+/// say. For whoever lists a folder, on a worker. Nothing is downloaded for it.
+pub fn look_into_adf(path: &Path) {
+    let ending = path.extension().and_then(|e| e.to_str());
+    if !enabled()
+        || !ending.is_some_and(|e| e.eq_ignore_ascii_case("adf"))
+        || crate::browse_counts::only_in_the_cloud(path)
+    {
         return;
     }
+    look(path, || {
+        let mut head = Vec::with_capacity(ADF_HEAD as usize);
+        let read =
+            std::fs::File::open(path).and_then(|file| file.take(ADF_HEAD).read_to_end(&mut head));
+        read.is_ok() && blaze_decode::is_scene_file("a.adf", &head)
+    });
+}
+
+/// What of an `.adf` says whether it's Artworx: its version and its 64 colours.
+const ADF_HEAD: u64 = 193;
+
+/// Asks `is_art` about a file once, and says so if it's a picture. The answer is kept, also
+/// "no".
+fn look(path: &Path, is_art: impl FnOnce() -> bool) {
     let lock = || LOOKED.lock().unwrap_or_else(|e| e.into_inner());
     if lock()
         .as_ref()
@@ -195,7 +225,7 @@ pub fn look_into_bin(path: &Path) {
     {
         return;
     }
-    let is_art = sample(path).is_some_and(|bytes| blaze_decode::is_scene_file("a.bin", &bytes));
+    let is_art = is_art();
     if is_art {
         crate::text_file::proven::say(path, LibraryItemKind::Image);
     }
@@ -322,16 +352,17 @@ mod tests {
     }
 
     #[test]
-    fn the_three_endings_are_pictures_and_only_with_the_switch() {
-        for name in ["a.ans", "A.ANS", "b.ice", "c.xb"] {
+    fn the_picture_endings_are_pictures_and_only_with_the_switch() {
+        for name in ["a.ans", "A.ANS", "b.ice", "c.xb", "d.idf", "e.TND"] {
             assert_eq!(
                 classify_library_file(Path::new(name)),
                 Some(LibraryItemKind::Image),
                 "{name}"
             );
         }
-        // A `.bin` is nothing until somebody has looked, and text stays text.
+        // A `.bin` or an `.adf` is nothing until somebody has looked, and text stays text.
         assert_eq!(classify_library_file(Path::new("d.bin")), None);
+        assert_eq!(classify_library_file(Path::new("d.adf")), None);
         for name in ["e.nfo", "file_id.diz", "f.asc"] {
             assert!(
                 matches!(
@@ -342,7 +373,7 @@ mod tests {
             );
         }
         let _off = crate::text_file::force(false);
-        for name in ["a.ans", "b.ice", "c.xb"] {
+        for name in ["a.ans", "b.ice", "c.xb", "d.idf", "e.tnd"] {
             assert_eq!(classify_library_file(Path::new(name)), None, "{name}");
         }
         assert!(!is_art_name("a.ans"));
@@ -350,7 +381,17 @@ mod tests {
 
     #[test]
     fn a_picture_with_one_of_the_endings_is_scene_art() {
-        for name in ["a.ans", "b.ICE", "c.xb", "d.bin", "e.nfo", "dir/f.diz"] {
+        for name in [
+            "a.ans",
+            "b.ICE",
+            "c.xb",
+            "d.bin",
+            "e.nfo",
+            "dir/f.diz",
+            "g.adf",
+            "h.idf",
+            "i.tnd",
+        ] {
             assert!(is_art_name(name), "{name}");
         }
         for name in ["a.jpg", "b.txt", "noending", "c.svg"] {
@@ -414,6 +455,44 @@ mod tests {
         }
     }
 
+    /// An `.adf` is an Artworx picture or an Amiga disk. Its first bytes say which, and only
+    /// the picture is let in.
+    #[test]
+    fn a_look_into_an_adf_tells_a_picture_from_a_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        // Version 1, 64 colours, a font, and a row of cells.
+        let mut artworx = vec![1u8];
+        artworx.extend([42u8; 192]);
+        artworx.extend([0u8; 4096]);
+        artworx.extend([0xDB, 0x1F].repeat(80));
+        let picture = put("Piece.ADF", &artworx);
+        let mut amiga = b"DOS\0".to_vec();
+        amiga.resize(901_120, 0);
+        let disk = put("game.adf", &amiga);
+        let short = put("short.adf", &[1, 2, 3]);
+        let other = put("piece.dat", &artworx);
+        for path in [&picture, &disk, &short, &other] {
+            assert_eq!(classify_library_file(path), None, "{path:?} before a look");
+            look_into_adf(path);
+        }
+        assert_eq!(
+            classify_library_file(&picture),
+            Some(LibraryItemKind::Image)
+        );
+        for path in [&disk, &short, &other] {
+            assert_eq!(classify_library_file(path), None, "{path:?}");
+        }
+        // And it's drawn: 80 columns, one row, by its own font.
+        let img = blaze_decode::decode_named_bytes("Piece.ADF", &artworx, None, false).unwrap();
+        let facts = img.model.as_ref().unwrap().scene.as_ref().unwrap();
+        assert_eq!((facts.columns, facts.rows, facts.own_font), (80, 1, true));
+    }
+
     /// The answer is kept, "no" too: a second look doesn't open the file again.
     #[test]
     fn a_file_is_looked_into_once() {
@@ -434,6 +513,12 @@ mod tests {
         let path = dir.path().join("screen.bin");
         std::fs::write(&path, [0xDB, 0x1F].repeat(320)).unwrap();
         look_into_bin(&path);
+        assert!(crate::text_file::proven::known(&path).is_none());
+        let mut artworx = vec![1u8; 193];
+        artworx.extend([0u8; 4096 + 160]);
+        let path = dir.path().join("piece.adf");
+        std::fs::write(&path, artworx).unwrap();
+        look_into_adf(&path);
         assert!(crate::text_file::proven::known(&path).is_none());
     }
 

@@ -298,12 +298,14 @@ pub(crate) fn is_audio(p: &Path) -> bool {
 /// [`admits_library_file`] for whoever lists a folder: what a `.bin` is, only a look into it can say, and here's where that's done. On a worker.
 pub(crate) fn lets_in(p: &Path, shown: Shown) -> bool {
     crate::karaoke::look_into_bin(p);
+    crate::scene_art::look_into_adf(p);
     admits_library_file(p, shown)
 }
 
 /// The same for one that was found in its folder, where a text file's neighbours count.
 pub(crate) fn lets_in_here(entry: &Entry, shown: Shown) -> bool {
     crate::karaoke::look_into_bin(entry.path());
+    crate::scene_art::look_into_adf(entry.path());
     // `.zshrc` and the like are hidden everywhere else, too. Whoever opens one sees it.
     if entry.is_hidden() && entry.here() != Here::Else {
         return false;
@@ -1610,16 +1612,17 @@ pub(crate) mod archive_video_tests {
         }
     }
 
-    /// The packs that scene art came in are ZIPs of `.ans` files. A `.bin` in one isn't listed:
-    /// what it is, only a look into it could say.
+    /// The packs that scene art came in are ZIPs of `.ans` files. A `.bin` or an `.adf` in one
+    /// isn't listed: what it is, only a look into it could say.
     #[test]
     fn scene_art_in_an_archive_is_listed_by_its_ending() {
-        for ext in ["ans", "ANS", "ice", "xb"] {
+        for ext in ["ans", "ANS", "ice", "xb", "idf", "tnd"] {
             assert!(is_supported_archive_entry(ext), "{ext}");
         }
         assert!(!is_supported_archive_entry("bin"));
+        assert!(!is_supported_archive_entry("adf"));
         let _off = text_file::force(false);
-        for ext in ["ans", "ice", "xb"] {
+        for ext in ["ans", "ice", "xb", "idf", "tnd"] {
             assert!(!is_supported_archive_entry(ext), "{ext} without the switch");
         }
     }

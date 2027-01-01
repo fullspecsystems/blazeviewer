@@ -28,7 +28,8 @@ pub fn is_scene_extension(ext: &str) -> bool {
 
 /// Whether a file named `name` with these bytes is a picture of scene art.
 ///
-/// - `.ans`, `.ice` and `.xb` always are.
+/// - `.ans`, `.ice`, `.xb`, `.idf` and `.tnd` always are.
+/// - An `.adf` must begin as an Artworx file does: the ending is an Amiga disk as well.
 /// - A `.bin` must say so in its record, begin as an XBIN, or look like a screen's memory: the
 ///   ending alone is a disc image as often.
 /// - `.nfo`, `.diz` and `.asc` are text, and belong to the text view. They're pictures only
@@ -43,6 +44,8 @@ pub fn is_scene_file(name: &str, bytes: &[u8]) -> bool {
                 || blaze_ansi::looks_like_binary_text(bytes)
         }
         Some(Format::Text | Format::Diz) => text_is_art(bytes, bytes),
+        // An Amiga disk has this ending too. The first 193 bytes are enough to say.
+        Some(Format::Adf) => blaze_ansi::is_adf(bytes),
         Some(_) => true,
         None => record_says_art(bytes),
     }
@@ -219,6 +222,9 @@ impl ScenePicture {
         match (self.art.kind, self.art.format) {
             (Kind::Xbin, _) => "XBIN",
             (Kind::BinaryText, _) => "BinaryText",
+            (Kind::Artworx, _) => "Artworx",
+            (Kind::IceDraw, _) => "iCE Draw",
+            (Kind::Tundra, _) => "TundraDraw",
             (Kind::Ansi, Format::Text | Format::Diz) => "DOS Text",
             (Kind::Ansi, _) => "ANSI",
         }
@@ -460,6 +466,16 @@ mod tests {
         assert!(is_scene_extension("ANS") && is_scene_extension("bin"));
         assert!(!is_scene_extension("txt") && !is_scene_extension(""));
         assert!(is_scene_file("a.ans", b"") && is_scene_file("a.xb", b""));
+        assert!(is_scene_file("a.idf", b"") && is_scene_file("a.TND", b""));
+        // An .adf is an Amiga disk as often: only one that begins as Artworx does.
+        let mut artworx = vec![1u8];
+        artworx.extend([63u8; 192]);
+        assert!(is_scene_file("a.adf", &artworx));
+        assert!(!is_scene_file("disk.adf", b"DOS\0"));
+        assert!(!is_scene_file(
+            "disk.adf",
+            &[b"DOS\0".as_slice(), &[0u8; 300]].concat()
+        ));
         assert!(!is_scene_file("a.txt", b"plain"));
         // Text with one of scene art's endings: only with codes or a record. A PGP signature
         // is called .asc too, and stays text.

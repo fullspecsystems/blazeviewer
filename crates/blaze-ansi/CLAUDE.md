@@ -1,7 +1,8 @@
 # blaze-ansi
 
-Scene art (task #173, phase 7): ANSI, BinaryText and XBIN files, and the `.nfo` and `.diz` texts, read into a
-grid of cells and drawn into a picture. `blaze-decode`'s `scene.rs` makes Blaze's picture of it.
+Scene art (task #173, phase 7): ANSI, BinaryText and XBIN files, those of three drawing programs (Artworx,
+iCE Draw, TundraDraw in `editors.rs`), and the `.nfo` and `.diz` texts, read into a grid of cells and drawn
+into a picture. `blaze-decode`'s `scene.rs` makes Blaze's picture of it.
 
 - **Pure.** No I/O, no unsafe code (`#![forbid(unsafe_code)]`), no dependencies. Keep it so: the fuzz targets
   build it alone.
@@ -17,7 +18,8 @@ grid of cells and drawn into a picture. `blaze-decode`'s `scene.rs` makes Blaze'
   A font without a source that says what may be done with it stays out.
 - **Never commit a corpus file or a reference render.** Tests make their own files, one for each rule.
   `examples/draw.rs` and `examples/facts.rs` are for looking at real files beside the repository.
-- **Fuzz:** `ansi_play`, `sauce` and `xbin` in `fuzz/`. `tests/hostile.rs` does the same without coverage.
+- **Fuzz:** `ansi_play`, `sauce`, `xbin` and `scene_editors` in `fuzz/`. `tests/hostile.rs` does the same
+  without coverage.
 
 ## Checked against
 
@@ -30,3 +32,7 @@ libansilove's font table, which has the text mode's narrow letters (see the font
 Blinking in time (`Look::blink_off` draws the dark half), playing at modem speed (`Playback` plays a file a few
 bytes at a time and ends in the same grid as `open`: nothing shows it yet), VT100 animations, and a ZIP's
 `FILE_ID.DIZ` as its card. The Amiga fonts are traced and left out (see the fonts' README).
+
+Artworx, iCE Draw and TundraDraw have no reference render in the corpus. They're read as libansilove and
+Perl's Image::TextMode read them (an iCE Draw run is the word 1, then a count whose low byte counts), and one
+picture written in all three and as BinaryText draws the same in each.
