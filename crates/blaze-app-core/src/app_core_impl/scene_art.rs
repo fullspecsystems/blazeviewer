@@ -292,6 +292,18 @@ impl AppCore {
         }
     }
 
+    /// Settings > Text > ANSI Art: somebody has chosen how it's drawn. The pieces are drawn
+    /// anew at once, and the choice is kept like the others of that tab.
+    pub fn set_ansi_art_look(&mut self, look: crate::settings::AnsiArtLook) {
+        if self.settings.ansi_art_look == look {
+            return;
+        }
+        self.settings.ansi_art_look = look;
+        self.set_scene_look();
+        self.redraw_scene_art();
+        self.save_settings_soon();
+    }
+
     /// The look was chosen anew, and every piece that's already drawn is in the old one. The
     /// pieces, and only they, are drawn again: photos, posters and originals stay, and a deck
     /// without a piece pays nothing, as for a model's colour (`recolor_models`).
@@ -550,6 +562,30 @@ mod tests {
         assert!(!core.scene_still_outdated(&photo));
         // One that's drawn afterwards is in the new look.
         assert!(!core.scene_still_outdated(&landed(&core, 4)));
+    }
+
+    /// The row in Settings > Text: the pieces are drawn anew at once, the choice is kept, and
+    /// choosing what's chosen already does nothing.
+    #[test]
+    fn the_row_in_settings_draws_the_pieces_anew_and_keeps_the_choice() {
+        use crate::settings::AnsiArtLook;
+        let _look = own_look();
+        let mut core = mixed_deck(1);
+        core.set_ansi_art_look(AnsiArtLook::AsFile);
+        assert!(core.geometry_save_at.is_none() && core.scene_art.stills_look == 0);
+        assert!(core.ring.slot_for(0).is_some(), "nothing was chosen");
+        core.set_ansi_art_look(AnsiArtLook::Square);
+        assert_eq!(core.settings.ansi_art_look, AnsiArtLook::Square);
+        assert_eq!(
+            blaze_decode::scene_look().0,
+            blaze_decode::SceneLook::Square
+        );
+        assert!(
+            core.ring.slot_for(0).is_none(),
+            "the pieces are drawn again"
+        );
+        assert!(core.ring.slot_for(1).is_some(), "and the photo isn't");
+        assert!(core.geometry_save_at.is_some(), "it's written soon");
     }
 
     /// When Blaze starts, the decoder is told what Settings has before anything is drawn.

@@ -3928,6 +3928,26 @@ impl AppCoreHandle {
         }
     }
 
+    /// Settings > Text > ANSI Art (task #173): 0 automatic, 1 a DOS screen, 2 square pixels,
+    /// in the order of `AnsiArtLook::ALL`.
+    fn ansi_art_look(&self) -> u8 {
+        use blaze_app_core::settings::AnsiArtLook;
+        let chosen = self.core.settings.ansi_art_look;
+        let at = AnsiArtLook::ALL
+            .iter()
+            .position(|(look, _)| *look == chosen);
+        at.unwrap_or(0) as u8
+    }
+
+    /// Somebody has chosen another. A number that's none of them is automatic.
+    fn set_ansi_art_look(&mut self, look: u8) {
+        use blaze_app_core::settings::AnsiArtLook;
+        let chosen = AnsiArtLook::ALL.get(usize::from(look));
+        self.core.now = Instant::now();
+        self.core
+            .set_ansi_art_look(chosen.map_or(AnsiArtLook::AsFile, |(look, _)| *look));
+    }
+
     /// The `FILE_ID.DIZ` of the ZIP on screen as a small picture (task #173): its width in
     /// pixels, one for each of the DOS font's. `0` without one. The host fetches these four
     /// once for each [`DoorCardFfi::diz`], never every pump.
@@ -8720,6 +8740,8 @@ mod ffi {
         fn door_card(&self) -> DoorCardFfi;
         fn door_contents(&self) -> Vec<String>;
         fn door_locked(&self) -> bool;
+        fn ansi_art_look(&self) -> u8;
+        fn set_ansi_art_look(&mut self, look: u8);
         fn door_diz_width(&self) -> u32;
         fn door_diz_height(&self) -> u32;
         fn door_diz_rgba(&self) -> Vec<u8>;
@@ -9233,6 +9255,34 @@ mod tests {
         let card = h.door_card();
         assert!(!card.visible);
         assert!(card.name.is_empty() && card.format.is_empty());
+    }
+
+    /// The row in Settings > Text crosses as a number, in the order of the list, and a number
+    /// that's none of them is automatic. The decoder hears of it at once.
+    #[test]
+    fn ansi_arts_look_crosses_as_a_number() {
+        use blaze_app_core::settings::AnsiArtLook;
+        use blaze_decode::{SceneIce, SceneLook};
+        // This thread's own: the process-wide look is every other test's too.
+        let _look = blaze_decode::force_scene_look(SceneLook::AsFile, SceneIce::AsFile);
+        let mut h = test_handle(800, 600, 1.0);
+        assert_eq!(h.ansi_art_look(), 0);
+        for (number, look, drawn) in [
+            (1, AnsiArtLook::Dos, SceneLook::Dos),
+            (2, AnsiArtLook::Square, SceneLook::Square),
+            (0, AnsiArtLook::AsFile, SceneLook::AsFile),
+        ] {
+            h.set_ansi_art_look(number);
+            assert_eq!(h.ansi_art_look(), number);
+            assert_eq!(h.core.settings.ansi_art_look, look);
+            assert_eq!(blaze_decode::scene_look().0, drawn);
+        }
+        h.set_ansi_art_look(2);
+        h.set_ansi_art_look(9);
+        assert_eq!(
+            (h.ansi_art_look(), blaze_decode::scene_look().0),
+            (0, SceneLook::AsFile)
+        );
     }
 
     /// A ZIP with these files in it, stored as they are: enough of the format for a reader
