@@ -1715,6 +1715,8 @@ impl NativePane {
         if (scale - self.scale).abs() < 0.001 {
             return;
         }
+        // It's as large as the old scale had it, and draws with the fonts that go here.
+        kinds::close();
         let ratio = if self.scale > 0.0 {
             scale / self.scale
         } else {
