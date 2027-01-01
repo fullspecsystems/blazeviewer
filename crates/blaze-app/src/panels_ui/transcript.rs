@@ -159,6 +159,30 @@ pub fn body(
     footer(ui, p, view, width, actions);
 }
 
+/// A field that the overlay gives the keys to while the app says that it has them. Returns what the app has to hear: that somebody put
+/// them there (`true`), or that they went elsewhere (`false`).
+pub(super) fn field_keys(ui: &egui::Ui, r: &egui::Response, has_keys: bool) -> Option<bool> {
+    // Unless it had them and they went elsewhere: Tab, or a screen reader that put them on a line, which egui does after the
+    // field is drawn, so that its lost_focus() never comes. It took them back at once, and nobody could leave the field (Armin).
+    let had_id = r.id.with("had");
+    let had = ui.data(|d| d.get_temp::<bool>(had_id)).unwrap_or(false);
+    let left = has_keys && !r.has_focus() && (had || r.lost_focus());
+    if has_keys && !r.has_focus() && !left {
+        r.request_focus();
+    }
+    // Asked before: inside data_mut egui's context is locked, and has_focus() locks it again (it hung every test).
+    let has = r.has_focus();
+    ui.data_mut(|d| d.insert_temp(had_id, has));
+    // The keys went back to the app (Esc, a click on the picture): no caret left behind.
+    if !has_keys && r.has_focus() && !r.gained_focus() {
+        r.surrender_focus();
+    }
+    if left {
+        return Some(false);
+    }
+    (r.gained_focus() && !has_keys).then_some(true)
+}
+
 /// The search field: its text, how many places, the way through them, and a way to empty it.
 fn field(
     ui: &mut egui::Ui,
@@ -216,31 +240,11 @@ fn field(
             actions.push(PanelAction::TranscriptSearch(String::new()));
         }
     }
-    // Given the keys while the app says it has them, unless it had them and they went elsewhere: Tab, or a screen reader
-    // that put them on a line, which egui does after the field is drawn, so that its lost_focus() never comes. It took
-    // them back at once, and nobody could leave the field (Armin). The shell hears below that they went.
-    let had_id = egui::Id::new("blaze_transcript_search_had");
-    let had = ui.data(|d| d.get_temp::<bool>(had_id)).unwrap_or(false);
-    let left = search.focused && !r.has_focus() && (had || r.lost_focus());
-    if search.focused && !r.has_focus() && !left {
-        r.request_focus();
-    }
-    // Asked before: inside data_mut egui's context is locked, and has_focus() locks it again (it hung every test).
-    let has = r.has_focus();
-    ui.data_mut(|d| d.insert_temp(had_id, has));
-    // The keys went back to the app (Esc, a click on the picture): no caret left behind. A click that just
-    // gave it the focus is told to the shell below.
-    if !search.focused && r.has_focus() && !r.gained_focus() {
-        r.surrender_focus();
-    }
     if r.changed() {
         actions.push(PanelAction::TranscriptSearch(text.clone()));
     }
-    if r.gained_focus() && !search.focused {
-        actions.push(PanelAction::TranscriptSearchFocus(true));
-    }
-    if left {
-        actions.push(PanelAction::TranscriptSearchFocus(false));
+    if let Some(has) = field_keys(&ui, &r, search.focused) {
+        actions.push(PanelAction::TranscriptSearchFocus(has));
     }
     if !text.is_empty() {
         let small = FontId::new(11.5, FontFamily::Proportional);
@@ -582,7 +586,13 @@ fn paragraph_job(
 
 /// "Back to 12:04", over the foot of the text, after someone scrolled away from what's heard.
 /// Its name for a screen reader, with a role and words that follow it. Nothing is built without a screen reader.
-fn named(ui: &egui::Ui, id: egui::Id, role: Option<Role>, name: &str, description: Option<&str>) {
+pub(super) fn named(
+    ui: &egui::Ui,
+    id: egui::Id,
+    role: Option<Role>,
+    name: &str,
+    description: Option<&str>,
+) {
     ui.ctx().accesskit_node_builder(id, |b| {
         if let Some(role) = role {
             b.set_role(role);

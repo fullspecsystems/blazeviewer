@@ -168,6 +168,14 @@ pub enum PanelAction {
     TranscriptSearchFocus(bool),
     /// Choose a place found and go there.
     TranscriptPlace(usize),
+    /// What's looked for in a text file changed (task #173).
+    TextFind(String),
+    /// That field took the keys, or let them go.
+    TextFindFocus(bool),
+    TextFindNext {
+        back: bool,
+    },
+    TextFindClose,
     /// Read the file's own subtitles, or what's heard.
     TranscriptFrom(blaze_app_core::app_core_impl::transcript_tab::TextFrom),
     Ask,
@@ -521,6 +529,8 @@ pub struct PanelFrame {
     pub failure: Option<FailureCard>,
     /// Why there's no text on a text file's page (task #173). Shell-owned, as the page is, so `snapshot` leaves it `None`.
     pub text_trouble: Option<(&'static str, &'static str)>,
+    /// The field to look for words in it. Shell-owned as well.
+    pub text_find: Option<text_over::FindField>,
     /// The photo on screen is selected (task #259).
     pub selected: bool,
     /// How many are selected, while the count leads to them (task #283).
@@ -672,6 +682,7 @@ impl PanelFrame {
             play_hint: None,
             failure: FailureCard::snapshot(core),
             text_trouble: None,
+            text_find: None,
             selected: core.selected_here(),
             selected_count: Count::snapshot(core),
             door: core.door_card(),
@@ -896,6 +907,16 @@ pub fn build(
             count,
             actions,
         );
+    }
+    if let Some(field) = &frame.text_find {
+        let mut corner = egui::pos2(photo.right() - EDGE / 2.0, photo.top() + EDGE / 2.0);
+        if frame.inspector.is_some() {
+            corner.x -= frame.inspector_width + EDGE;
+        }
+        if frame.selected || frame.selected_count.is_some() {
+            corner.y += selection::HEIGHT + EDGE;
+        }
+        text_over::find(ctx, &p, alpha, (photo, corner), field, actions);
     }
     if let Some(info) = &frame.info {
         info_line(ctx, &p, alpha, photo, info, actions);
@@ -1395,7 +1416,7 @@ mod date_pill;
 mod module_notes;
 mod playback;
 mod selection;
-mod text_over;
+pub mod text_over;
 pub mod transcript;
 mod waveform;
 pub use date_pill::DatePill;

@@ -407,6 +407,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A path loses the slash at its end on Windows:** a temporary folder's canonical path begins with `\\?\`, and joining `"trip/in/"` to such a
   one takes the text apart and drops the last slash. Join the name, and then an empty one: `root.join("in").join("")`. (Hit 2026-12-29.)
 
+- **The test program ends with an access violation in `ucrtbase.dll` about once in four runs, after every other test has passed, and never with
+  `--test-threads=1`:** two tests made a graphics device at the same moment with `wgpu::Instance::default()`. That asks for every interface, OpenGL
+  too, and the OpenGL driver of a Parallels VM can't bear it. The app never asks for OpenGL. Make the instance with `blaze_render::gpu::backends()`, as
+  the app does. To tell it from a fault in the code, let the two run at once 40 times with each choice. (Hit 2027-01-01: 6 of 20 before, 0 of 40 after.)
+
 - **Tests that have nothing to do with each other time out together, and each passes alone:** several whole test runs at once. All of them make
   and remove their files in the same temporary folder, and with some 60,000 leftovers in there (`ls -f "$TMPDIR" | wc -l`) a listing that takes
   0.1 s took 8. Run one whole suite at a time beside a build, or two with few files. (Hit 2026-12-29: three Rust sets and the Swift tests at once.)

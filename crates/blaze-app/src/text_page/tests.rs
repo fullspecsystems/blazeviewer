@@ -50,7 +50,10 @@ const SIZE: (u32, u32) = (1000, 400);
 
 /// The page's pixels, drawn without a window. `None` on a PC without a graphics card that can.
 fn drawn(frame: &Frame, set: Set, dark: bool) -> Option<Vec<[u8; 4]>> {
-    let instance = wgpu::Instance::default();
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: blaze_render::gpu::backends(),
+        ..Default::default()
+    });
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))?;
     let (device, queue) =
         pollster::block_on(adapter.request_device(&Default::default(), None)).ok()?;
