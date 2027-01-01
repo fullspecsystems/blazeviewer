@@ -159,6 +159,23 @@ fn what_goes_makes_room_for_its_neighbour() {
         .any(|e| matches!(e, contract::CoreEffect::BeginDirScan { .. })));
 }
 
+/// A photo's caption is one of the other files, and stays one when the photos aren't listed: whose it is was decided
+/// with the whole folder in view. The rows decided it again, from what was left in the list, and there the caption had
+/// lost its photo and was a document (the second look at the repairs, 2027-01-01).
+#[test]
+fn a_caption_is_its_photos_also_while_photos_arent_listed() {
+    let _on = force(true);
+    let (mut core, _dir) = folder(&["a.jpg", "a.txt", "story.txt", "x.xyz"]);
+    core.list_kind(Media::Photo, false);
+    settle(&mut core);
+    core.list_only(Media::Other);
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a.txt", "x.xyz"]);
+    core.list_only(Media::Document);
+    settle(&mut core);
+    assert_eq!(listed(&core), ["story.txt"]);
+}
+
 /// Option-click: this kind and nothing else, also when it isn't checked. Nothing of it is kept.
 #[test]
 fn one_kind_by_itself_for_now() {
