@@ -18,16 +18,20 @@ Everything else below is a recommendation. Change it where the code or a measure
 
 ## When text files show
 
-JD agreed to these rules on 1 January 2027. They replace a single on or off default.
+From JD, 1 January 2027. The idea is to separate files written for a person from files written for a program. Everything here is judged by file name alone, because listing a folder must not open its files.
 
-- **Opening a text file opens it in Blaze,** without the question about another app.
-- **Among pictures and films, text is left out.** Next and Previous skip it, and the folder's count doesn't include it. Photo folders often have `.txt` and `.json` files beside the pictures.
-- **In a folder that is mostly text,** once somebody has opened a text file, Next and Previous go through the text files.
-- The browser's All Files list shows text files either way, as it has since 0.12.0.
+- **Documents always show:** `.txt`, `.md`, `.nfo`, `.diz` and the like. Next and Previous stop on them among pictures too. A `how-we-got-here.txt` belongs with the trip's photos.
+- **Code and data** (`.rs`, `.json`, `.xml`, `.yml` and the rest) show when the folder has more text files, documents included, than pictures, films, songs and PDFs together. So a code folder with a picture or two shows everything, and a photo folder skips its metadata.
+- **Opening a code or data file that is being skipped** brings the folder's other text files along, as opening a song does when songs are hidden (`Shown::opened_at`).
+- **Sidecars are skipped,** and don't count towards the majority. A sidecar is a text file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`.
+- **View > Show > Text Files,** off at first, shows every text file, sidecars included.
+- Opening any text file opens it in Blaze, without the question about another app. The browser's All Files list shows text files either way, as it has since 0.12.0.
 
-In 0.12.0 the folder count, the viewer's list and the question about another app all follow one rule: what Blaze can show. These rules need them separated before Blaze starts to list text.
+The folder's count follows what the folder shows by itself. The viewer's "3 / 41" follows its own list.
 
-Judge "mostly text" from file names alone, because listing a folder must not open its files. Still to settle: the exact threshold, what Next does after somebody opens a text file in a folder of pictures, whether the count changes when text joins the list, and whether View > Show also gets a switch.
+The majority rule was tried on the tracked files of 66 repositories on JD's Mac: of 1,689 folders holding code or data, it would skip those files in 34. The ten of those that were looked at hold mostly pictures or films, such as test fixtures. Leaving PNG and SVG out of the count lowers 34 to 13, but then one `.json` would show in a folder of 400 screenshots, so they count as pictures.
+
+Still to settle: the full list of document extensions, and what a name without an extension is (`README` and `LICENSE` are documents, `Makefile` is code).
 
 ## Rules for every phase
 
