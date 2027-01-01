@@ -23,22 +23,37 @@ From JD, 1 January 2027. The idea is to separate files written for a person from
 - **Documents show by default:** `.txt`, `.md`, `.nfo`, `.diz` and the others listed below. Next and Previous stop on them among pictures too. A `how-we-got-here.txt` belongs with the trip's photos.
 - **Code and data** (`.rs`, `.json`, `.xml`, `.yml` and the rest) show when the folder has more text files, documents included, than pictures, films, songs and PDFs together. So a code folder with a picture or two shows everything, and a photo folder skips its metadata.
 - **Opening a code or data file that is being skipped** brings the folder's other text files along, as opening a song does when songs are hidden (`Shown::opened_at`).
-- **Sidecars are skipped,** and don't count towards the majority. A sidecar is a text file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`. Test this with a folder for training an image model: thousands of pairs like `0001.png` and `0001.txt`, where no `.txt` may show.
+- **Sidecars count as Other Files,** whatever their ending, and not towards the majority. A sidecar is a text file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`. Next never stops on one, but opening it shows it. Test this with a folder for training an image model: thousands of pairs like `0001.png` and `0001.txt`, where no `.txt` may show.
 - **Each folder decides for itself.** With Include Subfolders on, a majority over the whole tree would be known only at the end, and files would appear or vanish late.
 - **Slideshows leave all text out,** documents too, as they pass over songs today. For JD to confirm.
-- **View > Show is the standing choice,** with a check mark for each kind, as JD decided on 25 December 2026 (#290). It gets Documents, on at first, and Code & Data, off at first. Some people won't want `.nfo` and `file_id.diz` files between their songs.
-- **A kind that's off still shows where it's the main thing in the folder.** That's the majority rule above, and close to what songs do today: a folder of nothing but songs shows them with Audio Files off. Proposed to JD, not confirmed.
-- **Browse's filter is the choice for now.** Picking types there already turns View Folder into "View 41 Files", which loads exactly what's listed, sidecars included.
-- **Both menus use the same kinds and names,** and mean the same things by them (JD). Today one says Audio Files and the other Audio. Bring them together before Blaze starts to list text.
-- **Both choices are visible in one place: an eye beside each kind in Browse's filter** (JD's idea). Clicking the name filters the list, as now. Clicking the eye sets whether the viewer stops on that kind. It's the same setting as the check mark in View > Show. Suggested with it, not confirmed: the eye shows what happens in this folder, so it's open for code in a code folder, and files that the viewer skips are dimmed in the list. An ordinary menu has one action for each row, so this needs a small popover on each system.
-- **The filter's types:** documents join Documents, which holds PDFs and labels today. Code and data get a type of their own (`Media`), and the menu offers it by itself wherever a folder has some.
-- **Viewable Files lists what the folder shows by these rules,** and All Files lists everything. All Files is remembered, so it only changes the list. It doesn't add skipped files to what View Folder loads.
-- **Sidecars stay companions.** Where a sidecar has no row of its own, it still goes along when its photo is moved or deleted, as `.xmp` does today (`sees_all_files`). Quick Sort already moves a `.txt`, `.json` or `.xmp` of the same name. Check its message and its Undo once such files can have rows of their own.
-- Opening any text file opens it in Blaze, without the question about another app. The browser's All Files list shows text files either way, as it has since 0.12.0.
+- **Sidecars stay companions.** As long as Other Files is unchecked, a sidecar goes along when its photo is moved or deleted, as `.xmp` does today. `sees_all_files` then asks about that check. Quick Sort already moves a `.txt`, `.json` or `.xmp` of the same name. Check its message and its Undo.
+- Opening any text file opens it in Blaze, without the question about another app.
 
 The folder's count follows what the folder shows by itself. The viewer's "3 / 41" follows its own list.
 
 The majority rule was tried on the tracked files of 66 repositories on JD's Mac: of 1,689 folders holding code or data, it would skip those files in 34. The ten of those that were looked at hold mostly pictures or films, such as test fixtures. Leaving PNG and SVG out of the count lowers 34 to 13, but then one `.json` would show in a folder of 400 screenshots, so they count as pictures.
+
+### The menu: a check and an eye for each kind
+
+JD chose this on 1 January 2027, from a mockup. It's a job of its own, to be done before Blaze starts to list text. It replaces Viewable Files and All Files, and today's filter by type.
+
+| | In the browser | In the viewer |
+|---|---|---|
+| Photos, Videos, Audio, Documents, Drawings, 3D Models, Archives | on | on |
+| Code & Data | by the majority rule | by the majority rule |
+| Other Files | off | never |
+
+- **The check lists a kind in the browser. The eye lets the viewer stop on it.** The eye is the same setting as the check mark in View > Show (#290), so both use the same kinds and names.
+- **Whatever the viewer stops on is in the browser.** Unchecking a kind closes its eye, and checking it again brings the eye back as it was. Opening the eye of an unchecked kind checks it.
+- **Code & Data follows the majority rule until somebody touches it.** After that it does what it was told. The menu shows what happens in this folder.
+- **The other kinds don't guess.** Off means off. The exception stays as it is for songs: a folder with nothing else shows them.
+- **Other Files** are those Blaze can't show, and sidecars. They have no eye.
+- **All Files** at the top checks every kind. Another click brings back the checks from before. It leaves the eyes alone.
+- **Option-click (Alt elsewhere) lists only that kind for now,** and again goes back. The button then says "View 41 Files" and loads exactly those, as the filter does today.
+- Only the kinds that the folder has are listed, with their numbers, as today. Both settings are remembered.
+- **Documents** holds PDFs and labels today and gets text as well. **Code & Data** is a new type in `Media`.
+- No native menu has two actions in a row, so this is a popover on each system. **It has to work with the keyboard and with screen readers as a menu does:** arrows, Space, Escape, typing to choose, and a name and state for each check and each eye.
+- The eye also marks the photo that's open in the viewer. JD is fine with both, as each means "in the viewer".
 
 ### Which names are documents
 
@@ -211,7 +226,6 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 
 1. Where does **View Source** live for `.scad` and SVG?
 2. Do slideshows leave out all text, documents too?
-3. Does a kind that's off still show where it's the main thing in a folder?
 
 ## Handoff
 
