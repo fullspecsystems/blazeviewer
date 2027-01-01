@@ -228,8 +228,8 @@ fn what_leaves_the_photo_alone_still_works() {
     assert!(core.effects.iter().any(quits));
 }
 
-/// Esc closes Blaze, as by the photo, wherever somebody is in Browse. Only a filter goes first (the owner, 2026-12-29: it took three
-/// presses).
+/// Esc closes Blaze, as by the photo, wherever somebody is in Browse. Only typing ends first: a filter goes, and the field without one gives the
+/// keys to the list (the owner, 2026-12-29 and 2027-01-01). So it's never more than two presses.
 #[test]
 fn esc_quits_and_a_filter_goes_first() {
     let quits = |core: &mut AppCore| {
@@ -254,7 +254,12 @@ fn esc_quits_and_a_filter_goes_first() {
         assert_eq!((&*view.filter, view.has_keys), ("", true));
         assert!(!quits(&mut core), "the filter first");
         settle(&mut core);
-        esc(&mut core);
+        if in_the_field {
+            core.browse_take_keys(false); // Command-F once more, and nothing typed
+            esc(&mut core);
+            assert!(core.browse_view().has_keys && !quits(&mut core));
+        }
+        press(&mut core, "Escape");
         assert!(quits(&mut core) && core.browse_visible());
     }
 }

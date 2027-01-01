@@ -115,7 +115,7 @@ Folder, Undo, deleting or moving files.
 - **The list and the grid** (no grid on Linux): columns by right-clicking the headings, sizes with Command-Plus and Command-Minus or the slider. On the Mac, the switch between
   the two is at the bottom left of the list, on the slider's line (since 2026-12-31, so pictures with it beside the filter are out of date). On Windows it's at the top.
   Right Arrow opens a folder in the list, Left Arrow closes it. A click shows a photo. Double-click or Return opens a folder.
-- **Filter:** Command-F or Ctrl+F by name, and a menu for the types of files. Esc clears it.
+- **Filter:** Command-F or Ctrl+F by name, and a menu for the types of files. Esc clears it and goes back to the list, where the next Esc closes Blaze.
 - **Numbers at the folders:** as many as Browse would list in there, one level down. None for Desktop, Documents, Downloads, other drives, other
   programs' data and cloud folders that aren't downloaded, until somebody has opened them. That's so that no permission question appears because
   of a number. Worth a sentence in the guide, because people will ask.

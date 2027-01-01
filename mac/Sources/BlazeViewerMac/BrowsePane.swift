@@ -476,9 +476,7 @@ private struct BrowseFilterField: NSViewRepresentable {
                 leave(control)
                 browse.openFound()
             case #selector(NSResponder.cancelOperation(_:)):
-                // One press without a filter quits, as Esc does by the photo and in the list (the owner, 2026-12-29: three
-                // presses were two too many). With something typed it clears that first and the list has the keys. The
-                // core does either, by what the filter is.
+                // It ends the typing, as in the field that finds words in a text. The next press, in the list, quits.
                 leave(control)
                 if !control.stringValue.isEmpty {
                     control.stringValue = ""

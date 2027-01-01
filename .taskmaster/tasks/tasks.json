@@ -3597,6 +3597,17 @@
           173
         ],
         "subtasks": []
+      },
+      {
+        "id": 454,
+        "title": "Find in a text: match case and regular expressions",
+        "description": "The owner, 2027-01-01: \"having a regex option in search (and maybe a case-sensitive option) might be a nice touch, if a nerdy one\". After the first version with text. Two small buttons at the end of the field, Aa and .*, with names for a screen reader and a tip, on until Blaze closes. Whole words are left out, \\b does that. Match case leaves out the other spellings in `text_file/find.rs`. For patterns (Giz): the `regex` crate can't run away. A match stays within a line and under a limit, because parts are joined by the longest match. Patterns are made of the file's own bytes, which is easy for UTF-8 and one-byte encodings and hard for UTF-16 and Shift JIS, where the option is dimmed at first. An unfinished pattern says so quietly and keeps the places from before. One that matches nothing at all (a*) has no places. What's looked for is kept nowhere. The owner wants the style of Advanced Rename (\"we also have regular expression supported in the advanced rename dialog. So this would be somewhat consistent if we use the same style\"). Both use the same crate already. Take over `rename_signs.rs`: the pattern's colours and its words for an unfinished one. Rename tells capitals apart unless a pattern begins with (?i), and plain text there doesn't: in Find the Aa button decides for both, off at first, and Rename could get the same button. For \\w, \\d and . to mean the same, patterns for UTF-8 files need Unicode on.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {

@@ -42,6 +42,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- Esc in the file browser's filter goes back to the list, also when nothing is typed. In the list, it still closes Blaze.
 - **View > Show** has every kind of file now, not only archives and audio files.
 - In the file browser with All Files on, a text shows as soon as you stop at it, whatever its extension is, and also
   without one.

@@ -680,8 +680,7 @@ final class BrowseModel {
         return Follow(version: f.version, here: row(f.here), focus: row(f.focus))
     }
 
-    /// Esc in the filter's field. With something typed, the filter is cleared and the list has the keys. With nothing,
-    /// Blaze quits, as it does on Esc by the photo and in the list.
+    /// Esc in the filter's field ends the typing. The filter is cleared, and the list has the keys.
     func escape() { self.do { core.browse_escape() } }
 
     /// Where the sidebar was scrolled to when it went away, and for which folder. View > Show Sidebar brings it back
