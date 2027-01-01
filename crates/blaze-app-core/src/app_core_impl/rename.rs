@@ -207,7 +207,7 @@ impl AppCore {
 
     /// Every path below it begins with another name now, wherever Blaze has one. Undo's entries have followed already.
     pub(super) fn folder_was_renamed(&mut self, m: &Moved) {
-        crate::text_file::proven::moved(|p| m.path(p));
+        crate::text_file::proven::moved(|p| m.path(p), m.pairs().map(|(_, to)| to));
         self.selection.follow(m);
         self.rename_window_follows(|p| m.path(p));
         self.video_resume.follow(|key| m.id(key));

@@ -23,11 +23,21 @@ enum Kind {
 /// A file that somebody once looked into may be another one by now, and what it is decides what's beside it. So it's asked before
 /// [`place_texts`], for the files of the folder that's being listed, and not for every remembered file before the first folder is read.
 /// It asks the disk, which whoever only counts a folder doesn't.
-pub(crate) fn look_again<T>(all: &mut [T], entry: impl Fn(&mut T) -> &mut Entry + Copy) {
+///
+/// `off`: nobody wants the listing any more. Asked before each file, as a folder can have many that somebody once looked into, and each
+/// is a question to a drive that may be slow.
+pub(crate) fn look_again<T>(
+    all: &mut [T],
+    entry: impl Fn(&mut T) -> &mut Entry + Copy,
+    off: &dyn Fn() -> bool,
+) {
     if !crate::text_file::enabled() {
         return;
     }
     for file in all.iter_mut().map(entry).filter(|e| e.is_file()) {
+        if off() {
+            return;
+        }
         crate::text_file::proven::look_again(file.path());
     }
 }
@@ -177,9 +187,17 @@ pub struct Walk {
     enter: Option<(PathBuf, usize)>,
     max_depth: usize,
     order: Order,
+    /// Whoever walks has called it off ([`Walk::until`]).
+    off: Option<Box<dyn Fn() -> bool + Send>>,
 }
 
 impl Walk {
+    /// Says when nobody wants the walk any more: what it does for each file of a folder stops then, in the middle of a folder too.
+    pub fn until(mut self, off: impl Fn() -> bool + Send + 'static) -> Self {
+        self.off = Some(Box::new(off));
+        self
+    }
+
     pub fn new(root: &Path, recursive: bool, order: Order) -> Self {
         let root = std::fs::metadata(root)
             .map(|m| Entry::new(root.to_owned(), 0, m.file_type()))
@@ -189,6 +207,7 @@ impl Walk {
             enter: None,
             max_depth: if recursive { usize::MAX } else { 1 },
             order,
+            off: None,
         }
     }
 
@@ -199,7 +218,9 @@ impl Walk {
 
     fn read(&self, folder: &Path, depth: usize) -> Vec<Entry> {
         let mut entries = self.names(folder, depth);
-        look_again(&mut entries, |e| e);
+        look_again(&mut entries, |e| e, &|| {
+            self.off.as_ref().is_some_and(|off| off())
+        });
         place_texts(&mut entries, |e| e);
         entries
     }
@@ -249,6 +270,38 @@ impl Iterator for Walk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A walk that's called off stops asking the disk about the files it has listed, in the middle of a folder too: a folder can
+    /// have many that somebody once looked into, on a drive that's slow (the third look at the repairs, 2027-01-01).
+    #[test]
+    fn a_walk_thats_called_off_asks_about_no_more_files() {
+        use crate::text_file::proven;
+        use crate::video::LibraryItemKind;
+        let _on = crate::text_file::force(true);
+        let root = tree("off", &["a/Journal", "a/Notes"]);
+        let text = LibraryItemKind::Text(crate::text_file::names::TextKind::Document);
+        // Both were texts once, by somebody's look, and are something else by now.
+        for name in ["a/Journal", "a/Notes"] {
+            std::fs::write(root.join(name), [0u8, 1, 2, 3, 0, 0, 255, 7].repeat(99)).unwrap();
+            proven::say(&root.join(name), text);
+        }
+        let known = |name: &str| proven::known(&root.join(name));
+        let off = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let stop = off.clone();
+        let order: Order = Box::new(|a, b| a.path().cmp(b.path()));
+        let walk = Walk::new(&root, true, order);
+        let walk = walk.until(move || stop.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(walk.count(), 4, "the folders and files are still listed");
+        assert_eq!(
+            (known("a/Journal"), known("a/Notes")),
+            (Some(text), Some(text))
+        );
+        // One that goes on finds out.
+        let order: Order = Box::new(|a, b| a.path().cmp(b.path()));
+        assert_eq!(Walk::new(&root, true, order).count(), 4);
+        assert_eq!((known("a/Journal"), known("a/Notes")), (None, None));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn tree(tag: &str, files: &[&str]) -> PathBuf {
         let root = std::env::temp_dir().join(format!("blaze_walk_{tag}_{}", std::process::id()));

@@ -84,16 +84,25 @@ pub fn follow(renamed: &[(PathBuf, PathBuf)]) {
 
 /// A folder has another name, or another place, and every file in it with it: `to` says where a path is now, if it's one of them. What was said
 /// of a file goes along. Without that a text whose name says nothing was a picture again after its folder was renamed, and read whole as one.
-pub fn moved(to: impl Fn(&Path) -> Option<PathBuf>) {
+///
+/// `new_places`: where the folders are now. Whatever was said of a file below one of them, and doesn't come with this move, is about a file
+/// that was there once and isn't any more: it's forgotten, or the file that has its name now would be taken for it.
+pub fn moved<'a>(
+    to: impl Fn(&Path) -> Option<PathBuf>,
+    new_places: impl Iterator<Item = &'a Path>,
+) {
     if !ANY.load(Ordering::Relaxed) {
         return;
     }
+    let new_places: Vec<&Path> = new_places.collect();
     let mut all = lock();
     let Some(all) = all.as_mut() else { return };
+    // Those that move are taken out first: two folders can have changed places.
     let gone: Vec<(PathBuf, PathBuf)> = (all.keys())
         .filter_map(|old| Some((old.clone(), to(old)?)))
         .collect();
     let said: Vec<_> = gone.iter().map(|(old, _)| all.remove(old)).collect();
+    all.retain(|path, _| !new_places.iter().any(|place| path.starts_with(place)));
     for ((_, new), said) in gone.into_iter().zip(said) {
         if let Some(said) = said {
             all.insert(new, said);
@@ -193,6 +202,9 @@ pub fn look(path: &Path) {
         Ok((sample, whole, was))
     };
     let Ok((sample, whole, was)) = sample() else {
+        // It isn't the file that was looked into, or nobody can tell, and this one can't be read: what was said isn't known to be true
+        // of it. A folder, a file that's only in the cloud, one that's locked. Its name counts again.
+        unsay(path);
         return;
     };
     let still = Revision::at(path).is_ok_and(|after| !was.is_another(&after));
@@ -362,6 +374,33 @@ mod tests {
         assert!(matches!(known(&clip), Some(LibraryItemKind::Text(_))));
     }
 
+    /// Files that somebody opens together, by themselves: no folder is listed for those, so nobody asked whether a file that
+    /// was looked into once is still that one, and a `clip.mts` that had been a recording stayed one (the third look at the
+    /// repairs, 2027-01-01). Each of them is looked into as the one file that somebody opens is.
+    #[test]
+    fn files_chosen_by_themselves_are_what_they_are_now() {
+        let _on = crate::text_file::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("clip.mts");
+        let mut packets = vec![0u8; 188 * 20];
+        packets.iter_mut().step_by(188).for_each(|b| *b = 0x47);
+        std::fs::write(&clip, packets).unwrap();
+        look(&clip);
+        assert!(matches!(known(&clip), Some(LibraryItemKind::Video(_))));
+        std::fs::write(&clip, "export const a = 1;").unwrap();
+        let photo = dir.path().join("photo.jpg");
+        std::fs::write(&photo, "a photo").unwrap();
+        let notes = dir.path().join("Notes");
+        std::fs::write(&notes, "Remember the milk.").unwrap();
+        let chosen = blaze_core::open::Source::Explicit(vec![clip.clone(), photo, notes.clone()]);
+        let first = blaze_core::open::Cursor::First;
+        let deck = crate::scan::resolve_scan(&chosen, &first, crate::scan::Shown::ALL, None);
+        assert!(matches!(known(&clip), Some(LibraryItemKind::Text(_))));
+        // And one whose name says nothing is a text once it's been looked into, so it's in the deck.
+        assert!(matches!(known(&notes), Some(LibraryItemKind::Text(_))));
+        assert_eq!(deck.source.len(), 3);
+    }
+
     /// Somebody replaces a TypeScript file with a recording of that name, and opens the folder again.
     #[test]
     fn a_folder_is_read_with_what_is_there_now() {
@@ -383,6 +422,52 @@ mod tests {
         assert!(matches!(known(&clip), Some(LibraryItemKind::Video(_))));
     }
 
+    /// The file is another one and can't be read: then nobody knows what it is, and what was said of the one before
+    /// doesn't stand (the third look at the repairs, 2027-01-01: it stood).
+    #[test]
+    fn another_file_that_cant_be_read_has_nothing_said_of_it() {
+        let _on = crate::text_file::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("minutes");
+        std::fs::write(&path, "We met at nine.").unwrap();
+        look(&path);
+        assert!(matches!(known(&path), Some(LibraryItemKind::Text(_))));
+        // A folder has the name now.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        look_again(&path);
+        assert_eq!(known(&path), None);
+    }
+
+    /// What was said of a file where a folder is now is about a file that was there once. The folder that has taken the
+    /// place has a file of that name which nobody has looked into: it isn't taken for the old one (the third look).
+    #[test]
+    fn a_renamed_folder_doesnt_inherit_what_was_said_at_its_new_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("2026"), dir.path().join("Last year"));
+        let text = LibraryItemKind::Text(TextKind::Document);
+        say(&new.join("Journal"), text);
+        say(&new.join("May/Notes"), text);
+        say(&old.join("List"), text);
+        let to = |path: &Path| Some(new.join(path.strip_prefix(&old).ok()?));
+        moved(to, [new.as_path()].into_iter());
+        assert_eq!(known(&new.join("Journal")), None);
+        assert_eq!(known(&new.join("May/Notes")), None);
+        assert_eq!(known(&new.join("List")), Some(text));
+        // Two folders that change places keep what was said of their own files.
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        say(&a.join("One"), text);
+        say(&b.join("Two"), text);
+        let swap = |path: &Path| {
+            let in_a = path.strip_prefix(&a).ok().map(|rest| b.join(rest));
+            in_a.or_else(|| path.strip_prefix(&b).ok().map(|rest| a.join(rest)))
+        };
+        moved(swap, [a.as_path(), b.as_path()].into_iter());
+        assert_eq!(known(&b.join("One")), Some(text));
+        assert_eq!(known(&a.join("Two")), Some(text));
+        assert_eq!((known(&a.join("One")), known(&b.join("Two"))), (None, None));
+    }
+
     /// A folder with another name takes along what was said of its files, and of those in the folders in it.
     #[test]
     fn what_was_said_goes_along_with_a_renamed_folder() {
@@ -392,7 +477,8 @@ mod tests {
         say(&old.join("Journal"), text);
         say(&old.join("May/Notes"), text);
         say(&dir.path().join("Elsewhere"), text);
-        moved(|path| Some(new.join(path.strip_prefix(&old).ok()?)));
+        let to = |path: &Path| Some(new.join(path.strip_prefix(&old).ok()?));
+        moved(to, [new.as_path()].into_iter());
         assert_eq!(known(&new.join("Journal")), Some(text));
         assert_eq!(known(&new.join("May/Notes")), Some(text));
         assert_eq!(known(&old.join("Journal")), None);
