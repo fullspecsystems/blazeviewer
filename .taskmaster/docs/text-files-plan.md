@@ -29,7 +29,8 @@ From JD, 1 January 2027. The idea is to separate files written for a person from
 - **View > Show is the standing choice,** with a check mark for each kind, as JD decided on 25 December 2026 (#290). It gets Documents, on at first, and Code & Data, off at first. Some people won't want `.nfo` and `file_id.diz` files between their songs.
 - **A kind that's off still shows where it's the main thing in the folder.** That's the majority rule above, and close to what songs do today: a folder of nothing but songs shows them with Audio Files off. Proposed to JD, not confirmed.
 - **Browse's filter is the choice for now.** Picking types there already turns View Folder into "View 41 Files", which loads exactly what's listed, sidecars included.
-- **Both menus use the same kinds and names.** Today one says Audio Files and the other Audio. Bring them together before Blaze starts to list text. Proposed to JD, not confirmed.
+- **Both menus use the same kinds and names,** and mean the same things by them (JD). Today one says Audio Files and the other Audio. Bring them together before Blaze starts to list text.
+- **Both choices are visible in one place: an eye beside each kind in Browse's filter** (JD's idea). Clicking the name filters the list, as now. Clicking the eye sets whether the viewer stops on that kind. It's the same setting as the check mark in View > Show. Suggested with it, not confirmed: the eye shows what happens in this folder, so it's open for code in a code folder, and files that the viewer skips are dimmed in the list. An ordinary menu has one action for each row, so this needs a small popover on each system.
 - **The filter's types:** documents join Documents, which holds PDFs and labels today. Code and data get a type of their own (`Media`), and the menu offers it by itself wherever a folder has some.
 - **Viewable Files lists what the folder shows by these rules,** and All Files lists everything. All Files is remembered, so it only changes the list. It doesn't add skipped files to what View Folder loads.
 - **Sidecars stay companions.** Where a sidecar has no row of its own, it still goes along when its photo is moved or deleted, as `.xmp` does today (`sees_all_files`). Quick Sort already moves a `.txt`, `.json` or `.xmp` of the same name. Check its message and its Undo once such files can have rows of their own.
@@ -210,7 +211,7 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 
 1. Where does **View Source** live for `.scad` and SVG?
 2. Do slideshows leave out all text, documents too?
-3. View > Show: the same kinds and names as Browse's filter, and does a kind that's off still show where it's the main thing in a folder?
+3. Does a kind that's off still show where it's the main thing in a folder?
 
 ## Handoff
 
