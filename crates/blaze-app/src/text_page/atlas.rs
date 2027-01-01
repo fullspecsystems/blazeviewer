@@ -157,7 +157,7 @@ impl Atlas {
 
 /// The edges of letters are mixed in linear light, where half a pixel of black on white is far too pale. This gives them the weight that
 /// they have in other programs, on either page.
-fn curve(dark: bool) -> [u8; 256] {
+pub fn curve(dark: bool) -> [u8; 256] {
     std::array::from_fn(|n| {
         let a = n as f32 / 255.0;
         let a = if dark {
