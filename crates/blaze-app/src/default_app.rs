@@ -308,6 +308,7 @@ mod win {
                 set_string(assoc.0, PCWSTR(name.as_ptr()), &progid)?;
             }
         }
+        withdraw_supported_only(CLASSES, &format!("{caps_path}\\FileAssociations"));
 
         let registered = create_key(HKEY_CURRENT_USER, w!("SOFTWARE\\RegisteredApplications"))?;
         let name = wide(APP_IDENT);
@@ -329,6 +330,27 @@ mod win {
     /// Set a key's **default** (unnamed) value — the ProgId label, icon, and command.
     fn set_default(key: HKEY, value: &str) -> windows::core::Result<()> {
         set_string(key, PCWSTR::null(), value)
+    }
+
+    /// Where this user's file types are, below `HKEY_CURRENT_USER`.
+    const CLASSES: &str = "Software\\Classes";
+
+    /// Take Blaze out of the programs of every type in [`SUPPORTED_ONLY_EXTS`]. Up to 0.11.2 it was
+    /// one of .7z's, and registering only writes: after an update the old entry stayed, a
+    /// double-click went on asking, and uninstalling left the entry behind for good (Armin,
+    /// 2027-01-01). `classes` is where the file types are, `associations` the list behind the
+    /// Default apps page. Other programs' entries stay, and so does the choice of whoever set Blaze for .7z
+    /// on purpose: that names the archive ProgId, which stays registered.
+    fn withdraw_supported_only(classes: &str, associations: &str) {
+        for ext in SUPPORTED_ONLY_EXTS {
+            let open_with = format!("{classes}\\{ext}\\OpenWithProgids");
+            for (_, progid, _, _) in progids() {
+                delete_value(HKEY_CURRENT_USER, &open_with, &progid);
+            }
+            delete_if_empty(HKEY_CURRENT_USER, &open_with);
+            delete_if_empty(HKEY_CURRENT_USER, &format!("{classes}\\{ext}"));
+            delete_value(HKEY_CURRENT_USER, associations, ext);
+        }
     }
 
     /// Write the full per-user (HKCU) shell integration: ProgIds + open command + icon,
@@ -482,6 +504,10 @@ mod win {
                 delete_if_empty(HKEY_CURRENT_USER, &format!("Software\\Classes\\{ext}"));
             }
         }
+        withdraw_supported_only(
+            CLASSES,
+            &format!("{}\\FileAssociations", capabilities_key()),
+        );
         for base in folder_verb_keys() {
             delete_tree(HKEY_CURRENT_USER, &base);
         }
@@ -529,6 +555,76 @@ mod win {
                 .iter()
                 .any(|(exts, progid, _, _)| exts.contains(&".pdf")
                     && progid == &format!("{APP_IDENT}.PDF")));
+        }
+
+        /// 0.11.2 made Blaze one of .7z's programs. An update has to take that back, in the file type
+        /// and in the list for the Default apps page, and leave what belongs to others.
+        #[test]
+        fn what_an_older_blaze_said_about_7z_is_taken_back() {
+            struct Scratch(String);
+            impl Drop for Scratch {
+                fn drop(&mut self) {
+                    delete_tree(HKEY_CURRENT_USER, &self.0);
+                    delete_if_empty(HKEY_CURRENT_USER, &self.0);
+                }
+            }
+            let scratch = Scratch(format!("Software\\{APP_IDENT}-test-{}", std::process::id()));
+            let (classes, list) = (
+                format!("{}\\Classes", scratch.0),
+                format!("{}\\List", scratch.0),
+            );
+            let put = |key: &str, name: &str, value: &str| {
+                let key = create_key_str(HKEY_CURRENT_USER, key).expect("a scratch key");
+                let name = wide(name);
+                set_string(key.0, PCWSTR(name.as_ptr()), value).expect("a scratch value");
+            };
+            // The value's name, or the key itself when there is none.
+            let there = |path: &str, name: Option<&str>| unsafe {
+                let mut key = HKEY::default();
+                let path = wide(path);
+                let found = RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(path.as_ptr()),
+                    None,
+                    KEY_QUERY_VALUE,
+                    &mut key,
+                );
+                if found.is_err() {
+                    return false;
+                }
+                let key = Key(key);
+                name.is_none_or(|name| {
+                    let name = wide(name);
+                    RegQueryValueExW(key.0, PCWSTR(name.as_ptr()), None, None, None, None).is_ok()
+                })
+            };
+            let ours = format!("{APP_IDENT}.Archive");
+            let of = |ext: &str| format!("{classes}\\{ext}\\OpenWithProgids");
+            for ext in [".7z", ".iso", ".zip"] {
+                put(&of(ext), &ours, "");
+                put(&list, ext, &ours);
+            }
+            put(&of(".7z"), "Another.Program", "");
+
+            withdraw_supported_only(&classes, &list);
+
+            assert!(
+                !there(&of(".7z"), Some(&ours)),
+                "still one of .7z's programs"
+            );
+            assert!(
+                there(&of(".7z"), Some("Another.Program")),
+                "another program's entry is gone"
+            );
+            assert!(
+                !there(&format!("{classes}\\.iso"), None),
+                "an empty key stays behind"
+            );
+            assert!(!there(&list, Some(".7z")), "still on the Default apps page");
+            assert!(
+                there(&of(".zip"), Some(&ours)) && there(&list, Some(".zip")),
+                ".zip has to stay"
+            );
         }
 
         /// Rowan, 2026-12-31: karaoke graphics with the audio. A .7z and a disc image only by
