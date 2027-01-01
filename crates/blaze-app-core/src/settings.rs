@@ -221,6 +221,28 @@ impl SoundPicture {
     }
 }
 
+/// How ANSI art is drawn (task #173). The settings form has them by number, in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnsiArtLook {
+    /// As the piece's record asks, and without one by its year.
+    #[default]
+    AsFile,
+    /// A DOS screen: letters 9 pixels wide, and pixels taller than wide.
+    Dos,
+    /// Letters 8 pixels wide and square pixels, as most pieces since 2000 were drawn for.
+    Square,
+}
+
+impl AnsiArtLook {
+    /// In the order that a list shows them, with their names.
+    pub const ALL: [(AnsiArtLook, &'static str); 3] = [
+        (AnsiArtLook::AsFile, "As the file says"),
+        (AnsiArtLook::Dos, "DOS screen"),
+        (AnsiArtLook::Square, "Square pixels"),
+    ];
+}
+
 /// Which backend generates AI image descriptions (task #44). `Auto` (the default)
 /// prefers Apple's on-device Foundation Models when the host reports it available
 /// (macOS 27+, Apple Intelligence on), else falls back to a configured local endpoint;
@@ -557,6 +579,8 @@ pub struct Settings {
     pub text_wrap: AsFits,
     /// Signs such as `->` drawn as one, if the font can.
     pub text_ligatures: bool,
+    /// How ANSI art is drawn: as each file says, or always one way.
+    pub ansi_art_look: AnsiArtLook,
     /// Browse lists all files, and not only those that Blaze can show (the owner, 2026-12-30).
     pub browse_all_files: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -671,6 +695,7 @@ impl Default for Settings {
             text_line_numbers: AsFits::Automatic,
             text_wrap: AsFits::Automatic,
             text_ligatures: true,
+            ansi_art_look: AnsiArtLook::AsFile,
             browse_all_files: false,
             browse_sort: String::new(),
             browse_sort_reversed: false,
@@ -1473,6 +1498,25 @@ mod tests {
         let text = toml::to_string_pretty(&s).unwrap();
         let back: Settings = toml::from_str(&text).unwrap();
         assert_eq!(s, back);
+    }
+
+    #[test]
+    fn ansi_arts_look_is_as_the_file_says_until_chosen() {
+        let d = Settings::default();
+        assert_eq!(d.ansi_art_look, AnsiArtLook::AsFile);
+        // The default is written like any other, and a file without the key has it.
+        let text = toml::to_string(&d).unwrap();
+        assert!(text.contains("ansi_art_look = \"as_file\""), "{text}");
+        let s: Settings = toml::from_str("text_size = 14\n").unwrap();
+        assert_eq!(s.ansi_art_look, AnsiArtLook::AsFile);
+        for (look, word) in [(AnsiArtLook::Dos, "dos"), (AnsiArtLook::Square, "square")] {
+            let s: Settings = toml::from_str(&format!("ansi_art_look = \"{word}\"\n")).unwrap();
+            assert_eq!(s.ansi_art_look, look);
+            let again: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+            assert_eq!(again.ansi_art_look, look);
+        }
+        let names: Vec<&str> = AnsiArtLook::ALL.iter().map(|(_, name)| *name).collect();
+        assert_eq!(names, ["As the file says", "DOS screen", "Square pixels"]);
     }
 
     #[test]

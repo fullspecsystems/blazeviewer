@@ -105,11 +105,43 @@ pub enum SceneIce {
 static LOOK: AtomicU8 = AtomicU8::new(0);
 static ICE: AtomicU8 = AtomicU8::new(0);
 
+thread_local! {
+    /// A test's own choice (see [`force_scene_look`]).
+    static FORCED: std::cell::Cell<Option<(SceneLook, SceneIce)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// A choice that holds for one thread until this is dropped (see [`force_scene_look`]).
+pub struct ForcedSceneLook(Option<(SceneLook, SceneIce)>);
+
+impl Drop for ForcedSceneLook {
+    fn drop(&mut self) {
+        FORCED.with(|forced| forced.set(self.0));
+    }
+}
+
+/// For tests: the choice for what **this thread** draws and asks, until the guard is dropped.
+/// The process-wide choice is every test's that runs beside this one, and one that changed it
+/// would change their pictures' sizes. While a guard holds, [`set_scene_look`] on this thread
+/// changes the thread's choice and leaves the process-wide one alone. Other threads, a decode
+/// worker's among them, don't see it.
+pub fn force_scene_look(look: SceneLook, ice: SceneIce) -> ForcedSceneLook {
+    ForcedSceneLook(FORCED.with(|forced| forced.replace(Some((look, ice)))))
+}
+
 /// Sets how scene art is drawn from now on. Process-wide like the model colour, and a change
 /// moves the [look generation](crate::look_generation), so what was drawn before is drawn again.
 pub fn set_scene_look(look: SceneLook, ice: SceneIce) {
-    let changed = LOOK.swap(look as u8, Ordering::AcqRel) != look as u8;
-    let changed = (ICE.swap(ice as u8, Ordering::AcqRel) != ice as u8) || changed;
+    let changed = match FORCED.with(std::cell::Cell::get) {
+        Some(before) => {
+            FORCED.with(|forced| forced.set(Some((look, ice))));
+            before != (look, ice)
+        }
+        None => {
+            let changed = LOOK.swap(look as u8, Ordering::AcqRel) != look as u8;
+            (ICE.swap(ice as u8, Ordering::AcqRel) != ice as u8) || changed
+        }
+    };
     if changed {
         crate::model::look_changed();
     }
@@ -117,6 +149,9 @@ pub fn set_scene_look(look: SceneLook, ice: SceneIce) {
 
 /// The current choice (see [`set_scene_look`]).
 pub fn scene_look() -> (SceneLook, SceneIce) {
+    if let Some(forced) = FORCED.with(std::cell::Cell::get) {
+        return forced;
+    }
     let look = match LOOK.load(Ordering::Acquire) {
         1 => SceneLook::Dos,
         2 => SceneLook::Square,
@@ -406,16 +441,11 @@ mod tests {
         [img.pixels[i], img.pixels[i + 1], img.pixels[i + 2]]
     }
 
-    /// The tests that depend on the process-wide look take the models' lock, since a change
-    /// moves the generation those tests watch.
+    /// The look for one test: it holds for the test's own thread, so the tests that run beside
+    /// it keep theirs.
     fn with_look<T>(look: SceneLook, ice: SceneIce, test: impl FnOnce() -> T) -> T {
-        let _look = crate::model::tests::LOOK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        set_scene_look(look, ice);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
-        set_scene_look(SceneLook::AsFile, SceneIce::AsFile);
-        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        let _look = force_scene_look(look, ice);
+        test()
     }
 
     fn as_file<T>(test: impl FnOnce() -> T) -> T {
@@ -670,17 +700,41 @@ mod tests {
             sizes(SceneLook::Square, SceneIce::Blink),
             ((640, 16), false)
         );
-        let _look = crate::model::tests::LOOK
+        // The generation is the models' too, so their lock. The choice is this thread's own.
+        let _generation = crate::model::tests::LOOK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        let _look = force_scene_look(SceneLook::AsFile, SceneIce::AsFile);
         let before = crate::look_generation();
         set_scene_look(SceneLook::Dos, SceneIce::AsFile);
         let changed = crate::look_generation();
         set_scene_look(SceneLook::Dos, SceneIce::AsFile);
         let again = crate::look_generation();
-        set_scene_look(SceneLook::AsFile, SceneIce::AsFile);
         assert!(changed > before, "a new look is a new generation");
         assert_eq!(again, changed, "the same look again is not");
+        assert_eq!(scene_look(), (SceneLook::Dos, SceneIce::AsFile));
+    }
+
+    /// A test's choice is its thread's alone: another thread has the process-wide one, which
+    /// a test never changes, and when the guard goes the thread has it again too.
+    #[test]
+    fn a_tests_look_is_its_threads_alone() {
+        let process_wide = std::thread::spawn(scene_look).join().unwrap();
+        {
+            let _look = force_scene_look(SceneLook::Dos, SceneIce::Bright);
+            assert_eq!(scene_look(), (SceneLook::Dos, SceneIce::Bright));
+            set_scene_look(SceneLook::Square, SceneIce::AsFile);
+            assert_eq!(scene_look(), (SceneLook::Square, SceneIce::AsFile));
+            let beside = std::thread::spawn(scene_look).join().unwrap();
+            assert_eq!(beside, process_wide);
+            // One inside another gives back what the outer one had.
+            {
+                let _inner = force_scene_look(SceneLook::Dos, SceneIce::AsFile);
+                assert_eq!(scene_look().0, SceneLook::Dos);
+            }
+            assert_eq!(scene_look().0, SceneLook::Square);
+        }
+        assert_eq!(scene_look(), process_wide);
     }
 
     /// A part drawn again lines up with the picture it was taken from, through the same door

@@ -54,6 +54,9 @@ pub struct State {
     /// The speed chosen in this sitting, as a place in `scene_play::BAUDS`. The usual one
     /// until somebody chooses.
     pub baud: Option<usize>,
+    /// The [look generation](blaze_decode::look_generation) that pieces must be drawn at: one
+    /// decoded before the look was last chosen may be in the old one, and is dropped.
+    pub stills_look: u64,
     /// The few threads that read a piece again, for blinking and for playing. A drive that
     /// has stopped answering holds on to no more than its share of them.
     pub readers: crate::readers::Readers,
@@ -121,7 +124,9 @@ pub struct BlinkKey {
     pub item: usize,
     pub content_gen: u64,
     pub epoch: u64,
-    pub look_gen: u64,
+    /// The look that's chosen, and not the generation of all that changes decoded pixels: a
+    /// model's new colour is nothing to a piece (and a test beside this one may choose one).
+    pub look: (blaze_decode::SceneLook, blaze_decode::SceneIce),
 }
 
 /// A blinking piece on screen. Its text is there for [`blaze_decode::blaze_ansi::BLINK_HALF`],

@@ -48,13 +48,11 @@ impl AppCore {
         self.scene_art.baud.unwrap_or(USUAL).min(BAUDS.len() - 1)
     }
 
-    /// What a playing was started for. When it's another, the screen no longer fits.
-    fn scene_play_key(&self) -> (u64, u64, u64) {
-        (
-            self.content_gen,
-            self.epoch,
-            blaze_decode::look_generation(),
-        )
+    /// What a playing was started for. When it's another, the screen no longer fits. The
+    /// look is the one that's chosen, and not the generation of all that changes decoded
+    /// pixels: a model's new colour is nothing to a piece.
+    fn scene_play_key(&self) -> crate::scene_play::Key {
+        (self.content_gen, self.epoch, blaze_decode::scene_look())
     }
 
     /// P on a piece of scene art: plays it at a modem's speed, pauses it, goes on, and at its

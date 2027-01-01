@@ -3112,6 +3112,7 @@ impl AppCore {
             // holds for a model still drawn in a colour since replaced.
             if outcome_stale(self.epoch, self.content_gen, &o)
                 || self.model_still_outdated(&o)
+                || self.scene_still_outdated(&o)
                 || self
                     .pool
                     .obsolete_document_failure(self.source.as_ref(), &o)
@@ -4894,6 +4895,7 @@ impl AppCore {
         ready.retain(|o| {
             !outcome_stale(self.epoch, self.content_gen, o)
                 && !self.model_still_outdated(o)
+                && !self.scene_still_outdated(o)
                 && !self.left_the_library(o.key.item)
                 && !self.pool.obsolete_document_failure(self.source.as_ref(), o)
         });
