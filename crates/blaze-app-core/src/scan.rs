@@ -589,6 +589,9 @@ fn for_the_shelf(mut titles: Titles) -> Titles {
     titles
 }
 
+/// So many text files in a folder say nothing about whether it's a shelf of discs.
+const A_FEW_NOTES: usize = 16;
+
 fn folder_walker(root: &Path, recursive: bool, disc_first: bool) -> Walk {
     let order = move |a: &Entry, b: &Entry| {
         if disc_first && a.depth() == 1 && (a.is_folder() || b.is_folder()) {
@@ -966,6 +969,10 @@ pub fn stream_scan(
     // of its own is an ordinary one, and its folders aren't searched for discs (#202).
     let mut shelf = false;
     let mut has_files = false;
+    // Text files among them. Before Blaze showed texts, nobody saw them here, so a few of them don't make the folder an
+    // ordinary one. More than a few do: a folder of texts isn't searched for discs folder by folder, and what's in it
+    // isn't held back until the search is over.
+    let mut notes = 0;
     // A disc on it that can't be played as a film. Its clips are still files to browse.
     let mut unusable: Option<(PathBuf, ScanUpdate)> = None;
     let snapshot = |paths: &[PathBuf], features: &Titles, shelf: bool| {
@@ -1126,9 +1133,13 @@ pub fn stream_scan(
                 if features.iter().any(|movie| movie.includes(entry.path())) {
                     continue;
                 }
-                has_files |= !unusable
-                    .as_ref()
-                    .is_some_and(|(disc, _)| entry.path().starts_with(disc));
+                // A note or two says nothing about the folder: a shelf with a README beside its discs is still one.
+                let note = entry.here() != Here::Else;
+                notes += usize::from(note);
+                has_files |= (!note || notes > A_FEW_NOTES)
+                    && !unusable
+                        .as_ref()
+                        .is_some_and(|(disc, _)| entry.path().starts_with(disc));
                 for p in filter.push(entry.into_path()) {
                     progress.incr_found();
                     if gated && target.as_ref() == Some(&p) {
@@ -2458,6 +2469,35 @@ mod stream_video_tests {
             assert!((0..shelf.len()).all(|i| shelf.feature(i).unwrap().is_main()));
             assert_eq!(shelf.disc_episode_count(), 0);
         }
+        // A note beside the discs, or in a folder among them, doesn't make the shelf an ordinary
+        // folder: before there were text files, nobody saw it (the review of 2027-01-01). It's
+        // after the discs, as any file on a shelf is.
+        let notes = tmp.path().join("About");
+        fs::create_dir(&notes).unwrap();
+        fs::write(notes.join("where they're from.txt"), "A shop").unwrap();
+        fs::write(tmp.path().join("README.txt"), "About these films").unwrap();
+        for (recursive, films) in [
+            (false, &["A Film", "Movie", "README.txt"][..]),
+            (
+                true,
+                &[
+                    "A Film",
+                    "Movie",
+                    "Another",
+                    "README.txt",
+                    "where they're from.txt",
+                ],
+            ),
+        ] {
+            let (shelf, warn) = scan(tmp.path(), open::Cursor::First, recursive);
+            assert!(!warn && shelf.is_disc_library(), "recursive: {recursive}");
+            let names: Vec<_> = (0..shelf.len())
+                .map(|i| shelf.name(i).split(" · ").next().unwrap())
+                .collect();
+            assert_eq!(names, films);
+        }
+        fs::remove_dir_all(&notes).unwrap();
+        fs::remove_file(tmp.path().join("README.txt")).unwrap();
         let found = |dir: &Path, recursive| {
             let deadline = Instant::now() + Duration::from_secs(5);
             dir_has_image(
@@ -2526,6 +2566,19 @@ mod stream_video_tests {
             assert!(deck.feature(0).is_none() && deck.path(0) == Some(loose.as_path()));
         }
         fs::remove_file(loose).unwrap();
+        // So is a folder of texts: more than a few of them, and its folders aren't searched for discs.
+        for n in 0..=A_FEW_NOTES {
+            fs::write(tmp.path().join(format!("chapter {n:02}.txt")), "Once").unwrap();
+        }
+        for recursive in [false, true] {
+            let looks = DISCS_SOUGHT.with(std::cell::Cell::get);
+            let (deck, _) = scan(tmp.path(), open::Cursor::First, recursive);
+            assert!(!deck.is_disc_library() && deck.feature(0).is_none());
+            assert_eq!(DISCS_SOUGHT.with(std::cell::Cell::get), looks);
+        }
+        for n in 0..=A_FEW_NOTES {
+            fs::remove_file(tmp.path().join(format!("chapter {n:02}.txt"))).unwrap();
+        }
         for name in ["A Film", "Shows"] {
             fs::remove_dir_all(tmp.path().join(name)).unwrap();
         }
