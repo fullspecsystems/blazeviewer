@@ -278,6 +278,8 @@ final class TextFileView: NSView {
     let bar = TextBar(frame: NSRect(x: 0, y: 0, width: 16, height: 100))
     /// The line on top, and how much of it is above the edge. In a file of gigabytes, the bar doesn't move for a line.
     private var onTop: (TextLine.Name, Float)?
+    /// Where the bar comes back for the pointer.
+    private var edge: NSTrackingArea?
     private let trouble = TextTroubleView()
     /// How far the lines are scrolled to the left, in points.
     private var sideways: CGFloat = 0
@@ -425,9 +427,21 @@ final class TextFileView: NSView {
 
     // MARK: Scrolling
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        edge.map(removeTrackingArea)
+        let new = NSTrackingArea(rect: bar.frame, options: [.mouseEnteredAndExited, .activeInActiveApp], owner: bar)
+        addTrackingArea(new)
+        edge = new
+    }
+
     private func placeBar(_ page: TextPageFfi) {
         let width = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
-        bar.frame = CGRect(x: bounds.width - width, y: top, width: width, height: bounds.height - top)
+        let place = CGRect(x: bounds.width - width, y: top, width: width, height: bounds.height - top)
+        if bar.frame != place {
+            bar.frame = place
+            updateTrackingAreas()
+        }
         let all = page.thumb_size >= 1
         if bar.isHidden != all {
             bar.isHidden = all

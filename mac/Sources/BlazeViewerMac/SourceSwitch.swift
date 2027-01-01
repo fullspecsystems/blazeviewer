@@ -96,16 +96,19 @@ struct SourceSwitchLayer: View {
     /// That field is there, and the window has no room for both in the usual places.
     let aside: Bool
     @State private var near = false
+    /// The pointer is on it. Then it stays, however long somebody thinks.
+    @State private var over = false
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         if let sides = model.fileSides {
-            let shown = near || Self.stays(sides, text: model.textVisible)
+            let shown = near || over || Self.stays(sides, text: model.textVisible)
             ZStack(alignment: .top) {
                 PointerNear { near = $0 }
                     .frame(width: 560, height: model.glassTopInsetPoints + 120)
                     .allowsHitTesting(false)
                 SourceSwitch(sides: sides) { model.show($0) }
+                    .onHover { over = $0 }
                     .padding(.top, model.glassTopInsetPoints + edge + 3)
                     .opacity(shown ? 1 : 0)
                     .allowsHitTesting(shown)

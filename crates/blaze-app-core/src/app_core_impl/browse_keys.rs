@@ -45,7 +45,8 @@ impl AppCore {
         let on = matches!(action, Some(Action::Next | Action::SkipNext));
         let back = action == Some(Action::Prev);
         if on && key == BlazeKey::Space || back && key == BlazeKey::Backspace {
-            return false;
+            self.browse.took_key = !repeat && self.browse_steps_to_an_unknown_file(on);
+            return self.browse.took_key;
         }
         let meaning = of_key(
             key,
@@ -74,6 +75,30 @@ impl AppCore {
             return true; // the viewer does nothing with those, either
         }
         self.browse_does(meaning)
+    }
+
+    /// With All Files on, Space and Backspace stop at the files that the viewer doesn't know, too: they're in the list, and some are texts (the owner,
+    /// 2027-01-01). Everything else is the viewer's own way through its deck, also from photo to photo while the key is held.
+    fn browse_steps_to_an_unknown_file(&mut self, on: bool) -> bool {
+        if !self.sees_all_files() || self.space_toggles_video() || !self.browse.rows_match() {
+            return false;
+        }
+        let Some(at) = self.browse_view().focus else {
+            return false;
+        };
+        let next = at.checked_add_signed(if on { 1 } else { -1 });
+        let (here, next) = (self.browse_row(at), next.and_then(|n| self.browse_row(n)));
+        let Some((here, next)) = here.zip(next).filter(|(_, next)| !next.is_folder) else {
+            return false;
+        };
+        // From a file of the viewer's only to one that isn't. From one that isn't to either.
+        if !(here.is_other || here.here && next.is_other) {
+            return false;
+        }
+        self.browse_move_focus(if on { 1 } else { -1 });
+        self.browse_look();
+        self.emit_panels_changed();
+        true
     }
 
     /// Esc in the filter's own field ends the typing: what's typed there goes, and the list has the keys. With nothing in it, the list only gets the

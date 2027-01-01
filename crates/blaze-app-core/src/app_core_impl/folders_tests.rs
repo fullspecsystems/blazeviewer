@@ -1178,6 +1178,74 @@ fn whoever_stops_at_an_unknown_file_sees_it_if_its_a_text() {
     assert!(said, "it says that it can't");
 }
 
+/// Space goes through the viewer's files, and with All Files on it stops at the others in the list on its way. Backspace goes back the same way.
+#[test]
+fn space_stops_at_unknown_files_when_all_are_listed() {
+    let _on = crate::text_file::force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["1.jpg", "2.jpg", "3.qqq", "4.qqq", "5.jpg"];
+    for name in names {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    let mut core = crate::app_core_impl::test_support::test_core();
+    let deck = [0, 1, 4].map(|i| dir.path().join(names[i])).to_vec();
+    core.scan_root = Some(dir.path().into());
+    core.install_playlist(
+        Arc::new(FsSource::new(deck)),
+        dir.path().into(),
+        Some(dir.path().into()),
+        false,
+        0,
+        false,
+    );
+    core.displayed_item = Some(0);
+    core.show_browse(true);
+    core.browse_to(dir.path().into());
+    settle(&mut core);
+    let focus = |core: &AppCore| {
+        core.browse_view()
+            .focus
+            .map(|f| core.browse_row(f).unwrap().name)
+    };
+    let press = |core: &mut AppCore, key: BlazeKey| {
+        let mods = contract::Modifiers::NONE;
+        core.handle(crate::CoreEvent::KeyDown {
+            key,
+            mods,
+            repeat: false,
+        });
+        core.handle(crate::CoreEvent::KeyUp { key });
+        core.displayed_item = core.playlist.current();
+        core.target_item = core.displayed_item;
+        core.tick_browse(core.now);
+        focus(core).unwrap()
+    };
+    for (all, on, back) in [
+        (
+            true,
+            vec!["2.jpg", "3.qqq", "4.qqq", "5.jpg"],
+            vec!["4.qqq", "3.qqq", "2.jpg", "1.jpg"],
+        ),
+        (false, vec!["2.jpg", "5.jpg"], vec!["2.jpg", "1.jpg"]),
+    ] {
+        core.browse_set_all_files(all);
+        core.browse_refresh();
+        settle(&mut core);
+        core.browse_take_keys(true);
+        core.browse_click(at(&core, "1.jpg", 0));
+        let went: Vec<_> = on
+            .iter()
+            .map(|_| press(&mut core, BlazeKey::Space))
+            .collect();
+        assert_eq!(went, on);
+        let went: Vec<_> = back
+            .iter()
+            .map(|_| press(&mut core, BlazeKey::Backspace))
+            .collect();
+        assert_eq!(went, back);
+    }
+}
+
 /// Another program gets a file only after somebody has said yes to that very question, and never one that could start something, whatever the answer is.
 #[test]
 fn another_program_gets_a_file_only_after_a_yes() {

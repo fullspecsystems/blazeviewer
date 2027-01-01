@@ -343,14 +343,18 @@ import XCTest
             ("code", String(repeating: "```json\n" + String(repeating: String(repeating: "1,", count: 1_000) + "\n", count: 30) + "```\n\n", count: 3)),
         ]
         for (name, words) in pages {
-            let page = try page(name + ".md", "a")
-            try open(name + "s.md", words)
+            try open(name + ".md", words)
             try settle { core.text_page_number() != 0 }
-            let times = [{ page.follow() }, { page.layoutSubtreeIfNeeded(); page.display() }, { self.source.press("End") }, { page.follow(); page.display() }].map { step in
+            let page = MarkdownView(source: source)
+            page.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+            let screen = { page.text.layoutManager!.ensureLayout(forBoundingRect: NSRect(x: 0, y: 0, width: 900, height: 700), in: page.text.textContainer!) }
+            let all = { page.text.layoutManager!.ensureLayout(for: page.text.textContainer!) } // as the End key does
+            let times = [{ page.follow(); page.layoutSubtreeIfNeeded() }, screen, all].map { step in
                 let begun = Date()
                 step()
                 return Date().timeIntervalSince(begun)
             }
+            XCTAssertGreaterThan(page.text.textStorage?.length ?? 0, 10_000, name)
             print("PAGE", name, words.utf8.count / 1024, "KB", times.map { ($0 * 1000).rounded() })
             XCTAssertLessThan(times.max() ?? 0, 10, name)
         }
