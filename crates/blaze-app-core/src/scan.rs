@@ -152,7 +152,7 @@ fn without_asides(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
     if aside.is_empty() {
         return source;
     }
-    Arc::new(blaze_source::ScopedSource::without(source, |i| {
+    Arc::new(blaze_source::ScopedSource::without_for_now(source, |i| {
         aside.contains(&i)
     }))
 }

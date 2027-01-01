@@ -1839,6 +1839,7 @@ impl AppCore {
             (None, Some(file)) if self.browse.is_nested() => self.look_among_the_others(file),
             // Only a part of the archive is in the viewer, and this is in another one.
             (None, None) => {
+                self.bring_back_whats_aside(&spot.id);
                 let folder = crate::folder_tree::folder_of(&spot.id).to_string();
                 self.rescope_archive_on(folder, Some(&spot.id));
             }
@@ -1848,6 +1849,18 @@ impl AppCore {
             (None, file) => self.open_to_look(file.into_iter().collect()),
         }
         true
+    }
+
+    /// Data that was left aside among an archive's photos comes back with the others when somebody asks for one of them, as in a folder on a disk.
+    fn bring_back_whats_aside(&mut self, name: &str) {
+        let Some(scope) = &mut self.archive_scope else {
+            return;
+        };
+        let has = |s: &Arc<dyn ItemSource>| (0..s.len()).any(|i| s.name(i) == name);
+        let all = scope.full.with_those_aside();
+        if let Some(all) = all.filter(|all| !has(&scope.full) && has(all)) {
+            scope.full = all;
+        }
     }
 
     /// An archive that the viewer doesn't have, because it has only just come or been renamed, or it's in another folder. A click shows its card, as with one that the viewer has, and

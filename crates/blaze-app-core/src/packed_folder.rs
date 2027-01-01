@@ -149,7 +149,13 @@ impl View {
 
     /// Whether Blaze can't show it.
     pub fn is_other(&self, item: usize) -> bool {
-        matches!(self.place.get(item), Some(Err(_)))
+        let Some(&Err(number)) = self.place.get(item) else {
+            return false;
+        };
+        // Data among photos was only left aside. Whoever opens it gets it.
+        let aside = self.of.whole.with_those_aside().is_some();
+        let name = |f: &Listed| crate::text_file::kind_of(crate::browse::file_name(&f.name));
+        !(aside && self.of.contents.get(number).and_then(name).is_some())
     }
 
     /// The number a file has in `deck`, which is the open archive or a folder of it.
