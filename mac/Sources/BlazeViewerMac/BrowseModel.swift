@@ -200,6 +200,7 @@ final class BrowseModel {
         didSet {
             listIsChosen = true
             keep(listWidth, Self.listKey, was: oldValue)
+            if (listWidth < BrowsePane.leastList) != (oldValue < BrowsePane.leastList) { followSidebar() }
         }
     }
     /// Somebody has dragged the edge, now or some other day. Until then the list may be narrower than usual (`BrowsePane.widths`).
@@ -228,7 +229,7 @@ final class BrowseModel {
         kept.set(Double(width), forKey: key)
     }
 
-    /// A width that was kept, if it's one a pane can have. What it's held to on the screen is the pane's business. The list's may be less than nothing: with the sidebar hidden,
+    /// A width that was kept, if it's one a pane can have. What it's held to on the screen is the pane's business. The list's may be less than nothing: with the sidebar put away,
     /// the pane is as wide as both together (`BrowsePane.widths`), and a narrow strip is narrower than the sidebar was.
     private static func width(_ key: String, in kept: UserDefaults?) -> CGFloat? {
         let least: Double = key == listKey ? -4000 : 60
@@ -252,22 +253,45 @@ final class BrowseModel {
 
     @ObservationIgnored let on: Bool
     /// Its line in the View menu, which has a check while Browse is open.
-    @ObservationIgnored weak var menuItem: NSMenuItem?
+    @ObservationIgnored weak var menuItem: NSMenuItem? { didSet { tellMenu() } }
     /// View > as Grid and as List.
-    @ObservationIgnored weak var gridItem: NSMenuItem?
-    @ObservationIgnored weak var listItem: NSMenuItem?
-    /// Browse's column with Favorites, pins, drives and folders. View > Hide Sidebar takes it away, and the core remembers.
+    @ObservationIgnored weak var gridItem: NSMenuItem? { didSet { tellMenu() } }
+    @ObservationIgnored weak var listItem: NSMenuItem? { didSet { tellMenu() } }
+    /// Browse's column with Favorites, pins, drives and folders. View > Hide Sidebar takes it away, and the core remembers. Dragging the pane narrow takes it away too, and that's
+    /// in the width alone: this stays on, and the sidebar is back with room for it (the owner, 2026-12-31).
     private(set) var sidebar = true
-    @ObservationIgnored weak var sidebarItem: NSMenuItem?
-    func toggleSidebar() { self.do { core.browse_set_sidebar(!core.browse_sidebar()) } }
-
-    /// The drag that's going on has taken the sidebar away, so it can bring it back (`BrowsePane.pulled`). One that somebody has hidden otherwise stays hidden.
-    @ObservationIgnored private(set) var sidebarIsPulledAway = false
-    func pullSidebar(shown: Bool) {
-        sidebarIsPulledAway = !shown
-        self.do { core.browse_set_sidebar(shown) }
+    /// On, and not gone by the pane's edge (`BrowsePane.pulled`).
+    private var wantsSidebar: Bool { sidebar && listWidth >= BrowsePane.leastList }
+    /// The window has room for it. The pane says so.
+    @ObservationIgnored var sidebarFits = true { didSet { followSidebar() } }
+    @ObservationIgnored weak var sidebarItem: NSMenuItem? { didSet { tellMenu() } }
+    /// It's Show where none is to be seen, whoever took it away. In a window too narrow for one, neither would do anything.
+    func toggleSidebar() {
+        let show = !(wantsSidebar && sidebarFits)
+        if show, listWidth < BrowsePane.leastList { listWidth = BrowsePane.leastList }
+        self.do { core.browse_set_sidebar(show) }
     }
-    func letGoOfEdge() { sidebarIsPulledAway = false }
+
+    @ObservationIgnored private var placesAreSeen = false
+    /// The sidebar has come or gone, or the room for it.
+    private func followSidebar() {
+        // The Mac's favorites and drives are only asked for while the sidebar that lists them is there.
+        let seen = state.visible && wantsSidebar
+        if seen != placesAreSeen {
+            placesAreSeen = seen
+            if seen { places?.read() } else { places?.rest() }
+        }
+        tellMenu()
+    }
+
+    /// Browse's items in the View menu. The menu may be made after Browse was there.
+    private func tellMenu() {
+        menuItem?.state = state.visible ? .on : .off
+        gridItem?.state = state.visible && state.grid ? .on : .off
+        listItem?.state = state.visible && !state.grid ? .on : .off
+        sidebarItem?.title = wantsSidebar && sidebarFits ? "Hide Sidebar" : "Show Sidebar"
+        sidebarItem?.isEnabled = state.visible && sidebarFits
+    }
 
     /// `on`: for tests, which don't need the switch.
     init(
@@ -301,21 +325,11 @@ final class BrowseModel {
             empty: v.empty.toString(), offersAllFiles: v.offers_all_files)
         if new.visible != state.visible { willShow?(new.visible) }
         if !new.visible { pictures.removeAll() }
-        // The Mac's favorites and drives are only asked for while the sidebar that lists them is there.
         let side = core.browse_sidebar()
-        if !(new.visible && side) {
-            places?.rest()
-        } else if !(state.visible && sidebar) {
-            places?.read()
-        }
         if sidebar != side { sidebar = side }
-        menuItem?.state = new.visible ? .on : .off
-        gridItem?.state = new.visible && new.grid ? .on : .off
-        listItem?.state = new.visible && !new.grid ? .on : .off
-        sidebarItem?.title = side ? "Hide Sidebar" : "Show Sidebar"
-        sidebarItem?.isEnabled = new.visible
         // What's set to what it was would still be drawn anew.
         if new != state { state = new }
+        followSidebar()
         if isShown != new.visible { isShown = new.visible }
         let types = !new.visible ? [] : (0..<Int(core.browse_type_count())).map { i in
             BrowseType(

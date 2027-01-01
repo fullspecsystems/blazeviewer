@@ -159,6 +159,31 @@ final class BrowseNSTable: NSTableView {
     }
 }
 
+/// The list's headings, with lines between the columns only. AppKit draws one before the first column as well when the list is sorted by it, and one after the last beside a scroll bar that's
+/// always there. Neither is between two columns or can be dragged, and Finder has none (the owner, 2026-12-31). They're left out by a mask: a header view that draws for itself gets an older
+/// look from AppKit, and what's drawn over them comes out lighter than what's beside it, as the headings blend with what's behind them.
+final class BrowseHeader: NSTableHeaderView {
+    private var left: [CGRect] = []
+
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        guard let table = tableView, let layer else { return }
+        let shown = table.tableColumns.indices.filter { !table.tableColumns[$0].isHidden }.map(headerRect(ofColumn:))
+        guard let first = shown.first, let last = shown.last else { return }
+        // The line is the point before the edge. Below it is the one that goes all along the headings, which stays.
+        let without = [first.minX, last.maxX].map { CGRect(x: $0 - 1.5, y: 2, width: 2, height: bounds.height - 6) }
+        guard without != left || layer.mask == nil else { return }
+        left = without
+        let path = CGMutablePath()
+        path.addRect(CGRect(x: -10_000, y: -1000, width: 30_000, height: 3000)) // all the rest, however wide it gets before it's drawn again
+        path.addRects(without)
+        let mask = CAShapeLayer()
+        mask.fillRule = .evenOdd
+        mask.path = path
+        layer.mask = mask
+    }
+}
+
 /// The sign of the photo that's in the viewer: a thin outline in the accent colour, over a row of the list or around a
 /// picture of the grid. It takes no room, so no name gets shorter and nothing moves when the viewer goes on to another photo.
 final class BrowseOutline: NSView {
@@ -983,6 +1008,7 @@ struct BrowseList: NSViewRepresentable {
             menu.delegate = self
             table.menu = menu
             columnMenu.delegate = self
+            table.headerView = BrowseHeader(frame: table.headerView?.frame ?? .zero)
             table.headerView?.menu = columnMenu
             scroll.documentView = table
             scroll.hasVerticalScroller = true

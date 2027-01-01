@@ -20,23 +20,29 @@ struct BrowsePane: View {
     /// The narrowest a list gets by itself, without anybody dragging: names and sizes still fit.
     private static let leastUsual: CGFloat = 230
 
-    /// How wide the sidebar and the list are. `tree` nil: no sidebar, because there's nothing for it or no room, or
-    /// because somebody has hidden it (View > Hide Sidebar). Hidden, it leaves its room to the list, as in Finder: the
-    /// pane stays as wide as it was. `extra` is that room, which isn't the list's own width.
+    /// How wide the sidebar and the list are. `tree` nil: no sidebar, because there's nothing for it or no room in the window, or
+    /// because somebody has put it away: with View > Hide Sidebar, or by dragging the pane's edge to where the two don't fit any more, which leaves
+    /// less than `leastList` in `listWidth`. Put away, it leaves its room to the list, as in Finder: the pane is as wide as both were, in a window of any width.
+    /// `extra` is that room, which isn't the list's own width.
     ///
     /// `endsBy`: the pane ends there at the latest, unless somebody has dragged its edge further. In a window of less than about 1,180 points the usual width would end in
     /// the middle of the toolbar's arrows (the owner, 2026-12-31).
     static func widths(
         room: CGFloat, treeWidth: CGFloat, listWidth: CGFloat, something: Bool, sidebar: Bool, endsBy: CGFloat? = nil
     ) -> (tree: CGFloat?, list: CGFloat, extra: CGFloat) {
-        let fits = something && room >= leastTree + leastList
+        /// The list's width beside something that's `side` wide.
+        func own(_ side: CGFloat) -> CGFloat { endsBy.map { min(listWidth, max($0 - side, leastUsual)) } ?? listWidth }
+        if something, !sidebar || listWidth < leastList {
+            let extra = max(treeWidth, leastTree) + 1
+            return (nil, min(max(own(extra) + extra, leastList), room), extra)
+        }
+        guard something, sidebarFits(room) else { return (nil, min(max(own(0), leastList), room), 0) }
         let tree = min(max(treeWidth, leastTree), room - leastList)
-        let shown = fits && sidebar
-        let extra = fits && !sidebar ? tree + 1 : 0
-        let own = endsBy.map { min(listWidth, max($0 - (fits ? tree + 1 : 0), leastUsual)) } ?? listWidth
-        let list = min(max(own + extra, leastList), room - (shown ? tree : 0))
-        return (shown ? tree : nil, list, extra)
+        return (tree, min(max(own(tree + 1), leastList), room - tree), 0)
     }
+
+    /// Whether a window with so much room for Browse has any for the sidebar.
+    static func sidebarFits(_ room: CGFloat) -> Bool { room >= leastTree + leastList }
 
     private var widths: (tree: CGFloat?, list: CGFloat, extra: CGFloat) {
         Self.widths(
@@ -52,21 +58,21 @@ struct BrowsePane: View {
         return gap - tree
     }
 
-    /// What becomes of the pane when its edge is dragged to `whole`, where the sidebar is there or can come back. `sidebar`: its room, with the line beside it. Where there's no room
-    /// for it and the narrowest list, the sidebar goes, as it does in a window that gets narrower. The edge doesn't stick there first, as Finder's does: it stays with the pointer
-    /// (the owner, 2026-12-31).
-    static func pulled(to whole: CGFloat, sidebar: CGFloat) -> (sidebar: Bool, whole: CGFloat) {
-        (whole >= leastList + sidebar, max(whole, leastList))
+    /// The list's own width once the pane's edge has been dragged to `whole`. Where there's no room for the sidebar and the narrowest list, that's less than such a list has, and the
+    /// sidebar goes, as it does in a window that gets narrower. It's back as soon as there's room, in any drag, unless it's hidden (`sidebar` false). The edge doesn't stick there
+    /// first, as Finder's does: it stays with the pointer (the owner, 2026-12-31).
+    static func pulled(to whole: CGFloat, room: CGFloat, treeWidth: CGFloat, sidebar: Bool) -> CGFloat {
+        let wanted = max(treeWidth, leastTree)
+        let beside = min(wanted, room - leastList) + 1 // a narrow window squeezes it
+        guard sidebar, sidebarFits(room), whole >= leastList + beside else { return whole - wanted - 1 }
+        return max(whole - beside, leastList)
     }
 
-    private func pull(to asked: CGFloat) {
+    private func pull(to whole: CGFloat) {
         let widths = widths
-        let past = { (whole: CGFloat) in gap.map { whole > $0 + 0.5 } ?? false }
-        guard widths.tree != nil || browse.sidebarIsPulledAway else { return browse.chooseList(asked - widths.extra, past: past(asked)) }
-        let sidebar = widths.tree.map { $0 + 1 } ?? widths.extra
-        let to = Self.pulled(to: asked, sidebar: sidebar)
-        browse.chooseList(to.whole - sidebar, past: past(to.whole))
-        if to.sidebar != (widths.tree != nil) { browse.pullSidebar(shown: to.sidebar) }
+        // Where the window has no room for the sidebar, all there is to drag is the list.
+        let list = widths.tree == nil && widths.extra == 0 ? whole : Self.pulled(to: whole, room: room, treeWidth: browse.treeWidth, sidebar: browse.sidebar)
+        browse.chooseList(list, past: gap.map { whole > $0 + 0.5 } ?? false)
     }
 
     private var hasTree: Bool { widths.tree != nil }
@@ -128,10 +134,10 @@ struct BrowsePane: View {
                 model: model,
                 // What's dragged is the whole pane, as the sidebar can go and come back meanwhile. The list's own width is what's kept.
                 width: Binding(get: { side + list }, set: { pull(to: $0) }),
-                minWidth: Self.leastList, maxWidth: max(Self.leastList, room + (hasTree ? 1 : 0)), sign: 1,
-                catches: { side + Self.dragged($1 - side, from: $0 - side, tree: side, gap: model.toolbarIsSeen ? gap : nil) },
-                ended: { browse.letGoOfEdge() })
+                minWidth: Self.leastList, maxWidth: room + 1, sign: 1,
+                catches: { side + Self.dragged($1 - side, from: $0 - side, tree: side, gap: model.toolbarIsSeen ? gap : nil) })
         }
+        .onChange(of: Self.sidebarFits(room), initial: true) { browse.sidebarFits = $1 }
         .arrowCursorOnHover()
     }
 
