@@ -376,6 +376,7 @@ impl AppCoreHandle {
         core.native_tree = true;
         core.native_thumbs = true; // the SwiftUI Thumbnails strip (task #83)
         core.native_toast = true;
+        core.draws_text_pages();
         core.rename_many.has_dialog = true; // task #369
         core.rename_many.has_window = true;
         core.native_info = true;
