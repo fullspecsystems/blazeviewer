@@ -18,8 +18,9 @@ with any pre-release suffix carried only by the tag.
 - **JSON with a line for each value (Mac).** Option-Command-U goes between that and the source, and numbers keep every digit.
 - **Old texts (Mac).** Blaze recognizes 18 encodings, and View > Text > Text Encoding has them all. An .nfo or a FILE_ID.DIZ
   is drawn in the letters of a DOS screen.
-- **ANSI art (Mac).** .ans, .ice, .xb and .bin files are drawn as they looked on a DOS screen, blinking included. A long
-  piece fills the window's width, and you scroll through it.
+- **ANSI art (Mac).** .ans, .ice, .xb, .bin, .idf, .tnd and .adf files are drawn as they looked on a DOS screen, blinking
+  included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
+  old modem. Shift+, and Shift+. choose 2,400, 14,400 or 28,800 baud.
 - **Choose which files show where (Mac).** A menu in the file browser lists every kind of file in the folder. Its check
   puts a kind in the browser, and its eye lets the viewer stop on it. Option-click a kind to list only that one.
 - A photo folder shows its notes, and skips program code, data and the captions of its photos. In a folder that's mostly
@@ -30,6 +31,11 @@ with any pre-release suffix carried only by the tag.
 - **View > Show** has every kind of file now, not only archives and audio files (Mac).
 - In the file browser, a file without an extension opens in Blaze if it's a text (Mac).
 - Slideshows pass over text files.
+
+### Fixed
+
+- A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
+- With All Files on in the file browser, Quick Sort takes only the file on screen along, as the other commands do.
 
 ## [0.12.0] - 2027-01-01
 

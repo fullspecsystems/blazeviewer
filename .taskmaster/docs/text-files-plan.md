@@ -295,12 +295,12 @@ Done on the Mac: the text view, its Text tab, the field for finding, View > Text
 
 Still to do:
 
-- **On Windows and Linux:** the Text tab, finding, the menu of kinds, View > Text, Markdown's page, what Narrator reads, Reduce Motion for blinking text.
+- **On Windows and Linux:** the menu of kinds, View > Text, Markdown's page, what Narrator reads, and Reduce Motion on Linux. The text view, its Text tab, finding, the DOS font and Reduce Motion on Windows are there.
 - **VoiceOver** reads the lines on the screen, and not past them.
 - **A picture's text beside it.** It needs a mock-up first.
 - **View Source** for `.svg` and `.scad`. Where it goes is JD's to say.
-- **Codex's review of the code** (same day) had 25 findings, all of them real. 22 are fixed in the core and on the Mac, scene art's among them. The other three are in the page for Windows and Linux.
-- **The gate:** p95 and p99 of scrolling and the next photo's latency in a mixed folder were not measured yet.
+- **Codex's review of the code** (same day) had 25 findings, all of them real. They're fixed, each with a test where one could show it.
+- **The gate:** in an optimized build on a Mac Studio, a text that nobody has opened has its first lines in the core 0.38 ms after the key (p99 of 299), and a step of scrolling takes 0.03 ms (p99 of 20,000). Not measured: what the view adds to that, and the next photo's latency in a mixed folder.
 - **Before a release:** whether Blaze offers itself for text files in Finder and Explorer.
 
 **Scene art, state at 1 January 2027, Fabio.** Phase 7, on the branch `scene-art`, behind `BLAZE_TEXT=1` like the rest.
