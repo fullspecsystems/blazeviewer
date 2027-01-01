@@ -154,26 +154,40 @@ mod tests {
             )
             .unwrap();
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
-            // Nothing of it is seen out there, so nobody asks it to draw. This does.
+            // Nothing of it is seen out there, so nobody asks it to draw. This does, but not in a session without a screen, as the CI's: no window is ever drawn there.
             let _ = RedrawWindow(Some(h), None, None, RDW_INTERNALPAINT);
-            assert_eq!(turns(500), 500, "it runs in circles by itself");
+            let drawn_here = turns(500) == 500; // it runs in circles by itself
             watch(h.0 as isize);
+            // What Windows would say, said directly. How often the window heard of it:
+            let paint = || {
+                let before = ASKED.load(Ordering::Relaxed);
+                SendMessageW(h, WM_PAINT, None, None);
+                ASKED.load(Ordering::Relaxed) - before
+            };
+            let owed = || OWED.lock().unwrap().contains(&(h.0 as isize));
+            assert_eq!((paint(), owed()), (1, false), "as ever without a dialog");
             {
                 let _up = up(None);
-                let _ = InvalidateRect(Some(h), None, true);
-                assert!(turns(500) < 50, "and not with a dialog up");
-                assert!(
-                    !GetUpdateRect(h, None, false).as_bool(),
-                    "it counts as drawn"
-                );
-                let _another = up(Some(h));
+                assert_eq!((paint(), owed()), (0, true), "not with one up");
+                let another = up(Some(h));
+                drop(another);
+                assert_eq!((paint(), owed()), (0, true), "the first is still up");
+                if drawn_here {
+                    let _ = InvalidateRect(Some(h), None, true);
+                    assert!(turns(500) < 50, "no more circles");
+                    assert!(
+                        !GetUpdateRect(h, None, false).as_bool(),
+                        "it counts as drawn"
+                    );
+                }
             }
+            assert!(!owed(), "it has been asked to draw again");
             let before = ASKED.load(Ordering::Relaxed);
             turns(5);
-            assert!(
-                ASKED.load(Ordering::Relaxed) > before,
-                "it's drawn afterwards"
-            );
+            if drawn_here {
+                assert!(ASKED.load(Ordering::Relaxed) > before, "and it does");
+            }
+            assert_eq!(paint(), 1);
             let _ = DestroyWindow(h);
         }
     }

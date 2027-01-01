@@ -147,6 +147,8 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A test window outside the screen isn't asked to draw when it's shown.** On the screen, `ShowWindow` brings a
   `WM_PAINT`. Far outside it brings none, so a test that counts them gets 0. `InvalidateRect`, or `RedrawWindow` with
   `RDW_INTERNALPAINT`, brings one there too. (Hit 2026-12-31.)
+- **A test that waits for `WM_PAINT` passes on every desktop and fails in CI with 0 messages:** the runner is a service, and in a session without a screen Windows never asks a window to draw,
+  not with `RedrawWindow` either. Send `WM_PAINT` with `SendMessageW` for what the window's own code does with it, and check the message loop only where a first count shows that windows are drawn.
 - **A window switched off with `EnableWindow` still gets posted messages.** `PostMessage` with a key or a click
   goes round the lock, so a test that posts reports a fault that nobody can cause by hand. Test what's
   behind a question with real input. (Hit 2026-12-31.)
