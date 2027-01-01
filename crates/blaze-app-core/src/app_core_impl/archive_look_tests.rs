@@ -15,6 +15,8 @@ fn archives(files: &[(&str, &[Packed])]) -> (tempfile::TempDir, AppCore) {
             true => std::fs::write(&path, b"no archive").unwrap(),
             false => packed(&path, inside),
         }
+        // They've been there for a while, as most archives have.
+        aged(&path, 60);
         paths.push(path);
     }
     let mut core = test_core();
@@ -75,16 +77,19 @@ fn the_card_says_whats_inside() {
     show(&mut core, 2);
     assert_eq!(core.door_card().unwrap().contents, Contents::Unknown);
     assert_eq!(core.tick_archive_look(core.now), None);
-    // Back at the first one, it's known at once.
+    // Back at the first one, it's known at once. A worker asks whether it's still that file, and that changes nothing on the card.
     show(&mut core, 0);
     assert!(matches!(
         core.door_card().unwrap().contents,
         Contents::Known(_)
     ));
+    core.effects.clear();
+    assert!(matches!(settled(&mut core), Contents::Known(_)));
+    assert_eq!(core.effects.iter().filter(told).count(), 0);
     assert_eq!(
         core.tick_archive_look(core.now),
         None,
-        "and nobody is woken"
+        "and then nobody is woken"
     );
 }
 
@@ -133,6 +138,74 @@ fn nobody_looks_while_archives_fly_by() {
     let kept = !core.archive_look.known.is_empty();
     assert!(kept || progress.is_cancelled() && off.load(std::sync::atomic::Ordering::Relaxed));
     assert!(matches!(settled(&mut core), Contents::Known(_)));
+}
+
+/// Makes a file look as if it had been there for so long: one that was only just written may be written again without
+/// looking any different, so nothing about it is taken from memory.
+fn aged(path: &Path, seconds: u64) {
+    let then = std::time::SystemTime::now() - Duration::from_secs(seconds);
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(then).unwrap();
+}
+
+/// Another ZIP under the same name and of the same size, put there while something else was on screen (the review of
+/// 2027-01-01): its card said what the old one had in it, from memory, and Move or Delete took the new one. What's in
+/// memory is about one version of the file. Back at it, a worker asks the disk whether it's still that one, and looks
+/// again if it isn't. Until then the card counts as unconfirmed.
+#[test]
+fn a_zip_thats_another_one_by_now_gets_a_new_look() {
+    let red: &[Packed] = &[("a.jpg", b"a"), ("FILE_ID.DIZ", b"RED")];
+    let tan: &[Packed] = &[("b.jpg", b"b"), ("FILE_ID.DIZ", b"TAN")];
+    let (dir, mut core) = archives(&[("pack.zip", red), ("other.zip", red)]);
+    let pack = dir.path().join("pack.zip");
+    aged(&pack, 60);
+    let diz = |core: &AppCore| core.door_diz().map(|diz| diz.text);
+    assert!(matches!(settled(&mut core), Contents::Known(_)));
+    assert_eq!(diz(&core).as_deref(), Some("RED"));
+    assert!(!core.archive_card_is_unconfirmed());
+
+    // Something else is on screen, and the ZIP becomes another one of the very same size.
+    show(&mut core, 1);
+    settled(&mut core);
+    let size = std::fs::metadata(&pack).unwrap().len();
+    let replacement = dir.path().join("new.zip");
+    packed(&replacement, tan);
+    assert_eq!(std::fs::metadata(&replacement).unwrap().len(), size);
+    std::fs::rename(&replacement, &pack).unwrap();
+    aged(&pack, 30);
+
+    // Back at it: what's in memory is shown at once, as before, but it isn't confirmed.
+    show(&mut core, 0);
+    assert!(core.archive_card_is_unconfirmed());
+    core.effects.clear();
+    assert!(matches!(settled(&mut core), Contents::Known(_)));
+    assert_eq!(
+        diz(&core).as_deref(),
+        Some("TAN"),
+        "the card is about the file that's there"
+    );
+    assert!(!core.archive_card_is_unconfirmed());
+    let told = |e: &&contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+    assert_eq!(
+        core.effects.iter().filter(told).count(),
+        1,
+        "one change, from the old to the new"
+    );
+
+    // The same file again: it's confirmed by asking, nothing is read, and nothing on the card changes.
+    show(&mut core, 1);
+    settled(&mut core);
+    show(&mut core, 0);
+    let reads = diz_reads(&core, 0);
+    core.effects.clear();
+    assert!(core.archive_card_is_unconfirmed());
+    assert_eq!(diz(&core).as_deref(), Some("TAN"), "from memory, at once");
+    settled(&mut core);
+    assert!(!core.archive_card_is_unconfirmed());
+    assert_eq!(diz_reads(&core, 0), reads, "it wasn't looked into again");
+    assert_eq!(core.effects.iter().filter(told).count(), 0);
+    // While it stays on screen, nobody asks again.
+    assert_eq!(core.tick_archive_look(core.now), None);
 }
 
 /// A pack as the scene made them: a few pieces and a `FILE_ID.DIZ` that says what it is.
