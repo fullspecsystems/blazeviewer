@@ -2883,6 +2883,8 @@ fn failure_card(
     const WIDTH: f32 = 264.0;
     const ART_PT: f32 = 176.0;
     const GLYPH_PT: f32 = 72.0;
+    /// A locked PDF's page, shadow and all: the paper is as tall as the folder on an archive's card is wide.
+    const PAGE_PT: f32 = 156.0;
     const BODY_PAD: f32 = 16.0;
     const GAP: f32 = 12.0;
     const NAME_GAP: f32 = 4.0;
@@ -2914,13 +2916,20 @@ fn failure_card(
         0.0
     };
     let chrome_h = HEADER_H + 1.0 + 2.0 * BODY_PAD + name_h + NAME_GAP + reason.size().y + button_h;
+    let page = card.unlock.as_ref().and_then(|_| pdf_page_texture(ctx));
     // The burning photo means a damaged file; a missing codec isn't one.
     let art = (card.note.is_none() && card.store.is_none())
         .then(|| fire_art_texture(ctx))
         .flatten();
-    let art_pt = if art.is_some() { ART_PT } else { GLYPH_PT }
-        .min(text_w)
-        .min(room.height() - chrome_h - GAP);
+    let art_pt = if page.is_some() {
+        PAGE_PT
+    } else if art.is_some() {
+        ART_PT
+    } else {
+        GLYPH_PT
+    }
+    .min(text_w)
+    .min(room.height() - chrome_h - GAP);
     let show_art = art_pt > 32.0;
     let card_h = chrome_h + if show_art { art_pt + GAP } else { 0.0 };
     let top_left = content.center() - egui::vec2(width, card_h) / 2.0;
@@ -2961,7 +2970,20 @@ fn failure_card(
                     ui.vertical_centered(|ui| {
                         if show_art {
                             let size = egui::Vec2::splat(art_pt);
-                            if let Some((tex, _, _)) = art {
+                            if let Some((tex, w, h)) = page {
+                                let size = egui::vec2(art_pt * w as f32 / h.max(1) as f32, art_pt);
+                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                egui::Image::new((tex, size)).paint_at(ui, rect);
+                                // The padlock on its lower right corner, a little beyond it, as on an archive's folder.
+                                if let Some((tex, w, h)) = padlock_texture(ctx) {
+                                    let wide = art_pt * 0.32;
+                                    let size = egui::vec2(wide, wide * h as f32 / w.max(1) as f32);
+                                    let corner =
+                                        rect.right_bottom() + egui::vec2(art_pt * 0.04, 0.0);
+                                    let over = egui::Rect::from_min_max(corner - size, corner);
+                                    egui::Image::new((tex, size)).paint_at(ui, over);
+                                }
+                            } else if let Some((tex, _, _)) = art {
                                 ui.add(egui::Image::new((tex, size)).fit_to_exact_size(size));
                             } else {
                                 let icon = match (&card.unlock, card.note) {
@@ -3013,7 +3035,13 @@ fn door_art_texture(ctx: &egui::Context) -> Option<(egui::TextureId, u32, u32)> 
     Some(art_texture(ctx, "blaze_door_art", art))
 }
 
-/// The padlock on the folder of an archive with something encrypted.
+/// The page of a PDF that asks for its password.
+fn pdf_page_texture(ctx: &egui::Context) -> Option<(egui::TextureId, u32, u32)> {
+    let art = blaze_app_core::engine::pdf_page_artwork()?;
+    Some(art_texture(ctx, "blaze_pdf_page_art", art))
+}
+
+/// The padlock on the folder of an archive with something encrypted, and on a locked PDF's page.
 fn padlock_texture(ctx: &egui::Context) -> Option<(egui::TextureId, u32, u32)> {
     let art = blaze_app_core::engine::padlock_artwork()?;
     Some(art_texture(ctx, "blaze_padlock_art", art))
@@ -6708,6 +6736,55 @@ mod tests {
             let off = run_failure(&ctx, &frame, vec![]).1.center() - egui::pos2(400., 300.);
             assert!(off.length() < 2., "{error:?} card off-centre by {off:?}");
         }
+    }
+
+    /// The page and its padlock, in that order, inside the card, and nothing left of them where there's no room. A damaged PDF has neither.
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_pdf_has_its_page_with_the_padlock_on_the_corner() {
+        use blaze_decode::pdf::PdfError;
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        let (page, _, _) = pdf_page_texture(&ctx).expect("the page decodes");
+        let (padlock, _, _) = padlock_texture(&ctx).expect("the padlock decodes");
+        let drawn = |error: PdfError, height: f32| {
+            let frame = PanelFrame::snapshot(&failed_pdf(error));
+            let mut found = Vec::new();
+            // The first time egui only measures.
+            for _ in 0..2 {
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., height));
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| build(ctx, &frame, &mut Vec::new()));
+                found = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if [page, padlock].contains(&r.fill_texture_id) => {
+                            Some((r.fill_texture_id, r.rect))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            let card = ctx
+                .memory(|m| m.area_rect(egui::Id::new("blaze_failure_card")))
+                .expect("the card painted");
+            (found, card)
+        };
+        let (found, card) = drawn(PdfError::Locked, 600.);
+        let [(first, paper), (second, lock)] = found[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!([first, second], [page, padlock]);
+        assert!(card.contains_rect(paper) && card.contains_rect(lock));
+        assert!((paper.center().x - card.center().x).abs() < 1.);
+        assert!(paper.contains(lock.center()) && lock.right() > paper.right());
+        assert!(lock.left() > paper.center().x && lock.top() > paper.center().y);
+        assert!(drawn(PdfError::Locked, 200.).0.is_empty());
+        assert!(drawn(PdfError::Corrupt, 600.).0.is_empty());
     }
 
     /// Lay out just the info line in one egui frame at a fixed screen size.
