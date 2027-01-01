@@ -11,7 +11,7 @@ use super::super::atlas::Atlas;
 use super::super::fonts::Opened;
 use super::super::{over, ATLAS};
 use super::lay::{Laid, Look};
-use super::pictures::{Made, State};
+use super::pictures::Made;
 use super::sheet::{Letters, Piece, Shape};
 use super::{Markdown, Spot, Texture};
 use blaze_app_core::text_file::theme;
@@ -388,7 +388,7 @@ impl Markdown {
     }
 
     fn size_of(&self, picture: u32) -> Option<(u32, u32)> {
-        self.pictures.all.get(picture as usize)?.size
+        self.pictures.size_of(picture as usize)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -407,10 +407,9 @@ impl Markdown {
             let bottom = baseline + 0.1 * look.size;
             return pen.sign(Icon::Image, left, bottom, px, ink.pale(0.6));
         };
-        let state = self.pictures.all[picture as usize].state;
-        let texture = self.textures.get(&(picture as usize));
+        let file = self.pictures.file_of(picture as usize);
         // One that had to go for a while leaves its room.
-        let (Some(texture), State::Here(_)) = (texture, state) else {
+        let Some(texture) = file.and_then(|n| self.textures.get(&n)) else {
             return;
         };
         let (left, right) = (left.round(), right.round());
@@ -541,8 +540,8 @@ fn address(
 
 fn upload(device: &wgpu::Device, queue: &wgpu::Queue, made: &Made) -> wgpu::Texture {
     let size = wgpu::Extent3d {
-        width: made.size.0,
-        height: made.size.1,
+        width: made.pixels.0,
+        height: made.pixels.1,
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {

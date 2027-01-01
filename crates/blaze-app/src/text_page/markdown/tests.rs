@@ -225,13 +225,47 @@ fn a_picture_that_comes_moves_nothing() {
     b.page.show(&mut b.font, (1, 3), true);
     b.page.by(&mut b.font, 200.0);
     let (top, y) = (b.page.top, b.seen()[0].1);
-    b.page.pictures.all[0].size = Some((600, 500));
+    b.page.pictures.files[0].size = Some((600, 500));
     b.page.cache.forget(&b.page.sheet, 1);
     b.page.by(&mut b.font, 0.0);
     assert_eq!((b.page.top, b.seen()[0].1), (top, y));
     b.page.show(&mut b.font, (0, 0), true);
     let large = b.seen()[1].2.height;
     assert!(large > small + 400.0, "{small} and {large}");
+}
+
+/// As wide as it's laid out, in the text and in a table.
+#[test]
+fn a_picture_knows_how_wide_it_is_drawn() {
+    let text = "![A cat](cat.png)\n\n- ![A cat](cat.png)\n\n| a | b | c |\n|---|---|---|\n\
+        | ![A cat](cat.png) | some words | ![A tree](tree.png) ![A cat](cat.png) |\n";
+    let Some(mut b) = bench(text, 900.0, 2400.0) else {
+        return;
+    };
+    assert_eq!(b.page.pictures.files.len(), 2);
+    for sizes in [[(3000, 50), (40, 40)], [(60, 50), (1500, 40)]] {
+        for (file, size) in b.page.pictures.files.iter_mut().zip(sizes) {
+            file.size = Some(size);
+        }
+        b.page.cache = Cache::default();
+        let seen = b.seen();
+        let drawn: Vec<f32> = (b.page.sheet.pictures.iter())
+            .map(|p| {
+                let laid = &seen.iter().find(|s| s.0 == p.piece).unwrap().2;
+                let (_, row) = laid.rows_in(p.from, p.to).next().unwrap();
+                let (from, to) = row.line.parts(p.from, p.to)[0];
+                to - from
+            })
+            .collect();
+        let look = b.page.look.unwrap();
+        let page = &mut b.page;
+        let (font, cache) = (&mut b.font, &mut page.cache);
+        let mut set = Markdown::set(&page.sheet, &page.pictures, &look, cache, font);
+        let widths: Vec<f32> = (0..drawn.len()).map(|n| set.width_of(n)).collect();
+        for (drawn, width) in drawn.iter().zip(&widths) {
+            assert!((drawn - width).abs() <= 1.0, "{drawn:?} and {widths:?}");
+        }
+    }
 }
 
 /// All of it in the page's texture: words, a link, the box of a program, and a picture.
@@ -246,13 +280,8 @@ fn a_page_is_drawn_in_its_colours() {
     let (Some(mut b), Some(mut screen)) = (bench(text, wide, high), screen("")) else {
         return;
     };
-    b.page.pictures.all[0].state = pictures::State::Here(4);
-    b.page.pictures.all[0].size = Some((60, 60));
-    let red = Made {
-        size: (1, 1),
-        levels: vec![vec![255, 0, 0, 255]],
-    };
-    b.page.come.push((0, red));
+    b.page.pictures.files[0].size = Some((60, 60));
+    b.page.come.push((0, Made::red_pixel()));
     screen.page.fonts.put_for_pages("", b.font.font);
     screen.page.markdown = b.page;
     let mut drawn = |dark: bool| {

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use blaze_hud::text_lines::{Flow, Kind, Manner, Room, Row, Side, TextFont};
 use egui::{pos2, Pos2, Rect};
 
-use super::pictures::Picture;
+use super::pictures::Pictures;
 use super::roll::Heights;
 use super::sheet::{Letters, Piece, Shape, Sheet, PICTURE};
 use super::Spot;
@@ -221,7 +221,7 @@ fn padding(piece: &Piece, look: &Look) -> (f32, f32) {
 /// Places the pieces as they're needed.
 pub struct Set<'a> {
     pub sheet: &'a Sheet,
-    pub pictures: &'a [Picture],
+    pub pictures: &'a Pictures,
     pub look: &'a Look,
     pub cache: &'a mut Cache,
     pub font: &'a mut TextFont,
@@ -310,6 +310,26 @@ impl Set<'_> {
         }
     }
 
+    /// How wide this picture is drawn.
+    pub fn width_of(&mut self, n: usize) -> f32 {
+        let Some((wide, _)) = self.pictures.size_of(n) else {
+            return 0.0;
+        };
+        let (sheet, look) = (self.sheet, self.look);
+        let place = &sheet.pictures[n];
+        let piece = &sheet.pieces[place.piece];
+        let room = match piece.shape {
+            Shape::Row { table, .. } => {
+                let cell = piece.cells.partition_point(|(_, to)| *to <= place.from);
+                let columns = self.columns(table);
+                let column = columns.get(cell).map_or(0.0, |(_, width)| *width);
+                column - 2.0 * padding(piece, look).1
+            }
+            _ => look.width - look.inset(piece),
+        };
+        room.clamp(1.0, (wide as f32).max(1.0))
+    }
+
     /// The letters of a cell.
     fn flow(&mut self, piece: &Piece, (from, to): (u32, u32), of: Manner) -> Flow {
         let (mut kinds, mut rooms) = (Vec::new(), Vec::new());
@@ -341,7 +361,7 @@ impl Set<'_> {
 
     /// A picture that's here has its own size, and its name doesn't show. One that isn't has a sign before its name.
     fn room(&self, n: u32, (from, to): (u32, u32), of: Manner) -> Room {
-        match self.pictures.get(n as usize).and_then(|p| p.size) {
+        match self.pictures.size_of(n as usize) {
             Some((wide, high)) => {
                 let (wide, high) = (wide as f32, high as f32);
                 let fit = (of.width / wide).min(1.0);

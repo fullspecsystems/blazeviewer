@@ -2,6 +2,7 @@
 //! it's near the screen, so a long page opens as quickly as a short one. Spaces are in the size of the page's letters.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use blaze_app_core::text_file::markdown::{Kind, Page, Run};
 use blaze_hud::text_lines::Side;
@@ -197,12 +198,11 @@ impl Sheet {
         sheet
     }
 
-    pub fn all_pictures(&self) -> Vec<super::pictures::Picture> {
-        let one = |p: &Picture| {
-            let long = (p.to - p.from) as usize;
-            super::pictures::Picture::new(p.before..p.before + long)
-        };
-        self.pictures.iter().map(one).collect()
+    /// Where each picture is in the page, and where its file is, as the page says it.
+    pub fn all_pictures(&self) -> impl Iterator<Item = (Range<usize>, &str)> {
+        let long = |p: &Picture| (p.to - p.from) as usize;
+        let pictures = self.pictures.iter();
+        pictures.map(move |p| (p.before..p.before + long(p), p.link.as_str()))
     }
 
     fn words(&mut self, runs: &[Run]) -> Words {

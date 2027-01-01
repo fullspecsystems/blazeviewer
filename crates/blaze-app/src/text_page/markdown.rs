@@ -76,6 +76,7 @@ pub struct Markdown {
     clicks: u32,
     find: Find,
     pictures: Pictures,
+    /// Of each of its files.
     textures: HashMap<usize, Texture>,
     /// Pictures that the graphics card doesn't have yet, and textures that it can forget.
     come: Vec<(usize, Made)>,
@@ -162,7 +163,7 @@ impl Markdown {
     ) -> Set<'a> {
         Set {
             sheet,
-            pictures: &pictures.all,
+            pictures,
             look,
             cache,
             font: &mut font.font,
@@ -263,22 +264,14 @@ impl Markdown {
     // --- pictures ----------------------------------------------------------------------------------------------------
 
     fn follow_pictures(&mut self, core: &AppCore, font: &mut Opened, wake: &Wake) {
-        if self.sheet.pictures.is_empty() {
+        let Some(look) = self.look.filter(|_| !self.sheet.pictures.is_empty()) else {
             return;
+        };
+        self.pictures.at_scale(look.scale);
+        let come = self.pictures.take();
+        if let Some((n, _, true)) = come {
+            self.make_room(font, n);
         }
-        if let Some((n, made)) = self.pictures.take() {
-            let piece = self.sheet.pictures[n].piece;
-            // What's on the screen stays where it is, also when the picture is above it in the same piece.
-            let top = self.top;
-            self.cache.forget(&self.sheet, piece);
-            if top.0 == piece && top.1 > self.sheet.pictures[n].from {
-                self.show(font, top, true);
-            } else {
-                self.by(font, 0.0);
-            }
-            self.come.push((n, made));
-        }
-        let Some(look) = self.look else { return };
         let (at, off) = (self.roll.at, self.roll.off);
         let view = look.page.height();
         let last = self.with(font, |_, set, _| set.spot_at(at, off, pos2(f32::MAX, view)));
@@ -288,12 +281,37 @@ impl Markdown {
         };
         let from = letter(self.top);
         let screen = from..last.map_or(from, letter).max(from + 1);
+        let pictures = &self.pictures;
+        let mut set = Self::set(&self.sheet, pictures, &look, &mut self.cache, font);
+        let widths = pictures.widths(&screen, |n| set.width_of(n));
+        if let Some((n, made, _)) = come {
+            let made = self.pictures.keep(n, made, &widths);
+            self.come.retain(|(m, _)| *m != n);
+            self.come.push((n, made));
+        }
+        self.pictures.compare(&widths);
         for n in self.pictures.tidy(&screen) {
             self.gone.extend(self.textures.remove(&n).map(|t| t.id));
             self.come.retain(|(m, _)| *m != n);
         }
-        let path = |n: usize| core.page_picture(&self.sheet.pictures[n].link);
-        (self.pictures).ask(&screen, core.page_folder(), path, look.scale, wake);
+        let path = |link: &str| core.page_picture(link);
+        (self.pictures).ask(&screen, core.page_folder(), path, wake);
+    }
+
+    /// This file has another size now. What's on the screen stays where it is, also when it's in the same piece, below the picture.
+    fn make_room(&mut self, font: &mut Opened, file: usize) {
+        let (top, mut above) = (self.top, false);
+        for (n, place) in self.sheet.pictures.iter().enumerate() {
+            if self.pictures.file_of(n) == Some(file) {
+                self.cache.forget(&self.sheet, place.piece);
+                above |= place.piece == top.0 && place.from < top.1;
+            }
+        }
+        if above {
+            self.show(font, top, true);
+        } else {
+            self.by(font, 0.0);
+        }
     }
 
     // --- the mouse ---------------------------------------------------------------------------------------------------
