@@ -252,3 +252,29 @@ fn many_files_dont_keep_anybody_waiting() {
     assert_eq!(names(&plan)[2999], format!("{}2999.jpg", "x".repeat(19)));
     assert_eq!(moves(&folder, &plan).len(), 9000);
 }
+
+/// A piece of scene art and a film of the same name are two things (task #173): renaming the
+/// piece leaves the film its name.
+#[test]
+fn renaming_scene_art_leaves_a_film_of_its_name_alone() {
+    let folder = Folder::new(&[
+        "intro.ans",
+        "intro.mov",
+        "intro.ans.xmp",
+        "logo.xb",
+        "logo.qt",
+    ]);
+    let mut desk = folder.open(&["intro.ans", "logo.xb"], &[]);
+    desk.ask(text("o", "0"), Duplicates::Number);
+    let plan = settled(&desk);
+    let mut moves = moves(&folder, &plan);
+    moves.sort();
+    assert_eq!(
+        moves,
+        [
+            "intro.ans > intr0.ans",
+            "intro.ans.xmp > intr0.ans.xmp",
+            "logo.xb > l0g0.xb",
+        ]
+    );
+}

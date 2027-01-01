@@ -382,6 +382,24 @@ pub(crate) fn identified_audio_at(
     }
 }
 
+/// Whether a file is a **photo**: a still that can own a Live Photo's movie.
+///
+/// To the deck a PDF, a drawing, a 3D model and a piece of scene art are images as well, and
+/// none of them is a photo: `intro.ans` and `intro.mov` are a piece and a film. Whoever hides
+/// a movie behind its still (the scan) or takes it along when the still is moved, renamed or
+/// deleted (the filing) asks here, so that they can't disagree.
+///
+/// Scene art goes by its ending, which covers a `.bin`, an `.adf` or an `.nfo` that a look has
+/// found to be a picture: with one of those endings nothing else is an image.
+pub fn is_photo(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let ending = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    matches!(classify_library_file(path), Some(LibraryItemKind::Image))
+        && !blaze_decode::pdf::is_pdf(name)
+        && !blaze_decode::is_drawn_to_fit(ending)
+        && !blaze_decode::is_scene_extension(ending)
+}
+
 /// Whether `path` is a Live-Photo *companion candidate* — a `.mov`/`.qt` video, the only
 /// container Apple pairs with a still (`IMG_1234.HEIC` + `IMG_1234.MOV`). The scan-side
 /// dedup hides exactly these when a same-stem image sits in the same directory; an
@@ -634,6 +652,29 @@ mod tests {
     // --- item model -------------------------------------------------------
 
     /// The scan pairs a Live Photo as names go by in order, so what sorts together must pair.
+    /// A photo is what a camera or a paint program makes. What Blaze draws from a description
+    /// (a page, a drawing, a model, a screen of characters) is an image in the deck and no photo.
+    #[test]
+    fn a_photo_is_an_image_thats_neither_drawn_nor_a_page_nor_scene_art() {
+        let photo = |name: &str| is_photo(std::path::Path::new(name));
+        for name in ["a.jpg", "dir/b.PNG", "c.cr3", "d.avif", "e.gif", "f.tiff"] {
+            assert!(photo(name), "{name}");
+        }
+        for name in [
+            "a.pdf", "b.svg", "c.stl", "d.dxf", "e.ans", "f.ICE", "g.xb", "h.idf", "i.tnd",
+            "j.mov", "k.mp3", "l.zip", "m.txt", "n.nfo", "o.bin", "p.adf", "noending", "",
+        ] {
+            assert!(!photo(name), "{name}");
+        }
+        // A `.bin` that a look found to be scene art is an image from then on, and no photo.
+        let dir = tempfile::tempdir().unwrap();
+        let screen = dir.path().join("screen.bin");
+        std::fs::write(&screen, [0xDB, 0x1F].repeat(160)).unwrap();
+        crate::scene_art::look_into_bin(&screen);
+        assert_eq!(classify_library_file(&screen), Some(LibraryItemKind::Image));
+        assert!(!is_photo(&screen));
+    }
+
     #[test]
     fn names_that_sort_together_have_one_companion_key() {
         let key = |n: &str| companion_key(std::path::Path::new(n)).unwrap().1;

@@ -350,18 +350,16 @@ fn admits_here(p: &Path, shown: Shown, here: Here) -> bool {
 ///
 /// Documented false positive (plan rev2, kept for v1): an unrelated `IMG_1234.mov`
 /// beside an `IMG_1234.jpg` is hidden too. Content-identifier validation is the future
-/// refinement.
+/// refinement. Only a photo hides one ([`crate::video::is_photo`]): beside a PDF, a drawing, a
+/// 3D model or a piece of scene art, a film of the same name is listed.
 pub fn dedup_companions(mut paths: Vec<PathBuf>, exempt: Option<&Path>) -> Vec<PathBuf> {
     use crate::video::{companion_key, is_companion_candidate};
     use std::collections::HashSet;
+    // Only a photo has a movie of its own. A PDF, a drawing, a model or a piece of scene art is
+    // an image here too, and a film of its name is a film: the filing asks the same.
     let image_keys: HashSet<(PathBuf, String)> = paths
         .iter()
-        .filter(|p| {
-            matches!(
-                crate::video::classify_library_file(p),
-                Some(crate::video::LibraryItemKind::Image)
-            )
-        })
+        .filter(|p| crate::video::is_photo(p))
         .filter_map(|p| companion_key(p))
         .collect();
     // A song's karaoke graphics are its picture. Without a song they're listed.
@@ -2046,6 +2044,50 @@ mod dedup_tests {
             None,
         );
         assert_eq!(got, vec![p(r"D:\x\IMG_1.jpg"), p(r"D:\x\IMG_2.jpg")]);
+    }
+
+    /// Only a photo has a Live Photo's movie. A piece of scene art, a PDF, a drawing and a 3D
+    /// model are pictures in the deck too, and a film of the same name beside one is a film:
+    /// it stays in the list (task #173).
+    #[test]
+    fn a_film_beside_a_picture_that_is_no_photo_stays_listed() {
+        for still in [
+            "intro.ans",
+            "intro.ICE",
+            "intro.xb",
+            "intro.idf",
+            "intro.tnd",
+            "intro.pdf",
+            "intro.svg",
+            "intro.stl",
+        ] {
+            let pair = vec![p("x").join(still), p("x").join("intro.mov")];
+            assert_eq!(dedup_companions(pair.clone(), None), pair, "{still}");
+        }
+        // A `.bin` that a look has found to be scene art is a picture from then on, and no
+        // photo either.
+        let dir = tempfile::tempdir().unwrap();
+        let screen = dir.path().join("intro.bin");
+        std::fs::write(&screen, [0xDB, 0x1F].repeat(160)).unwrap();
+        crate::scene_art::look_into_bin(&screen);
+        assert_eq!(
+            crate::video::classify_library_file(&screen),
+            Some(crate::video::LibraryItemKind::Image)
+        );
+        let pair = vec![screen, dir.path().join("intro.mov")];
+        assert_eq!(dedup_companions(pair.clone(), None), pair);
+        // The streaming filter agrees.
+        let mut filter = CompanionFilter::new(None);
+        let mut listed = Vec::new();
+        for path in [
+            p("x").join("intro.ans"),
+            p("x").join("intro.mov"),
+            p("x").join("z.jpg"),
+        ] {
+            listed.extend(filter.push(path));
+        }
+        listed.extend(filter.finish());
+        assert_eq!(listed.len(), 3);
     }
 
     #[test]
