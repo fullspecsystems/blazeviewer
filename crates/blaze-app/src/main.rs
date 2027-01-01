@@ -83,6 +83,8 @@ mod live_audio;
 mod md;
 mod menu;
 mod menu_loop;
+#[cfg(windows)]
+mod motion;
 mod open_with;
 mod panels_ui;
 mod passing;
@@ -6160,6 +6162,7 @@ impl ApplicationHandler for App {
                 system_dialog::watch(hwnd);
                 system_dialog::viewer_is(hwnd);
                 screens::watch(hwnd);
+                motion::watch(hwnd);
             }
             // What the keyboard prints, for the shortcuts' names (task #353), before anything shows one.
             self.tell_keyboard();
@@ -7577,6 +7580,11 @@ impl ApplicationHandler for App {
             self.applied_accent = None;
         }
         self.apply_accent();
+        // Less motion, as Windows' settings can ask for it. Linux: GNOME's `enable-animations`, which its portal would tell.
+        #[cfg(windows)]
+        if let Some(reduce) = motion::news() {
+            self.core.set_reduce_motion(reduce);
+        }
         // 0. Native menu-bar clicks (windowed mode). Map each id to the same action
         // the keyboard triggers and dispatch it; an unknown/foreign id is ignored.
         // Before the menu events: the folder menu (task #286) posts its pick before it returns.
@@ -8647,6 +8655,8 @@ fn main() {
     // This shell has the dialog for renaming many files (task #369), and its questions.
     app.core.rename_many.has_dialog = true;
     app.core.rename_many.has_window = true;
+    // And it draws text files as a layer over the photo (task #173).
+    app.core.lays_text_pages();
     // New files show up in Browse by themselves (task #362): the watch thread wakes the loop, which takes them.
     let proxy = event_loop.create_proxy();
     app.browse_watch = browse_watch::Watcher::start(move || {

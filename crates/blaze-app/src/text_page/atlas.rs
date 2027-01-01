@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use blaze_hud::text_lines::{GlyphKey, Ink, Picture, TextFont};
+use super::fonts::Opened;
+use blaze_hud::text_lines::{GlyphKey, Ink, Picture};
 use egui::epaint::{ColorImage, ImageDelta};
 use egui::{pos2, Color32, Rect, TextureOptions};
 
@@ -25,7 +26,8 @@ pub struct Slot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Key {
-    Letter(GlyphKey),
+    /// The font's number and its own key.
+    Letter(u32, GlyphKey),
     /// The round end of a scroll bar, so many pixels wide.
     Disc(u32),
 }
@@ -72,12 +74,13 @@ impl Atlas {
         std::mem::take(&mut self.new)
     }
 
-    pub fn letter(&mut self, font: &mut TextFont, key: GlyphKey) -> Option<Slot> {
-        if let Some(slot) = self.slots.get(&Key::Letter(key)) {
+    pub fn letter(&mut self, from: &mut Opened, key: GlyphKey) -> Option<Slot> {
+        let known = Key::Letter(from.number, key);
+        if let Some(slot) = self.slots.get(&known) {
             return *slot;
         }
-        let picture = font.picture(key);
-        self.put(Key::Letter(key), picture)
+        let picture = from.font.picture(key);
+        self.put(known, picture)
     }
 
     pub fn disc(&mut self, wide: u32) -> Option<Slot> {

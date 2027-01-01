@@ -48,10 +48,11 @@ impl App {
         if done.shown {
             self.overlay_dirty |= done.changed && self.text_find.follow(&mut self.core);
         }
-        if done.changed {
-            if let Some(renderer) = self.core.renderer.as_mut() {
-                renderer.set_page_layer(done.shown.then(|| page.target()));
-            }
+        if done.shown && (done.changed || !self.core.text_page_lies()) {
+            self.core.lay_text_page(page.target(), done.legible);
+            window.request_redraw();
+        } else if done.changed {
+            self.core.take_text_page_away();
             window.request_redraw();
         }
         if !done.shown && self.text_find.focused {

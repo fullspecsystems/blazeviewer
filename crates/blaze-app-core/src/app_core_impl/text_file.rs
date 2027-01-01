@@ -56,6 +56,7 @@ pub struct TextViewing {
     pub(super) pages: u64,
     pub(super) page_selected: bool,
     pub(super) draws_pages: bool,
+    pub(super) layer: super::text_layer::TextLayer,
 }
 
 pub(super) struct Open {

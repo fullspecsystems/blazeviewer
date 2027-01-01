@@ -100,6 +100,7 @@ pub(crate) mod still_there;
 mod subtitles;
 pub mod text_file;
 pub mod text_forms;
+mod text_layer;
 mod thumbs;
 mod toast;
 mod tools;
@@ -5656,7 +5657,7 @@ impl AppCore {
         let t0 = Instant::now();
         // A PDF selection's highlight lives in the shell's overlay: a present it hasn't redrawn
         // for yet would show it where the text was (#182). Held, and retried, until it has.
-        if self.pdf_text_hold_present(t0) {
+        if self.pdf_text_hold_present(t0) || self.text_page_holds_present(t0) {
             self.redraw_pending = true;
             return;
         }
@@ -5706,6 +5707,9 @@ impl AppCore {
         // A dropped frame (`Ok(false)`) leaves the stale frame on screen — flag it so
         // `work_pending`/`tick` retry next frame; a presented frame clears any backlog.
         self.redraw_pending = drew && !fatal && !presented;
+        if presented {
+            self.text_page_was_presented();
+        }
         #[cfg(debug_assertions)]
         if movie_lab() && presented && self.video.is_none() && self.displayed_is_video() {
             eprintln!(

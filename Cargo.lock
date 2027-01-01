@@ -1041,8 +1041,10 @@ name = "blaze-fonts"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "fontconfig-parser",
  "memmap2",
  "sys-locale",
+ "zbus",
 ]
 
 [[package]]

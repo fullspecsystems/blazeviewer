@@ -33,7 +33,7 @@ impl AppCore {
         }
         // A resize or a pending navigation can leave a perfectly usable older frame visible, so
         // don't require target_caught_up().
-        if self.next_not_shown_yet() {
+        if self.next_not_shown_yet() || self.text_is_unseen() {
             return None;
         }
         self.displayed_item

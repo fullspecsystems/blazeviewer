@@ -22,6 +22,8 @@ pub struct Cell {
     /// From the top of a line.
     pub baseline: f32,
     pub underline: f32,
+    /// The font has no bold and no italic letters, as on a DOS screen.
+    pub plain: bool,
 }
 
 impl Cell {
@@ -35,6 +37,21 @@ impl Cell {
             height,
             baseline: ((height - letters) / 2.0 + sizes.ascent).round(),
             underline: sizes.underline.round().max(1.0),
+            plain: false,
+        }
+    }
+
+    /// The letters of a DOS screen, for a text of `px` pixels to the em. Each of its pixels is a whole number of this one's, or its edges
+    /// would be soft. Its lines are as high as the font, so that they join.
+    pub fn dos(px: f32) -> Self {
+        let pixel = (px * 1.25 / 16.0).round().max(1.0);
+        Cell {
+            px: 16.0 * pixel,
+            width: 8.0 * pixel,
+            height: 16.0 * pixel,
+            baseline: 12.0 * pixel,
+            underline: pixel,
+            plain: true,
         }
     }
 }
@@ -241,6 +258,7 @@ mod tests {
         height: 40.0,
         baseline: 28.0,
         underline: 2.0,
+        plain: false,
     };
 
     fn page() -> Rect {

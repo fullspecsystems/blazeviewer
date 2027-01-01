@@ -129,14 +129,26 @@ impl TextFont {
     ///
     /// Looks at files, and with a name at every font there is. Not for the thread of a window.
     pub fn open(family: &str) -> Option<Self> {
-        let named = (!family.is_empty()).then(|| Self::named(family)).flatten();
-        named.or_else(|| Self::of(blaze_fonts::monospace().iter().map(source).collect()))
+        let mut all = None;
+        let mut find = |name: &str| {
+            let all = all.get_or_insert_with(|| {
+                let mut all = Database::new();
+                all.load_system_fonts();
+                all
+            });
+            Self::named(all, name)
+        };
+        if let Some(font) = Some(family).filter(|f| !f.is_empty()).and_then(&mut find) {
+            return Some(font);
+        }
+        // Linux has names for it, and Windows has files.
+        let names = blaze_fonts::monospace_names();
+        let wanted = names.iter().find_map(|name| find(name));
+        wanted.or_else(|| Self::of(blaze_fonts::monospace().iter().map(source).collect()))
     }
 
-    fn named(family: &str) -> Option<Self> {
-        let mut all = Database::new();
-        all.load_system_fonts();
-        let own = |f: &&fontdb::FaceInfo| f.families.iter().any(|(name, _)| name == family);
+    fn named(all: &Database, family: &str) -> Option<Self> {
+        let own = |f: &&fontdb::FaceInfo| is_called(f, family);
         let mut files: Vec<Source> = Vec::new();
         for face in all.faces().filter(own) {
             let same = |a: &Source| match (a, &face.source) {
@@ -161,14 +173,14 @@ impl TextFont {
         let mut db = Database::new();
         let mut own = Vec::new();
         for file in files {
-            own.extend(db.load_font_source(file));
+            own.extend(db.load_font_source(in_memory(file)));
         }
         // A collection can hold other families as well.
         let is = |id: &fontdb::ID| {
             let Some(face) = db.face(*id) else {
                 return false;
             };
-            family.is_none_or(|f| face.families.iter().any(|(name, _)| name == f))
+            family.is_none_or(|f| is_called(face, f))
         };
         own.retain(is);
         let plain = |id: &&fontdb::ID| {
@@ -176,9 +188,15 @@ impl TextFont {
                 .is_some_and(|f| f.style == Style::Normal && f.weight <= Weight::MEDIUM)
         };
         let regular = *own.iter().find(plain).or(own.first())?;
+        let called = &db.face(regular)?.families;
+        let same = |f: &str| {
+            let mut names = called.iter().map(|(name, _)| name);
+            names.find(|name| name.eq_ignore_ascii_case(f)).cloned()
+        };
+        // The way the font writes it: a name in the desktop's settings can have other capitals.
         let family = match family {
-            Some(family) => family.to_string(),
-            None => db.face(regular)?.families.first()?.0.clone(),
+            Some(family) => same(family)?,
+            None => called.first()?.0.clone(),
         };
         for face in blaze_fonts::interface()
             .iter()
@@ -196,7 +214,22 @@ impl TextFont {
         };
         // A file that isn't a font after all.
         font.fonts.get_font(regular, Weight::NORMAL)?;
+        // All its styles are made ready here as well, rather than with the first bold word on the screen.
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            let style = Styled {
+                from: 0,
+                to: 1,
+                bold,
+                italic,
+            };
+            font.line("a", &[style], 16.0, true);
+        }
         Some(font)
+    }
+
+    /// One that isn't a file.
+    pub fn from_bytes(font: &'static [u8]) -> Option<Self> {
+        Self::of(vec![Source::Binary(Arc::new(font))])
     }
 
     /// What the font calls itself.
@@ -306,6 +339,29 @@ impl TextFont {
 
 fn source(face: &blaze_fonts::Face) -> Source {
     Source::Binary(Arc::new(face.data))
+}
+
+fn is_called(face: &fontdb::FaceInfo, family: &str) -> bool {
+    let mut names = face.families.iter().map(|(name, _)| name);
+    names.any(|name| name.eq_ignore_ascii_case(family))
+}
+
+/// More than any font for texts needs, apart from some with all of China's letters. Those stay on the drive, and are read as they're used.
+const MAX_READ: usize = 64 << 20;
+
+/// The bytes of a font's own file. Otherwise the first bold word would open one while the window draws.
+fn in_memory(source: Source) -> Source {
+    let bytes = match &source {
+        Source::File(path) | Source::SharedFile(path, _) => {
+            let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_READ as u64);
+            small.then(|| std::fs::read(path).ok()).flatten()
+        }
+        Source::Binary(data) => {
+            let data = (**data).as_ref();
+            (data.len() <= MAX_READ).then(|| data.to_vec())
+        }
+    };
+    bytes.map_or(source, |bytes| Source::Binary(Arc::new(bytes)))
 }
 
 /// The engine stops the program when a text has paragraphs that run in two directions. A line of a file is one, so what would begin
