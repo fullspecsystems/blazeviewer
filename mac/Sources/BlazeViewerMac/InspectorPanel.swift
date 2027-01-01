@@ -35,7 +35,7 @@ struct InspectorRow: Identifiable {
 }
 
 /// One inline action button on an Inspector heading (task #137): a display label and the stable
-/// Action id it dispatches through `CoreModel.menuAction`.
+/// Action id it dispatches through `CoreModel.panelAction`.
 struct InspectorRowAction: Identifiable {
     let id: String // the Action id, e.g. "copy_gen_prompt" — unique within a heading
     let label: String
@@ -314,7 +314,7 @@ struct ToolRowsView: View {
                     .font(.headline)
                 if tool == InspectorTool.describe {
                     Spacer(minLength: 8)
-                    Button(action: { model.menuAction("ask_image") }) {
+                    Button(action: { model.panelAction("ask_image") }) {
                         Label("Ask", systemImage: "questionmark.bubble")
                             .font(.callout)
                             .foregroundStyle(Color.accentColor)
@@ -324,7 +324,7 @@ struct ToolRowsView: View {
                 } else if !row.actions.isEmpty {
                     Spacer(minLength: 8)
                     ForEach(row.actions) { action in
-                        Button(action: { model.menuAction(action.id) }) {
+                        Button(action: { model.panelAction(action.id) }) {
                             Text(action.label)
                                 .font(.callout)
                                 .foregroundStyle(Color.accentColor)

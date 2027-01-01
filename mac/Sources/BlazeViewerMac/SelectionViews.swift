@@ -162,7 +162,7 @@ struct SelectionCount: View {
         return Button {
             // The X goes with what it was for, and the pointer isn't on anything any more.
             if part == .clear { model.pointAtCount(false) }
-            model.menuAction(action)
+            model.panelAction(action)
         } label: {
             label()
                 .frame(height: Self.height)
@@ -379,7 +379,7 @@ struct SelectionFoot: View {
     }
 
     private func deselect(short: Bool) -> some View {
-        Button { model.menuAction("deselect_all") } label: {
+        Button { model.panelAction("deselect_all") } label: {
             Group {
                 if short { Image(systemName: "xmark") } else { Text("Uncheck") }
             }
@@ -404,14 +404,14 @@ struct SelectionFoot: View {
             Menu(model.canChangeLibrary ? "Add to" : copies ? "Copy to" : "Move to") { places }
             if model.canChangeLibrary {
                 if model.canRemoveFromAlbum {
-                    Button("Remove from Album") { model.menuAction("remove_selected_from_album") }
+                    Button("Remove from Album") { model.panelAction("remove_selected_from_album") }
                 }
-                Button(favorite.help) { model.menuAction("favorite_selected") }
+                Button(favorite.help) { model.panelAction("favorite_selected") }
                 Divider()
-                Button("Delete from Library…") { model.menuAction("delete_selected") }
+                Button("Delete from Library…") { model.panelAction("delete_selected") }
             } else {
                 Divider()
-                Button("Move to Trash") { model.menuAction("delete_selected") }
+                Button("Move to Trash") { model.panelAction("delete_selected") }
             }
         } label: {
             FootLabel(title: "More", icon: "ellipsis.circle", style: .icon)
@@ -432,7 +432,7 @@ struct SelectionFoot: View {
         }
         if model.canChangeLibrary {
             if !rows.isEmpty { Divider() }
-            Button("Choose Album…") { model.menuAction("add_selected_to_album") }
+            Button("Choose Album…") { model.panelAction("add_selected_to_album") }
         } else {
             Divider()
             Button("Configure Slots…") { model.menuAction(CoreModel.configureSlots) }
@@ -460,16 +460,16 @@ struct SelectionFoot: View {
             .menuIndicator(.hidden)
             .help("Add Checked to Album")
             if model.canRemoveFromAlbum {
-                Button { model.menuAction("remove_selected_from_album") } label: {
+                Button { model.panelAction("remove_selected_from_album") } label: {
                     FootLabel(title: "Remove", icon: "rectangle.stack.badge.minus", style: style)
                 }
                 .help(model.withShortcut("Remove Checked from Album", "remove_selected_from_album"))
             }
-            Button { model.menuAction("favorite_selected") } label: {
+            Button { model.panelAction("favorite_selected") } label: {
                 FootLabel(title: favorite.title, icon: favorite.icon, style: style)
             }
             .help(model.withShortcut(favorite.help, "favorite_selected"))
-            Button { model.menuAction("delete_selected") } label: {
+            Button { model.panelAction("delete_selected") } label: {
                 FootLabel(title: "Delete", icon: "trash", style: style, tint: .red)
             }
             .help(model.withShortcut("Delete Checked from Library", "delete_selected"))
@@ -487,7 +487,7 @@ struct SelectionFoot: View {
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .help(copies ? "Copy Checked To" : "Move Checked To")
-            Button { model.menuAction("delete_selected") } label: {
+            Button { model.panelAction("delete_selected") } label: {
                 FootLabel(title: "Trash", icon: "trash", style: style, tint: .red)
             }
             .help(model.withShortcut(model.fileCommands.first { $0.id == "delete_selected" }?.title ?? "", "delete_selected"))

@@ -40,6 +40,15 @@ impl Contents {
         }
     }
 
+    /// Whether the card has a padlock: the names or some of the files are encrypted.
+    pub fn is_locked(&self) -> bool {
+        match self {
+            Contents::Encrypted => true,
+            Contents::Known(inside) => inside.locked,
+            _ => false,
+        }
+    }
+
     /// Whether the card has an Open button. An archive with nothing that Blaze can show has nothing to open.
     pub fn can_be_opened(&self) -> bool {
         !matches!(self, Contents::Known(inside) if !inside.opens)

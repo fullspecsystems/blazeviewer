@@ -58,12 +58,14 @@ struct DoorContents: Equatable {
     let count: Int
     let rows: [Row]
     let note: String?
+    /// The names or some of the files are encrypted.
+    let locked: Bool
 
     /// From the core's `door_contents`: four words, and then three for each row.
-    init?(_ words: [String]) {
+    init?(_ words: [String], locked: Bool = false) {
         guard words.count >= 4, let state = State(rawValue: words[0]), let count = Int(words[3])
         else { return nil }
-        (self.state, size, what, self.count) = (state, words[1], words[2], count)
+        (self.state, size, what, self.count, self.locked) = (state, words[1], words[2], count, locked)
         note = state == .note && words.count > 4 ? words[4] : nil
         rows = state == .note ? [] : stride(from: 4, to: words.count - 2, by: 3).map { at in
             Row(sign: Sign(rawValue: words[at]) ?? .other, name: words[at + 1], detail: words[at + 2])
@@ -89,6 +91,8 @@ struct DoorCardView: View {
     /// The folder artwork, or `nil` if it couldn't be decoded — the card then degrades to
     /// text and a button rather than the door vanishing.
     let artwork: NSImage?
+    /// Lies on the folder of an archive with something encrypted.
+    let padlock: NSImage?
     let opacity: Double
     /// The unobstructed content area the overlay grants — the window minus the edge insets
     /// and any open side pane. The card centres in *this*, so an open panel shifts it
@@ -103,7 +107,7 @@ struct DoorCardView: View {
     /// offscreen — the only way to *see* this card in an environment where screen capture
     /// and Accessibility are unavailable.
     init(
-        name: String, format: String, shortcut: String, artwork: NSImage?,
+        name: String, format: String, shortcut: String, artwork: NSImage?, padlock: NSImage? = nil,
         opacity: Double = 1, available: CGSize, contents: DoorContents? = nil,
         onOpen: @escaping () -> Void
     ) {
@@ -112,6 +116,7 @@ struct DoorCardView: View {
         self.format = format
         self.shortcut = shortcut
         self.artwork = artwork
+        self.padlock = padlock
         self.opacity = opacity
         self.available = available
         self.onOpen = onOpen
@@ -121,7 +126,8 @@ struct DoorCardView: View {
     init(model: CoreModel, available: CGSize) {
         self.init(
             name: model.doorName, format: model.doorFormat, shortcut: model.doorShortcut,
-            artwork: model.doorArtwork(), opacity: model.panelOpacity, available: available,
+            artwork: model.doorArtwork(), padlock: model.doorContents?.locked == true ? model.padlockArtwork() : nil,
+            opacity: model.panelOpacity, available: available,
             contents: model.doorContents,
             // The same command `P` runs, and the same one the egui card's button pushes:
             // entering a door IS play/pause on an archive item.
@@ -194,6 +200,11 @@ struct DoorCardView: View {
                         .scaledToFit()
                         .frame(width: 58)
                         .accessibilityHidden(true)
+                        .overlay(alignment: .bottomTrailing) {
+                            if contents.locked, let padlock {
+                                PadlockOver(padlock: padlock, side: 58, width: 0.42, right: -0.05, bottom: -0.05)
+                            }
+                        }
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(.title3).lineLimit(1).truncationMode(.middle)
@@ -398,13 +409,13 @@ enum DoorShot {
             available: room, contents: DoorContents(words), onOpen: {})
     }
 
-    @MainActor private static func words(_ name: String, _ format: String, _ words: [String], _ art: NSImage?) -> DoorCardView {
+    @MainActor private static func words(_ name: String, _ format: String, _ words: [String], _ art: NSImage?, _ padlock: NSImage? = nil) -> DoorCardView {
         DoorCardView(
-            name: name, format: format, shortcut: "P", artwork: art, available: CGSize(width: 1200, height: 800),
-            contents: DoorContents(words), onOpen: {})
+            name: name, format: format, shortcut: "P", artwork: art, padlock: padlock, available: CGSize(width: 1200, height: 800),
+            contents: DoorContents(words, locked: padlock != nil), onOpen: {})
     }
 
-    @MainActor static func runIfRequested(artwork: NSImage?) {
+    @MainActor static func runIfRequested(artwork: NSImage?, padlock: NSImage?) {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "--pb-door-shot"), i + 1 < args.count else { return }
         let dir = URL(fileURLWithPath: args[i + 1])
@@ -431,7 +442,10 @@ enum DoorShot {
             ("contents-min-window-dark", inside(minWindow, artwork, 31), true),
             ("contents-encrypted-dark", words("Private.7z", "7z Archive", [
                 "note", "2.4 GB", "", "0", "The names in here are encrypted. Opening it asks for the password.",
-            ], artwork), true),
+            ], artwork, padlock), true),
+            ("contents-locked-light", words("Scans.zip", "ZIP Archive", [
+                "known", "31 MB", "12 photos", "2", "Folder", "Passports", "4 items", "Photo", "Cover.jpg", "4.1 MB",
+            ], artwork, padlock), false),
             ("contents-damaged-light", words("Backup.zip", "ZIP Archive", [
                 "note", "310 MB", "", "0", "What's in here can't be read. It may be damaged, or still being copied.",
             ], artwork), false),
@@ -450,6 +464,26 @@ enum DoorShot {
                 .frame(width: 640, height: 520)
                 .environment(\.colorScheme, dark ? .dark : .light)
             shoot(framed, to: dir, "door-\(label)")
+        }
+
+        // The cards of files that aren't shown, each with its picture.
+        let others: [(String, DecodeErrorView)] = [
+            ("locked-pdf", .init(name: "Contract.pdf", reason: "Press P to enter its password.", isInfo: true, padlock: padlock, unlock: {})),
+            ("photos-library", .init(name: "Photos Library.photoslibrary", reason: "", isInfo: true, noteTitle: "Apple Photo Library", openLibrary: {})),
+            ("nothing", .init(name: "values.scad", reason: "It has only values for other designs.", isInfo: true)),
+            ("damaged", .init(name: "IMG_1340.JPG", reason: "No more bytes", artwork: CoreModel.loadFireArtwork())),
+        ]
+        for dark in [true, false] {
+            let all = ZStack {
+                Color(nsColor: NSColor(red: 10 / 255, green: 10 / 255, blue: 12 / 255, alpha: 1))
+                HStack(alignment: .top, spacing: 24) {
+                    words("Scans.zip", "ZIP Archive", ["known", "31 MB", "12 photos", "1", "Photo", "Cover.jpg", "4.1 MB"], artwork, padlock)
+                    ForEach(others, id: \.0) { $0.1 }
+                }
+            }
+            .frame(width: 1560, height: 420)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            shoot(all, to: dir, "cards-\(dark ? "dark" : "light")")
         }
 
         // Isolation shots: just the artwork Image over solid backgrounds, at the card's

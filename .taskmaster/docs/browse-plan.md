@@ -262,6 +262,11 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
     another one, or after a restart. Only View > Hide Sidebar turns it off, and then no drag brings it back. There's no flag for it: a list narrower than `leastList` in `BrowseModel.listWidth` means the
     sidebar is put away, and that may be below zero. The menu goes by what's to be seen: Show Sidebar on a strip makes the pane just wide enough, and in a window too narrow for one it's gray. What a
     narrow window has taken, the window gives back. Windows and Linux never touched the setting.
+  - **What lies on the photo or under its thumbnails means the photo or the checked files, wherever the keys are** (the owner found that the X in the corner did nothing and its circle checked the blue rows):
+    `CoreModel.panelAction` on the Mac, as `DispatchAction` on Windows and Linux. The toolbar, the menus and the keys go by where somebody is (`browse_command`). A test keeps the panels from `menuAction`.
+  - **The cards have real pictures** (the owner, Mac): macOS's own icon for a Photos library, and its PDF page with a padlock for a locked PDF (`CardArt`, asked for when it's drawn, so none of Apple's artwork
+    is in the repository). The same padlock lies on the folder of an archive with something encrypted, on every system (`Contents::is_locked`); RAR and 7z with their names in the open are #440. The owner
+    supplied the padlock (`assets/padlock.webp`, made with Gemini, 2026-12-31).
   - **The list's headings have no line at the outer ends** (the owner, Mac): `BrowseHeader` leaves out the two that AppKit draws before the sorted first column and after the last one beside a scroll bar
     that takes room, with a mask on its layer. A header view with a `draw` of its own gets AppKit's older look, and covers in the table's colour came out lighter in a real window, where the headings
     are blended with what's behind them. Drawn off screen those covers looked right.
@@ -269,6 +274,9 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
   - **The title that blinked while something was dragged** (the owner's recording, on a laptop): macOS lays the toolbar out without the title for a frame, Browse's button stands far from the next one then,
     and `gapAfterBrowse` took that for no gap. So Browse jumped to its usual width and back, and that kept the title going and coming. `ToolbarController.gap(afterTitle:)` says "unknown" for such a
     frame now, and the owner sees neither any more (73088a41). It never happened in the test Mac, not with the same sizes, folders and scroll bars either.
+    The owner reported it once more for 6a270937, perhaps from an older build. With a logger in 22ae2258 on the same laptop the title never went. **Who hid it was never found.** What's known: the
+    toolbar in the recording is exactly the one that `titleVisibility = .hidden` gives (an empty title leaves the buttons where they are), and SwiftUI sets that property with each of its updates,
+    here always to `.visible`. Should it come back, hook `setTitleVisibility:` first.
 - **2026-12-30 · Rowan · #412, the shared part and the Mac.** The command for the whole Trash is gone, with its script, alert, bridge call and its clean-up of Undo.
   - `trashed.rs` has the list (in memory only), its words and what a look finds. `app_core_impl/trashed.rs` has the command: a thread looks at all of them, then comes the
     question about exactly those, and after Yes the file queue takes one after the other. Esc stops between two. `delete.rs` has the four functions that a system fills in

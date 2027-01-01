@@ -311,6 +311,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   the table's own colour comes out as a lighter bar. Drawn off screen there's no blending: the same view is invisible, and a mask that's right in the window turns the headings black in dark. And a header
   view with a `draw` of its own gets an older look altogether. Anything about a table's headings needs a picture of a real window, in dark and in light. (Hit 2026-12-31.)
 
+- **A blink that somebody sees while dragging never shows in the test Mac.** Made-up drags with an event every 6 ms keep the virtual Mac so busy that it draws hardly any frames in between, and a watcher on a
+  timer hardly runs. With one every 30 ms everything is drawn. Before trusting a run that shows nothing, put the fault in on purpose and see that the watcher finds it. (Hit 2026-12-31.)
+
 ## When something only appears after a click
 
 - **Work is done, but the screen shows it once the mouse moves or a key is pressed.** That's a real bug, and tests rarely see

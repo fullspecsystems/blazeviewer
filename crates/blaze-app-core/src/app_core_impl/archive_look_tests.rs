@@ -1,4 +1,4 @@
-use super::super::karaoke::tests::zip;
+use super::super::karaoke::tests::zip as packed;
 use super::super::test_support::test_core;
 use super::*;
 
@@ -13,7 +13,7 @@ fn archives(files: &[(&str, &[Packed])]) -> (tempfile::TempDir, AppCore) {
         let path = dir.path().join(name);
         match inside.is_empty() {
             true => std::fs::write(&path, b"no archive").unwrap(),
-            false => zip(&path, inside),
+            false => packed(&path, inside),
         }
         paths.push(path);
     }
@@ -86,6 +86,32 @@ fn the_card_says_whats_inside() {
         None,
         "and nobody is woken"
     );
+}
+
+/// The card has a padlock when a file in there asks for a password, and the names are listed all the same.
+#[test]
+fn an_archive_with_something_encrypted_has_a_padlock() {
+    use std::io::Write;
+    let (dir, mut core) = archives(&[("open.zip", &[("a.jpg", b"a")]), ("locked.zip", &[])]);
+    let mut writer =
+        zip::ZipWriter::new(std::fs::File::create(dir.path().join("locked.zip")).unwrap());
+    let plain = zip::write::SimpleFileOptions::default();
+    writer.start_file("a.jpg", plain).unwrap();
+    writer.write_all(b"a").unwrap();
+    let locked = plain.with_aes_encryption(zip::AesMode::Aes256, "hunter2");
+    writer.start_file("b.jpg", locked).unwrap();
+    writer.write_all(b"b").unwrap();
+    writer.finish().unwrap();
+    assert!(
+        !core.door_card().unwrap().contents.is_locked(),
+        "not known yet"
+    );
+    assert!(!settled(&mut core).is_locked());
+    show(&mut core, 1);
+    let contents = settled(&mut core);
+    assert!(contents.is_locked() && contents.can_be_opened());
+    assert!(matches!(contents, Contents::Known(inside) if inside.what == "2 photos"));
+    assert!(Contents::Encrypted.is_locked() && !Contents::Damaged.is_locked());
 }
 
 /// While somebody holds a key, nobody looks into the archives that fly by. And whoever goes on doesn't wait for the last one.

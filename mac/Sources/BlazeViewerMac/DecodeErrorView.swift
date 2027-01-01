@@ -29,6 +29,8 @@ struct DecodeErrorView: View {
     let noteTitle: String
     /// The burning-Polaroid artwork (task #127); `nil` falls back to the SF-symbol glyph.
     let artwork: NSImage?
+    /// For a locked PDF; `nil` falls back to a symbol, as above.
+    let padlock: NSImage?
     let opacity: Double
     let unlock: (() -> Void)?
     /// It's a photo library: open the one that the Photos app uses.
@@ -48,7 +50,7 @@ struct DecodeErrorView: View {
 
     init(
         name: String, reason: String, isInfo: Bool = false,
-        noteTitle: String = "Nothing to Show", artwork: NSImage? = nil,
+        noteTitle: String = "Nothing to Show", artwork: NSImage? = nil, padlock: NSImage? = nil,
         opacity: Double = 1, unlock: (() -> Void)? = nil, openLibrary: (() -> Void)? = nil
     ) {
         self.name = name
@@ -56,6 +58,7 @@ struct DecodeErrorView: View {
         self.isInfo = isInfo
         self.noteTitle = noteTitle
         self.artwork = artwork
+        self.padlock = padlock
         self.opacity = opacity
         self.unlock = unlock
         self.openLibrary = openLibrary
@@ -73,7 +76,15 @@ struct DecodeErrorView: View {
                 // to the plain SF-symbol glyph, delete this `if let` branch — the `else`
                 // below is the same glyph and also the graceful fallback if the WebP ever
                 // fails to decode.
-                if isInfo {
+                if unlock != nil, let padlock {
+                    LockedPage(padlock: padlock)
+                } else if openLibrary != nil, let library = CardArt.photosLibrary {
+                    Image(nsImage: library)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: CardArt.size, height: CardArt.size)
+                        .accessibilityHidden(true)
+                } else if isInfo {
                     Image(systemName: unlock != nil ? "lock.fill" : openLibrary != nil ? "photo.stack" : "info.circle")
                         .resizable()
                         .scaledToFit()

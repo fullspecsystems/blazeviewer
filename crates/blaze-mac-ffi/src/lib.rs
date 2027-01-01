@@ -1681,6 +1681,15 @@ impl AppCoreHandle {
         }
     }
 
+    /// A button beside the photo that says what it does, such as Uncheck All in the corner. It does that wherever the keys are. A menu's command can mean something else for Browse's list: there,
+    /// Uncheck All is the key that leaves no row selected, and the X in the corner did nothing (the owner, 2026-12-31). The panels of Windows and Linux call the same.
+    fn panel_action(&mut self, id: &str) {
+        self.core.now = Instant::now();
+        if let Some(action) = Action::from_id(id) {
+            self.core.dispatch_action(action);
+        }
+    }
+
     /// A toolbar nav/random button was pressed and **held** → begin hold-to-blaze for its
     /// action (task #55). The Swift host kicks the pump + drains afterward, exactly like a
     /// keypress, so the self-paced advance runs for as long as the button is held.
@@ -3937,6 +3946,13 @@ impl AppCoreHandle {
         }
     }
 
+    /// Whether that archive's card has a padlock.
+    fn door_locked(&self) -> bool {
+        self.core
+            .door_card()
+            .is_some_and(|card| card.contents.is_locked())
+    }
+
     /// Horizontal placement from Settings: 0 = left, 1 = center, 2 = right (default).
     fn info_line_align(&self) -> u8 {
         use blaze_app_core::settings::InfoLineAlign;
@@ -5294,6 +5310,21 @@ fn fire_art_height() -> u32 {
 /// The fire artwork's **straight-alpha** RGBA8 pixels (`.last`, like `door_art_rgba`).
 fn fire_art_rgba() -> Vec<u8> {
     blaze_app_core::engine::decode_error_artwork()
+        .map(|a| a.pixels.clone())
+        .unwrap_or_default()
+}
+
+/// The padlock for the cards of what asks for a password, in the same way.
+fn padlock_art_width() -> u32 {
+    blaze_app_core::engine::padlock_artwork().map_or(0, |a| a.width)
+}
+
+fn padlock_art_height() -> u32 {
+    blaze_app_core::engine::padlock_artwork().map_or(0, |a| a.height)
+}
+
+fn padlock_art_rgba() -> Vec<u8> {
+    blaze_app_core::engine::padlock_artwork()
         .map(|a| a.pixels.clone())
         .unwrap_or_default()
 }
@@ -7637,6 +7668,7 @@ mod ffi {
 
         // The native menu (NS1 item 8): clicks in by Action id, state out by pull.
         fn menu_action(&mut self, id: &str);
+        fn panel_action(&mut self, id: &str);
         // Toolbar hold-to-blaze (task #55): press-and-hold a nav/random button to blaze.
         fn begin_pointer_nav(&mut self, action_id: &str);
         fn end_pointer_nav(&mut self);
@@ -8395,12 +8427,16 @@ mod ffi {
         // the artwork is a static asset the host pulls exactly once and caches.
         fn door_card(&self) -> DoorCardFfi;
         fn door_contents(&self) -> Vec<String>;
+        fn door_locked(&self) -> bool;
         fn door_art_width() -> u32;
         fn door_art_height() -> u32;
         fn door_art_rgba() -> Vec<u8>;
         fn fire_art_width() -> u32;
         fn fire_art_height() -> u32;
         fn fire_art_rgba() -> Vec<u8>;
+        fn padlock_art_width() -> u32;
+        fn padlock_art_height() -> u32;
+        fn padlock_art_rgba() -> Vec<u8>;
         fn describe_instruction(max_tokens: u32) -> String;
         fn settings_form(&self) -> SettingsFormFfi;
         fn settings_edited(&mut self, form: SettingsFormFfi);

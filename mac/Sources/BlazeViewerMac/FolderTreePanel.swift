@@ -242,7 +242,7 @@ struct FolderTreePanelView: View {
     @ViewBuilder
     private func withArrow(_ row: FolderTreeRow) -> some View {
         let down = model.newestArrow == 2
-        let go = { model.menuAction("go_to_first") }
+        let go = { model.panelAction("go_to_first") }
         let help = model.withShortcut("Go to Newest Photo", "go_to_first")
         if model.treeWidth < Self.narrow {
             // No room for one more. The name says which album this is, and the icon doesn't.

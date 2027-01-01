@@ -2573,7 +2573,17 @@ fn door_card_with_contents(
                 let size = egui::vec2(ART, ART * h as f32 / w.max(1) as f32);
                 let at = egui::pos2(x + ART / 2.0, top.center().y);
                 let art = egui::Image::new((tex, size));
-                art.paint_at(ui, egui::Rect::from_center_size(at, size));
+                let folder = egui::Rect::from_center_size(at, size);
+                art.paint_at(ui, folder);
+                // A padlock on its lower right corner, a little beyond it, as on the Mac.
+                let padlock = card.contents.is_locked().then(|| padlock_texture(ctx));
+                if let Some((tex, w, h)) = padlock.flatten() {
+                    let wide = ART * 0.42;
+                    let size = egui::vec2(wide, wide * h as f32 / w.max(1) as f32);
+                    let corner = folder.right_bottom() + egui::Vec2::splat(ART * 0.05);
+                    egui::Image::new((tex, size))
+                        .paint_at(ui, egui::Rect::from_min_max(corner - size, corner));
+                }
                 x += ART + 12.0;
             }
             let beside = (top.right() - PAD - x).max(40.0);
@@ -3001,6 +3011,12 @@ fn failure_card(
 fn door_art_texture(ctx: &egui::Context) -> Option<(egui::TextureId, u32, u32)> {
     let art = blaze_app_core::engine::door_artwork()?;
     Some(art_texture(ctx, "blaze_door_art", art))
+}
+
+/// The padlock on the folder of an archive with something encrypted.
+fn padlock_texture(ctx: &egui::Context) -> Option<(egui::TextureId, u32, u32)> {
+    let art = blaze_app_core::engine::padlock_artwork()?;
+    Some(art_texture(ctx, "blaze_padlock_art", art))
 }
 
 /// The burning-photo artwork on the card for a file that can't be shown.

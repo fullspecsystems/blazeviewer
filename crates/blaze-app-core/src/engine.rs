@@ -1419,6 +1419,17 @@ pub fn decode_error_artwork() -> Option<&'static DecodedImage> {
         .as_ref()
 }
 
+/// The padlock on the card of a PDF or an archive that asks for a password (the owner, 2026-12-31). Without a shadow in it, and cut to its edges: whoever draws it puts it on a page or a
+/// folder and gives it one. Made like the others: once, with straight alpha.
+const PADLOCK_ART: &[u8] = include_bytes!("../assets/padlock.webp");
+
+pub fn padlock_artwork() -> Option<&'static DecodedImage> {
+    use std::sync::OnceLock;
+    static ART: OnceLock<Option<DecodedImage>> = OnceLock::new();
+    ART.get_or_init(|| decode_named_bytes("padlock.webp", PADLOCK_ART, None, false).ok())
+        .as_ref()
+}
+
 /// The alpha a pixel needs before it counts as **ink**.
 ///
 /// 🪤 Not `1`, and this is load-bearing: the asset is **lossy** WebP, and its alpha channel
@@ -3031,6 +3042,20 @@ mod tests {
             a.pixels.chunks_exact(4).any(|p| p[3] == 0),
             "the transparent margin survives"
         );
+    }
+
+    #[test]
+    fn the_padlock_reaches_its_edges_and_is_clear_beside_the_shackle() {
+        let a = padlock_artwork().expect("the padlock decodes");
+        assert!(std::ptr::eq(a, padlock_artwork().unwrap()), "only once");
+        let (w, h) = (a.width as usize, a.height as usize);
+        let alpha = |x: usize, y: usize| a.pixels[(y * w + x) * 4 + 3];
+        assert_eq!(a.pixels.len(), w * h * 4);
+        // Whoever places it goes by its edges, and there are no more than a few clear pixels before them.
+        let column = |x: usize| (0..h).any(|y| alpha(x, y) > 128);
+        let row = |y: usize| (0..w).any(|x| alpha(x, y) > 128);
+        assert!(column(7) && column(w - 8) && row(7) && row(h - 8));
+        assert_eq!([alpha(0, 0), alpha(w - 1, 0), alpha(w / 2, h / 4)], [0; 3]);
     }
 
     /// Every kind names itself, so the tile never shows a blank format row.

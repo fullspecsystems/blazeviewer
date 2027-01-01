@@ -199,7 +199,7 @@ struct BlazeViewerMacApp: App {
         // Mac whose console was at the login window: no session, no scene, no `onAppear`.
         // The whole point of the harness is to see the card where the screen can't be
         // captured, so it must not need a screen to run.
-        DoorShot.runIfRequested(artwork: CoreModel.loadDoorArtwork())
+        DoorShot.runIfRequested(artwork: CoreModel.loadDoorArtwork(), padlock: CoreModel.loadPadlockArtwork())
         _model = State(initialValue: CoreModel())
     }
 
@@ -507,6 +507,7 @@ struct ContentView: View {
                         isInfo: model.decodeIsInfo,
                         noteTitle: model.decodeNoteTitle,
                         artwork: model.decodeIsInfo ? nil : model.fireArtwork(),
+                        padlock: model.pdfLocked ? model.padlockArtwork() : nil,
                         opacity: model.panelOpacity,
                         unlock: model.pdfLocked ? { model.triggerPlay() } : nil,
                         openLibrary: model.photoLibraryHere ? { model.toolbarAction("open_library") } : nil

@@ -3431,6 +3431,15 @@
         "priority": "high",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 440,
+        "title": "The padlock on RAR and 7z archives whose names aren't encrypted",
+        "description": "An archive's card has a padlock when something in it is encrypted (the owner, 2026-12-31). A ZIP's table of contents says so for each file, and RAR and 7z with encrypted names can't be listed at all, so both are known. A RAR or 7z with its names in the open and encrypted files isn't: `contents()` in blaze-source says `encrypted: false` for all of those. The readers know it (`rar4.rs` has `encrypted` for each member), so it only has to get out. Until then such an archive has the plain folder. The locked PDF's card on Windows and Linux could get a page with the same padlock, too: an idea, nobody has asked for it.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

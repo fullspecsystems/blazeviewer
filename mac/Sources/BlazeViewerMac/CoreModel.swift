@@ -655,6 +655,8 @@ final class CoreModel {
     /// first use and kept for the process, exactly like the door art above.
     @ObservationIgnored private var fireArtLoaded = false
     @ObservationIgnored private var fireArtImage: NSImage?
+    @ObservationIgnored private var padlockLoaded = false
+    @ObservationIgnored private var padlockImage: NSImage?
     /// User-resizable panel widths (drag the inner edge). The defaults are the minimums;
     /// session-persistent (survive close/reopen) — disk persistence is a later slice.
     /// ONE width for the whole left pane, whichever tab shows (the Inspector
@@ -1389,6 +1391,14 @@ final class CoreModel {
         dispatchMenuAction(id)
     }
 
+    /// A button on a panel beside the photo does what it says, also while Browse's list has the keys. The same command from the menu may be about the selected rows then.
+    func panelAction(_ id: String) {
+        core.panel_action(id)
+        kick()
+        drainEffects()
+        syncToolbar()
+    }
+
     /// A button of the toolbar. It's beside the photo, so one that's about the photo works while Browse has the keys, too, and
     /// they go back to the photo with it.
     func toolbarAction(_ id: String) {
@@ -1973,10 +1983,10 @@ final class CoreModel {
     /// Copy all that one tool shows: each has a command of its own for it (task #351).
     func copyTool(_ tool: Int) {
         switch tool {
-        case 1: menuAction("copy_text")  // Action::CopyImageText's id is "copy_text"
-        case 2: menuAction("copy_description")
+        case 1: panelAction("copy_text")  // Action::CopyImageText's id is "copy_text"
+        case 2: panelAction("copy_description")
         case 3: copyTranscript()
-        default: menuAction("copy_image_details")
+        default: panelAction("copy_image_details")
         }
     }
 
@@ -2412,27 +2422,8 @@ final class CoreModel {
     /// piece of it that must be the app's real asset rather than a stand-in: a stand-in
     /// would look fine while the bridge was broken.
     static func loadDoorArtwork() -> NSImage? {
-        let w = Int(door_art_width())
-        let h = Int(door_art_height())
-        guard w > 0, h > 0 else { return nil }
-        let rgba = door_art_rgba()
-        guard rgba.len() == w * h * 4 else { return nil }
-        let data = Data(bytes: UnsafeRawPointer(rgba.as_ptr()), count: rgba.len())
-        guard let provider = CGDataProvider(data: data as CFData),
-              let cg = CGImage(
-                  width: w, height: h,
-                  bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
-                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                  // Straight alpha, like `thumbImage` — not the subtitle overlay's
-                  // premultiplied pixels. Read the wrong way, the folder's drop shadow
-                  // halos.
-                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
-                  provider: provider, decode: nil, shouldInterpolate: true,
-                  intent: .defaultIntent)
-        else { return nil }
-        // Sized in **pixels**: the views cap the drawn size at this asset's native points
-        // for the display's scale, so it is never magnified.
-        return NSImage(cgImage: cg, size: NSSize(width: w, height: h))
+        // Sized in **pixels**: the views cap the drawn size at this asset's native points for the display's scale, so it is never magnified.
+        artwork(Int(door_art_width()), Int(door_art_height()), door_art_rgba())
     }
 
     /// The decode-error placeholder artwork (task #127) — the burning Polaroid, built once
@@ -2446,11 +2437,22 @@ final class CoreModel {
     }
 
     static func loadFireArtwork() -> NSImage? {
-        let w = Int(fire_art_width())
-        let h = Int(fire_art_height())
-        guard w > 0, h > 0 else { return nil }
-        let rgba = fire_art_rgba()
-        guard rgba.len() == w * h * 4 else { return nil }
+        artwork(Int(fire_art_width()), Int(fire_art_height()), fire_art_rgba())
+    }
+
+    /// The padlock for a locked PDF and an encrypted archive, in the same way.
+    func padlockArtwork() -> NSImage? {
+        if !padlockLoaded { (padlockLoaded, padlockImage) = (true, Self.loadPadlockArtwork()) }
+        return padlockImage
+    }
+
+    static func loadPadlockArtwork() -> NSImage? {
+        artwork(Int(padlock_art_width()), Int(padlock_art_height()), padlock_art_rgba())
+    }
+
+    /// Straight alpha, like `thumbImage`. Sized in pixels.
+    private static func artwork(_ w: Int, _ h: Int, _ rgba: RustVec<UInt8>) -> NSImage? {
+        guard w > 0, h > 0, rgba.len() == w * h * 4 else { return nil }
         let data = Data(bytes: UnsafeRawPointer(rgba.as_ptr()), count: rgba.len())
         guard let provider = CGDataProvider(data: data as CFData),
               let cg = CGImage(
@@ -3266,7 +3268,7 @@ final class CoreModel {
     /// Dispatch the action shown on the hint, including continuation at the end.
     func triggerPlay() {
         hidePlayHint()
-        menuAction(playHintKind == 6 ? "skip_next" : "play_pause")
+        panelAction(playHintKind == 6 ? "skip_next" : "play_pause")
     }
 
     // ── The "Press F to exit fullscreen" hint (task #55) ──
@@ -3973,7 +3975,7 @@ final class CoreModel {
             if name != doorName { doorName = name }
             if format != doorFormat { doorFormat = format }
             if shortcut != doorShortcut { doorShortcut = shortcut }
-            let contents = DoorContents(core.door_contents().map { $0.as_str().toString() })
+            let contents = DoorContents(core.door_contents().map { $0.as_str().toString() }, locked: core.door_locked())
             if contents != doorContents { doorContents = contents }
         }
         // There at once and gone at once, like the photo it stands in for. It faded as the panels do, 0.2 s each way: while blazing it was never quite there, and it lay over the

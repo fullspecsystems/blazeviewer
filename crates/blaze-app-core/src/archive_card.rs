@@ -50,6 +50,8 @@ pub struct Inside {
     pub count: usize,
     /// There's something to open it for.
     pub opens: bool,
+    /// Something in it is encrypted, so opening it may ask for the password. Only a ZIP says so without being read: for the others it's `false` (task #440).
+    pub locked: bool,
 }
 
 /// What a file is, by its name, if Blaze can show it.
@@ -167,6 +169,7 @@ impl Inside {
             rows,
             count,
             opens,
+            locked: files.iter().any(|f| f.encrypted),
         }
     }
 
@@ -214,6 +217,19 @@ mod tests {
                 .to_string()
         };
         i.rows.iter().map(line).collect()
+    }
+
+    /// One file is enough: opening it asks all the same.
+    #[test]
+    fn it_is_locked_when_something_in_it_is() {
+        let file = |name: &str, encrypted| Listed {
+            name: name.into(),
+            size: 1,
+            encrypted,
+        };
+        assert!(!Inside::of(&[file("a.jpg", false), file("b.jpg", false)]).locked);
+        assert!(Inside::of(&[file("a.jpg", false), file("b.jpg", true)]).locked);
+        assert!(!Inside::of(&[]).locked);
     }
 
     #[test]

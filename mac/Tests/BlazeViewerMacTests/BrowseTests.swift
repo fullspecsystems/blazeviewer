@@ -3619,6 +3619,43 @@ final class BrowseTests: XCTestCase {
         XCTAssertFalse(exists("Rome/Day 2"))
     }
 
+    // MARK: Buttons beside the photo
+
+    /// The sign in the photo's corner, and the buttons below the thumbnails: they do what they say while Browse's list has the keys, too. The same commands from a key or the menu are about the
+    /// rows then. The X did nothing, and the circle would have checked the blue rows (the owner, 2026-12-31).
+    func testTheButtonsBesideThePhotoDoWhatTheySay() throws {
+        open("Iceland")
+        let at = { BrowseAt(row: $0, version: self.browse.state.version) }
+        browse.click(at(1))
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        XCTAssertTrue(core.browse_check(browse.state.version, 3, false))
+        browse.pickThrough(at(2))
+        browse.takeKeys()
+        wait("one is checked, and the list has the keys") { browse.checkedFiles.count == 1 && browse.state.hasKeys }
+        // The circle is about the photo on screen, and not about the two blue rows.
+        core.panel_action("toggle_selected")
+        wait("the photo as well") { browse.checkedFiles.count == 2 }
+        XCTAssertEqual(browse.state.selected, 2, "the rows stay blue")
+        XCTAssertTrue(browse.state.hasKeys)
+        // From the menu it's about the rows.
+        core.menu_action("deselect_all")
+        wait("no blue row") { browse.state.selected == 0 }
+        XCTAssertEqual(browse.checkedFiles.count, 2)
+        core.panel_action("deselect_all")
+        wait("nothing is checked") { browse.checkedFiles.count == 0 }
+    }
+
+    /// And that's the way those buttons go.
+    func testThePanelsButtonsDontGoThroughTheMenu() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "../../Sources/BlazeViewerMac")
+        for file in ["SelectionViews.swift", "InspectorPanel.swift", "FolderTreePanel.swift"] {
+            let text = try String(contentsOf: sources.appending(path: file), encoding: .utf8)
+            let menu = text.components(separatedBy: "menuAction(").dropFirst().filter { !$0.hasPrefix("CoreModel.configureSlots") }
+            XCTAssertEqual(menu.count, 0, file)
+            XCTAssertTrue(text.contains("model.panelAction("), file)
+        }
+    }
+
     // MARK: View > Hide Sidebar
 
     /// The core remembers whether the sidebar is there. The menu item says which way it goes, and is only there to
