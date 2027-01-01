@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use blaze_app_core::app_core_impl::text_file::TextSettings;
 use blaze_app_core::settings::{AsFits, Settings};
+use blaze_app_core::AppCore;
 use blaze_hud::text_lines::{even_families, Ink, TextFont};
 use blaze_ui as pbui;
 
@@ -65,6 +66,15 @@ pub fn code_apart(new: &mut Settings, old: &Settings) -> Option<AsFits> {
     let changed = chosen != old.code_in_viewer;
     (new.code_in_viewer, new.code_in_browse) = (old.code_in_viewer, old.code_in_browse);
     changed.then_some(chosen)
+}
+
+/// The settings have been taken over, and the texts follow if theirs were `old`. What somebody had chosen in the menu only for now is over
+/// then, as what they choose here would change nothing on the page.
+pub fn apply(core: &mut AppCore, old: &TextSettings) {
+    let text = Look::of(&core.settings).text;
+    if text != *old {
+        core.set_text_settings(text);
+    }
 }
 
 /// The size of text, line numbers and so on can change in the viewer behind this window as well, and code in Browse's menu. Returns
@@ -309,6 +319,26 @@ fn fits(ui: &mut egui::Ui, p: &pbui::Palette, title: &str, note: &str, choice: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Wrap Lines in the menu is only for now. It can't stay stronger than what somebody chooses here after that.
+    #[test]
+    fn what_is_chosen_here_counts_at_once() {
+        let mut core = AppCore::new_host(blaze_app_core::Viewport {
+            width: 800,
+            height: 600,
+            scale_factor: 1.0,
+        });
+        core.persist_prefs = false;
+        core.settings = Settings::default();
+        core.toggle_text_wrap();
+        let now = core.text_wraps();
+        let old = Look::of(&core.settings).text;
+        apply(&mut core, &old);
+        assert_eq!(core.text_wraps(), now, "something else was changed");
+        core.settings.text_wrap = if now { AsFits::Never } else { AsFits::Always };
+        apply(&mut core, &old);
+        assert_ne!(core.text_wraps(), now);
+    }
 
     #[test]
     fn what_is_chosen_here_is_saved_and_the_rest_stays() {

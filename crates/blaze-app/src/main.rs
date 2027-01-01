@@ -5139,9 +5139,7 @@ impl App {
             if shown != prev_shown {
                 self.core.rescan_current_folder();
             }
-            if text_tab::Look::of(&self.core.settings).text != text {
-                self.core.text_settings_changed();
-            }
+            text_tab::apply(&mut self.core, &text);
             if let Some(code) = code {
                 self.core.set_code_shown(code);
             }
