@@ -35,21 +35,32 @@ pub(crate) fn read(body: &[u8], width: u32, limits: &Limits) -> Result<Canvas, E
 }
 
 /// Whether a `.bin` looks like BinaryText and not like one of the many other things with that
-/// ending: it's whole rows of 160 columns, no larger than a picture of them would be, and most
-/// of its characters are ones such a picture is made of. Only for files without a record: with
-/// one, the record says.
+/// ending. Only for files without a record: with one, the record says. It must be:
+///
+/// - whole rows of 160 columns, and no more than a long picture of them;
+/// - mostly what such pictures are mostly made of: at least half the cells are blanks, blocks
+///   or shades. Text has a blank in one cell of ten, and a program in one of a hundred;
+/// - something to see: not blanks on black alone, as a file of zeros would be;
+/// - drawn with what such pictures are drawn with: of the characters that aren't blank, nine in
+///   ten are letters, lines, blocks or shades.
 pub fn looks_like_binary_text(bytes: &[u8]) -> bool {
     const ROW: usize = USUAL_WIDTH as usize * 2;
     if bytes.is_empty() || !bytes.len().is_multiple_of(ROW) || bytes.len() > 4000 * ROW {
         return false;
     }
-    // Blanks, blocks and shades are what these are drawn with. A disc image or a program has
-    // them about as often as any other byte.
-    let drawn = bytes
-        .chunks_exact(2)
-        .filter(|pair| matches!(pair[0], 0 | b' ' | 0xB0..=0xB2 | 0xDB..=0xDF))
-        .count();
-    drawn * 2 >= bytes.len() / 2
+    let (mut ground, mut seen, mut drawn, mut usual) = (0usize, 0usize, 0usize, 0usize);
+    for pair in bytes.chunks_exact(2) {
+        let blank = matches!(pair[0], 0 | b' ');
+        ground += (blank || matches!(pair[0], 0xB0..=0xB2 | 0xDB..=0xDF)) as usize;
+        if !blank {
+            drawn += 1;
+            usual += matches!(pair[0], b'!'..=b'~' | 0xB0..=0xDF) as usize;
+        }
+        // A blank shows too when its background isn't black.
+        seen += (!blank || pair[1] & 0x70 != 0) as usize;
+    }
+    let cells = bytes.len() / 2;
+    ground * 2 >= cells && seen * 100 >= cells && usual * 10 >= drawn * 9
 }
 
 #[cfg(test)]
@@ -126,12 +137,29 @@ mod tests {
             art.extend([[0xDB, 0x20, 0xB1, b'a'][i % 4], 0x1F]);
         }
         assert!(looks_like_binary_text(&art));
+        // Mostly empty, with a little drawn on it.
+        let mut sparse = [b' ', 0x07].repeat(3200);
+        sparse[..200].copy_from_slice(&[0xDC, 0x0E].repeat(100));
+        assert!(looks_like_binary_text(&sparse));
+        // Blanks alone show too, on a coloured ground.
+        assert!(looks_like_binary_text(&[b' ', 0x47].repeat(160)));
         // Not whole rows.
         assert!(!looks_like_binary_text(&art[..art.len() - 2]));
         assert!(!looks_like_binary_text(b""));
+        // Nothing to see: zeros, as much of a program's or a disc's file is. And all ones, as
+        // an erased chip reads.
+        assert!(!looks_like_binary_text(&[0u8; 3200]));
+        assert!(!looks_like_binary_text(&[0xFF; 3200]));
+        // Plain text under the wrong name: letters in every cell and every colour.
+        let text = b"The quick brown fox jumps over the lazy dog. ".repeat(72);
+        assert!(!looks_like_binary_text(&text[..3200]));
         // Whole rows of something else: every byte value in turn.
-        let other: Vec<u8> = (0..640u32).map(|i| (i * 7 % 251) as u8 | 1).collect();
+        let other: Vec<u8> = (0..6400u32).map(|i| (i * 7 % 251) as u8).collect();
         assert!(!looks_like_binary_text(&other));
+        // Half zeros and half of that, as a program padded out is.
+        let mut padded = vec![0u8; 6400];
+        padded[..3200].copy_from_slice(&other[..3200]);
+        assert!(!looks_like_binary_text(&padded));
         // As large as a disc image.
         assert!(!looks_like_binary_text(&vec![0x20; 320 * 4001]));
     }
