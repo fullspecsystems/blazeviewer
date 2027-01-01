@@ -193,6 +193,7 @@ pub fn open(format: Format, bytes: &[u8], limits: &Limits) -> Result<Art, Error>
         own_font = x.font.is_some();
         font = x.font.unwrap_or(match x.font_height {
             0..=11 => Font::vga8(),
+            12..=15 => Font::vga14(),
             _ => font,
         });
         // A palette of its own is sixteen colours to paint with, so its bright backgrounds are
@@ -270,11 +271,14 @@ fn is_binary_text(format: Format, sauce: Option<&Sauce>) -> bool {
 
 /// The bundled font a record's name means, and the name itself when it's one that isn't
 /// bundled. The names are SAUCE's: `IBM VGA`, `IBM VGA50`, `IBM EGA43`, `Amiga Topaz 1` and
-/// so on. No name is the 25-line screen's font.
+/// so on. No name is the 25-line screen's font, and `IBM EGA` the EGA's of 14 rows.
 fn font_named(name: &str) -> (Font, Option<String>) {
     let lower = name.to_ascii_lowercase();
     if lower.starts_with("ibm vga50") || lower.starts_with("ibm ega43") {
         return (Font::vga8(), None);
+    }
+    if lower.starts_with("ibm ega") {
+        return (Font::vga14(), None);
     }
     let missing = !(lower.is_empty() || lower.starts_with("ibm"));
     (Font::vga16(), missing.then(|| name.to_string()))
@@ -330,7 +334,12 @@ impl Art {
     /// The size the picture is meant to be seen at: its own pixels, and taller for a DOS screen.
     pub fn size(&self, look: Look) -> (u32, u32) {
         let (width, height) = self.native_size(look);
-        let (times, over) = look.stretch();
+        // The EGA's screen of 350 lines has taller pixels still: 640 by 350 fills the same 4:3.
+        let (times, over) = match (look.dos_aspect, self.font.height(), look.nine) {
+            (true, 14, false) => (48, 35),
+            (true, 14, true) => (54, 35),
+            _ => look.stretch(),
+        };
         let stretched = (height as u64 * times as u64 + over as u64 / 2) / over as u64;
         (width, stretched.min(u32::MAX as u64) as u32)
     }
@@ -543,6 +552,8 @@ mod tests {
         assert_eq!(named("IBM VGA").font.height(), 16);
         assert_eq!(named("IBM VGA50").font.height(), 8);
         assert_eq!(named("IBM EGA43").font.height(), 8);
+        assert_eq!(named("IBM EGA").font.height(), 14);
+        assert_eq!(named("IBM EGA 437").font.height(), 14);
         assert_eq!(named("").missing_font, None);
         assert_eq!(named("IBM VGA 850").missing_font, None);
         let amiga = named("Amiga Topaz 2+");
@@ -556,6 +567,9 @@ mod tests {
         let mut small = xbin_header(1, 1, 8, 0);
         small.extend(b"a\x07");
         assert_eq!(open_as(Format::Xbin, &small).font.height(), 8);
+        let mut ega = xbin_header(1, 1, 14, 0);
+        ega.extend(b"a\x07");
+        assert_eq!(open_as(Format::Xbin, &ega).font.height(), 14);
         let mut usual = xbin_header(1, 1, 16, 0);
         usual.extend(b"a\x07");
         assert_eq!(open_as(Format::Xbin, &usual).font.height(), 16);
@@ -637,6 +651,21 @@ mod tests {
         let mut xb = xbin_header(1, 1, 16, 0);
         xb.extend(b"a\x07");
         assert_eq!(dos(Format::Xbin, &xb), (false, false));
+    }
+
+    /// A piece in the EGA's font of 14 rows is for its screen of 350 lines: 640 by 350 shown
+    /// as 640 by 480.
+    #[test]
+    fn the_ega_screen_is_stretched_more() {
+        let record = sauce::record(sauce::CHARACTER, 1, [80, 25], 0b01010, "IBM EGA");
+        let screen = open_as(
+            Format::Ansi,
+            &with_record(&[&b"\x1b[25;80H"[..], b"x"].concat(), record),
+        );
+        let look = screen.look();
+        assert_eq!((look.nine, look.dos_aspect), (false, true));
+        assert_eq!(screen.native_size(look), (640, 350));
+        assert_eq!(screen.size(look), (640, 480));
     }
 
     /// An XBIN keeps 8-pixel cells even when it's old: only its aspect follows the year.

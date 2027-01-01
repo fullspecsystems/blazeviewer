@@ -27,5 +27,5 @@ libansilove's font table, which has the text mode's narrow letters (see the font
 
 ## Not built yet
 
-Blinking in time, playing at modem speed, VT100 animations, the Amiga fonts, the 8 by 14 font, and a ZIP's
-`FILE_ID.DIZ` as its card.
+Blinking in time, playing at modem speed, VT100 animations, and a ZIP's `FILE_ID.DIZ` as its card. The Amiga
+fonts are traced and left out (see the fonts' README).

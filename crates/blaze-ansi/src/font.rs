@@ -4,6 +4,8 @@
 
 use std::borrow::Cow;
 
+#[path = "fonts/vga_8x14.rs"]
+mod vga_8x14;
 #[path = "fonts/vga_8x16.rs"]
 mod vga_8x16;
 #[path = "fonts/vga_8x8.rs"]
@@ -29,6 +31,15 @@ impl Font {
         Font {
             height: 16,
             glyphs: Cow::Borrowed(&vga_8x16::VGA_8X16),
+            narrow: None,
+        }
+    }
+
+    /// VGA's 8 by 14, the font of the EGA's 25 lines.
+    pub fn vga14() -> Font {
+        Font {
+            height: 14,
+            glyphs: Cow::Borrowed(&vga_8x14::VGA_8X14),
             narrow: None,
         }
     }
@@ -118,6 +129,10 @@ mod tests {
             "c7dd5990fa5401649cf69e9bbb4c8a51f86865939b9318281a27de7f314eda3a"
         );
         assert_eq!(
+            sha256(&vga_8x14::VGA_8X14),
+            "657ca6588b6bf729f0ed71a3d3c781a465bd30cdfb11eb5fc7e27594c0717ea1"
+        );
+        assert_eq!(
             sha256(&vga_8x8::VGA_8X8),
             "75c79a7e7fa423dda67ec6d6d76cec86b63f85677726368750c75b0920ddf319"
         );
@@ -125,7 +140,7 @@ mod tests {
 
     #[test]
     fn a_full_block_is_full_and_a_space_is_empty() {
-        for font in [Font::vga16(), Font::vga8()] {
+        for font in [Font::vga16(), Font::vga14(), Font::vga8()] {
             assert_eq!(font.glyphs(), 256);
             assert!(font.glyph(0xDB, false).iter().all(|&row| row == 0xFF));
             assert!(font.glyph(0x20, false).iter().all(|&row| row == 0));

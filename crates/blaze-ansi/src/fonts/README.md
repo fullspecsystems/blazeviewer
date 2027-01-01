@@ -4,10 +4,10 @@ Every font here is a table of bitmaps that someone else drew. Before one goes in
 it to a source that says what may be done with it, and write that down here. If nothing says so,
 leave the font out.
 
-## VGA 8x16 and 8x8 (`vga_8x16.rs`, `vga_8x8.rs`)
+## VGA 8x16, 8x14 and 8x8 (`vga_8x16.rs`, `vga_8x14.rs`, `vga_8x8.rs`)
 
-IBM drew them for the VGA's ROM in 1987. The tables here are `vgafont16` and `vgafont8` from the VGA
-BIOS that Bochs, QEMU and SeaBIOS share, which begins:
+IBM drew them for the VGA's ROM in 1987. The tables here are `vgafont16`, `vgafont14` and `vgafont8` from
+the VGA BIOS that Bochs, QEMU and SeaBIOS share, which begins:
 
 > These fonts come from ftp://ftp.simtel.net/pub/simtelnet/msdos/screen/fntcol16.zip
 > The package is (c) by Joseph Gil
@@ -18,6 +18,7 @@ BIOS that Bochs, QEMU and SeaBIOS share, which begins:
 | Taken from | `vgafonts.h` of <https://github.com/qemu/vgabios>, last changed in `4b4e3d35` (2002), fetched 1 January 2027 |
 | The same tables | `vgasrc/vgafonts.c` of <https://github.com/coreboot/seabios>, last changed in `2f2ec113` (2016) |
 | SHA-256 of the 4,096 bytes of 8x16 | `c7dd5990fa5401649cf69e9bbb4c8a51f86865939b9318281a27de7f314eda3a` |
+| SHA-256 of the 3,584 bytes of 8x14 | `657ca6588b6bf729f0ed71a3d3c781a465bd30cdfb11eb5fc7e27594c0717ea1` |
 | SHA-256 of the 2,048 bytes of 8x8 | `75c79a7e7fa423dda67ec6d6d76cec86b63f85677726368750c75b0920ddf319` |
 
 `font.rs` has a test that the tables still are these.

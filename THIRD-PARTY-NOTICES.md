@@ -305,7 +305,7 @@ acknowledgement.
 
 ## VGA fonts (scene art) — public domain
 
-ANSI art, BinaryText, XBIN and DOS text are drawn in **VGA's 8x16 and 8x8 fonts**, embedded as data
+ANSI art, BinaryText, XBIN and DOS text are drawn in **VGA's 8x16, 8x14 and 8x8 fonts**, embedded as data
 in `crates/blaze-ansi/src/fonts` (task #173). IBM drew them for the VGA's ROM. The tables are the
 ones in the VGA BIOS that Bochs, QEMU and SeaBIOS share (`vgafonts.h`), which says they come from
 Joseph Gil's `fntcol16.zip` and that "the individual fonts are public domain". No license text is
