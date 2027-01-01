@@ -317,12 +317,32 @@ Copy-Item $Exe (Join-Path $Stage "blazeviewer.exe") -Force
 #       next FFmpeg bump, and "silently" here means shipping a package that cannot start.
 #       vpk signs DLLs in the pack dir by default (we never pass --signSkipDll), so staging them
 #       is also what gets them signed.
+# dumpbin's answer for one file, or the build stops: its processor ("8664" for x64, "AA64" for ARM64) and the DLLs it
+# imports, delay-loaded ones included. Every walk below asks through here. It used to read dumpbin's output without asking
+# whether dumpbin had worked: a file it couldn't read printed no imports, and so seemed to need nothing (Codex,
+# 2027-01-01). So a non-zero exit, a listing without its closing Summary, or one without a processor throws.
+function Get-PeInfo([string]$Path) {
+    $out = @(& dumpbin /nologo /headers /dependents $Path 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { throw "dumpbin failed on $Path (exit $LASTEXITCODE): $($out | Select-Object -Last 1)" }
+    if (-not ($out -match '^\s+Summary\s*$')) { throw "dumpbin's listing of $Path ended before its Summary." }
+    $machine = $out | Select-String -Pattern '^\s+([0-9A-F]+) machine \(' | Select-Object -First 1
+    if (-not $machine) { throw "dumpbin named no processor for $Path." }
+    $imports = [System.Collections.Generic.List[string]]::new()
+    $inList = $false
+    foreach ($line in $out) {
+        if ($line -match '^\s+Image has the following (delay load )?dependencies:\s*$') { $inList = $true; continue }
+        if (-not $inList) { continue }
+        if ($line -match '^\s{4}(\S+\.dll)\s*$') { $imports.Add($Matches[1]) }
+        elseif ($line -match '\S') { $inList = $false }
+    }
+    [pscustomobject]@{ Machine = $machine.Matches[0].Groups[1].Value; Imports = $imports }
+}
+$Machine = @{ x64 = "8664"; arm64 = "AA64" }[$Arch]
+
 $VcpkgBin = Join-Path $env:VCPKG_ROOT "installed\$Triplet\bin"
 $dllSeen = @{}
 $dllQueue = [System.Collections.Queue]::new()
-& dumpbin /nologo /dependents $Exe | ForEach-Object {
-    if ($_ -match '^\s{4}(\S+\.dll)\s*$') { $dllQueue.Enqueue($Matches[1]) }
-}
+(Get-PeInfo $Exe).Imports | ForEach-Object { $dllQueue.Enqueue($_) }
 while ($dllQueue.Count) {
     $d = $dllQueue.Dequeue()
     if ($dllSeen.ContainsKey($d.ToLower())) { continue }
@@ -331,9 +351,7 @@ while ($dllQueue.Count) {
     if (-not (Test-Path $src)) { continue }
     $dllSeen[$d.ToLower()] = $true
     Copy-Item $src $Stage -Force
-    & dumpbin /nologo /dependents $src | ForEach-Object {
-        if ($_ -match '^\s{4}(\S+\.dll)\s*$') { $dllQueue.Enqueue($Matches[1]) }
-    }
+    (Get-PeInfo $src).Imports | ForEach-Object { $dllQueue.Enqueue($_) }
 }
 if ($dllSeen.Count -eq 0) {
     throw "No vcpkg DLLs were staged. The exe imports none, which means it was built against the STATIC triplet — that build cannot ship (LGPL relink, task #77). Check PB_VCPKG_STATIC is unset and that $Triplet is the DLL tree."
@@ -397,9 +415,8 @@ Get-ChildItem $RedistArch -Directory -ErrorAction SilentlyContinue |
 if (-not $Runtime.ContainsKey("vcruntime140.dll")) { throw "No VC++ runtime in $RedistArch. Install the MSVC $Arch build tools in Visual Studio." }
 $runtimeNeeded = @{}
 Get-ChildItem $Stage -File | Where-Object Extension -in ".exe", ".dll" | ForEach-Object {
-    & dumpbin /nologo /dependents $_.FullName | ForEach-Object {
-        if ($_ -match '^\s{4}(\S+\.dll)\s*$' -and $Runtime.ContainsKey($Matches[1].ToLower())) { $runtimeNeeded[$Matches[1].ToLower()] = $true }
-    }
+    (Get-PeInfo $_.FullName).Imports | Where-Object { $Runtime.ContainsKey($_.ToLower()) } |
+        ForEach-Object { $runtimeNeeded[$_.ToLower()] = $true }
 }
 if ($importsWhisper -and $Arch -eq "x64") { $runtimeNeeded["vcomp140.dll"] = $true }
 if (-not $runtimeNeeded.ContainsKey("vcruntime140.dll")) { throw "dumpbin found no VC++ runtime import in $Exe, so the walk above is broken." }
@@ -414,15 +431,17 @@ Write-Host "==> staged the VC++ runtime from ${RedistArch}: $(($runtimeNeeded.Ke
 #       place that sees the gap before a user does (0.12.0 on a Windows 10 PC without it). The VC++ runtime and its
 #       debug builds never count as Windows', even where this box's System32 has them; API sets (api-ms-*, ext-ms-*)
 #       do. It can't tell a DLL that only newer Windows has: that still needs a try on the oldest Windows we support.
+#       Every file must also be for this package's processor: an x64 DLL in the ARM64 package starts nowhere.
 $System32 = Join-Path $env:SystemRoot "System32"
 $packaged = @{}
 Get-ChildItem $Stage -File | ForEach-Object { $packaged[$_.Name.ToLower()] = $true }
 $unresolved = [System.Collections.Generic.List[string]]::new()
 Get-ChildItem $Stage -File | Where-Object Extension -in ".exe", ".dll" | ForEach-Object {
     $file = $_.Name
-    & dumpbin /nologo /dependents $_.FullName | ForEach-Object {
-        if ($_ -notmatch '^\s{4}(\S+\.dll)\s*$') { return }
-        $d = $Matches[1].ToLower()
+    $pe = Get-PeInfo $_.FullName
+    if ($pe.Machine -ne $Machine) { $unresolved.Add("$file is for processor $($pe.Machine), not $Arch ($Machine)") }
+    $pe.Imports | ForEach-Object {
+        $d = $_.ToLower()
         if ($packaged.ContainsKey($d) -or $d -like "api-ms-*" -or $d -like "ext-ms-*") { return }
         $vcRuntime = $Runtime.ContainsKey($d) -or $d -match '^(vcruntime|msvcp|vcomp|concrt|vccorlib|mfc|ucrtbased)'
         if (-not $vcRuntime -and (Test-Path (Join-Path $System32 $d))) { return }
@@ -430,7 +449,7 @@ Get-ChildItem $Stage -File | Where-Object Extension -in ".exe", ".dll" | ForEach
     }
 }
 if ($unresolved.Count) {
-    throw "The package would not start on a PC without these DLLs:`n  $($unresolved -join "`n  ")`nStage them (6a-6a'') or drop the import."
+    throw "The package would not start everywhere:`n  $($unresolved -join "`n  ")`nStage what's missing (6a-6a''), drop the import, or take the file for the right processor."
 }
 Write-Host "==> every import in the package is in it or part of Windows"
 
