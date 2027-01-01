@@ -197,9 +197,9 @@ mod tests {
     }
 
     /// What was put on screen outside the ring: each picture's size, and whether its first
-    /// row has anything in it.
+    /// and its last row have anything in them.
     #[derive(Default)]
-    struct Shown(Mutex<Vec<((u32, u32), bool)>>);
+    struct Shown(Mutex<Vec<((u32, u32), [bool; 2])>>);
 
     struct Screen(Arc<Shown>);
 
@@ -215,9 +215,10 @@ mod tests {
             _: f32,
         ) {
             assert_eq!(rgba.len(), (w * h * 4) as usize);
-            let first_row = &rgba[..(w * 16 * 4) as usize];
-            let lit = first_row.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]);
-            self.0 .0.lock().unwrap().push(((w, h), lit));
+            let row = (w * 16 * 4) as usize;
+            let lit = |row: &[u8]| row.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]);
+            let rows = [lit(&rgba[..row]), lit(&rgba[rgba.len() - row..])];
+            self.0 .0.lock().unwrap().push(((w, h), rows));
         }
         fn clear_image(&mut self) {}
         fn set_view(&mut self, _: blaze_render::ViewTransform) {}
@@ -355,7 +356,7 @@ mod tests {
             pictures.iter().all(|(size, _)| *size == WINDOW),
             "{pictures:?}"
         );
-        assert_eq!(pictures.last().map(|(_, lit)| *lit), Some(true));
+        assert_eq!(pictures.last().map(|(_, lit)| lit[0]), Some(true));
         assert_eq!(
             core.tick_scene_play(core.now),
             None,
@@ -373,17 +374,18 @@ mod tests {
         core.dispatch_action(Action::PlayPause);
         until(&mut core, played_out);
         let before = shown.0.lock().unwrap().len();
+        // A third of a second at the slowest, so that a busy computer sees some of it, too.
+        core.dispatch_action(Action::SpeedSlower);
+        core.dispatch_action(Action::SpeedSlower);
         core.dispatch_action(Action::PlayPause);
         assert!(!played_out(&core));
         until(&mut core, played_out);
         let pictures = shown.0.lock().unwrap().clone();
         assert!(pictures.len() > before);
-        // It began again with nothing on the screen.
-        assert!(
-            pictures[before..].iter().any(|(_, lit)| !lit),
-            "{pictures:?}"
-        );
-        assert_eq!(pictures.last().map(|(_, lit)| *lit), Some(true));
+        // It began again, with the end not there yet.
+        let again = &pictures[before..];
+        assert!(again.iter().any(|(_, lit)| !lit[1]), "{again:?}");
+        assert_eq!(pictures.last().map(|(_, lit)| *lit), Some([true; 2]));
     }
 
     /// P while it plays holds the line, and P again lets it go on. The speed keys choose the

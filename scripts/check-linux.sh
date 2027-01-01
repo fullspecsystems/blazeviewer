@@ -65,7 +65,7 @@ FEATURES="blaze-app/ffvideo,blaze-app/livephoto,blaze-app/libheif,blaze-app/linu
     echo '== clippy -D warnings (full workspace) =='
     cargo clippy --locked --all-targets $CLIPPY_PKGS --features $FEATURES -- -D warnings
     echo '== tests =='
-    cargo test --locked $TEST_PKGS --features $FEATURES
+    cargo test --locked --no-fail-fast $TEST_PKGS --features $FEATURES
     echo '== release build =='
     cargo build --release --locked -p blaze-app --features ffvideo,livephoto,libheif,linux-pdf
   "
