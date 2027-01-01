@@ -20,6 +20,7 @@ with any pre-release suffix carried only by the tag.
   two seconds on Windows. On a USB stick, a card or a network drive, Windows shows what Explorer does there, and everything else when you come back to Blaze.
 - Moving, copying or deleting many files, or large ones, says how far it is, and Esc stops it. What has arrived stays and can be undone, and the rest
   stays where it was.
+- Drag the edge of Browse far enough to the left, and its sidebar goes. What stays is a narrow strip with your files. On the Mac, View > Show Sidebar brings the sidebar back.
 - On Windows, the drives are under This PC in the sidebar with their names, and one you plug in or unplug shows up or goes at once.
 - On Windows and Linux, a mouse's back and forward side buttons go back and forward in Browse, as in Explorer, and to the previous and the next photo
   over the picture.
