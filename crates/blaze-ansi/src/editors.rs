@@ -24,6 +24,8 @@ pub(crate) struct Drawn {
 const ADF_COLOURS: usize = 64 * 3;
 const FONT: usize = 256 * 16;
 const ADF_CELLS: usize = 1 + ADF_COLOURS + FONT;
+/// An Artworx file is as wide as the screen it was drawn on.
+const ADF_COLUMNS: u32 = 80;
 /// Which of an EGA's 64 colours the 16 of a text screen are.
 const EGA: [usize; 16] = [0, 1, 2, 3, 4, 5, 20, 7, 56, 57, 58, 59, 60, 61, 62, 63];
 
@@ -40,6 +42,10 @@ pub(crate) fn read_adf(body: &[u8], limits: &Limits) -> Result<Drawn, Error> {
     if !is_adf(body) || body.len() < ADF_CELLS {
         return Err(Error::Malformed("not an Artworx file"));
     }
+    // Its rows are 80 columns, whatever is allowed.
+    if limits.max_columns < ADF_COLUMNS {
+        return Err(Error::TooLarge);
+    }
     let mut colours = palette::VGA;
     for (colour, &of_64) in colours.iter_mut().zip(&EGA) {
         let at = 1 + of_64 * 3;
@@ -52,7 +58,7 @@ pub(crate) fn read_adf(body: &[u8], limits: &Limits) -> Result<Drawn, Error> {
         [pairs @ .., 0x1A] if pairs.len().is_multiple_of(2) => pairs,
         _ => cells,
     };
-    let canvas = pairs(cells, 80, limits, body.len())?;
+    let canvas = pairs(cells, ADF_COLUMNS, limits, body.len())?;
     Ok(Drawn {
         canvas,
         font,
