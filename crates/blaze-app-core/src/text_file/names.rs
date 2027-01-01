@@ -374,6 +374,12 @@ const CODE_NAMES: &[&str] = &[
     "configure",
 ];
 
+/// Every ending that a text is known by.
+pub fn endings() -> impl Iterator<Item = &'static str> {
+    let all = [DOCUMENTS, DATA, CODE];
+    all.into_iter().flatten().copied()
+}
+
 /// What a file called `name` holds, if that's text. `name` may have folders in front. It doesn't know about pictures, songs or films
 /// that share an ending with a program's source, so ask about those first.
 pub fn kind_of(name: &str) -> Option<TextKind> {
