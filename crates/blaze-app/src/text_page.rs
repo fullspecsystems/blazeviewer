@@ -198,7 +198,17 @@ pub struct TextPage {
     legible: bool,
     /// Whose text was drawn last.
     of: Option<TextOf>,
+    /// The text that the mouse and the fingers are on.
+    touched: Option<Side>,
     reader: access::Reader,
+}
+
+/// A file, and which side of it: its page, or what's in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Side {
+    of: TextOf,
+    page: u64,
+    source: Option<bool>,
 }
 
 /// What [`TextPage::follow`] has done.
@@ -244,6 +254,7 @@ impl TextPage {
             said: None,
             legible: false,
             of: None,
+            touched: None,
             reader: Default::default(),
         }
     }
@@ -268,8 +279,8 @@ impl TextPage {
         let was = self.drawn.is_some();
         if !core.text_presented() {
             (self.drawn, self.said) = (None, None);
-            (self.held, self.hot, self.sideways) = (None, false, 0.0);
-            (self.glides, self.spread, self.of) = (None, 1.0, None);
+            self.let_go();
+            (self.hot, self.of) = (false, None);
             self.markdown.leave(&mut self.renderer);
             return Followed {
                 changed: was,
@@ -284,6 +295,16 @@ impl TextPage {
                 legible: self.legible,
             };
         };
+        let side = Side {
+            of,
+            page: core.text_page_number(),
+            source: core.text_shows_source(),
+        };
+        if self.touched.replace(side) != Some(side) {
+            // What somebody began in the one before ends there.
+            self.let_go();
+            self.touched = Some(side);
+        }
         let page = Rect::from_min_max(
             pos2(window.insets.left as f32, window.insets.top as f32),
             pos2(
@@ -683,6 +704,7 @@ impl TextPage {
             return false;
         }
         self.stop();
+        self.cancel();
         let at = (x as f32, y as f32);
         if self.is_bar_at(x, y) {
             let Some((_, frame, place)) = &self.drawn else {
@@ -781,9 +803,30 @@ impl TextPage {
         }
     }
 
-    /// The button is up here. Returns the link that was clicked.
-    pub fn clicked(&mut self, x: f64, y: f64) -> Option<String> {
-        self.markdown.release(self.fonts.pages()?, point(x, y))
+    /// The button is up, and the mouse is there. Returns whether the page had it, and the link that was clicked.
+    pub fn release(&mut self, at: Option<(f64, f64)>) -> (bool, Option<String>) {
+        let held = self.held.take();
+        let pressed = at.filter(|_| matches!(held, Some(Held::Selects(..))));
+        let link = match (pressed, self.fonts.pages()) {
+            (Some((x, y)), Some(font)) => self.markdown.release(font, point(x, y)),
+            _ => None,
+        };
+        self.markdown.cancel();
+        (held.is_some(), link)
+    }
+
+    /// Nobody will let go of the button over this page any more: the window has lost the mouse.
+    pub fn cancel(&mut self) {
+        self.held = None;
+        self.markdown.cancel();
+    }
+
+    /// Another text is there, or none. Nothing goes on in it that began in the last one.
+    fn let_go(&mut self) {
+        self.cancel();
+        self.stop();
+        (self.touched, self.clicked) = (None, None);
+        (self.spread, self.sideways) = (1.0, 0.0);
     }
 
     /// Go to a heading of the page.
@@ -799,11 +842,6 @@ impl TextPage {
             Some(font) => Looker::Page(&mut self.markdown, font),
             None => Looker::Text(core),
         }
-    }
-
-    /// The button is up again, or the window has lost the mouse. Returns whether the page had it.
-    pub fn release(&mut self) -> bool {
-        self.held.take().is_some()
     }
 
     /// The mouse has left the window.

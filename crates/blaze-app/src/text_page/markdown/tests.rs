@@ -388,6 +388,41 @@ fn how_long_a_long_page_takes() {
 }
 
 /// As in plain text: what was found last is selected when the field is closed, so that somebody can copy it or read on from there.
+/// The window lost the mouse while the button was down on a link, or it went down on the scroll bar after that. Wherever it comes up now,
+/// no browser opens.
+#[test]
+fn a_link_isnt_followed_after_the_mouse_was_lost() {
+    use super::super::tests::screen;
+    use super::super::Held;
+    let (Some(b), Some(mut screen)) = (bench(TEXT, 1600.0, 2400.0), screen("")) else {
+        return;
+    };
+    let mut b = b;
+    let at = b.at("a link");
+    let there = Some((f64::from(at.x), f64::from(at.y)));
+    screen.page.fonts.put_for_pages("", b.font.font);
+    screen.page.markdown = b.page;
+    let page = &mut screen.page;
+    let press = |page: &mut super::super::TextPage| {
+        let font = page.fonts.pages().unwrap();
+        page.markdown.press(font, at, 1, false);
+        page.held = Some(Held::Selects((at.x, at.y), None));
+    };
+    press(page);
+    let link = Some("https://example.com".to_string());
+    assert_eq!(page.release(there), (true, link));
+    assert_eq!(page.release(there), (false, None), "only once");
+    press(page);
+    page.cancel();
+    assert_eq!(page.release(there), (false, None));
+    press(page);
+    page.held = Some(Held::Thumb(3.0));
+    assert_eq!(page.release(there), (true, None), "it was the scroll bar");
+    press(page);
+    assert_eq!(page.release(None), (true, None));
+    assert_eq!(page.release(there), (false, None));
+}
+
 #[test]
 fn what_was_found_stays_selected() {
     let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {

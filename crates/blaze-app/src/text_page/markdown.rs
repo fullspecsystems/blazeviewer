@@ -430,6 +430,11 @@ impl Markdown {
         same.then(|| self.sheet.links[link as usize].clone())
     }
 
+    /// The button that went down on a link won't come up there.
+    pub fn cancel(&mut self) {
+        self.pressed = None;
+    }
+
     /// A link leads to this heading.
     pub fn go_to(&mut self, font: &mut Opened, heading: &str) {
         if let Some(piece) = self.sheet.anchors.get(heading).copied() {
