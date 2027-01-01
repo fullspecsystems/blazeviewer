@@ -11,8 +11,8 @@
 //! would delete them itself, before the core has done anything.
 //!
 //! What's shown is what's done: the shell's drag image says "Move to …" or "Copy to …" from a drop description on the
-//! data object, set here by what the core will do, also where the effect that Windows allows is only Copy (a drag
-//! that began in Browse offers other programs no more than that).
+//! data object, set here by what the core will do, also where the effect that Windows allows is only Copy, as for a
+//! folder of the sidebar.
 
 use std::path::{Path, PathBuf};
 
@@ -373,7 +373,7 @@ unsafe fn offers_shell_items(data: &IDataObject) -> bool {
 
 /// The files of a plain list (CF_HDROP), as they're written there. Which are folders isn't known without asking the
 /// drive; the clipboard's own list (`file_clipboard::recognised`) and Browse's rows mark those it knows.
-unsafe fn dropped_files(data: &IDataObject) -> Vec<PathBuf> {
+pub(super) unsafe fn dropped_files(data: &IDataObject) -> Vec<PathBuf> {
     use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
     use windows::Win32::System::Ole::{ReleaseStgMedium, CF_HDROP};
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};

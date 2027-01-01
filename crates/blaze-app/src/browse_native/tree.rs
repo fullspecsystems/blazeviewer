@@ -494,6 +494,37 @@ impl Tree {
     }
 }
 
+/// How wide the tree's icons are.
+fn icon_width(h: HWND) -> i32 {
+    let images = send(h, TVM_GETIMAGELIST, TVSIL_NORMAL, 0);
+    let (mut w, mut hh) = (16, 16);
+    if images != 0 {
+        // SAFETY: the tree's own image list.
+        unsafe {
+            let _ = windows::Win32::UI::Controls::ImageList_GetIconSize(
+                windows::Win32::UI::Controls::HIMAGELIST(images),
+                Some(&mut w),
+                Some(&mut hh),
+            );
+        }
+    }
+    w
+}
+
+/// Where the row under a point of the tree is, with its icon: the picture of it while it's dragged.
+pub(super) fn place_of(h: HWND, at: POINT) -> Option<RECT> {
+    let (_, item) = hit_at(h, at.x, at.y)?;
+    let mut text = RECT::default();
+    // TVM_GETITEMRECT takes the item in the rectangle's place and, told so, gives the text's bounds.
+    // SAFETY: a rectangle that lives through the call.
+    unsafe { std::ptr::write(&mut text as *mut RECT as *mut isize, item) };
+    if send(h, TVM_GETITEMRECT, 1, &mut text as *mut _ as isize) == 0 {
+        return None;
+    }
+    text.left -= icon_width(h) + 4;
+    Some(text)
+}
+
 /// The folder under a point of the tree, and its item, for a drop: a folder, a pin, a user folder or a drive.
 pub(super) fn hit_at(h: HWND, x: i32, y: i32) -> Option<(PathBuf, isize)> {
     let mut info = TVHITTESTINFO {
@@ -685,20 +716,7 @@ fn on_button_slot(h: HWND, item: isize, x: i32) -> bool {
     if send(h, TVM_GETITEMRECT, 1, &mut text as *mut _ as isize) == 0 {
         return false;
     }
-    let images = send(h, TVM_GETIMAGELIST, TVSIL_NORMAL, 0);
-    let mut icon = 16;
-    if images != 0 {
-        let (mut w, mut hh) = (16, 16);
-        // SAFETY: the tree's own image list.
-        unsafe {
-            let _ = windows::Win32::UI::Controls::ImageList_GetIconSize(
-                windows::Win32::UI::Controls::HIMAGELIST(images),
-                Some(&mut w),
-                Some(&mut hh),
-            );
-        }
-        icon = w;
-    }
+    let icon = icon_width(h);
     const TVM_GETINDENT: u32 = 0x1106;
     let indent = send(h, TVM_GETINDENT, 0, 0) as i32;
     let icon_left = text.left - icon - 3;
