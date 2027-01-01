@@ -233,6 +233,125 @@ fn no_command_takes_an_archive_while_its_card_is_from_memory() {
     assert_eq!(core.displayed_item_for_file_action(), Some(0));
 }
 
+/// The commands that don't ask about the file on screen: Move Checked To takes the checked files, a row's Trash the rows,
+/// and P goes into the archive. With the archive's card from memory, each of them acted on whatever had its name by then
+/// (the third look at the repairs, 2027-01-01). They ask by the archive's path now, and wait for the worker's answer too.
+#[test]
+fn no_command_by_another_way_takes_an_archive_with_a_card_from_memory() {
+    use super::super::batch::tests::rig;
+    let red: &[Packed] = &[("a.jpg", b"a"), ("FILE_ID.DIZ", b"RED")];
+    let mut r = rig("card", &["pack.zip", "other.zip", "photo.jpg"]);
+    let photos = r.dir.0.join("photos");
+    for name in ["pack.zip", "other.zip"] {
+        packed(&photos.join(name), red);
+        aged(&photos.join(name), 60);
+    }
+    let at = |r: &super::super::batch::tests::Rig, name: &str| {
+        r.deck().iter().position(|n| n == name).unwrap()
+    };
+    let (pack, other) = (at(&r, "pack.zip"), at(&r, "other.zip"));
+    show(&mut r.core, pack);
+    settled(&mut r.core);
+    show(&mut r.core, other);
+    settled(&mut r.core);
+    show(&mut r.core, pack);
+    assert!(r.core.archive_card_is_unconfirmed());
+    // Checked, and moved with the checked files: not now.
+    r.select(&["pack.zip", "photo.jpg"]);
+    r.core.sort_selected(0);
+    assert!(!r.core.batch_running());
+    assert!(r.files("photos").contains(&"pack.zip".to_string()));
+    // Nor does P go into it.
+    r.core.effects.clear();
+    r.core.toggle_play_pause();
+    let opens =
+        |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginArchiveOpen { .. });
+    assert!(!r.core.effects.iter().any(opens), "it went in");
+    // Once the worker has said that it's the same file, both do what they always did.
+    settled(&mut r.core);
+    r.core.sort_selected(0);
+    r.settle();
+    assert_eq!(r.files("keepers"), ["pack.zip", "photo.jpg"]);
+}
+
+/// A share that has stopped answering never says whether the archive is still the one the card is about. Nobody waits for
+/// it for good: the card from memory stayed up, and no command took the file, for as long as the share said nothing (the
+/// third look at the repairs, 2027-01-01). After a while without an answer the card says that it doesn't know what's in
+/// the archive, which is true, and nothing is remembered of it. A silence is never taken for "it's the same file".
+#[test]
+fn a_share_that_doesnt_answer_gets_an_honest_card() {
+    let red: &[Packed] = &[("a.jpg", b"a"), ("FILE_ID.DIZ", b"RED")];
+    let (_dir, mut core) = archives(&[("pack.zip", red), ("other.zip", red)]);
+    settled(&mut core);
+    show(&mut core, 1);
+    settled(&mut core);
+    show(&mut core, 0);
+    // The worker that asks hangs: whoever has the other end of this never says anything.
+    let (_hangs, answer) = std::sync::mpsc::channel();
+    let at = core.archive_to_look_into().unwrap().0;
+    core.archive_look.looking = Some(Looking {
+        at: at.clone(),
+        deck: core.content_gen,
+        answer,
+        progress: Default::default(),
+        off: Default::default(),
+        since: core.now,
+        done: 0,
+    });
+    assert!(core.archive_card_is_unconfirmed());
+    assert!(core.tick_archive_look(core.now).is_some());
+    let told = |e: &&contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+    core.effects.clear();
+    // Still nothing, and it's been too long.
+    core.now += QUIET;
+    assert_eq!(
+        core.tick_archive_look(core.now),
+        None,
+        "nobody is woken for it again"
+    );
+    assert_eq!(core.door_card().unwrap().contents, Contents::Unknown);
+    assert_eq!(core.door_diz(), None);
+    assert!(
+        !core.archive_card_is_unconfirmed(),
+        "the card says nothing that could mislead"
+    );
+    assert!(
+        !core.archive_look.known.contains_key(&at),
+        "and nothing is remembered"
+    );
+    assert_eq!(core.effects.iter().filter(told).count(), 1);
+    assert_eq!(core.displayed_item_for_file_action(), Some(0));
+    // While it stays on screen nobody asks again. Whoever comes back to it does.
+    assert!(core.archive_look.looking.is_none());
+    assert_eq!(core.tick_archive_look(core.now), None);
+    show(&mut core, 1);
+    settled(&mut core);
+    show(&mut core, 0);
+    assert!(matches!(settled(&mut core), Contents::Known(_)));
+
+    // A worker that's slow and getting on isn't one that hangs.
+    show(&mut core, 1);
+    settled(&mut core);
+    show(&mut core, 0);
+    let (_slow, answer) = std::sync::mpsc::channel();
+    let progress = Arc::new(OpenProgress::new());
+    core.archive_look.looking = Some(Looking {
+        at,
+        deck: core.content_gen,
+        answer,
+        progress: progress.clone(),
+        off: Default::default(),
+        since: core.now,
+        done: 0,
+    });
+    for step in 1..=4 {
+        core.now += QUIET / 2;
+        progress.add_done(step);
+        assert!(core.tick_archive_look(core.now).is_some(), "step {step}");
+    }
+    assert!(core.archive_look.looking.is_some());
+}
+
 /// An answer is about the stay it was asked for. One that was asked for before the deck was made anew says what's in
 /// the file, which is kept, but it doesn't confirm the card of the new deck: that one asks for itself.
 #[test]

@@ -368,6 +368,13 @@ impl AppCore {
             }
             return;
         }
+        // An archive whose card is on screen from memory may be another file by now (`archive_look`): nothing takes it until a worker has asked.
+        if files
+            .iter()
+            .any(|(_, path)| self.card_is_unconfirmed_for(path))
+        {
+            return;
+        }
         let copies = |what: &What| {
             let copy = SortMode::Copy;
             matches!(what, What::File { mode, .. } if *mode == copy)
