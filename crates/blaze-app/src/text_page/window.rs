@@ -231,7 +231,7 @@ impl App {
         text_menu::State::of(&self.core, self.text_find.finds())
     }
 
-    /// Windows' menus are filled once and not when they open, so this looks whether View > Text and Rotate still say what's true.
+    /// Whether View > Text and Rotate still say what's true. If not, they're filled again when somebody opens the menu.
     pub(crate) fn refresh_text_menu(&mut self) {
         let Some(items) = self.text_menu.as_ref() else {
             return;
@@ -245,8 +245,13 @@ impl App {
         if self.text_menu_shows == now {
             return;
         }
-        if let Some((state, keys)) = &now {
-            items.show(state.as_ref(), keys);
+        if let Some((state, keys)) = now.clone() {
+            let items = items.clone();
+            let fill = move || items.show(state.as_ref(), &keys);
+            #[cfg(windows)]
+            crate::menu_native::before_opening(fill);
+            #[cfg(not(windows))]
+            fill();
         }
         self.text_menu_shows = now;
     }

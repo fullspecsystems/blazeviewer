@@ -1056,6 +1056,7 @@ pub fn fill_quick_sort(
 }
 
 /// What goes by the text on the screen.
+#[derive(Clone)]
 pub struct TextItems {
     /// View > Text.
     sub: Submenu,
