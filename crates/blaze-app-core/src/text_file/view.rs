@@ -547,28 +547,7 @@ impl View {
         let first = position.floor() as usize;
         // Less than a thousandth of a line is only rounding.
         let count = (self.height + position.fract() - 0.001).ceil() as usize;
-        let selected = self.selected();
-        let mut lines = Vec::with_capacity(count);
-        let mut above = 0;
-        for line in &window.lines {
-            let tall = line.tall();
-            let on_screen = above + tall > first;
-            let found = if on_screen {
-                self.found_in(line)
-            } else {
-                Vec::new()
-            };
-            for n in first.saturating_sub(above)..tall {
-                if above + n >= first + count {
-                    break;
-                }
-                lines.push(self.draw(line, n as u32, selected, &found));
-            }
-            above += tall;
-            if above >= first + count {
-                break;
-            }
-        }
+        let lines = self.drawn(first..first + count, true);
         Frame {
             off: position.fract(),
             thumb: self.thumb(&lines),
@@ -581,6 +560,40 @@ impl View {
                 .unwrap_or(0) as u32,
             lines,
         }
+    }
+
+    /// The lines on the screen, and up to `most` of those that are loaded before and after them. And how many come before. For a screen reader,
+    /// which goes on past the edge: nothing is read for it.
+    pub fn lines_around(&self, most: usize) -> (Vec<Drawn>, usize) {
+        let position = self.position();
+        let first = position.floor() as usize;
+        let count = (self.height + position.fract() - 0.001).ceil() as usize;
+        let from = first.saturating_sub(most);
+        (self.drawn(from..first + count + most, false), first - from)
+    }
+
+    /// These of the loaded lines, counted from the first one.
+    fn drawn(&self, range: std::ops::Range<usize>, finds: bool) -> Vec<Drawn> {
+        let Some(window) = &self.window else {
+            return Vec::new();
+        };
+        let selected = self.selected();
+        let mut lines = Vec::with_capacity(range.len());
+        let mut above = 0;
+        for line in &window.lines {
+            let tall = line.tall();
+            if above >= range.end {
+                break;
+            }
+            let here = range.start.saturating_sub(above)..tall.min(range.end - above);
+            let found = match finds && !here.is_empty() {
+                true => self.found_in(line),
+                false => Vec::new(),
+            };
+            lines.extend(here.map(|n| self.draw(line, n as u32, selected, &found)));
+            above += tall;
+        }
+        lines
     }
 
     /// `found`: what somebody looks for in this row, where it's drawn.

@@ -3,9 +3,12 @@
 //! only when somebody clicks it.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeStream,
+};
 use serde::Serialize;
 
 use super::{grammar, paint};
@@ -205,6 +208,56 @@ impl Page {
     }
 }
 
+/// Whether a link is to a picture as web pages have them. Anything else would be drawn by somebody else's program, such as a `.scad` by OpenSCAD, and
+/// nobody has asked for that by looking at a page.
+pub fn is_picture(path: &Path) -> bool {
+    let ending = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    [
+        "png", "apng", "jpg", "jpeg", "jpe", "gif", "webp", "bmp", "ico", "svg", "avif", "heic",
+        "heif", "jxl", "tif", "tiff",
+    ]
+    .iter()
+    .any(|e| e.eq_ignore_ascii_case(ending))
+}
+
+/// The web addresses in plain words, as GitHub finds them: from `https://` on up to the next space, without what ends the sentence.
+fn addresses(text: &str) -> Vec<Range<usize>> {
+    let (mut all, mut from) = (Vec::new(), 0);
+    while let Some(at) = text[from..].find("http").map(|i| from + i) {
+        from = at + 4;
+        let rest = &text[at..];
+        let scheme = ["https://", "http://"]
+            .iter()
+            .find(|s| rest.starts_with(**s));
+        let before = text[..at].chars().next_back();
+        let begins = before.is_none_or(|c| c.is_whitespace() || "*_~(\"'".contains(c));
+        let Some(scheme) = scheme.filter(|_| begins) else {
+            continue;
+        };
+        let end = rest.find(|c: char| c.is_whitespace() || c == '<' || c.is_control());
+        let mut link = &rest[..end.unwrap_or(rest.len())];
+        loop {
+            let open = link.matches('(').count() < link.matches(')').count();
+            let cut =
+                link.trim_end_matches(['?', '!', '.', ',', ':', ';', '*', '_', '~', '\'', '"']);
+            let cut = if open {
+                cut.strip_suffix(')').unwrap_or(cut)
+            } else {
+                cut
+            };
+            if cut.len() == link.len() {
+                break;
+            }
+            link = cut;
+        }
+        if link.len() > scheme.len() && link[scheme.len()..].starts_with(char::is_alphanumeric) {
+            all.push(at..at + link.len());
+            from = at + link.len();
+        }
+    }
+    all
+}
+
 /// `None`: it has more pieces than anybody could look at, and only its source is shown.
 pub fn page(text: &str) -> Option<Page> {
     let options = Options::ENABLE_TABLES
@@ -213,7 +266,7 @@ pub fn page(text: &str) -> Option<Page> {
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
     let mut maker = Maker::default();
-    for event in Parser::new_ext(text, options) {
+    for event in TextMergeStream::new(Parser::new_ext(text, options)) {
         maker.take(event);
         if maker.runs > MOST_RUNS {
             return None;
@@ -266,6 +319,25 @@ impl Maker {
     fn say(&mut self, text: &str, code: bool) {
         if let Some((_, alt)) = &mut self.picture {
             alt.push_str(text);
+            return;
+        }
+        let found = match code || !self.links.is_empty() {
+            true => Vec::new(),
+            false => addresses(text),
+        };
+        let mut from = 0;
+        for at in found {
+            self.say_all(&text[from..at.start], code);
+            self.links.push(text[at.clone()].to_string());
+            self.say_all(&text[at.clone()], code);
+            self.links.pop();
+            from = at.end;
+        }
+        self.say_all(&text[from..], code);
+    }
+
+    fn say_all(&mut self, text: &str, code: bool) {
+        if text.is_empty() {
             return;
         }
         let run = Run {

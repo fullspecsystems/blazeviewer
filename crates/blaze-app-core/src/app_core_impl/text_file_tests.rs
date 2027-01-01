@@ -634,3 +634,59 @@ fn a_huge_line_can_be_read_in_a_tall_window() {
     assert_eq!(b.core.text_trouble(), None);
     assert!(b.core.text_frame().unwrap().lines.len() >= 90);
 }
+
+/// The keys that Windows' programs have for the ends of a text and for its usual size.
+#[test]
+fn control_goes_to_the_ends_and_back_to_the_usual_size() {
+    let mut b = files(&[("a.log", &numbered(900))]);
+    let press = |b: &mut Bench, key| {
+        let seen = b.core.text_key(key, Modifiers::CTRL);
+        b.settle();
+        seen
+    };
+    assert!(press(&mut b, BlazeKey::End));
+    assert_eq!(b.texts().last().map(String::as_str), Some("line 900"));
+    assert!(press(&mut b, BlazeKey::Home));
+    assert_eq!(b.texts()[0], "line 1");
+    assert!(
+        !press(&mut b, BlazeKey::ArrowDown),
+        "that one is somebody else's"
+    );
+    b.core.persist_prefs = false;
+    let usual = b.core.settings.text_size;
+    b.core.dispatch_action(Action::ZoomIn);
+    assert!(b.core.settings.text_size > usual);
+    b.core.dispatch_action(Action::ToggleOriginal);
+    assert_eq!(b.core.settings.text_size, usual);
+}
+
+/// A screen reader goes on past the last line on the screen. The lines there are the same ones that come with the next frames.
+#[test]
+fn a_screen_reader_gets_the_lines_around() {
+    let mut b = files(&[("a.log", &numbered(900))]);
+    b.core.text_scroll(100.0);
+    b.settle();
+    let frame = b.core.text_frame().unwrap();
+    let (all, before) = b.core.text_lines_around(20).unwrap();
+    assert_eq!((before, all.len()), (20, frame.lines.len() + 40));
+    let text = |l: &Drawn| l.text.clone();
+    let on_screen: Vec<_> = all[before..before + frame.lines.len()]
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(on_screen, frame.lines.iter().map(text).collect::<Vec<_>>());
+    let number = |l: &Drawn| -> u32 { l.text["line ".len()..].parse().unwrap() };
+    let first = number(&frame.lines[0]);
+    let all: Vec<u32> = all.iter().map(number).collect();
+    assert_eq!(
+        all,
+        (first - 20..first + frame.lines.len() as u32 + 20).collect::<Vec<_>>()
+    );
+    b.core.text_scroll_to(0.0);
+    b.settle();
+    let (all, before) = b.core.text_lines_around(20).unwrap();
+    assert_eq!((before, &*all[0].text), (0, "line 1"));
+    // However many somebody wants, only those that are loaded.
+    let (all, _) = b.core.text_lines_around(100_000).unwrap();
+    assert!(all.len() < 900, "{}", all.len());
+}

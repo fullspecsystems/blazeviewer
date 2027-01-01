@@ -214,3 +214,69 @@ fn a_page_of_a_million_pieces_is_none() {
     assert!(page(&"a`b`".repeat(150_000)).is_none());
     assert!(page(&"a`b` ".repeat(1000)).is_some());
 }
+
+/// An address that somebody has only written down leads there as well, without the full stop behind it.
+#[test]
+fn bare_addresses_are_links() {
+    let links = |text: &str| -> Vec<(String, String)> {
+        let page = page(text).unwrap();
+        let runs = page.blocks.into_iter().flat_map(|b| b.words);
+        let linked = runs.filter(|r| !r.link.is_empty());
+        linked.map(|r| (r.text, r.link)).collect()
+    };
+    let same = |link: &str| vec![(link.to_string(), link.to_string())];
+    assert_eq!(
+        links("See https://example.org/a_b_c?x=1&y=2."),
+        same("https://example.org/a_b_c?x=1&y=2")
+    );
+    assert_eq!(
+        links("(http://example.org/wiki/A_(b))"),
+        same("http://example.org/wiki/A_(b)")
+    );
+    assert_eq!(
+        links("**https://example.org**, \"https://example.org/é\"").len(),
+        2
+    );
+    assert_eq!(
+        links("[words](https://example.org/w) and [https://a.example](https://b.example)"),
+        [
+            ("words".to_string(), "https://example.org/w".to_string()),
+            (
+                "https://a.example".to_string(),
+                "https://b.example".to_string()
+            ),
+        ],
+        "a link stays what it says"
+    );
+    for text in [
+        "`https://example.org`",
+        "xhttps://example.org",
+        "https://",
+        "http://.",
+        "https is good",
+        "javascript://x",
+    ] {
+        assert!(links(text).is_empty(), "{text}");
+    }
+    let words: String = page("a https://example.org b").unwrap().blocks[0]
+        .words
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect();
+    assert_eq!(words, "a https://example.org b");
+}
+
+#[test]
+fn only_pictures_of_the_web_are_pictures_of_a_page() {
+    for (name, is) in [
+        ("a.PNG", true),
+        ("b.svg", true),
+        ("c.scad", false),
+        ("d.pdf", false),
+        ("e.mp4", false),
+        ("f", false),
+        ("g.zip", false),
+    ] {
+        assert_eq!(is_picture(Path::new(name)), is, "{name}");
+    }
+}

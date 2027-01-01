@@ -34,6 +34,11 @@ pub struct Modifiers {
 }
 
 impl Modifiers {
+    pub const CTRL: Modifiers = Modifiers {
+        ctrl: true,
+        ..Modifiers::NONE
+    };
+
     /// No modifiers held.
     pub const NONE: Modifiers = Modifiers {
         ctrl: false,

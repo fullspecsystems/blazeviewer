@@ -197,7 +197,7 @@ impl AppCore {
         let inside = !to
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir));
-        inside.then_some(self.page_folder()?.join(to))
+        (inside && markdown::is_picture(&to)).then_some(self.page_folder()?.join(to))
     }
 
     /// Where the keys have gone in it since the host last asked.

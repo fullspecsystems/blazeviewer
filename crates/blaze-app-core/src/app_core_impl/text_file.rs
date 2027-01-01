@@ -273,6 +273,19 @@ impl AppCore {
         self.text_is_document() && self.text_wraps()
     }
 
+    /// For a screen reader: the lines on the screen, with up to `most` of those that are loaded before and after them, and how many come before.
+    /// Nothing is read for it.
+    pub fn text_lines_around(&self, most: usize) -> Option<(Vec<Drawn>, usize)> {
+        let open = self
+            .open_text()
+            .filter(|_| !self.text_waits_for_its_form())?;
+        let (mut lines, before) = open.view.lines_around(most);
+        if self.text_margin() == 0 {
+            lines.iter_mut().for_each(|l| l.number = None);
+        }
+        Some((lines, before))
+    }
+
     /// What to draw. Nothing until the first rows have come.
     pub fn text_frame(&self) -> Option<Frame> {
         let open = self.open_text()?;
@@ -512,8 +525,10 @@ impl AppCore {
     /// The keys that move through a text. Up, Down and Page Up and Down would pan a photo or change the folder, and Home and End go to
     /// the first and last photo.
     pub(super) fn text_key(&mut self, key: BlazeKey, mods: contract::Modifiers) -> bool {
-        if mods != contract::Modifiers::NONE || !self.text_presented() || self.open_text().is_none()
-        {
+        // Ctrl with Home and End is what most programs have for the ends of a text. Home and End alone do the same here.
+        let ends = matches!(key, BlazeKey::Home | BlazeKey::End);
+        let plain = mods == contract::Modifiers::NONE || ends && mods == contract::Modifiers::CTRL;
+        if !plain || !self.text_presented() || self.open_text().is_none() {
             return false;
         }
         if self.text_page().is_some() {
@@ -574,7 +589,7 @@ impl AppCore {
             }
             Action::ZoomIn => self.text_resized(1.0),
             Action::ZoomOut => self.text_resized(-1.0),
-            Action::ScaleFit | Action::ScaleOriginal => {
+            Action::ScaleFit | Action::ScaleOriginal | Action::ToggleOriginal => {
                 self.text_resized(SIZE - self.settings.text_size);
             }
             Action::RotateCw | Action::RotateCcw | Action::SaveRotation => {
