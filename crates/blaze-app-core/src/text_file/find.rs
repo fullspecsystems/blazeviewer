@@ -1,0 +1,322 @@
+//! Looking for words in a file of any size. It's read a part at a time, from the place that's on the screen to the end and then from the
+//! beginning, so the nearest one comes first. Large and small letters are the same.
+//!
+//! Nothing is decoded for it: the words are turned into the bytes that they'd have in the file's own encoding.
+
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use blaze_tags::ReadAt;
+use regex::bytes::{Regex, RegexBuilder};
+
+use super::encoding::Encoding;
+use super::rows::Unit;
+
+/// So much is read at a time.
+const PART: u64 = 1 << 20;
+/// The most places that are kept. Nobody goes through more of them one by one.
+pub const MOST: usize = 100_000;
+/// The longest text that somebody can look for, in letters.
+const LONGEST: usize = 1000;
+
+/// What to look for, as bytes of the file.
+pub struct Needle {
+    pattern: Regex,
+    /// A place can't be longer than this.
+    longest: usize,
+    width: u64,
+}
+
+impl Needle {
+    /// `None`: nothing to look for, or letters that this encoding doesn't have.
+    pub fn new(text: &str, encoding: Encoding) -> Option<Self> {
+        let (mut pattern, mut longest) = (String::new(), 0);
+        for c in text.chars().take(LONGEST) {
+            let mut kinds: Vec<Vec<u8>> = Vec::new();
+            let all = std::iter::once(c.to_string())
+                .chain([c.to_lowercase().collect(), c.to_uppercase().collect()]);
+            for kind in all {
+                let bytes = encoding.encode(&kind).filter(|b| !kinds.contains(b));
+                kinds.extend(bytes);
+            }
+            longest += kinds.iter().map(Vec::len).max()?;
+            let hex = |bytes: &Vec<u8>| {
+                bytes
+                    .iter()
+                    .map(|b| format!(r"\x{b:02x}"))
+                    .collect::<String>()
+            };
+            let kinds: Vec<String> = kinds.iter().map(hex).collect();
+            pattern.push_str(&format!("(?:{})", kinds.join("|")));
+        }
+        if longest == 0 {
+            return None;
+        }
+        let pattern = RegexBuilder::new(&pattern).unicode(false).build().ok()?;
+        let width = match encoding.unit() {
+            Unit::Byte | Unit::Mixed => 1,
+            Unit::Utf16Le | Unit::Utf16Be => 2,
+        };
+        Some(Needle {
+            pattern,
+            longest,
+            width,
+        })
+    }
+
+    /// Where it is in `part`, which begins at `at` in the file. Only what begins before `to`.
+    fn each(
+        &self,
+        part: &[u8],
+        at: u64,
+        first: u64,
+        to: u64,
+        mut found: impl FnMut(u64, u64) -> bool,
+    ) {
+        let mut from = 0;
+        while let Some(m) = self.pattern.find_at(part, from) {
+            let place = at + m.start() as u64;
+            if place >= to {
+                return;
+            }
+            // In UTF-16, half of one letter with half of the next can look like another one.
+            if (place - first) % self.width != 0 {
+                from = m.start() + 1;
+                continue;
+            }
+            if !found(place, at + m.end() as u64) {
+                return;
+            }
+            from = m.end();
+        }
+    }
+}
+
+/// What has been found so far.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// Where each one begins and ends, those after where somebody began to look and then those before it. Both in order.
+    after: Vec<(u64, u64)>,
+    before: Vec<(u64, u64)>,
+    /// How much of the file has been looked through.
+    pub covered: u64,
+    /// All of it, or as much as anybody can want.
+    pub done: bool,
+    /// There are more than are kept.
+    pub more: bool,
+}
+
+impl Found {
+    pub fn len(&self) -> usize {
+        self.after.len() + self.before.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The first one that begins at `at` or after it, and around the end of the file from the beginning. With its number, from 0 in the
+    /// order of the file.
+    pub fn from(&self, at: u64) -> Option<(usize, (u64, u64))> {
+        let n = self.before.partition_point(|p| p.0 < at);
+        if n < self.before.len() {
+            return Some((n, self.before[n]));
+        }
+        let n = self.after.partition_point(|p| p.0 < at);
+        match self.after.get(n) {
+            Some(place) => Some((self.before.len() + n, *place)),
+            None => self.nth(0),
+        }
+    }
+
+    /// The last one that begins before `at`, and around the beginning from the end.
+    pub fn back_from(&self, at: u64) -> Option<(usize, (u64, u64))> {
+        let n = self.after.partition_point(|p| p.0 < at);
+        if n > 0 {
+            return Some((self.before.len() + n - 1, self.after[n - 1]));
+        }
+        let n = self.before.partition_point(|p| p.0 < at);
+        match n {
+            0 => self.nth(self.len().checked_sub(1)?),
+            n => Some((n - 1, self.before[n - 1])),
+        }
+    }
+
+    fn nth(&self, n: usize) -> Option<(usize, (u64, u64))> {
+        let place = self.before.iter().chain(&self.after).nth(n)?;
+        Some((n, *place))
+    }
+
+    /// Those that lie in this part of the file, at least partly.
+    pub fn between(&self, from: u64, to: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let inside = move |all: &'_ [(u64, u64)]| {
+            let first = all.partition_point(|p| p.1 <= from);
+            let last = all.partition_point(|p| p.0 < to);
+            (first, last.max(first))
+        };
+        let (a, b) = inside(&self.before);
+        let (c, d) = inside(&self.after);
+        self.before[a..b].iter().chain(&self.after[c..d]).copied()
+    }
+}
+
+pub type Finding = Arc<Mutex<Found>>;
+
+pub fn lock(found: &Finding) -> MutexGuard<'_, Found> {
+    found.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Look through the whole file, beginning at `start`. What's found is in `found` at once.
+pub fn find(
+    file: &mut impl ReadAt,
+    first: u64,
+    start: u64,
+    needle: &Needle,
+    found: &Finding,
+    off: &AtomicBool,
+) -> io::Result<()> {
+    let len = file.len();
+    // The first round also has what begins before `start` and ends after it. It's in the second round by its beginning.
+    let start = first + (start.clamp(first, len) - first) / needle.width * needle.width;
+    for (from, to, after) in [(start, len, true), (first, start, false)] {
+        let mut at = from;
+        while at < to {
+            if off.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let end = (at + PART).min(to);
+            // A little more, so that what lies across the edge is found as well.
+            let part = super::session::read(file, at, (end + needle.longest as u64).min(len))?;
+            let mut here = Vec::new();
+            needle.each(&part, at, first, end, |a, b| {
+                here.push((a, b));
+                here.len() <= MOST
+            });
+            let mut found = lock(found);
+            let last = here.last().map_or(end, |p| p.1.max(end));
+            match after {
+                true => found.after.extend(here),
+                false => found.before.extend(here),
+            }
+            found.covered += last - at;
+            if found.len() > MOST {
+                (found.more, found.done) = (true, true);
+                return Ok(());
+            }
+            at = last;
+        }
+    }
+    lock(found).done = true;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn all(text: &[u8], what: &str, encoding: Encoding, start: u64) -> Found {
+        let found = Finding::default();
+        let needle = Needle::new(what, encoding).expect("something to look for");
+        find(
+            &mut &text[..],
+            0,
+            start,
+            &needle,
+            &found,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let found = lock(&found).clone();
+        assert!(found.done);
+        found
+    }
+
+    fn places(found: &Found) -> Vec<u64> {
+        found.between(0, u64::MAX).map(|p| p.0).collect()
+    }
+
+    #[test]
+    fn small_and_large_letters_are_the_same() {
+        let text = "Größe GRÖSSE größe GRÖßE".as_bytes();
+        assert_eq!(
+            places(&all(text, "größe", Encoding::Utf8, 0)),
+            [0, 8, 16, 24],
+            "ß is SS in capitals"
+        );
+        assert_eq!(
+            places(&all(b"a.b axb A.B", "A.b", Encoding::Utf8, 0)),
+            [0, 8],
+            "a dot is a dot"
+        );
+        assert!(Needle::new("", Encoding::Utf8).is_none());
+    }
+
+    #[test]
+    fn other_encodings_are_searched_as_they_are() {
+        for encoding in Encoding::ALL {
+            let Some(text) = encoding.encode("one é Two é") else {
+                continue;
+            };
+            let found = all(&text, "É tWO", encoding, 0);
+            assert_eq!(found.len(), 1, "{encoding:?}");
+        }
+        let text = Encoding::ShiftJis.encode("日本語のテキスト").unwrap();
+        assert_eq!(places(&all(&text, "テキ", Encoding::ShiftJis, 0)), [8]);
+        assert!(Needle::new("日本", Encoding::Windows1252).is_none());
+        // Half of one letter and half of the next aren't a letter: 4100 4200 has 0042 in the middle.
+        let text = Encoding::Utf16Le.encode("\u{4241}\u{4342}").unwrap();
+        assert!(all(&text, "\u{4242}", Encoding::Utf16Le, 0).is_empty());
+    }
+
+    #[test]
+    fn next_goes_around_the_end() {
+        let text = b"x one x one x one";
+        let found = all(text, "one", Encoding::Utf8, 9);
+        assert_eq!(places(&found), [2, 8, 14]);
+        let next = |at| found.from(at).map(|(n, p)| (n, p.0));
+        assert_eq!(
+            (next(0), next(3), next(9), next(15)),
+            (Some((0, 2)), Some((1, 8)), Some((2, 14)), Some((0, 2)))
+        );
+        let back = |at| found.back_from(at).map(|(n, p)| (n, p.0));
+        assert_eq!(
+            (back(14), back(8), back(2)),
+            (Some((1, 8)), Some((0, 2)), Some((2, 14)))
+        );
+        assert_eq!(Found::default().from(0), None);
+        assert_eq!(Found::default().back_from(0), None);
+    }
+
+    #[test]
+    fn theres_an_end_to_how_many_are_kept() {
+        let text = b"ab".repeat(2 * MOST);
+        let found = all(&text, "a", Encoding::Utf8, 0);
+        assert!(found.more && found.len() <= MOST + PART as usize / 2 + 1);
+    }
+
+    proptest! {
+        /// Across the edges of the parts, and from anywhere: what a search of the whole text finds.
+        #[test]
+        fn nothing_is_missed_at_an_edge(shift in 0usize..40, every in 300_000usize..400_000, start in 0u64..3_000_000) {
+            let mut text = vec![b'.'; 2 * PART as usize + 100];
+            let mut want = Vec::new();
+            let mut at = shift;
+            while at + 6 < text.len() {
+                text[at..at + 6].copy_from_slice(b"Needle");
+                want.push(at as u64);
+                at += every;
+            }
+            for edge in [PART as usize, 2 * PART as usize] {
+                let at = edge - shift % 7;
+                if want.iter().all(|w| (*w as usize).abs_diff(at) > 6) && at + 6 < text.len() {
+                    text[at..at + 6].copy_from_slice(b"needle");
+                    want.push(at as u64);
+                }
+            }
+            want.sort();
+            prop_assert_eq!(places(&all(&text, "needle", Encoding::Utf8, start)), want);
+        }
+    }
+}

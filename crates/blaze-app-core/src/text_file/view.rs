@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use super::encoding::Encoding;
+use super::find::{self, Finding};
 use super::paint::{Painted, Span};
 use super::rows::Row;
 use super::session::{Line, Look, Trouble, Window};
@@ -49,6 +50,8 @@ pub struct Drawn {
     pub marks: Vec<(u32, u32, Stands)>,
     /// Words with a colour of their own, as bytes of `text`.
     pub spans: Vec<Span>,
+    /// What somebody looks for, as bytes of `text`.
+    pub found: Vec<(u32, u32)>,
     /// Where it is in the file: the row it belongs to, and where in the row's shown text it begins.
     pub row: u64,
     pub from: u32,
@@ -90,6 +93,7 @@ pub struct View {
     by: By,
     /// The colours of the rows that have been painted, by where they begin.
     colours: HashMap<u64, Vec<Span>>,
+    found: Option<Finding>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -429,6 +433,11 @@ impl View {
         any
     }
 
+    /// What somebody looks for, to be shown wherever it is.
+    pub fn show_found(&mut self, found: Option<Finding>) {
+        self.found = found;
+    }
+
     /// The theme is another one.
     pub fn wash(&mut self) {
         self.colours.clear();
@@ -587,9 +596,22 @@ impl View {
                 .filter_map(|(a, b, s)| inside(*a, *b).map(|(a, b)| (a, b, *s)))
                 .collect(),
             spans: self.spans(line, from, to),
+            found: self
+                .found_in(line)
+                .filter_map(|(a, b)| inside(drawn(a), drawn(b)))
+                .collect(),
             row: row.start,
             from,
         }
+    }
+
+    fn found_in(&self, line: &Line) -> impl Iterator<Item = (u64, u64)> {
+        let found = self.found.as_ref().map(find::lock);
+        let here = found.map(|f| {
+            f.between(line.row.start, line.row.text_end)
+                .collect::<Vec<_>>()
+        });
+        here.unwrap_or_default().into_iter()
     }
 
     fn spans(&self, line: &Line, from: u32, to: u32) -> Vec<Span> {

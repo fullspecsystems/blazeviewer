@@ -19,6 +19,7 @@ use blaze_source::{ItemSource, Revision};
 use blaze_tags::ReadAt;
 
 use super::encoding::{sniff, Encoding, Known as Format, Sniffed};
+use super::find::{self, Finding, Needle};
 use super::grammar;
 use super::lines::{Lines, Mark};
 use super::paint::{self, Painted, Painter};
@@ -254,7 +255,7 @@ impl Sample {
     }
 }
 
-fn read(file: &mut impl ReadAt, from: u64, to: u64) -> io::Result<Vec<u8>> {
+pub(super) fn read(file: &mut impl ReadAt, from: u64, to: u64) -> io::Result<Vec<u8>> {
     let mut bytes = vec![0; (to - from) as usize];
     let mut have = 0;
     while have < bytes.len() {
@@ -576,6 +577,7 @@ pub struct Session {
     counting: Option<(u64, Asking<()>)>,
     copying: Option<Asking<Result<String, Trouble>>>,
     painter: Painting,
+    finding: Option<(Finding, Asking<Result<(), Trouble>>)>,
 }
 
 /// Who knows the file's colours. It's for one edition of the file in one encoding.
@@ -610,6 +612,7 @@ impl Session {
             counting: None,
             copying: None,
             painter: Painting::NotYet,
+            finding: None,
         }
     }
 
@@ -792,6 +795,50 @@ impl Session {
         matches!(self.painter, Painting::NotYet | Painting::Here(..))
     }
 
+    /// Look for this text in the whole file, beginning at `at`. What's found is there at once, while the search goes on. `None`: the file's
+    /// encoding doesn't even have its letters. Looking for something else ends the search before.
+    pub fn find(&mut self, what: &str, window: &Window, at: u64) -> Option<Finding> {
+        self.finding = None;
+        let needle = Needle::new(what, window.encoding)?;
+        let found = Finding::default();
+        let (tell, answer) = mpsc::channel();
+        let off = Arc::<AtomicBool>::default();
+        let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
+        let (first, all) = (window.first, Arc::clone(&found));
+        self.readers
+            .run(self.input.place(), Arc::clone(&off), move || {
+                let _ = tell.send(search(
+                    &input,
+                    seen.as_deref(),
+                    first,
+                    at,
+                    &needle,
+                    &all,
+                    &stop,
+                ));
+            });
+        self.finding = Some((Arc::clone(&found), Asking { off, answer }));
+        Some(found)
+    }
+
+    /// Whether the search still goes on, or what has ended it.
+    pub fn searches(&mut self) -> Result<bool, Trouble> {
+        let Some((_, asking)) = &self.finding else {
+            return Ok(false);
+        };
+        let said = match asking.answer.try_recv() {
+            Err(TryRecvError::Empty) => return Ok(true),
+            said => said.unwrap_or(Ok(())),
+        };
+        self.finding = None;
+        said.map(|()| false)
+    }
+
+    /// Nobody looks for anything any more.
+    pub fn stop_finding(&mut self) {
+        self.finding = None;
+    }
+
     /// Ask for the text from `from` to `to`, to copy it. It has to be the file that was on the screen: if it's another by now, that's
     /// [`Trouble::Changing`]. Whoever copies again only gets the newer one.
     pub fn copy(&mut self, from: u64, to: u64, encoding: Encoding) {
@@ -813,6 +860,33 @@ impl Session {
         self.copying = None;
         Some(got)
     }
+}
+
+/// Look through the file, on a worker.
+fn search(
+    input: &Input,
+    seen: Option<&Seen>,
+    first: u64,
+    at: u64,
+    needle: &Needle,
+    found: &Finding,
+    off: &AtomicBool,
+) -> Result<(), Trouble> {
+    // As long as it takes. Whoever closes the file or the search ends it.
+    let budget = Budget {
+        bytes: u64::MAX,
+        seeks: u32::MAX,
+        deadline: Duration::from_secs(24 * 3600),
+    };
+    let trouble = |e: io::Error| Trouble::of(&e);
+    let mut file = input.open(budget, off).map_err(trouble)?;
+    if let (Open::File(_, now), Some(seen)) = (&file, seen) {
+        let now = *now;
+        if seen.still(&mut file, &now).map_err(trouble)? == Still::Another {
+            return Err(Trouble::Changing);
+        }
+    }
+    find::find(&mut file, first, at, needle, found, off).map_err(trouble)
 }
 
 /// The colours of these rows, on a worker.

@@ -9,23 +9,9 @@ fn of(sample: &[u8]) -> Option<Encoding> {
 }
 
 fn written(encoding: Encoding, text: &str) -> Vec<u8> {
-    match encoding {
-        Encoding::Utf8 => text.as_bytes().to_vec(),
-        Encoding::Utf16Le => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
-        Encoding::Utf16Be => text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
-        Encoding::Cp437 => text
-            .chars()
-            .map(|c| match c.is_ascii() {
-                true => c as u8,
-                false => 0x80 + DOS.chars().position(|d| d == c).unwrap() as u8,
-            })
-            .collect(),
-        _ => {
-            let (bytes, _, lost) = encoding.table().unwrap().encode(text);
-            assert!(!lost, "{encoding:?} {text}");
-            bytes.into_owned()
-        }
-    }
+    encoding
+        .encode(text)
+        .unwrap_or_else(|| panic!("{encoding:?} {text}"))
 }
 
 const SAMPLES: &[(Encoding, &str)] = &[

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use super::*;
 use crate::settings::AsFits;
 use crate::text_file::encoding::{Encoding, Known};
+use crate::text_file::find::{self, Finding};
 use crate::text_file::names::TextKind;
 use crate::text_file::session::{Input, Session, Trouble};
 use crate::text_file::view::{Drawn, Frame, View};
@@ -53,6 +54,33 @@ struct Open {
     told: Option<u64>,
     /// The theme that its colours are from.
     dark: bool,
+    search: Option<Search>,
+}
+
+/// Somebody looks for something in the text.
+struct Search {
+    what: String,
+    /// `None`: it can't be in there.
+    found: Option<Finding>,
+    /// Where the search began: the top of the screen, or what was selected. The first one after it is shown by itself.
+    from: u64,
+    /// The one that's selected, by its number.
+    at: Option<usize>,
+    /// How many there were and how much was covered when that was drawn last.
+    told: (usize, u64, bool),
+}
+
+/// For the field where somebody types what they look for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextSearch {
+    /// From 1 on, or 0 if none is selected.
+    pub at: usize,
+    pub count: usize,
+    /// There are more than that.
+    pub more: bool,
+    pub done: bool,
+    /// How much of the file has been looked through, from 0 to 1.
+    pub covered: f64,
 }
 
 impl AppCore {
@@ -221,7 +249,11 @@ impl AppCore {
             self.emit_panels_changed();
         }
         self.paint_text();
+        let searches = self.follow_search();
         let open = self.text_view.open.as_ref()?;
+        if searches {
+            return Some(now + Duration::from_millis(16));
+        }
         if open.session.waits() {
             return Some(now + Duration::from_millis(2));
         }
@@ -273,6 +305,7 @@ impl AppCore {
             view: View::new(top),
             told: None,
             dark: self.hud_dark,
+            search: None,
         });
         self.fit_text();
         self.go_on_reading(false);
@@ -466,6 +499,133 @@ impl AppCore {
             }
             Some(Err(_)) => self.show_toast("Nothing copied. The file can't be read now."),
         }
+    }
+
+    /// Look for this text, from what's on the screen on. Nothing ends the search.
+    pub fn text_find(&mut self, what: &str) {
+        let Some(open) = &mut self.text_view.open else {
+            return;
+        };
+        if what.is_empty() {
+            open.search = None;
+            open.session.stop_finding();
+            open.view.show_found(None);
+            return self.text_changed();
+        }
+        if open.search.as_ref().is_some_and(|s| s.what == what) {
+            return;
+        }
+        let Some(window) = open.view.window() else {
+            return;
+        };
+        // While somebody goes on typing, it stays at the place where they began.
+        let from = match &open.search {
+            Some(before) => before.from,
+            None => open.view.selected().map_or(open.view.top(), |s| s.0),
+        };
+        let found = open.session.find(what, window, from);
+        open.view.show_found(found.clone());
+        open.search = Some(Search {
+            what: what.to_string(),
+            found,
+            from,
+            at: None,
+            told: Default::default(),
+        });
+        self.text_changed();
+        self.effects
+            .push(contract::CoreEffect::SetWake(Some(self.now)));
+    }
+
+    /// Go to the next one, or back to the one before, around the end of the file.
+    pub fn text_find_next(&mut self, back: bool) {
+        let Some(open) = &mut self.text_view.open else {
+            return;
+        };
+        let Some(search) = &mut open.search else {
+            return;
+        };
+        let here = open.view.selected();
+        let Some(found) = &search.found else { return };
+        let next = {
+            let found = find::lock(found);
+            match back {
+                false => found.from(here.map_or(search.from, |s| s.1)),
+                true => found.back_from(here.map_or(search.from, |s| s.0)),
+            }
+        };
+        if let Some((n, (from, to))) = next {
+            search.at = Some(n);
+            open.view.select(from, to);
+            open.view.reveal(from);
+            self.text_changed();
+            self.go_on_reading(false);
+        }
+    }
+
+    /// `None`: nobody looks for anything.
+    pub fn text_search(&self) -> Option<TextSearch> {
+        let open = self.open_text()?;
+        let search = open.search.as_ref()?;
+        let Some(found) = &search.found else {
+            return Some(TextSearch {
+                done: true,
+                covered: 1.0,
+                ..Default::default()
+            });
+        };
+        let found = find::lock(found);
+        let long = open.view.window().map_or(1, |w| (w.len - w.first).max(1));
+        Some(TextSearch {
+            at: search.at.map_or(0, |n| n + 1),
+            count: found.len(),
+            more: found.more,
+            done: found.done,
+            covered: (found.covered as f64 / long as f64).min(1.0),
+        })
+    }
+
+    /// Show what has been found meanwhile, and the first one by itself. Returns whether the search goes on.
+    fn follow_search(&mut self) -> bool {
+        let Some(open) = &mut self.text_view.open else {
+            return false;
+        };
+        let Some(search) = &mut open.search else {
+            return false;
+        };
+        let goes_on = open.session.searches().unwrap_or(false);
+        let Some(found) = &search.found else {
+            return false;
+        };
+        let (now, first) = {
+            let found = find::lock(found);
+            (
+                (found.len(), found.covered, found.done),
+                found.from(search.from),
+            )
+        };
+        if now == search.told {
+            return goes_on;
+        }
+        search.told = now;
+        // The nearest one comes first, as the search begins there.
+        let go = search.at.is_none() && first.is_some();
+        if let (true, Some((n, (from, to)))) = (go, first) {
+            search.at = Some(n);
+            open.view.select(from, to);
+            open.view.reveal(from);
+        } else if let Some((selected, _)) = open.view.selected() {
+            // Those found before it since then move its number on.
+            let found = find::lock(found);
+            search.at = found
+                .from(selected)
+                .filter(|(_, p)| p.0 == selected)
+                .map(|(n, _)| n)
+                .or(search.at);
+        }
+        self.text_changed();
+        self.go_on_reading(false);
+        goes_on
     }
 
     /// The encoding that's used, and whether somebody has chosen it.

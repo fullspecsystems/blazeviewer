@@ -206,6 +206,26 @@ impl Encoding {
         }
     }
 
+    /// This text as its bytes. `None`: it has a letter that the encoding doesn't.
+    pub fn encode(self, text: &str) -> Option<Vec<u8>> {
+        match self {
+            Encoding::Utf8 => Some(text.as_bytes().to_vec()),
+            Encoding::Utf16Le => Some(text.encode_utf16().flat_map(u16::to_le_bytes).collect()),
+            Encoding::Utf16Be => Some(text.encode_utf16().flat_map(u16::to_be_bytes).collect()),
+            Encoding::Cp437 => text
+                .chars()
+                .map(|c| match c.is_ascii() {
+                    true => Some(c as u8),
+                    false => (0x80..=0xFF).find(|b| dos(*b) == c),
+                })
+                .collect(),
+            _ => {
+                let (bytes, _, lost) = self.table()?.encode(text);
+                (!lost).then(|| bytes.into_owned())
+            }
+        }
+    }
+
     /// All of it as text.
     pub fn decode(self, bytes: &[u8]) -> String {
         if self == Encoding::Utf8 {

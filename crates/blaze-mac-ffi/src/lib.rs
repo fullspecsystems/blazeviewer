@@ -7539,6 +7539,21 @@ mod ffi {
         selection: u32,
         numbers: u32,
         stand_in: u32,
+        found: u32,
+        on_found: u32,
+    }
+
+    // What somebody looks for in the text.
+    #[swift_bridge(swift_repr = "struct")]
+    pub struct TextSearchFfi {
+        // Somebody does.
+        looks: bool,
+        // From 1 on, or 0.
+        at: usize,
+        count: usize,
+        more: bool,
+        done: bool,
+        covered: f64,
     }
 
     // The Text tab of the settings. 0 is automatic, 1 always and 2 never.
@@ -8450,6 +8465,11 @@ mod ffi {
         fn text_line_marks(&self, line: usize) -> Vec<u32>;
         // From, to, 0xRRGGBBAA, and 1 for bold, 2 for italic and 4 for underlined, again and again.
         fn text_line_spans(&self, line: usize) -> Vec<u32>;
+        // From and to, again and again: what somebody looks for.
+        fn text_line_found(&self, line: usize) -> Vec<u32>;
+        fn text_find(&mut self, what: &str);
+        fn text_find_next(&mut self, back: bool);
+        fn text_search(&self) -> TextSearchFfi;
         fn text_font(&self) -> String;
         // A title and a line more, or nothing.
         fn text_trouble(&self) -> Vec<String>;

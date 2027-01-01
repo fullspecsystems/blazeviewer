@@ -157,6 +157,39 @@ import XCTest
         XCTAssertLessThanOrEqual(view.linesDrawn - before, 2)
     }
 
+    func testFindingMarksAndCounts() throws {
+        try open("server.log", (1...300).map { "line \($0) \($0 % 100 == 50 ? "Needle" : "hay")\n" }.joined())
+        let finder = TextFinder(text: source)
+        view.changed = { finder.follow() }
+        finder.open()
+        finder.words = "needle"
+        try settle { finder.search?.done == true }
+        XCTAssertEqual(finder.search, .init(at: 1, count: 3, more: false, done: true, covered: 1))
+        XCTAssertEqual(finder.search?.words(looks: true), "1 of 3")
+        let line = try XCTUnwrap((0..<texts.count).map { source.textLine($0) }.first { $0.selected.length > 0 })
+        XCTAssertEqual(line.text, "line 50 Needle")
+        XCTAssertEqual(line.found, [NSRange(location: 8, length: 6)])
+        XCTAssertTrue(line.foundHere)
+        finder.next(back: true)
+        try settle()
+        XCTAssertEqual(finder.search?.at, 3)
+        finder.words = "nowhere"
+        try settle { finder.search?.done == true }
+        XCTAssertEqual(finder.search?.words(looks: true), "Not found")
+        finder.close()
+        try settle()
+        XCTAssertNil(source.search)
+    }
+
+    /// Return and Esc do the field's work, except in the middle of a word of Japanese.
+    func testTheKeysOfTheField() {
+        XCTAssertEqual(TextFinder.key(for: "Enter", shift: false, composing: false), .next)
+        XCTAssertEqual(TextFinder.key(for: "Enter", shift: true, composing: false), .previous)
+        XCTAssertEqual(TextFinder.key(for: "Esc", shift: false, composing: false), .close)
+        XCTAssertNil(TextFinder.key(for: "Enter", shift: false, composing: true))
+        XCTAssertNil(TextFinder.key(for: "A", shift: false, composing: false))
+    }
+
     func testFontsWithEvenLettersAreFound() {
         let fonts = TextFonts.look()
         XCTAssertTrue(fonts.contains("Menlo"))

@@ -102,6 +102,8 @@ impl AppCoreHandle {
             selection: page.selection,
             numbers: page.numbers,
             stand_in: page.stand_in,
+            found: page.found,
+            on_found: page.on_found,
         };
         self.text = frame;
         view
@@ -153,6 +155,40 @@ impl AppCoreHandle {
             spans.extend([count(s.from), count(s.to), s.colour, style]);
         }
         spans
+    }
+
+    pub(crate) fn text_line_found(&self, line: usize) -> Vec<u32> {
+        let Some(line) = self.text.lines.get(line) else {
+            return Vec::new();
+        };
+        let found = line.found.iter();
+        found
+            .flat_map(|&(from, to)| [utf16(&line.text, from), utf16(&line.text, to)])
+            .collect()
+    }
+
+    pub(crate) fn text_find(&mut self, what: &str) {
+        self.core.now = Instant::now();
+        self.core.text_find(what);
+    }
+
+    pub(crate) fn text_find_next(&mut self, back: bool) {
+        self.core.now = Instant::now();
+        self.core.text_find_next(back);
+    }
+
+    pub(crate) fn text_search(&self) -> ffi::TextSearchFfi {
+        let search = self.core.text_search();
+        let looks = search.is_some();
+        let search = search.unwrap_or_default();
+        ffi::TextSearchFfi {
+            looks,
+            at: search.at,
+            count: search.count,
+            more: search.more,
+            done: search.done,
+            covered: search.covered,
+        }
     }
 
     pub(crate) fn text_font(&self) -> String {

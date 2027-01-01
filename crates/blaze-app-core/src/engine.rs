@@ -2893,9 +2893,8 @@ mod tests {
         );
         // With Show Audio Files off, a scan hides the song it has become, and only that.
         let hide = crate::scan::Shown {
-            archives: true,
-            audio: false,
-            others: false,
+            kinds: crate::media::Types::ALL.with(crate::media::Media::Audio, false),
+            ..crate::scan::Shown::ALL
         };
         assert!(!crate::scan::admits_library_file(&song, hide));
         assert!(crate::scan::admits_library_file(&film, hide));

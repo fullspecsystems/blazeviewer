@@ -5,6 +5,7 @@
 
 pub mod beside;
 pub mod encoding;
+pub mod find;
 pub mod grammar;
 pub mod lines;
 pub mod names;

@@ -350,3 +350,66 @@ fn commands_for_pictures_leave_a_text_alone() {
     }
     assert!(!b.core.can_export());
 }
+
+#[test]
+fn finding_goes_to_the_nearest_one_and_on_from_there() {
+    let text: String = (0..30_000)
+        .map(|n| {
+            if n % 10_000 == 5_000 {
+                format!("here is a Needle {n}\n")
+            } else {
+                format!("line {n}\n")
+            }
+        })
+        .collect();
+    let mut b = files(&[("a.log", &text)]);
+    b.core.text_scroll_to(0.4);
+    b.settle();
+    b.core.text_find("needle");
+    b.settle();
+    let on_screen = |b: &Bench| {
+        let frame = b.core.text_frame().unwrap();
+        let line = frame
+            .lines
+            .into_iter()
+            .find(|l| l.selected.is_some())
+            .expect("it's on the screen");
+        let (from, to) = line.selected.unwrap();
+        assert_eq!(&line.text[from as usize..to as usize], "Needle");
+        assert_eq!(line.found, [(from, to)]);
+        line.text
+    };
+    assert_eq!(on_screen(&b), "here is a Needle 15000");
+    let search = b.core.text_search().unwrap();
+    assert_eq!(
+        (search.at, search.count, search.done, search.covered),
+        (2, 3, true, 1.0)
+    );
+    for (back, line, at) in [
+        (false, 25_000, 3),
+        (false, 5_000, 1),
+        (true, 25_000, 3),
+        (true, 15_000, 2),
+    ] {
+        b.core.text_find_next(back);
+        b.settle();
+        assert_eq!(on_screen(&b), format!("here is a Needle {line}"));
+        assert_eq!(b.core.text_search().unwrap().at, at);
+    }
+    // What isn't there, and letters that the file can't have.
+    b.core.text_find("needles");
+    b.settle();
+    assert_eq!(
+        b.core.text_search().map(|s| (s.count, s.done)),
+        Some((0, true))
+    );
+    b.core.text_find("");
+    assert!(b.core.text_search().is_none());
+    assert!(b
+        .core
+        .text_frame()
+        .unwrap()
+        .lines
+        .iter()
+        .all(|l| l.found.is_empty()));
+}

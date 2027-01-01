@@ -457,6 +457,12 @@ final class CoreModel {
     private(set) var textVisible = false
     @ObservationIgnored weak var textFile: TextFileView?
     @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
+    @ObservationIgnored private(set) lazy var textFinder = TextFinder(text: text)
+
+    func closeTextFinder() {
+        textFinder.close()
+        focusPhoto()
+    }
     private(set) var doorName = ""
     private(set) var doorFormat = ""
     private(set) var doorShortcut = ""
@@ -869,6 +875,14 @@ final class CoreModel {
                 return nil
             }
         }
+        // ⌘F in a text file looks for words in it (task #173), unless somebody is at work in Browse.
+        if event.type == .keyDown, name.uppercased() == "F", textVisible, !browse.state.hasKeys,
+            f.intersection([.command, .control, .option, .shift]) == .command,
+            !core.key_is_bound(name, false, false, false, true)
+        {
+            textFinder.open()
+            return nil
+        }
         // ⌘F with the transcript open, unless somebody is at work in Browse.
         if event.type == .keyDown, name.uppercased() == "F", toolOnScreen(InspectorTool.transcript),
             !browse.state.hasKeys,
@@ -914,6 +928,18 @@ final class CoreModel {
         }
         // Typing a speaker's name. Return and Esc are the field's own.
         if speakerNaming, event.type == .keyDown, !f.contains(.command) { return event }
+        // Looking for words in a text file (task #173). ⌘G goes on, also while the keys are the text's.
+        if textVisible, textFinder.shown, event.type == .keyDown {
+            if f.contains(.command), name.uppercased() == "G", !f.contains(.control), !f.contains(.option) {
+                textFinder.next(back: f.contains(.shift))
+                return nil
+            }
+            let composing = TextFocus.isComposing(host.firstResponder)
+            if textFinder.typing, !f.contains(.command), let key = TextFinder.key(for: name, shift: f.contains(.shift), composing: composing) {
+                if key == .close { closeTextFinder() } else { textFinder.press(key) }
+                return nil
+            }
+        }
         // Typing in the transcript's search field.
         if transcriptTyping, event.type == .keyDown, !f.contains(.command) {
             let composing = TextFocus.isComposing(host.firstResponder)

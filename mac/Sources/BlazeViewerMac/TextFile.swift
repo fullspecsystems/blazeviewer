@@ -11,6 +11,7 @@ struct TextFile: NSViewRepresentable {
     func makeNSView(context: Context) -> TextFileView {
         let view = TextFileView(source: model.text)
         model.textFile = view
+        view.changed = { [weak model] in model?.textFinder.follow() }
         return view
     }
 
@@ -62,6 +63,13 @@ struct TextLine: Equatable {
     var selectedPast: Bool
     var marks: [Mark]
     var spans: [Span]
+    /// What somebody looks for.
+    var found: [NSRange]
+}
+
+extension TextLine {
+    /// What's selected is the one that somebody looks for.
+    var foundHere: Bool { selected.length > 0 && found.contains(selected) }
 }
 
 /// The letters and their sizes, and the page's colours.
@@ -71,7 +79,7 @@ struct TextStyle: Equatable {
     var cell: CGSize
     var baseline: CGFloat
     var ligatures: Bool
-    var background, foreground, selection, numbers, standIn: NSColor
+    var background, foreground, selection, numbers, standIn, found, onFound: NSColor
 
     init(page: TextPageFfi, family: String, scale: CGFloat) {
         font = Self.font(family, size: CGFloat(page.font_size))
@@ -91,6 +99,8 @@ struct TextStyle: Equatable {
         selection = NSColor(rgba: page.selection)
         numbers = NSColor(rgba: page.numbers)
         standIn = NSColor(rgba: page.stand_in)
+        found = NSColor(rgba: page.found)
+        onFound = NSColor(rgba: page.on_found)
     }
 
     /// The one with this name if it's installed, or the system's own.
@@ -157,6 +167,7 @@ final class TextLineLayer: CALayer {
             if span.underlined { text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: span.range) }
         }
         for mark in drawn.line.marks { text.addAttribute(.foregroundColor, value: style.standIn, range: mark.range) }
+        if drawn.line.foundHere { text.addAttribute(.foregroundColor, value: style.onFound, range: drawn.line.selected) }
         line = CTLineCreateWithAttributedString(text)
         return line
     }
@@ -182,9 +193,17 @@ final class TextLineLayer: CALayer {
         }
         if drawn.sideways > 0 { context.clip(to: CGRect(x: drawn.left - 4, y: 0, width: bounds.width, height: bounds.height)) }
         let begin = drawn.left - drawn.sideways
+        for found in drawn.line.found {
+            context.setFillColor(style.found.withAlphaComponent(0.35).cgColor)
+            for var part in Self.parts(of: line, in: found, past: false, cell: 0) {
+                part.origin.x += begin
+                part.size.height = bounds.height
+                context.fill(part)
+            }
+        }
         let selected = drawn.line.selected
         if selected.length > 0 || drawn.line.selectedPast {
-            context.setFillColor(style.selection.cgColor)
+            context.setFillColor((drawn.line.foundHere ? style.found : style.selection).cgColor)
             for var part in Self.parts(of: line, in: selected, past: drawn.line.selectedPast, cell: style.cell.width) {
                 part.origin.x += begin
                 part.size.height = bounds.height
@@ -275,6 +294,9 @@ final class TextFileView: NSView {
         follow()
     }
 
+    /// Whoever wants to know that the text has changed.
+    var changed: () -> Void = {}
+
     /// Draw what the core has now, if it's something else.
     func follow() {
         guard bounds.width > 0, window != nil, source.textSeq != seq else { return }
@@ -286,6 +308,7 @@ final class TextFileView: NSView {
             if source.textSeq == seq { break }
         }
         place()
+        changed()
     }
 
     private func take(_ source: TextFileSource) {
@@ -562,6 +585,8 @@ final class TextTroubleView: NSView {
             let range = NSRange(location: marks[i], length: marks[i + 1] - marks[i])
             parts.append(.init(range: range, broken: marks[i + 2] == 1))
         }
+        let places = core.text_line_found(at).map { Int($0) }
+        let found = stride(from: 0, to: places.count - places.count % 2, by: 2).map { NSRange(location: places[$0], length: places[$0 + 1] - places[$0]) }
         let words = Array(core.text_line_spans(at))
         var spans: [TextLine.Span] = []
         for i in stride(from: 0, to: words.count - words.count % 4, by: 4) {
@@ -571,7 +596,7 @@ final class TextTroubleView: NSView {
         let selected = NSRange(location: Int(info.selected_from), length: Int(info.selected_to - info.selected_from))
         return TextLine(
             name: .init(row: info.row, from: info.from), text: core.text_line_string(at).toString(), number: info.number,
-            selected: selected, selectedPast: info.selected_past, marks: parts, spans: spans)
+            selected: selected, selectedPast: info.selected_past, marks: parts, spans: spans, found: found)
     }
 
     func textResize(lines: CGFloat, columns: Int) {
@@ -602,6 +627,38 @@ final class TextTroubleView: NSView {
 
     func textDrag(line: Int, at: Int) {
         core.text_drag(UInt(line), UInt(at))
+        moved()
+    }
+
+    // MARK: Looking for something
+
+    /// What the field says about the search.
+    struct Search: Equatable {
+        var at = 0, count = 0
+        var more = false, done = true
+        var covered = 1.0
+
+        /// "3 of 41", or how far it has come in a large file.
+        func words(looks: Bool) -> String {
+            guard looks else { return "" }
+            let all = count.formatted(.number) + (more || !done ? "+" : "")
+            if count == 0 { return done ? "Not found" : "\(Int(covered * 100))%" }
+            return at > 0 ? "\(at.formatted(.number)) of \(all)" : all
+        }
+    }
+
+    var search: Search? {
+        let it = core.text_search()
+        return it.looks ? Search(at: Int(it.at), count: Int(it.count), more: it.more, done: it.done, covered: it.covered) : nil
+    }
+
+    func find(_ what: String) {
+        core.text_find(what)
+        moved()
+    }
+
+    func findNext(back: Bool) {
+        core.text_find_next(back)
         moved()
     }
 
