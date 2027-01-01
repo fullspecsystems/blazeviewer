@@ -374,3 +374,24 @@ fn times() {
     TextFont::open("Consolas").unwrap();
     println!("by its name: {:?}", t.elapsed());
 }
+
+/// A screen reader gets the place of each letter, where a line has a single order.
+#[test]
+fn each_letter_has_its_place_for_a_screen_reader() {
+    let Some(sizes) = with(|f| f.sizes(26.0)) else {
+        return;
+    };
+    let text = "let a => b;";
+    let places = line(text).unwrap().places_of(0, &letters_of(text)).unwrap();
+    assert_eq!(places.len(), text.len());
+    // A part of the line, such as a link.
+    let part = line(text).unwrap().places_of(4, &letters_of("a =>"));
+    assert_eq!(part.unwrap(), places[4..8]);
+    for (n, (x, wide)) in places.into_iter().enumerate() {
+        assert!((x - n as f32 * sizes.advance).abs() < 0.1, "{n}: {x}");
+        assert!((wide - sizes.advance).abs() < 0.1, "{n}: {wide}");
+    }
+    let hebrew = "a \u{5e9}\u{5dc}\u{5d5}\u{5dd} b";
+    let places = line(hebrew).unwrap().places_of(0, &letters_of(hebrew));
+    assert_eq!(places, None);
+}

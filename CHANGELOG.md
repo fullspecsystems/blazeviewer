@@ -30,6 +30,8 @@ with any pre-release suffix carried only by the tag.
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
   old modem. Shift+, and Shift+. choose 2,400, 14,400 or 28,800 baud. An .nfo with color codes is drawn that way, too, and
   Option-Command-U or Ctrl+U shows its text.
+- On Windows, Narrator reads a text line by line, and the page moves along. In a Markdown page it also finds the links, and in
+  Find it says how many there are.
 - **Choose which files show where.** A menu in the file browser lists every kind of file in the folder. Its check
   puts a kind in the browser, and its eye lets the viewer stop on it. Option-click a kind to list only that one, or
   Alt+click on Windows and Linux.

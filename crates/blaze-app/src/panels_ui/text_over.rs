@@ -133,6 +133,7 @@ pub(super) fn find(
                 let left = place.right() - GAP - text.size().x;
                 super::paint_vtext(ui, left, place.center().y, &text);
                 named(ui, said.id, Some(Role::Label), &field.said, None);
+                say_aloud(ui.ctx(), said.id, field);
                 for (icon, label, finds, action) in [
                     (
                         Icon::ChevronUp,
@@ -187,6 +188,30 @@ pub(super) fn find(
             });
         },
     );
+}
+
+/// Narrator says how many were found whenever that's something else. It waits until nobody types for a moment, and doesn't say each step of a
+/// long search.
+fn say_aloud(ctx: &egui::Context, label: egui::Id, field: &FindField) {
+    const PAUSE: f64 = 0.4;
+    if ctx.accesskit_node_builder(label, |_| ()).is_none() {
+        return; // nobody listens
+    }
+    let now = ctx.input(|i| i.time);
+    let since = ctx.data_mut(|d| {
+        let typed: &mut (String, f64) = d.get_temp_mut_or_insert_with(label, Default::default);
+        if typed.0 != field.words {
+            *typed = (field.words.clone(), now);
+        }
+        typed.1
+    });
+    let rest = since + PAUSE - now;
+    if rest > 0.0 {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(rest));
+    } else if !field.said.ends_with('%') {
+        let live = egui::accesskit::Live::Polite;
+        ctx.accesskit_node_builder(label, |b| b.set_live(live));
+    }
 }
 
 #[cfg(test)]
@@ -326,5 +351,44 @@ mod tests {
         // In a narrow window it's still all there.
         let (ctx, _) = run_find(&field, 360., vec![vec![], vec![]]);
         assert!(area(&ctx).left() > 0.0, "{:?}", area(&ctx));
+    }
+
+    /// Somebody who can't see the count hears it: Narrator reads a live label whenever its words change. Not after each letter, and not each
+    /// step of a long search.
+    #[test]
+    fn how_many_were_found_is_said_aloud() {
+        use egui::accesskit::Live;
+        let live = |said: &str, after: f64| {
+            let ctx = egui::Context::default();
+            blaze_ui::install_fonts(&ctx);
+            ctx.enable_accesskit();
+            let field = FindField {
+                words: "two".into(),
+                said: said.into(),
+                finds: true,
+                focused: true,
+                anew: false,
+            };
+            let photo = egui::Rect::from_min_max(egui::pos2(0., 60.), egui::pos2(1000., 700.));
+            let mut update = None;
+            for time in [0.0, 0.1, 0.1 + after] {
+                let input = egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_max(egui::Pos2::ZERO, photo.max)),
+                    ..Default::default()
+                };
+                let (p, corner) = (Palette::new(true), egui::pos2(988., 72.));
+                let out = ctx.run(input, |ctx| {
+                    find(ctx, &p, 230, (photo, corner), &field, &mut Vec::new())
+                });
+                update = out.platform_output.accesskit_update.or(update);
+            }
+            let nodes = update.unwrap().nodes;
+            let label = nodes.iter().find(|(_, n)| n.name() == Some(said));
+            label.unwrap().1.live()
+        };
+        assert_eq!(live("3 of 41", 0.1), None, "somebody still types");
+        assert_eq!(live("3 of 41", 0.5), Some(Live::Polite));
+        assert_eq!(live("41%", 0.5), None);
     }
 }

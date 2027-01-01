@@ -1487,7 +1487,7 @@ impl DialogWindow {
         let mut raw_input = self.egui_state.take_egui_input(&self.window);
         // A question's own window is the one that answers.
         self.access
-            .before_frame(&self.egui_ctx, &mut raw_input, false);
+            .before_frame(&self.egui_ctx, &mut raw_input, false, None);
         let ctx = self.egui_ctx.clone();
         let kind = self.kind;
         let dark_ui = self.dark_ui;
@@ -1700,7 +1700,8 @@ impl DialogWindow {
         }
 
         self.shaped.apply(&self.egui_ctx, &mut full_output);
-        self.access.after_frame(&mut full_output.platform_output);
+        self.access
+            .after_frame(&mut full_output.platform_output, None);
         self.egui_state
             .handle_platform_output(&self.window, full_output.platform_output);
         let paint_jobs = self

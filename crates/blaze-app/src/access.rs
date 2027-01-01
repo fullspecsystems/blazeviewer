@@ -13,11 +13,13 @@ use std::sync::{Arc, Mutex};
 
 use blaze_ui::access::{only_the_window, Parents};
 use egui::accesskit::{
-    ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, TreeUpdate,
+    ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, NodeId, TreeUpdate,
 };
 use egui_winit::accesskit_winit::Adapter;
 use winit::event::WindowEvent;
 use winit::window::Window;
+
+use crate::text_page::access::{Asked, Spoken};
 
 /// What the system asked for since the last frame.
 #[derive(Default)]
@@ -52,6 +54,8 @@ pub struct Access {
     building: bool,
     /// What was in what, in the tree that the system has.
     parents: Parents,
+    /// What a screen reader wants of the text on the screen.
+    asked: Vec<Asked>,
 }
 
 /// Asks the window to draw again; the system's handlers may be called on another thread.
@@ -108,7 +112,18 @@ impl Access {
             inbox,
             building: false,
             parents: Parents::default(),
+            asked: Vec::new(),
         }
+    }
+
+    /// A screen reader wants to know what's there.
+    pub fn listens(&self) -> bool {
+        self.inbox.wanted.load(Ordering::Acquire)
+    }
+
+    /// What was asked of the text since the last time.
+    pub fn take_asked(&mut self) -> Vec<Asked> {
+        std::mem::take(&mut self.asked)
     }
 
     /// A screen reader asked for the tree or for something to be done since the last time: a frame is owed, whatever else
@@ -126,18 +141,31 @@ impl Access {
     /// goes in with the frame's input.
     /// `waits`: the window is switched off behind a question ([`crate::waits`]), and what a screen reader asked to be done
     /// in it is let go, as a click would be. It's so for everybody, a screen reader too (Rowan).
-    pub fn before_frame(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, waits: bool) {
+    /// `text`: the one on the screen, which egui knows nothing about.
+    pub fn before_frame(
+        &mut self,
+        ctx: &egui::Context,
+        raw: &mut egui::RawInput,
+        waits: bool,
+        text: Option<&Spoken>,
+    ) {
         let wanted = self.inbox.wanted.load(Ordering::Acquire);
         if wanted && !self.building {
             ctx.enable_accesskit();
         }
         self.building = wanted;
-        raw.events.extend(
-            self.inbox
-                .take(waits)
-                .into_iter()
-                .map(egui::Event::AccessKitActionRequest),
-        );
+        for request in self.inbox.take(waits) {
+            let asked = text.and_then(|t| t.asked(&request));
+            if asked == Some(Asked::Keys) {
+                // They may have been a button's until now.
+                let had = ctx.memory(|m| m.focused());
+                had.inspect(|id| ctx.memory_mut(|m| m.surrender_focus(*id)));
+            }
+            match asked {
+                Some(asked) => self.asked.push(asked),
+                None => (raw.events).push(egui::Event::AccessKitActionRequest(request)),
+            }
+        }
     }
 
     /// Nothing of egui's is shown any more, and no frame will say so: the system is given a tree with only the window, so
@@ -150,14 +178,26 @@ impl Access {
         self.adapter.update_if_active(only_the_window);
     }
 
-    /// After a frame: its tree to the system, if one is connected.
-    pub fn after_frame(&mut self, output: &mut egui::PlatformOutput) {
-        if let Some(update) = output.accesskit_update.take() {
+    /// After a frame: its tree to the system, if one is connected. `text`: the document that has the keys when nothing of egui's does.
+    pub fn after_frame(&mut self, output: &mut egui::PlatformOutput, text: Option<egui::Id>) {
+        if let Some(mut update) = output.accesskit_update.take() {
+            focus_text(&mut update, text);
             if self.parents.moved(&update) {
                 self.adapter.update_if_active(only_the_window);
             }
             self.adapter.update_if_active(|| update);
         }
+    }
+}
+
+/// Somebody who looks at a text is in it, though egui thinks that they're nowhere.
+fn focus_text(update: &mut TreeUpdate, text: Option<egui::Id>) {
+    let Some(text) = text.map(|id| NodeId(id.value())) else {
+        return;
+    };
+    let nowhere = (update.tree.as_ref()).is_some_and(|t| t.root == update.focus);
+    if nowhere && update.nodes.iter().any(|(id, _)| *id == text) {
+        update.focus = text;
     }
 }
 
@@ -184,5 +224,36 @@ mod tests {
         );
         inbox.actions.lock().unwrap().push(press());
         assert_eq!(inbox.take(false).len(), 1);
+    }
+    /// A text has the focus while no button does, and only if it's there.
+    #[test]
+    fn whoever_looks_at_a_text_is_in_it() {
+        use egui::accesskit::Role;
+        let text = egui::Id::new("text");
+        let frame = |with_text: bool, button: bool| {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut update = None;
+            for _ in 0..3 {
+                let out = ctx.run(egui::RawInput::default(), |ctx| {
+                    if with_text {
+                        ctx.accesskit_node_builder(text, |b| b.set_role(Role::Document));
+                    }
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let there = ui.button("Press");
+                        if button {
+                            there.request_focus();
+                        }
+                    });
+                });
+                update = out.platform_output.accesskit_update.or(update);
+            }
+            let mut update = update.unwrap();
+            focus_text(&mut update, Some(text));
+            update.focus == NodeId(text.value())
+        };
+        assert!(frame(true, false));
+        assert!(!frame(true, true), "a button has the keys");
+        assert!(!frame(false, false), "no text");
     }
 }

@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use winit::keyboard::KeyCode;
 
+use super::access::{Asked, Spoken};
 use super::find::{Looker, Press};
 use super::{TextPage, Window};
 use crate::panels_ui::text_over::FindField;
@@ -51,6 +52,7 @@ impl App {
             scale: window.scale_factor() as f32,
             insets: self.content_insets_px(),
         };
+        let listens = (self.egui_overlay.as_ref()).is_some_and(|o| o.screen_reader_listens());
         let page = self.text_page.as_mut()?;
         if self.pointer_over_panel {
             page.left();
@@ -72,11 +74,51 @@ impl App {
             self.core.take_text_page_away();
             window.request_redraw();
         }
+        let (news, read_again) = page.read_out(&self.core, listens, done, now);
+        self.overlay_dirty |= news;
         if !done.shown && self.text_find.focused {
             // Another kind of file: the keys are for going through the folder again.
             self.focus_finder(false);
         }
-        again
+        match (again, read_again) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// What a screen reader has of the text.
+    pub(crate) fn text_read(&self) -> Option<&std::rc::Rc<Spoken>> {
+        self.text_page.as_ref()?.read()
+    }
+
+    /// The keys aren't Browse's or those of a field, so a screen reader is in the text.
+    pub(crate) fn text_has_keys(&self) -> bool {
+        !self.browse_has_keys() && !self.types_in_a_field()
+    }
+
+    fn browse_has_keys(&self) -> bool {
+        crate::browse_pane::kind().is_some()
+            && self.core.browse_on_screen()
+            && self.core.browse_view().has_keys
+    }
+
+    /// Do what a screen reader has asked of the text.
+    pub(crate) fn answer_reader(&mut self, all: Vec<Asked>) {
+        for asked in all {
+            if asked == Asked::Keys {
+                self.core.browse_take_keys(false);
+                if self.text_find.focused {
+                    self.focus_finder(false);
+                }
+            }
+            let page = self.text_page.as_mut();
+            if let Some(link) = page.and_then(|p| p.answer(&mut self.core, asked)) {
+                self.follow_text_link(&link);
+            }
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
     }
 
     /// The left button over the page. Returns whether it was the page's.
@@ -248,9 +290,7 @@ impl App {
             return None;
         }
         let mods = self.core.mods;
-        let browse_has_keys = crate::browse_pane::kind().is_some()
-            && self.core.browse_on_screen()
-            && self.core.browse_view().has_keys;
+        let browse_has_keys = self.browse_has_keys();
         if code == KeyCode::KeyF
             && mods.ctrl
             && !(mods.alt || mods.shift || mods.logo)
