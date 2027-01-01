@@ -3,6 +3,8 @@
 
 use std::sync::OnceLock;
 
+use syntect::highlighting::{Theme, ThemeSet};
+
 const DARK: &str = include_str!("../../../../assets/themes/jDracula.tmTheme");
 const LIGHT: &str = include_str!("../../../../assets/themes/jAlucard.tmTheme");
 
@@ -18,6 +20,16 @@ pub struct Page {
     /// What was looked for, and the letters on it.
     pub found: u32,
     pub on_found: u32,
+}
+
+/// The theme itself, for the painter.
+pub(super) fn of(dark: bool) -> &'static Theme {
+    static THEMES: OnceLock<[Theme; 2]> = OnceLock::new();
+    &THEMES.get_or_init(|| [LIGHT, DARK].map(load))[usize::from(dark)]
+}
+
+fn load(theme: &str) -> Theme {
+    ThemeSet::load_from_reader(&mut std::io::Cursor::new(theme)).unwrap_or_default()
 }
 
 pub fn page(dark: bool) -> Page {
@@ -54,6 +66,19 @@ fn colour(theme: &str, key: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_themes_can_be_read() {
+        for dark in [true, false] {
+            let theme = of(dark);
+            assert!(theme.scopes.len() > 50);
+            let c = theme.settings.foreground.expect("a colour");
+            assert_eq!(
+                u32::from_be_bytes([c.r, c.g, c.b, c.a]),
+                page(dark).foreground
+            );
+        }
+    }
 
     #[test]
     fn both_pages_have_their_colours() {

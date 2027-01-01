@@ -4,7 +4,11 @@
 //! Places are bytes of the file. They stay right when the window is resized, when rows outside of what's loaded are selected, and when
 //! a log grows.
 
+use std::collections::HashMap;
+
 use super::encoding::Encoding;
+use super::paint::{Painted, Span};
+use super::rows::Row;
 use super::session::{Line, Look, Trouble, Window};
 use super::shown::{drawn_at, place_of, word_at, Stands};
 
@@ -43,6 +47,8 @@ pub struct Drawn {
     pub selected_past: bool,
     /// Signs that stand for something else, as bytes of `text`.
     pub marks: Vec<(u32, u32, Stands)>,
+    /// Words with a colour of their own, as bytes of `text`.
+    pub spans: Vec<Span>,
     /// Where it is in the file: the row it belongs to, and where in the row's shown text it begins.
     pub row: u64,
     pub from: u32,
@@ -82,6 +88,8 @@ pub struct View {
     going: Option<Going>,
     selection: Option<Selection>,
     by: By,
+    /// The colours of the rows that have been painted, by where they begin.
+    colours: HashMap<u64, Vec<Span>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,7 +195,22 @@ impl View {
             .is_some_and(|w| w.edition != window.edition || w.encoding != window.encoding)
         {
             self.selection = None;
+            self.colours.clear();
         }
+        // A line that was only begun when it was painted may go on now.
+        let grown_from = self
+            .window
+            .as_ref()
+            .map(|w| w.len)
+            .filter(|len| *len < window.len);
+        let kept = |row: &Row| grown_from.is_none_or(|len| row.end < len);
+        let here: HashMap<u64, bool> = window
+            .lines
+            .iter()
+            .map(|l| (l.row.start, kept(&l.row)))
+            .collect();
+        self.colours
+            .retain(|at, _| here.get(at).copied().unwrap_or(false));
         self.window = Some(window);
         self.arrive();
         true
@@ -382,6 +405,35 @@ impl View {
         (short && self.window.as_ref().is_some_and(|w| w.look != look)).then_some(look)
     }
 
+    /// The rows on the screen and near it that have no colours yet, as places in the file.
+    pub fn unpainted(&self) -> Option<(u64, u64)> {
+        let (top, height) = (self.position(), self.height);
+        let mut above = 0.0;
+        let mut range: Option<(u64, u64)> = None;
+        for line in self.lines() {
+            let tall = line.tall() as f32;
+            let near = above + tall > top - height && above < top + 2.0 * height;
+            if near && !self.colours.contains_key(&line.row.start) {
+                let from = range.map_or(line.row.start, |r| r.0);
+                range = Some((from, line.row.end.max(line.row.start + 1)));
+            }
+            above += tall;
+        }
+        range
+    }
+
+    /// These rows have their colours now. Returns whether one of them is loaded.
+    pub fn paint(&mut self, painted: Vec<Painted>) -> bool {
+        let any = !painted.is_empty();
+        self.colours.extend(painted);
+        any
+    }
+
+    /// The theme is another one.
+    pub fn wash(&mut self) {
+        self.colours.clear();
+    }
+
     /// Somebody has clicked at byte `at` of a drawn line's text: once, twice for a word, or three times for the line. `extend`: with Shift.
     pub fn press(&mut self, drawn: &Drawn, at: usize, clicks: u32, extend: bool) {
         let Some(line) = self.line_of(drawn).cloned() else {
@@ -534,9 +586,22 @@ impl View {
                 .iter()
                 .filter_map(|(a, b, s)| inside(*a, *b).map(|(a, b)| (a, b, *s)))
                 .collect(),
+            spans: self.spans(line, from, to),
             row: row.start,
             from,
         }
+    }
+
+    fn spans(&self, line: &Line, from: u32, to: u32) -> Vec<Span> {
+        let all = self.colours.get(&line.row.start).into_iter().flatten();
+        let inside =
+            all.filter(|s| s.from < to && s.to > from && s.to as usize <= line.shown.text.len());
+        let cut = |s: &Span| Span {
+            from: s.from.max(from) - from,
+            to: s.to.min(to) - from,
+            ..*s
+        };
+        inside.map(cut).collect()
     }
 
     /// By lines if all of them are loaded, and by places in the file otherwise.

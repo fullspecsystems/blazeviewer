@@ -19,7 +19,9 @@ use blaze_source::{ItemSource, Revision};
 use blaze_tags::ReadAt;
 
 use super::encoding::{sniff, Encoding, Known as Format, Sniffed};
+use super::grammar;
 use super::lines::{Lines, Mark};
+use super::paint::{self, Painted, Painter};
 use super::rows::{Blocks, Row, Rows, Unit, BLOCK};
 use super::shown::{plain, shown, Shown};
 use super::wrap::breaks;
@@ -573,6 +575,21 @@ pub struct Session {
     next: Option<Look>,
     counting: Option<(u64, Asking<()>)>,
     copying: Option<Asking<Result<String, Trouble>>>,
+    painter: Painting,
+}
+
+/// Who knows the file's colours. It's for one edition of the file in one encoding.
+#[derive(Default)]
+enum Painting {
+    #[default]
+    NotYet,
+    Here(Painter, (u64, Encoding)),
+    Away(
+        (u64, Encoding),
+        Asking<(Option<Painter>, Option<Vec<Painted>>)>,
+    ),
+    /// This file has no colours.
+    Never,
 }
 
 impl Session {
@@ -592,6 +609,7 @@ impl Session {
             next: None,
             counting: None,
             copying: None,
+            painter: Painting::NotYet,
         }
     }
 
@@ -661,7 +679,9 @@ impl Session {
 
     /// Whether an answer is still to come.
     pub fn waits(&self) -> bool {
-        self.asking.is_some() || self.copying.is_some()
+        self.asking.is_some()
+            || self.copying.is_some()
+            || matches!(self.painter, Painting::Away(..))
     }
 
     /// Go on counting lines, unless somebody does or nothing is left to count.
@@ -709,6 +729,69 @@ impl Session {
         lock(&self.counts).lines.mark_of_line(line)
     }
 
+    /// Ask for the colours of the rows in this part of the window. `name`: the file's, which says what language it is. Whoever asks again
+    /// before they're here calls the first ones off.
+    pub fn paint(&mut self, name: &str, window: &Window, range: (u64, u64), dark: bool) {
+        let of = (window.edition, window.encoding);
+        let painter = match std::mem::take(&mut self.painter) {
+            Painting::Never => return self.painter = Painting::Never,
+            Painting::Here(painter, was) => (was == of).then_some(painter),
+            Painting::NotYet => None,
+            // It has to come back first, with all it knows.
+            Painting::Away(was, asking) => {
+                asking.off.store(true, Ordering::Relaxed);
+                return self.painter = Painting::Away(was, asking);
+            }
+        };
+        let (tell, answer) = mpsc::channel();
+        let off = Arc::<AtomicBool>::default();
+        let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
+        let (name, text) = (name.to_string(), (window.encoding, window.first));
+        self.readers
+            .run(self.input.place(), Default::default(), move || {
+                let got = painted(
+                    &input,
+                    seen.as_deref(),
+                    painter,
+                    &name,
+                    text,
+                    range,
+                    dark,
+                    &stop,
+                );
+                let _ = tell.send(match got {
+                    Ok((painter, painted)) => (Some(painter), painted),
+                    // The file has changed, or its drive is slow. It can be tried again.
+                    Err(e) if e.kind() != io::ErrorKind::Unsupported => (None, Some(Vec::new())),
+                    Err(_) => (None, None),
+                });
+            });
+        self.painter = Painting::Away(of, Asking { off, answer });
+    }
+
+    /// The colours that have come, or `None` if nothing has.
+    pub fn poll_paint(&mut self) -> Option<Vec<Painted>> {
+        let Painting::Away(of, asking) = &self.painter else {
+            return None;
+        };
+        let (of, got) = match asking.answer.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            got => (*of, got.unwrap_or((None, None))),
+        };
+        let (painter, painted) = got;
+        self.painter = match (painter, &painted) {
+            (_, None) => Painting::Never,
+            (Some(painter), _) => Painting::Here(painter, of),
+            (None, _) => Painting::NotYet,
+        };
+        painted
+    }
+
+    /// Whether asking for colours now would bring some.
+    pub fn can_paint(&self) -> bool {
+        matches!(self.painter, Painting::NotYet | Painting::Here(..))
+    }
+
     /// Ask for the text from `from` to `to`, to copy it. It has to be the file that was on the screen: if it's another by now, that's
     /// [`Trouble::Changing`]. Whoever copies again only gets the newer one.
     pub fn copy(&mut self, from: u64, to: u64, encoding: Encoding) {
@@ -729,6 +812,55 @@ impl Session {
         };
         self.copying = None;
         Some(got)
+    }
+}
+
+/// The colours of these rows, on a worker.
+#[allow(clippy::too_many_arguments)] // it's the job's own list
+fn painted(
+    input: &Input,
+    seen: Option<&Seen>,
+    painter: Option<Painter>,
+    name: &str,
+    window: (Encoding, u64),
+    range: (u64, u64),
+    dark: bool,
+    off: &AtomicBool,
+) -> io::Result<(Painter, Option<Vec<Painted>>)> {
+    let budget = Budget {
+        bytes: 2 * paint::MOST,
+        seeks: 64,
+        deadline: Duration::from_secs(20),
+    };
+    let nothing = || io::Error::from(io::ErrorKind::Unsupported);
+    let (encoding, first) = window;
+    let mut file = input.open(budget, off)?;
+    if file.len() > paint::MOST {
+        return Err(nothing());
+    }
+    if let (Open::File(_, now), Some(seen)) = (&file, seen) {
+        let now = *now;
+        if seen.still(&mut file, &now)? == Still::Another {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+    }
+    let mut blocks = Blocks::default();
+    let rows = Rows::new(file, &mut blocks, encoding.unit(), first);
+    let mut rows = rows.ok_or_else(nothing)?;
+    let mut painter = match painter {
+        Some(painter) => painter,
+        None => {
+            let top = match rows.row_at(first)? {
+                Some(row) => encoding.decode(&rows.text(row)?),
+                None => String::new(),
+            };
+            Painter::new(grammar::of(name, &top).ok_or_else(nothing)?, first)
+        }
+    };
+    match painter.paint(&mut rows, encoding, range, dark, off) {
+        // Somebody has gone on, and what was found out is good for the next time.
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok((painter, Some(Vec::new()))),
+        painted => painted.map(|p| (painter, p)),
     }
 }
 

@@ -39,6 +39,8 @@ struct Open {
     view: View,
     /// How many lines the file had when that was told last.
     told: Option<u64>,
+    /// The theme that its colours are from.
+    dark: bool,
 }
 
 impl AppCore {
@@ -202,6 +204,7 @@ impl AppCore {
             self.go_on_reading(true);
             self.emit_panels_changed();
         }
+        self.paint_text();
         let open = self.text_view.open.as_ref()?;
         if open.session.waits() {
             return Some(now + Duration::from_millis(2));
@@ -210,6 +213,32 @@ impl AppCore {
         open.session
             .counts()
             .then(|| now + Duration::from_millis(100))
+    }
+
+    /// Give the words near the screen their colours, and take those that have come.
+    fn paint_text(&mut self) {
+        let dark = self.hud_dark;
+        let Some(open) = &mut self.text_view.open else {
+            return;
+        };
+        let mut changed = false;
+        if let Some(painted) = open.session.poll_paint().filter(|_| open.dark == dark) {
+            changed = open.view.paint(painted);
+        }
+        if open.dark != dark {
+            open.dark = dark;
+            open.view.wash();
+            changed = true;
+        }
+        if open.session.can_paint() {
+            if let Some((range, window)) = open.view.unpainted().zip(open.view.window()) {
+                let name = self.source.name(open.item);
+                open.session.paint(name, window, range, dark);
+            }
+        }
+        if changed {
+            self.text_changed();
+        }
     }
 
     fn open_text_file(&mut self, item: usize) {
@@ -227,6 +256,7 @@ impl AppCore {
             ),
             view: View::new(top),
             told: None,
+            dark: self.hud_dark,
         });
         self.fit_text();
         self.go_on_reading(false);

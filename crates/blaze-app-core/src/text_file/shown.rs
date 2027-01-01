@@ -65,6 +65,24 @@ pub fn drawn_at(encoding: Encoding, bytes: &[u8], place: usize) -> usize {
     at
 }
 
+/// Where each of these places in the row's plain text is drawn. They're bytes of it as UTF-8, from the first to the last.
+pub fn drawn_along(encoding: Encoding, bytes: &[u8], places: &[usize]) -> Vec<u32> {
+    let mut plain = Vec::new();
+    encoding.each(bytes, |_, _, sign| plain.push(sign.len()));
+    let mut plain = plain.into_iter();
+    let (mut at, mut drawn) = (0, 0u32);
+    let mut places_drawn = Vec::with_capacity(places.len());
+    each(encoding, bytes, |_, _, shown, _| {
+        while places_drawn.len() < places.len() && places[places_drawn.len()] <= at {
+            places_drawn.push(drawn);
+        }
+        at += plain.next().unwrap_or(0);
+        drawn += shown.len() as u32;
+    });
+    places_drawn.resize(places.len(), drawn);
+    places_drawn
+}
+
 /// What somebody gets who copies this: the file's own text with its tabs and line breaks, without a terminal's colour codes.
 pub fn plain(encoding: Encoding, bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len());

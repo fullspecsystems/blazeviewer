@@ -277,3 +277,50 @@ fn a_slideshow_passes_over_text() {
     assert_eq!(core.playlist.current(), Some(3));
     drop(on);
 }
+
+#[test]
+fn code_gets_its_colours_and_a_note_doesnt() {
+    let mut b = files(&[
+        ("a.rs", "fn main() {}\n// done\n"),
+        ("a.txt", "fn main() {}\n"),
+    ]);
+    let spans = |b: &Bench| {
+        b.core
+            .text_frame()
+            .unwrap()
+            .lines
+            .iter()
+            .map(|l| l.spans.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = spans(&b);
+    assert!(before.iter().all(|s| !s.is_empty()), "{before:?}");
+    // The other theme has other colours for the same words.
+    b.core.hud_dark = !b.core.hud_dark;
+    b.settle();
+    let after = spans(&b);
+    assert_eq!(after[0].len(), before[0].len());
+    assert!(after[0][0].colour != before[0][0].colour);
+    b.core.mark_resolved(1);
+    b.settle();
+    assert!(spans(&b)[0].is_empty());
+}
+
+/// The colours go on with the text while somebody scrolls, and each row is painted once.
+#[test]
+fn colours_follow_the_scrolling() {
+    let text: String = (0..3000)
+        .map(|n| format!("let x{n} = {n}; // number {n}\n"))
+        .collect();
+    let mut b = files(&[("a.rs", &text)]);
+    for part in [0.3, 0.9, 0.1] {
+        b.core.text_scroll_to(part);
+        b.settle();
+        let frame = b.core.text_frame().unwrap();
+        assert!(frame.lines.iter().all(|l| l.spans.len() > 3), "{part}");
+        assert!(frame
+            .lines
+            .iter()
+            .all(|l| l.spans.iter().all(|s| s.to as usize <= l.text.len())));
+    }
+}

@@ -48,12 +48,20 @@ struct TextLine: Equatable {
         var broken: Bool
     }
 
+    /// A word with a colour of its own.
+    struct Span: Equatable {
+        var range: NSRange
+        var color: UInt32
+        var bold, italic, underlined: Bool
+    }
+
     var name: Name
     var text: String
     var number: UInt64
     var selected: NSRange
     var selectedPast: Bool
     var marks: [Mark]
+    var spans: [Span]
 }
 
 /// The letters and their sizes, and the page's colours.
@@ -67,6 +75,10 @@ struct TextStyle: Equatable {
 
     init(page: TextPageFfi, family: String, scale: CGFloat) {
         font = Self.font(family, size: CGFloat(page.font_size))
+        let manager = NSFontManager.shared
+        bold = manager.convert(font, toHaveTrait: .boldFontMask)
+        italic = manager.convert(font, toHaveTrait: .italicFontMask)
+        both = manager.convert(bold, toHaveTrait: .italicFontMask)
         ligatures = page.ligatures
         let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
         let (up, down) = (font.ascender, -font.descender)
@@ -86,6 +98,12 @@ struct TextStyle: Equatable {
         let own = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         guard !family.isEmpty else { return own }
         return NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size) ?? NSFont(name: family, size: size) ?? own
+    }
+
+    private let bold, italic, both: NSFont
+
+    func font(bold: Bool, italic: Bool) -> NSFont {
+        bold ? (italic ? both : self.bold) : (italic ? self.italic : font)
     }
 
     func attributes(_ color: NSColor) -> [NSAttributedString.Key: Any] {
@@ -131,6 +149,13 @@ final class TextLineLayer: CALayer {
         guard let drawn, line == nil else { return line }
         let style = drawn.style
         let text = NSMutableAttributedString(string: drawn.line.text, attributes: style.attributes(style.foreground))
+        for span in drawn.line.spans {
+            text.addAttribute(.foregroundColor, value: NSColor(rgba: span.color), range: span.range)
+            if span.bold || span.italic {
+                text.addAttribute(.font, value: style.font(bold: span.bold, italic: span.italic), range: span.range)
+            }
+            if span.underlined { text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: span.range) }
+        }
         for mark in drawn.line.marks { text.addAttribute(.foregroundColor, value: style.standIn, range: mark.range) }
         line = CTLineCreateWithAttributedString(text)
         return line
@@ -537,10 +562,16 @@ final class TextTroubleView: NSView {
             let range = NSRange(location: marks[i], length: marks[i + 1] - marks[i])
             parts.append(.init(range: range, broken: marks[i + 2] == 1))
         }
+        let words = Array(core.text_line_spans(at))
+        var spans: [TextLine.Span] = []
+        for i in stride(from: 0, to: words.count - words.count % 4, by: 4) {
+            let range = NSRange(location: Int(words[i]), length: Int(words[i + 1] - words[i])), look = words[i + 3]
+            spans.append(.init(range: range, color: words[i + 2], bold: look & 1 > 0, italic: look & 2 > 0, underlined: look & 4 > 0))
+        }
         let selected = NSRange(location: Int(info.selected_from), length: Int(info.selected_to - info.selected_from))
         return TextLine(
             name: .init(row: info.row, from: info.from), text: core.text_line_string(at).toString(), number: info.number,
-            selected: selected, selectedPast: info.selected_past, marks: parts)
+            selected: selected, selectedPast: info.selected_past, marks: parts, spans: spans)
     }
 
     func textResize(lines: CGFloat, columns: Int) {

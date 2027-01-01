@@ -8432,6 +8432,8 @@ mod ffi {
         fn text_line_string(&self, line: usize) -> String;
         // From, to, and 0 for a sign that can't be seen or 1 for broken bytes, again and again.
         fn text_line_marks(&self, line: usize) -> Vec<u32>;
+        // From, to, 0xRRGGBBAA, and 1 for bold, 2 for italic and 4 for underlined, again and again.
+        fn text_line_spans(&self, line: usize) -> Vec<u32>;
         fn text_font(&self) -> String;
         // A title and a line more, or nothing.
         fn text_trouble(&self) -> Vec<String>;

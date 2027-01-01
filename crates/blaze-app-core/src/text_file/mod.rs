@@ -4,8 +4,10 @@
 //! away, touching it ends the process.
 
 pub mod encoding;
+pub mod grammar;
 pub mod lines;
 pub mod names;
+pub mod paint;
 pub mod rows;
 pub mod session;
 pub mod shown;

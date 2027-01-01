@@ -96,6 +96,25 @@ impl AppCoreHandle {
         marks.collect()
     }
 
+    pub(crate) fn text_line_spans(&self, line: usize) -> Vec<u32> {
+        let Some(line) = self.text.lines.get(line) else {
+            return Vec::new();
+        };
+        let mut spans = Vec::with_capacity(line.spans.len() * 4);
+        // They're in order, so the letters are counted once.
+        let (mut byte, mut unit) = (0, 0);
+        let mut count = |to: u32| {
+            unit += line.text[byte..to as usize].encode_utf16().count() as u32;
+            byte = to as usize;
+            unit
+        };
+        for s in &line.spans {
+            let style = u32::from(s.bold) | u32::from(s.italic) << 1 | u32::from(s.underlined) << 2;
+            spans.extend([count(s.from), count(s.to), s.colour, style]);
+        }
+        spans
+    }
+
     pub(crate) fn text_font(&self) -> String {
         self.core.settings.text_font.clone()
     }
