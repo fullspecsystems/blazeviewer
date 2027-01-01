@@ -196,7 +196,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   same lock. `ls -f target/debug/deps | wc -l` tells. Run `scripts/clean-caches.sh --delete`. The app isn't affected, since it has a
   bundle. Take a `sample` of the hanging test, and look for `CFBundleGetMainBundle`. (Hit 2026-12-27.)
 - **AVPlayer doesn't get ready in a test:** it needs the main run loop to turn. Waiting on a semaphore there blocks it.
-
+- **Nothing from a `Task` arrives in a Swift test, and it times out after a loop with `usleep`.** What a main-actor task does after its
+  `await` needs the main run loop. Wait with `RunLoop.main.run(until:)`; a loop that only ticks the core and sleeps never gets there.
+  A test that ends a second later with `RunLoop` says that the code was right.
 - **A crash on the first start that never comes back:** wiping the preferences, the settings and the graphics cache wasn't enough to
   see it again. It took a snapshot of a new Mac. With the Mac on for two minutes, a normal `open` crashed in three of three tries, and
   right after its startup in none of six, so three good tries there said nothing. The timing of a cold start decides.

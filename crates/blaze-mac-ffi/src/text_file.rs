@@ -353,6 +353,11 @@ impl AppCoreHandle {
     }
 }
 
+/// Asks the disk, so never on the main thread.
+pub(crate) fn page_picture_is_inside(folder: &str, picture: &str) -> bool {
+    markdown::is_inside(Path::new(folder), Path::new(picture))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,9 +369,4 @@ mod tests {
         let bytes: Vec<_> = (0..6).map(|at| utf8(text, at)).collect();
         assert_eq!(bytes, [0, 1, 3, 3, 7, 8]);
     }
-}
-
-/// Asks the disk, so never on the main thread.
-pub(crate) fn page_picture_is_inside(folder: &str, picture: &str) -> bool {
-    markdown::is_inside(Path::new(folder), Path::new(picture))
 }

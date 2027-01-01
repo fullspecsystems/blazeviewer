@@ -262,7 +262,7 @@ impl Maker {
     fn link(&mut self) -> Option<String> {
         let link = self.links.last()?;
         self.linked += link.len();
-        Some(link.clone()).filter(|_| self.linked <= MOST_LINKED)
+        (self.linked <= MOST_LINKED).then(|| link.clone())
     }
 
     fn add(&mut self, run: Run) {

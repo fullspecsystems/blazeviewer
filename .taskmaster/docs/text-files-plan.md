@@ -278,7 +278,7 @@ JD said yes to a mock-up on 1 January 2027.
 
 1 January 2027, Rowan: Phase 1, on the branch `text-support`. The order is loose files first, then the thin slice on the Mac, then the other encodings. Scene art can be built beside them.
 
-**State at 1 January 2027, Rowan, later the same day.** On `next`, behind `BLAZE_TEXT=1`. Tests always run with text on. `docs/where-code-goes.md` says where everything is.
+**State at 1 January 2027, Rowan, later the same day.** On `next`. On the Mac text is on by itself, and `BLAZE_TEXT=0` switches it off. On Windows and Linux it's behind `BLAZE_TEXT=1` until the shells are done. Tests always run with text on. `docs/where-code-goes.md` says where everything is.
 
 Done in the core, for every system:
 
@@ -296,10 +296,10 @@ Done on the Mac: the text view, its Text tab, the field for finding, View > Text
 Still to do:
 
 - **On Windows and Linux:** the Text tab, finding, the menu of kinds, View > Text, Markdown's page, what Narrator reads, Reduce Motion for blinking text.
-- **From an archive,** data that's left aside there can't be opened even when All Files lists it. The archive's source would have to bring it back.
 - **VoiceOver** reads the lines on the screen, and not past them.
 - **A picture's text beside it.** It needs a mock-up first.
 - **View Source** for `.svg` and `.scad`. Where it goes is JD's to say.
+- **Codex's review of the code** (same day) had 25 findings, all of them real. 22 are fixed in the core and on the Mac, scene art's among them. The other three are in the page for Windows and Linux.
 - **The gate:** p95 and p99 of scrolling and the next photo's latency in a mixed folder were not measured yet.
 - **Before a release:** whether Blaze offers itself for text files in Finder and Explorer.
 
