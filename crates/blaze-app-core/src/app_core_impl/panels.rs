@@ -467,6 +467,7 @@ impl AppCore {
         };
         let (page_text, page_text_note) = self.pdf_page_text();
         TextPanel {
+            caption: self.caption().cloned(),
             body,
             page_text,
             page_text_note,

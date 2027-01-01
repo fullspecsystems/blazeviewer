@@ -873,6 +873,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             },
             page_text: None,
             page_text_note: None,
+            caption: None,
         }),
         InspectorTab::Transcript => {
             InspectorSnapshot::Transcript(blaze_app_core::panels::TranscriptPanel {

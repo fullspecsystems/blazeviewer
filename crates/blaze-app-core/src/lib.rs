@@ -71,6 +71,7 @@ pub mod browse_keys;
 pub mod browse_picks;
 pub mod browse_tiles;
 pub mod bursts;
+pub mod caption;
 pub mod config;
 pub mod console;
 pub mod contract;

@@ -286,6 +286,10 @@ impl AppCoreHandle {
         }
     }
 
+    pub(crate) fn text_preview_is_picture(&self) -> bool {
+        self.core.preview_is_a_picture()
+    }
+
     pub(crate) fn text_wraps(&self) -> bool {
         self.core.text_wraps()
     }

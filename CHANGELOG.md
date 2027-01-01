@@ -20,6 +20,12 @@ with any pre-release suffix carried only by the tag.
   digit.
 - **Old texts.** Blaze recognizes 18 encodings, and View > Text > Text Encoding has them all. An .nfo or a FILE_ID.DIZ
   is drawn in the letters of a DOS screen.
+- **See the source of an SVG or an OpenSCAD file.** A switch at the top goes between Preview and Source, for Markdown,
+  JSON and ANSI art in .nfo files, too. Over a picture, it only shows while the pointer is near. Option-Command-U or
+  Ctrl+U does the same. (Windows and Linux have the key so far, and no switch.)
+- **Captions.** When a picture has a text file with the same name, such as 0001.txt beside 0001.png, the Text tab shows
+  it above the text found in the picture. (Mac)
+- **FILE_ID.DIZ.** The card of an old ZIP shows the small picture made of text that came in it. (Mac)
 - **ANSI art.** .ans, .ice, .xb, .bin, .idf, .tnd and .adf files are drawn as they looked on a DOS screen, blinking
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
   old modem. Shift+, and Shift+. choose 2,400, 14,400 or 28,800 baud. An .nfo with color codes is drawn that way, too, and

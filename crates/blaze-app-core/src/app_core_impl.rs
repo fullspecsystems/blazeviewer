@@ -44,6 +44,7 @@ mod clipboard;
 pub(crate) mod command_target;
 pub(crate) mod compare;
 pub(crate) use compare::item_id;
+mod caption;
 mod dates;
 mod delete;
 mod describe;
@@ -359,6 +360,7 @@ impl AppCore {
             poster_audio: None,
             subtitles: crate::subtitle_engine::SubtitleEngine::from_settings(&settings),
             recognized_text: Default::default(),
+            captions: Default::default(),
             frame_capture: Default::default(),
             text_scan: None,
             text_gen: 0,
@@ -693,6 +695,7 @@ impl AppCore {
             // An off-thread text scan (OCR + QR, task #45) keeps polling so
             // `poll_text_scan` picks up the result promptly.
             || self.text_scan.is_some()
+            || self.captions.is_reading()
             // An off-thread describe (task #44) keeps polling so `poll_describe_scan`
             // installs the result promptly.
             || self.describe_scan.is_some()
@@ -1829,6 +1832,7 @@ impl AppCore {
         // 1c. Pick up a finished off-thread text scan (OCR + QR, task #45): cache it,
         // refresh the `T` panel's busy state, run a deferred copy.
         self.poll_text_scan();
+        self.captions.take();
         self.poll_details_probe();
         // 1c'. Rebuild the subtitle overlay for the playhead (task #90). Cheap when nothing
         // changed, and free unless a *video* is showing — with `always_forced` on (the

@@ -40,6 +40,8 @@ const SAME_AS: &[(&str, &str)] = &[
     ("kml", "xml"),
     ("atom", "xml"),
     ("svg", "xml"),
+    // No grammar has OpenSCAD. Its words, comments and numbers are like these.
+    ("scad", "js"),
     ("ps1xml", "xml"),
     ("fsx", "fs"),
     ("fsi", "fs"),

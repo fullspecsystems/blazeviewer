@@ -1696,7 +1696,10 @@ impl AppCoreHandle {
     /// Uncheck All is the key that leaves no row selected, and the X in the corner did nothing (the owner, 2026-12-31). The panels of Windows and Linux call the same.
     fn panel_action(&mut self, id: &str) {
         self.core.now = Instant::now();
-        if let Some(action) = Action::from_id(id) {
+        // A button on the caption, and no command with a key of its own.
+        if id == crate::tools::COPY_CAPTION {
+            self.core.copy_caption();
+        } else if let Some(action) = Action::from_id(id) {
             self.core.dispatch_action(action);
         }
     }
@@ -8528,6 +8531,8 @@ mod ffi {
         fn text_page_folder(&self) -> String;
         // 0: the file only has its source, which is on the screen, 1, or not, 2.
         fn text_shows_source(&self) -> u8;
+        // What's there beside the source is a picture, and not a page.
+        fn text_preview_is_picture(&self) -> bool;
         fn text_wraps(&self) -> bool;
         fn text_has_numbers(&self) -> bool;
         fn toggle_text_wrap(&mut self);

@@ -457,6 +457,8 @@ final class CoreModel {
     private(set) var textVisible = false
     /// The page that was made from it, such as Markdown's. 0: its source is on the screen.
     private(set) var textPageNumber: UInt64 = 0
+    /// For a file with a source beside its picture or page: which of them is on the screen.
+    private(set) var sourceSide: SourceSide?
     @ObservationIgnored private(set) lazy var markdown = MarkdownView(source: text)
     @ObservationIgnored weak var textFile: TextFileView?
     @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
@@ -470,8 +472,11 @@ final class CoreModel {
         kick()
     }
 
-    /// Where a text begins: below the toolbar, and below the field that looks for words, so that it covers none.
-    var textTop: CGFloat { glassTopInsetPoints + (textFinder.shown ? 48 : 0) }
+    /// Where a text begins: below the toolbar, and below the field that looks for words and the switch to the source, so that they cover none.
+    var textTop: CGFloat { glassTopInsetPoints + (textFinder.shown || sourceSide != nil ? 48 : 0) }
+
+    /// The switch between picture and source was clicked.
+    func turnToSource() { menuAction("show_source") }
 
     func closeTextFinder() {
         textFinder.close()
@@ -4079,6 +4084,8 @@ final class CoreModel {
             menuBar?.sync(core.menu_state())
             syncToolbar()
         }
+        let side = SourceSide(shown: core.text_shows_source(), picture: core.text_preview_is_picture())
+        if side != sourceSide { sourceSide = side }
         let page = core.text_page_number()
         if page != textPageNumber {
             textPageNumber = page

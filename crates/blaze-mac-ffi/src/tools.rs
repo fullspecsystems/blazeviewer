@@ -17,6 +17,9 @@ use crate::{AppCoreHandle, ListedChapters};
 /// A row for Swift: its kind and its one or two texts. The kinds are listed at `inspector_row_kind`.
 type Row = (u8, String, String);
 
+/// Copy on the caption's heading in the Text tab.
+pub(crate) const COPY_CAPTION: &str = "copy_caption";
+
 /// What one tool shows, laid out in rows, and what its rows can do.
 #[derive(Default)]
 pub(crate) struct ToolRows {
@@ -44,30 +47,41 @@ impl ToolRows {
             InspectorSnapshot::Transcript(_) => {}
             // Text / Describe don't repeat a title row — the tab bar already labels them;
             // Details leads with the filename (its first Span).
-            InspectorSnapshot::Text(panel) => match &panel.body {
-                TextBody::NoPhoto => {}
-                TextBody::Scanning => rows.push(line(3, "Reading text…")),
-                TextBody::Idle(how) => rows.push(line(3, how)),
-                TextBody::Ready {
-                    qr,
-                    paragraphs,
-                    ocr_error,
-                } => {
-                    for q in qr {
-                        rows.push((2, format!("QR code → {q}"), String::new()));
+            InspectorSnapshot::Text(panel) => {
+                if let Some(caption) = &panel.caption {
+                    actions.push((rows.len(), "Copy".to_string(), COPY_CAPTION.to_string()));
+                    rows.push(line(0, &caption.name));
+                    rows.push(line(2, &caption.text));
+                    if caption.more {
+                        rows.push(line(3, "The file goes on after this."));
                     }
-                    for p in paragraphs {
-                        rows.push(line(2, p));
-                    }
-                    if paragraphs.is_empty() {
-                        if let Some(e) = ocr_error {
-                            rows.push(line(3, e));
-                        } else if qr.is_empty() {
-                            rows.push(line(3, "No text found"));
+                    rows.push(line(0, "In the picture"));
+                }
+                match &panel.body {
+                    TextBody::NoPhoto => {}
+                    TextBody::Scanning => rows.push(line(3, "Reading text…")),
+                    TextBody::Idle(how) => rows.push(line(3, how)),
+                    TextBody::Ready {
+                        qr,
+                        paragraphs,
+                        ocr_error,
+                    } => {
+                        for q in qr {
+                            rows.push((2, format!("QR code → {q}"), String::new()));
+                        }
+                        for p in paragraphs {
+                            rows.push(line(2, p));
+                        }
+                        if paragraphs.is_empty() {
+                            if let Some(e) = ocr_error {
+                                rows.push(line(3, e));
+                            } else if qr.is_empty() {
+                                rows.push(line(3, "No text found"));
+                            }
                         }
                     }
                 }
-            },
+            }
             InspectorSnapshot::Describe(panel) => {
                 rows.push(line(0, "Description"));
                 match &panel.body {
@@ -296,6 +310,46 @@ mod tests {
     use blaze_app_core::overlay::InspectorTab;
     use std::sync::Arc;
     use std::time::Duration;
+
+    /// The caption has a heading with its file's name and Copy, and what's in the picture has one of its own then. Without one, all is as it was.
+    #[test]
+    fn a_caption_has_a_section_of_its_own() {
+        use blaze_app_core::panels::{InspectorSnapshot, TextBody, TextPanel};
+        let mut panel = TextPanel {
+            caption: None,
+            body: TextBody::Scanning,
+            page_text: None,
+            page_text_note: None,
+        };
+        let rows = |panel: &TextPanel| {
+            let rows = super::ToolRows::of(&InspectorSnapshot::Text(panel.clone()), None);
+            let words = rows.rows.into_iter().map(|(kind, a, _)| (kind, a));
+            (words.collect::<Vec<_>>(), rows.actions)
+        };
+        let reading = (3, "Reading text…".to_string());
+        assert_eq!(rows(&panel), (vec![reading.clone()], vec![]));
+        panel.caption = Some(blaze_app_core::caption::Caption {
+            name: "1.txt".into(),
+            text: "a red boat".into(),
+            more: false,
+        });
+        let (words, actions) = rows(&panel);
+        let heading = |text: &str| (0, text.to_string());
+        let caption = (2, "a red boat".to_string());
+        assert_eq!(
+            words,
+            [
+                heading("1.txt"),
+                caption,
+                heading("In the picture"),
+                reading
+            ]
+        );
+        assert_eq!(
+            actions,
+            [(0, "Copy".to_string(), super::COPY_CAPTION.to_string())]
+        );
+    }
 
     /// What Details know of a recording with three chapters. The middle one begins a second later in each item.
     fn chaptered(item: usize) -> blaze_app_core::app_core::ItemDetails {
