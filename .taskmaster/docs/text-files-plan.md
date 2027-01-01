@@ -64,7 +64,7 @@ By extension, whatever the case:
 - **Documents:** `txt`, `text`, `md`, `markdown`, `mdown`, `mkd`, `rst`, `adoc`, `asciidoc`, `org`, `nfo`, `diz`, `asc`, `1st` and `me` (`README.1ST`, `READ.ME`).
 - **Data:** `log`, `csv`, `tsv`, `ini`, `cfg` and `conf`. So are `srt`, `vtt`, `ass` and `lrc`, unless they have the name of a film or song beside them, which makes them sidecars.
 - **Code:** `tex`, with the programming languages.
-- **Neither:** `rtf` belongs to a word processor. `ans`, `ice` and `xb` become pictures in Phase 7 and show as pictures do.
+- **Neither:** `rtf` needs a reader of its own (see "Later: RTF"). `ans`, `ice` and `xb` become pictures in Phase 7 and show as pictures do.
 
 Without an extension, whatever the case:
 
@@ -184,6 +184,16 @@ JD's idea, 1 January 2027. In a folder for training an image model, each `0001.p
 
 Highlighted source until this phase, then a rendered view with a key back to source. Raw HTML shows as text. Remote images show as a placeholder and are never fetched. Local images follow `ItemSource::beside` (ADR-025).
 
+## Later: RTF
+
+Low priority (JD, 1 January 2027): he has hardly ever used it, but it would be handy to have something nice to open one with. TextEdit saves RTF by default, and Windows 11 no longer comes with WordPad. Word documents stay out of scope.
+
+- It comes after Markdown, because both need the same formatted page.
+- Text, bold, italics, sizes, colours, alignment, simple lists and ordinary pictures. Tables only roughly.
+- **Never open embedded objects.** Show a placeholder. They're a known way to carry malware.
+- macOS can read RTF by itself. For the others, look at the `rtf-parser` crate or a small reader of our own. Neither has been tried.
+- An RTF is a document, so it then joins that list.
+
 ## Phase 7: scene files
 
 `.nfo`, `.diz`, `.ans`, `.asc`, `.ice`, `.xb` and `.bin`. The aim is for these to look gorgeous, next to tracker modules and CD+G.
@@ -236,7 +246,7 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 ## Open questions for JD
 
 1. Where does **View Source** live for `.scad` and SVG?
-2. Do slideshows leave out all text, documents too?
+2. Does Blaze come with JetBrains Mono? See "How the text view looks".
 
 ## How the text view looks
 
@@ -247,6 +257,8 @@ JD said yes to a mock-up on 1 January 2027.
 - **Settings get a tab of their own, Text:** the font (the system's monospace, or any installed one with letters of equal width), its size, line numbers and wrapping, both as Automatic, Always and Never. Command or Ctrl with + and - changes the size while reading.
 - **More themes later** (JD: "eventually"). One light and one dark one come first. They're read from `.tmTheme` files from the beginning, so that another one is only another file.
 - **Ligatures** have a switch in that tab, on at first (JD). Fonts are only offered if they're installed: JD's own MonoLisa is a commercial one.
+- **JetBrains Mono** may come with Blaze. JD is on the fence. Its licence (OFL 1.1) allows it if the licence text goes along. Regular, bold, italic and bold italic are about 845 KB, or 180 KB compressed. It matters most on Linux, where nobody knows what the system's monospace is. On the Mac and Windows the system's own is good already, so it stays the default.
+- **Nerd Fonts don't come with Blaze.** Their icons use private characters that are common in terminals and rare in files: one of 14,219 text files in JD's repositories has any, and those aren't icons. Whoever has such a font can choose it. A private character without a glyph gets a visible sign, as invisible characters do.
 - Encoding, line endings and the number of lines are in Details, not on the page.
 
 ## Handoff
