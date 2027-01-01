@@ -100,7 +100,11 @@ pub struct MeteredFile<'a> {
 impl<'a> MeteredFile<'a> {
     /// Open `path` for reading. The deadline starts now.
     pub fn open(path: &Path, budget: Budget, cancel: Option<&'a AtomicBool>) -> io::Result<Self> {
-        let file = File::open(path)?;
+        Self::over(File::open(path)?, budget, cancel)
+    }
+
+    /// The same with a file that's open. The deadline starts now.
+    pub fn over(file: File, budget: Budget, cancel: Option<&'a AtomicBool>) -> io::Result<Self> {
         let len = file.metadata()?.len();
         Ok(MeteredFile {
             file,

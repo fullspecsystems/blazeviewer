@@ -86,6 +86,12 @@ impl Blocks {
         let kept = VecDeque::new();
         Blocks { size, kept }
     }
+
+    /// The file goes on after `len` now, where it ended before. What was read of its end isn't a whole block any more.
+    pub fn grew_from(&mut self, len: u64) {
+        let size = self.size;
+        self.kept.retain(|(at, _)| at + size <= len);
+    }
 }
 
 /// The rows of a file. Reading goes through a budget of the caller's: an error from it comes back as it is. A file that turns out
