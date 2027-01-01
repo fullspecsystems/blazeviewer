@@ -526,4 +526,4 @@ impl Markdown {
 
 #[cfg(test)]
 #[path = "markdown/tests.rs"]
-mod tests;
+pub(super) mod tests;
