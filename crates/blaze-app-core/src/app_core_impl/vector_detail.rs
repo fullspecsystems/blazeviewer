@@ -74,6 +74,9 @@ impl AppCore {
         }
         let Some(key) = key else {
             self.vector_detail.seen = None;
+            // Something else is on screen. When the picture comes back, even with the view it
+            // had, it's redrawn again: what was asked for is gone with what was shown.
+            self.vector_detail.asked = None;
             self.drop_vector_detail();
             return;
         };
@@ -398,6 +401,34 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
             core.pump_vector_detail();
         }
+    }
+
+    /// When something else has been on screen in between and the picture comes back with the
+    /// same view, it's redrawn sharp again. After a long piece of scene art was played, its
+    /// still picture came back as wide as the window and stayed soft: the view was the one
+    /// that had been asked for before, so nobody asked again (seen in the test Mac,
+    /// 2027-01-01).
+    #[test]
+    fn a_view_that_comes_back_is_redrawn_again() {
+        let (mut core, seen) = core_on(0);
+        core.view.zoom = 4.0;
+        core.pump_vector_detail();
+        core.now += SETTLE;
+        core.pump_vector_detail();
+        until_shown(&mut core, &seen, 1);
+        // Something else is up: another item on its way stands for it here.
+        core.target_item = Some(1);
+        core.pump_vector_detail();
+        assert!(core.vector_detail.shown.is_none());
+        assert!(seen.lock().unwrap().detail.is_none());
+        // Back, with the very same view.
+        core.target_item = Some(0);
+        core.pump_vector_detail();
+        core.now += SETTLE;
+        core.pump_vector_detail();
+        assert!(core.vector_detail.in_flight.is_some(), "asked again");
+        until_shown(&mut core, &seen, 2);
+        assert!(core.vector_detail.shown.is_some());
     }
 
     /// Scene art has no vectors, but it's drawn from its cells at any size, so a zoomed piece is

@@ -139,14 +139,11 @@ impl AppCore {
         let Some(path) = self.source.path(item).map(Path::to_path_buf) else {
             return;
         };
-        let kind = match picture {
-            true => LibraryItemKind::Image,
-            false => {
-                let named = crate::text_file::names::kind_of(self.source.name(item));
-                LibraryItemKind::Text(named.unwrap_or(crate::text_file::names::TextKind::Document))
-            }
-        };
-        crate::text_file::proven::say(&path, kind);
+        match picture {
+            true => crate::text_file::proven::say(&path, LibraryItemKind::Image),
+            // Its name counts again, and that says it's a text.
+            false => crate::text_file::proven::unsay(&path),
+        }
         // The look's answer stays: as a text again, Show Source leads back to the picture.
         self.scene_art.art_text = Some((path, true));
         self.read_again(item, None);
