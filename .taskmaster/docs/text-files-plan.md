@@ -297,7 +297,7 @@ Done on the Mac: the text view, its Text tab, the field for finding, View > Text
 
 Still to do:
 
-- **On Windows and Linux:** what Narrator and Orca read of a text, and Reduce Motion on Linux. Then, in the real window: touch, an input method, AltGr, full screen, and Browse beside a text. Opening a Markdown page of 1.7 MB holds the window's thread for 66 ms, once.
+- **On Windows and Linux:** Reduce Motion on Linux, and somebody who listens with Orca. Then, in the real window: touch, an input method, AltGr, full screen, and Browse beside a text. Opening a Markdown page of 1.7 MB holds the window's thread for 66 ms, once.
 - **VoiceOver** reads the lines on the screen, and not past them.
 - **An `.nfo` with colour codes inside an archive** stays text. What a look into a file has said is kept by its place on a drive, and an entry has none.
 - **A picture's text beside it.** It needs a mock-up first.
@@ -312,6 +312,12 @@ Still to do:
 - **Markdown** (`text_page/markdown/`): `sheet.rs` makes the core's blocks into pieces, `lay.rs` places those near the screen, `roll.rs` scrolls with guessed heights for the others, `pictures.rs` reads the pictures of the page's own folder, and `paint.rs` draws.
 - **The menu of kinds:** `kinds_menu.rs` has the rows and the keys. Windows draws it in `browse_native/kinds.rs`, a window of its own with real check boxes for Narrator, and egui in `browse_egui/kinds.rs`.
 - **View > Text** and the menu of a right-click: `text_menu.rs`. Linux has a Text menu instead, as its menus have no flyouts.
+- **Screen readers** (`text_page/access.rs`, `text_page/reading.rs`, `markdown/spoken.rs`): a text is a document in egui's AccessKit tree, with its lines, words and the place of each letter, and on a Markdown page its
+  headings, links and the names of its pictures. It has what the core has loaded around the window, up to 120 lines or 16 KB each way. When a reader goes on past the window, the page scrolls and more is there. It's made anew at most
+  every 150 ms, and only while a reader listens: 0.4 ms for 300 lines in a debug build. Narrator was tried with real keys and the sound off: line by line, reading on by itself past the window, K from link to link, and Find, where it
+  says "2 of 11" and the word.
+- **What it can't do yet:** Narrator's H doesn't find headings. The reader gets them as headings in words ("heading level 2"), but AccessKit 0.16, which egui 0.29 needs, doesn't pass the level on to Windows. A table is read row by row,
+  with no commands for tables. After Ctrl+End the reader is at the first line in the window, as Blaze has no caret of its own.
 - Tried in the ARM64 VM with real mouse and keys, light and dark: the page and its scroll bar, selecting, copying, Find, the Text tab, the menu of kinds, View > Text, Markdown's links and headings, and the picture of an `.nfo`. On Linux only the tests have run, and nobody has seen it there.
 
 **Scene art, state at 1 January 2027, Fabio.** Phase 7, on by itself like the rest.

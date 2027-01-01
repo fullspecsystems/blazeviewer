@@ -2535,6 +2535,8 @@ impl App {
             || self.core.waveform_frame().is_some()
             || self.text_said().is_some()
             || self.text_find.shown && self.text_is_shown()
+            // A screen reader has its words from there.
+            || self.text_read().is_some()
     }
 
     /// Whether the info line currently carries the interactive video playback bar
@@ -3027,6 +3029,7 @@ impl App {
         // The toolbar's state (task #61), computed before the immutable-borrow closure below
         // (`current_has_motion` needs `&mut`). `None` when the toolbar is hidden.
         let toolbar_state = self.egui_toolbar().then(|| self.build_toolbar_state());
+        let (text_read, text_has_keys) = (self.text_read().cloned(), self.text_has_keys());
         let mut frame = panels_ui::PanelFrame::snapshot(&self.core);
         if let Some(t) = frame.inspector.as_mut().and_then(|i| i.transcript.as_mut()) {
             t.follows = self.transcript_follows;
@@ -3218,7 +3221,8 @@ impl App {
             let text_highlights = self.core.pdf_text_highlights();
             drawn_highlight = self.core.pdf_text_highlight_sig();
             if let Some(ov) = self.egui_overlay.as_mut() {
-                ov.run(&window, device, queue, |ctx| {
+                let text = text_read.as_deref().map(|t| (t, text_has_keys));
+                ov.run(&window, device, queue, text, |ctx| {
                     panels_ui::pdf_text_highlights(ctx, frame.dark, &text_highlights);
                     if browse_shown {
                         browse_egui::pane(
@@ -3290,6 +3294,8 @@ impl App {
         for action in actions {
             self.apply_panel_action(action);
         }
+        let asked = self.egui_overlay.as_mut().map(|o| o.take_asked());
+        self.answer_reader(asked.unwrap_or_default());
     }
 
     /// The shell's **single** cursor writer, run once per tick (after the overlay renders). It

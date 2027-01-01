@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use egui_wgpu::wgpu;
 use winit::window::Window;
 
+use crate::text_page::access::{Asked, Spoken};
+
 /// The offscreen texture format egui renders into. sRGB-aware, so `egui-wgpu` uses its
 /// linear-framebuffer path (premultiplied **linear** output, stored sRGB); `blaze-render`'s
 /// egui pass then samples it through this same sRGB format — one decode, no double
@@ -210,6 +212,19 @@ impl EguiOverlay {
         }
     }
 
+    /// A screen reader wants to know what's in the window.
+    pub fn screen_reader_listens(&self) -> bool {
+        self.access.as_ref().is_some_and(|a| a.listens())
+    }
+
+    /// What a screen reader has asked of the text on the screen since the last time.
+    pub fn take_asked(&mut self) -> Vec<Asked> {
+        self.access
+            .as_mut()
+            .map(|a| a.take_asked())
+            .unwrap_or_default()
+    }
+
     /// A screen reader asked for the panels or for something to be done in them: they're drawn at the next turn.
     pub fn screen_reader_waits(&self) -> bool {
         self.access.as_ref().is_some_and(|a| a.owes_frame())
@@ -246,12 +261,14 @@ impl EguiOverlay {
     /// Run one egui frame — `build` lays out the panels into the context — and render the
     /// result into the offscreen texture (cleared transparent, so only the panels show).
     /// Updates the timed-repaint deadline. The caller then composites [`target`](Self::target).
+    /// `text`: what a screen reader has of the text under the panels, and whether that has the keys.
     pub fn run(
         &mut self,
         window: &Window,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        build: impl FnMut(&egui::Context),
+        text: Option<(&Spoken, bool)>,
+        mut build: impl FnMut(&egui::Context),
     ) {
         blaze_ui::apply_style(&self.ctx, self.dark);
         // Belt: lay out and render at the *same* size. `take_egui_input` reads
@@ -268,12 +285,19 @@ impl EguiOverlay {
         let mut raw_input = frame_input(self.state.take_egui_input(window), window.has_focus());
         if let Some(access) = self.access.as_mut() {
             // The main window behind a question takes nothing from a screen reader either.
-            access.before_frame(&self.ctx, &mut raw_input, crate::waits::any_open());
+            let waits = crate::waits::any_open();
+            access.before_frame(&self.ctx, &mut raw_input, waits, text.map(|t| t.0));
         }
-        let mut full_output = self.ctx.run(raw_input, build);
+        let mut full_output = self.ctx.run(raw_input, |ctx| {
+            if let Some((text, _)) = text {
+                text.add(ctx);
+            }
+            build(ctx);
+        });
         self.shaped.apply(&self.ctx, &mut full_output);
         if let Some(access) = self.access.as_mut() {
-            access.after_frame(&mut full_output.platform_output);
+            let in_text = text.filter(|(_, keys)| *keys).map(|(text, _)| text.id());
+            access.after_frame(&mut full_output.platform_output, in_text);
         }
         // Capture egui's desired cursor for the shell's single-writer cursor resolve (the
         // shell overrides the window cursor authoritatively each frame, after this).

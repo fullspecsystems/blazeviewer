@@ -9,13 +9,13 @@ const TEXT: &str = "# The Title\n\nFirst **bold words** and [a link](https://exa
     ## The End\n\nSee [above](#the-title).";
 
 /// A page without a window, as large as this.
-struct Bench {
-    page: Markdown,
-    font: Opened,
+pub struct Bench {
+    pub page: Markdown,
+    pub font: Opened,
 }
 
 /// `None` on a PC without a font.
-fn bench(text: &str, width: f32, height: f32) -> Option<Bench> {
+pub fn bench(text: &str, width: f32, height: f32) -> Option<Bench> {
     let font = Opened {
         font: TextFont::open_for_pages("")?,
         number: 1,
@@ -43,7 +43,7 @@ impl Bench {
     }
 
     /// The middle of this word in the window.
-    fn at(&mut self, words: &str) -> Pos2 {
+    pub fn at(&mut self, words: &str) -> Pos2 {
         let look = self.page.look.unwrap();
         for (n, y, laid) in self.seen() {
             let Some(from) = self.page.sheet.pieces[n].text.find(words) else {
@@ -337,4 +337,23 @@ fn how_long_a_long_page_takes() {
         b.page.go_to_part(&mut b.font, 1.0);
         clock("to the end", now);
     }
+}
+
+/// As in plain text: what was found last is selected when the field is closed, so that somebody can copy it or read on from there.
+#[test]
+fn what_was_found_stays_selected() {
+    let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {
+        return;
+    };
+    b.page.look_for(&mut b.font, "bold");
+    b.page.look_for(&mut b.font, "bold words");
+    b.page.look_for(&mut b.font, "");
+    assert_eq!(b.page.copied().as_deref(), Some("bold words"));
+    // A reader is there as well while the field is still open.
+    b.page.look_for(&mut b.font, "left");
+    let (parts, chosen) = b.page.spoken(&mut b.font).unwrap();
+    let ((key, from), _) = chosen.unwrap();
+    let mut lines = parts.iter().flat_map(|p| &p.lines);
+    let line = lines.find(|l| l.key == key).unwrap();
+    assert!(line.text[from as usize..].starts_with("left"));
 }

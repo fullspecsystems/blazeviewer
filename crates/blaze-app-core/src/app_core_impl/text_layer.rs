@@ -8,7 +8,7 @@ use super::*;
 use crate::pdf_text::OVERLAY_WAIT;
 
 /// Which file a page is of: an item, and the source that it's in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TextOf {
     item: usize,
     source: u64,
