@@ -123,6 +123,9 @@ impl AppCore {
             crate::video::LibraryItemKind::Audio(_) => {
                 Some("Audio files can't be exported".to_string())
             }
+            crate::video::LibraryItemKind::Text(_) => {
+                Some("Text files can't be exported".to_string())
+            }
         }
     }
 
@@ -185,6 +188,7 @@ impl AppCore {
             crate::video::LibraryItemKind::Archive(_)
                 | crate::video::LibraryItemKind::PhotoLibrary
                 | crate::video::LibraryItemKind::Audio(_)
+                | crate::video::LibraryItemKind::Text(_)
         ) {
             return None; // a door's frame is a sentinel, not a size; a track's is its cover
         }

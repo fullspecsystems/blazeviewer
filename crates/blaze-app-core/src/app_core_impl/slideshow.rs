@@ -29,12 +29,14 @@ impl AppCore {
         self.show_toast(if on { "Slideshow" } else { "Slideshow Stopped" });
     }
 
-    /// A slideshow shows photos and videos, and no songs (#179). With nothing else around, it stays
+    /// A slideshow shows photos and videos, and no songs (#179) and no text (#173). With nothing else around, it stays
     /// where it was.
     pub(super) fn pass_over_songs(&mut self, nav: Nav, from: Option<usize>) {
         for _ in 0..self.source.len() {
             match self.playlist.current() {
-                Some(item) if self.item_is_audio(item) => self.move_playlist(nav),
+                Some(item) if self.item_is_audio(item) || self.item_is_text(item) => {
+                    self.move_playlist(nav)
+                }
                 _ => return,
             }
         }

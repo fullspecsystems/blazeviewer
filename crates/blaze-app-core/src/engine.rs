@@ -1230,6 +1230,8 @@ pub fn decode_item_cancellable(
             return decode_item_cancellable(source, item, fit, allow_preview, cancel);
         }
         crate::video::LibraryItemKind::Archive(kind) => return Ok(archive_placeholder(kind)),
+        // The text view reads the rows it needs itself, and lies over this.
+        crate::video::LibraryItemKind::Text(_) => return Ok(clear_pixel("Text")),
         // A track (audio plan §5.5): never read whole, never poster-walked. Its picture comes
         // from bounded reads of the cover and folder art, or it's a card with the title.
         crate::video::LibraryItemKind::Audio(container) => {

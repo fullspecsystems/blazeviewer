@@ -1027,6 +1027,7 @@ impl AppCore {
                 // A track never goes to AVPlayer: it plays on the restricted input
                 // (audio plan §5.4, §9).
                 crate::video::LibraryItemKind::Audio(_) => false,
+                crate::video::LibraryItemKind::Text(_) => false,
                 crate::video::LibraryItemKind::Archive(_)
                 | crate::video::LibraryItemKind::PhotoLibrary => true,
             }
@@ -1059,6 +1060,7 @@ impl AppCore {
             crate::video::LibraryItemKind::Image
             | crate::video::LibraryItemKind::Audio(_)
             | crate::video::LibraryItemKind::Archive(_)
+            | crate::video::LibraryItemKind::Text(_)
             | crate::video::LibraryItemKind::PhotoLibrary => false,
         }
     }

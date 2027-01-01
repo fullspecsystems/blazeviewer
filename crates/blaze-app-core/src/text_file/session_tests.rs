@@ -14,7 +14,12 @@ fn wait(session: &mut Session) -> Result<Window, Trouble> {
 }
 
 fn look(session: &mut Session, at: u64, above: usize, below: usize) -> Window {
-    session.look(Look { at, above, below });
+    session.look(Look {
+        at,
+        above,
+        below,
+        columns: 0,
+    });
     wait(session).expect("rows")
 }
 
@@ -97,6 +102,7 @@ fn whats_wrong_is_said() {
         at: 0,
         above: 0,
         below: 0,
+        columns: 0,
     });
     assert_eq!(wait(&mut session), Err(Trouble::Gone));
     // It's back, and so are its rows.
@@ -114,6 +120,7 @@ fn only_the_last_look_counts() {
             at: at * 10,
             above: 0,
             below: 0,
+            columns: 0,
         });
     }
     let mut seen = Vec::new();
@@ -142,6 +149,7 @@ fn a_dead_drive_holds_up_nobody() {
         at: 0,
         above: 0,
         below: 50,
+        columns: 0,
     });
     assert!(session.poll().is_none() && session.waits());
     drop(session);
@@ -214,6 +222,7 @@ fn how_long_a_look_takes() {
         at,
         above: 60,
         below: 120,
+        columns: 0,
     };
     time("first screen", vec![screen(0)]);
     time(
@@ -307,6 +316,7 @@ fn whats_no_text_says_so() {
         at: 0,
         above: 0,
         below: 9,
+        columns: 0,
     });
     assert_eq!(wait(&mut session), Err(Trouble::NotText(None)));
     session.choose(Some(Encoding::Windows1252));

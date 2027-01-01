@@ -22,6 +22,7 @@ use super::encoding::{sniff, Encoding, Known as Format, Sniffed};
 use super::lines::{Lines, Mark};
 use super::rows::{Blocks, Row, Rows, Unit, BLOCK};
 use super::shown::{plain, shown, Shown};
+use super::wrap::breaks;
 use crate::metered::{Budget, MeteredFile};
 use crate::readers::{Place, Readers};
 
@@ -31,8 +32,8 @@ const LOOK: Budget = Budget {
     seeks: 64,
     deadline: Duration::from_secs(10),
 };
-/// The most rows that somebody can ask for above and below.
-const MOST_ROWS: usize = 400;
+/// The most lines on the screen that somebody can ask for above and below.
+const MOST_LINES: usize = 1000;
 /// As much of the file's beginning and of its end says whether it's still the same.
 const SAMPLE: u64 = 4096;
 /// A file up to this size has its lines counted with the first look. As far from a mark, or from the beginning, a look counts itself.
@@ -110,13 +111,15 @@ impl ReadAt for Open<'_> {
     }
 }
 
-/// A place in the file, and how many rows are wanted around it.
+/// A place in the file, and how many lines on the screen are wanted around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
     /// A place past the end means the last row.
     pub at: u64,
     pub above: usize,
     pub below: usize,
+    /// How many columns a line on the screen has. 0: rows aren't wrapped.
+    pub columns: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +130,15 @@ pub struct Line {
     /// As it is in the file, without the line break.
     pub bytes: Vec<u8>,
     pub shown: Shown,
+    /// Where in the shown text another line on the screen begins.
+    pub breaks: Vec<u32>,
+}
+
+impl Line {
+    /// How many lines on the screen it takes.
+    pub fn tall(&self) -> usize {
+        self.breaks.len() + 1
+    }
 }
 
 /// The rows that somebody asked for.
@@ -278,7 +290,7 @@ impl Known {
     /// Whether it's still the same file, and what of it still holds.
     fn check(&mut self, file: &mut Open) -> io::Result<()> {
         let now = match file {
-            Open::File(_, now) => now.clone(),
+            Open::File(_, now) => *now,
             Open::Whole(_) => return Ok(()),
         };
         let len = file.len();
@@ -370,35 +382,46 @@ impl Known {
         }
         let (mut lines, mut wanted) = (Vec::new(), 0);
         if let Some(middle) = rows.row_at(look.at)? {
-            let mut all = vec![middle];
-            while all.len() <= look.above.min(MOST_ROWS) {
-                let Some(row) = rows.before(all[all.len() - 1])? else {
+            let mut line = |rows: &mut Rows<'_, Open<'_>>, row: Row| -> io::Result<Line> {
+                let bytes = rows.text(row)?;
+                let shown = shown(encoding, &bytes);
+                let breaks = breaks(&shown.text, look.columns);
+                Ok(Line {
+                    row,
+                    number: None,
+                    bytes,
+                    shown,
+                    breaks,
+                })
+            };
+            lines.push(line(&mut rows, middle)?);
+            let (mut row, mut have) = (middle, 0);
+            while have < look.above.min(MOST_LINES) {
+                let Some(before) = rows.before(row)? else {
                     break;
                 };
-                all.push(row);
+                lines.push(line(&mut rows, before)?);
+                have += lines[lines.len() - 1].tall();
+                row = before;
             }
-            wanted = all.len() - 1;
-            all.reverse();
-            let mut row = middle;
-            for _ in 0..look.below.min(MOST_ROWS) {
+            wanted = lines.len() - 1;
+            lines.reverse();
+            (row, have) = (middle, 0);
+            while have < look.below.min(MOST_LINES) {
                 let Some(next) = rows.next(row)? else {
                     break;
                 };
-                all.push(next);
+                lines.push(line(&mut rows, next)?);
+                have += lines[lines.len() - 1].tall();
                 row = next;
             }
-            let mut number = self::number_of(&mut rows, &self.counts, unit, first, all[0])?;
-            for (i, row) in all.into_iter().enumerate() {
-                if i > 0 && row.begins {
+            let top = lines[0].row;
+            let mut number = self::number_of(&mut rows, &self.counts, unit, first, top)?;
+            for (i, line) in lines.iter_mut().enumerate() {
+                if i > 0 && line.row.begins {
                     number = number.map(|n| n + 1);
                 }
-                let bytes = rows.text(row)?;
-                lines.push(Line {
-                    row,
-                    number: number.filter(|_| row.begins),
-                    shown: shown(encoding, &bytes),
-                    bytes,
-                });
+                line.number = number.filter(|_| line.row.begins);
             }
         }
         Ok(Window {
@@ -448,7 +471,7 @@ fn count_on(input: &Input, seen: &Seen, counts: &Counts, of: u64, off: &AtomicBo
         return;
     };
     if let Open::File(_, now) = &file {
-        let now = now.clone();
+        let now = *now;
         if !matches!(seen.still(&mut file, &now), Ok(Still::Same)) {
             return;
         }
@@ -675,7 +698,7 @@ fn copied(
     let trouble = |e: io::Error| Trouble::of(&e);
     let mut file = input.open(budget, off).map_err(trouble)?;
     if let (Open::File(_, now), Some(seen)) = (&file, seen) {
-        let now = now.clone();
+        let now = *now;
         if seen.still(&mut file, &now).map_err(trouble)? == Still::Another {
             return Err(Trouble::Changing);
         }

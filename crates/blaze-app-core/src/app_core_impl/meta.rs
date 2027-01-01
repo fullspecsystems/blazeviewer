@@ -428,6 +428,7 @@ impl AppCore {
             LibraryItemKind::Image => "Reading photo details…",
             LibraryItemKind::Audio(_) => "Reading audio details…",
             LibraryItemKind::Archive(_) => "Reading archive details…",
+            LibraryItemKind::Text(_) => "Reading file details…",
             LibraryItemKind::Video(_) | LibraryItemKind::PhotoLibrary => "Reading video details…",
         }
     }
@@ -462,7 +463,9 @@ impl AppCore {
                 self.start_details_probe(item)
             }
             // Its size comes from the disk, which can be a dead share.
-            LibraryItemKind::Archive(_) => self.start_details_probe(item),
+            LibraryItemKind::Archive(_) | LibraryItemKind::Text(_) => {
+                self.start_details_probe(item)
+            }
             // Its tags come from bounded reads (audio plan §5.3, §6), never the whole file.
             LibraryItemKind::Audio(_) => self.start_details_probe(item),
             // Its size would take reading all of it.

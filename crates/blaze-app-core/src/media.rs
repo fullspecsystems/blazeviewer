@@ -8,6 +8,7 @@
 
 use blaze_source::ItemSource;
 
+use crate::text_file::names::TextKind;
 use crate::video::{item_kind, LibraryItemKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -15,8 +16,10 @@ pub enum Media {
     Photo,
     Video,
     Audio,
-    /// PDFs and labels.
+    /// PDFs, labels and texts written for a person.
     Document,
+    /// What was written for a program.
+    Code,
     /// SVG, DXF and DWG.
     Drawing,
     Model,
@@ -28,11 +31,12 @@ pub enum Media {
 
 impl Media {
     /// In the order a menu lists them.
-    pub const ALL: [Media; 8] = [
+    pub const ALL: [Media; 9] = [
         Media::Photo,
         Media::Video,
         Media::Audio,
         Media::Document,
+        Media::Code,
         Media::Drawing,
         Media::Model,
         Media::Archive,
@@ -49,6 +53,8 @@ impl Media {
             LibraryItemKind::Video(_) => return Media::Video,
             LibraryItemKind::Audio(_) => return Media::Audio,
             LibraryItemKind::Archive(_) | LibraryItemKind::PhotoLibrary => return Media::Archive,
+            LibraryItemKind::Text(TextKind::Document) => return Media::Document,
+            LibraryItemKind::Text(_) => return Media::Code,
             LibraryItemKind::Image => {}
         }
         let ending = ending(name);
@@ -70,6 +76,7 @@ impl Media {
             Media::Video => "Videos",
             Media::Audio => "Audio",
             Media::Document => "Documents",
+            Media::Code => "Code & Data",
             Media::Drawing => "Drawings",
             Media::Model => "3D Models",
             Media::Archive => "Archives",

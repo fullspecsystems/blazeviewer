@@ -75,6 +75,7 @@ fn what(counts: &[(Media, usize)]) -> String {
         Media::Video => some(n, "video", "videos"),
         Media::Audio => some(n, "song", "songs"),
         Media::Document => some(n, "document", "documents"),
+        Media::Code => some(n, "code file", "code files"),
         Media::Drawing => some(n, "drawing", "drawings"),
         Media::Model => some(n, "3D model", "3D models"),
         Media::Archive | Media::Other => some(n, "file", "files"),

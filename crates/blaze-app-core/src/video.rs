@@ -54,6 +54,9 @@ pub enum LibraryItemKind {
     /// only while [`crate::audio::enabled`]. Never read whole: its cover and tags come from
     /// bounded reads, and it plays from the file through the restricted input (plan §5).
     Audio(crate::audio::AudioContainer),
+    /// A text file, going by its name (task #173), and only while [`crate::text_file::enabled`]. Never read whole: the text view reads
+    /// the rows around what's on the screen.
+    Text(crate::text_file::names::TextKind),
 }
 
 impl LibraryItemKind {
@@ -63,6 +66,7 @@ impl LibraryItemKind {
             LibraryItemKind::Video(_) | LibraryItemKind::Audio(_) => true,
             LibraryItemKind::Image
             | LibraryItemKind::Archive(_)
+            | LibraryItemKind::Text(_)
             | LibraryItemKind::PhotoLibrary => false,
         }
     }
@@ -74,6 +78,7 @@ impl LibraryItemKind {
             LibraryItemKind::Image | LibraryItemKind::Video(_) => true,
             LibraryItemKind::Audio(_)
             | LibraryItemKind::Archive(_)
+            | LibraryItemKind::Text(_)
             | LibraryItemKind::PhotoLibrary => false,
         }
     }
@@ -86,6 +91,7 @@ impl LibraryItemKind {
             LibraryItemKind::Image
             | LibraryItemKind::Video(_)
             | LibraryItemKind::Archive(_)
+            | LibraryItemKind::Text(_)
             | LibraryItemKind::PhotoLibrary => false,
         }
     }
@@ -204,6 +210,14 @@ impl VideoContainer {
 /// is a **union** predicate (image ∪ video), and `zip_indexes_videos_under_a_union_predicate…`
 /// pins it. Do not rely on "archive entries are images" or on video being path-only.
 pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
+    // Text comes last: what Blaze knows as something else stays that. Many of those files have no ending at all.
+    by_its_ending(path).or_else(|| {
+        let name = path.file_name()?.to_str()?;
+        crate::text_file::kind_of(name).map(LibraryItemKind::Text)
+    })
+}
+
+fn by_its_ending(path: &Path) -> Option<LibraryItemKind> {
     let ext = path.extension()?.to_str()?;
     if blaze_decode::is_supported_extension(ext) {
         return Some(LibraryItemKind::Image);
@@ -311,6 +325,9 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
         .is_some_and(blaze_source::is_photo_library)
     {
         return LibraryItemKind::PhotoLibrary;
+    }
+    if let Some(kind) = crate::text_file::kind_of(source.name(item)) {
+        return LibraryItemKind::Text(kind);
     }
     LibraryItemKind::Image
 }
