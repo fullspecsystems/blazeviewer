@@ -36,7 +36,7 @@ import SwiftUI
         guard shown else { return }
         shown = false
         typing = false
-        text.find("")
+        text.endSearch()
         search = nil
     }
 
@@ -48,8 +48,8 @@ import SwiftUI
     /// The text has changed: the search may have come further.
     func follow() {
         guard shown else { return }
-        // Another file came up, and the field is still there.
-        if text.search == nil, !words.isEmpty { text.find(words) }
+        // Another file came up, or its other side, and the field is still there. That side can have been searched for something else before.
+        if !words.isEmpty, text.looksFor != words { text.find(words) }
         let now = text.search
         if now != search { search = now }
     }

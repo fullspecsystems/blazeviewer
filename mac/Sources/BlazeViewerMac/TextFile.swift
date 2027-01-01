@@ -753,9 +753,23 @@ final class TextTroubleView: NSView {
         return it.looks ? Search(at: Int(it.at), count: Int(it.count), more: it.more, done: it.done, covered: it.covered) : nil
     }
 
+    /// What the source was last searched for.
+    private var sought = ""
+    /// What the side on the screen is searched for now.
+    var looksFor: String { page?.looksFor ?? (core.text_search().looks ? sought : "") }
+
     func find(_ what: String) {
         if let page { return page.find(what) }
+        sought = what
         core.text_find(what)
+        moved()
+    }
+
+    /// On both sides of a page.
+    func endSearch() {
+        markdown?.find("")
+        sought = ""
+        core.text_find("")
         moved()
     }
 

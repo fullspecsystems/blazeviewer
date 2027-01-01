@@ -301,6 +301,36 @@ import XCTest
         XCTAssertNil(finder.search)
     }
 
+    /// Each side of a page looks by itself. Whoever turns it looks for the words in the field, and not for what was looked for on that side before.
+    func testTheFieldsWordsCountOnEachSideOfAPage() throws {
+        let page = try page("a.md", "one two two three three three\n")
+        let finder = TextFinder(text: source)
+        func turn(toPage: Bool) throws {
+            core.menu_action("show_source")
+            try settle { (self.core.text_page_number() != 0) == toPage && self.source.textPage().lines > 0 }
+            finder.follow()
+            try settle { self.source.search?.done != false }
+            finder.follow()
+        }
+        finder.open()
+        finder.words = "one"
+        XCTAssertEqual(finder.search?.count, 1)
+        try turn(toPage: false)
+        XCTAssertEqual(finder.search?.count, 1)
+        finder.words = "two"
+        try turn(toPage: true)
+        XCTAssertEqual(finder.search?.count, 2)
+        finder.words = "three"
+        try turn(toPage: false)
+        XCTAssertEqual(finder.search?.count, 3)
+        // With the field closed nothing is marked on either side.
+        finder.close()
+        XCTAssertNil(source.search)
+        try turn(toPage: true)
+        XCTAssertNil(page.search)
+        XCTAssertNil(source.search)
+    }
+
     /// A page can have hundreds of pictures. The nearest ones come first, and the farthest ones go when there are too many.
     func testPicturesOfAPageStayWithinTheirRoom() {
         func picture(_ at: Int, _ state: MarkdownPicture.State) -> MarkdownPicture {
