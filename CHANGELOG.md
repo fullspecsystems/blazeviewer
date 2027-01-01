@@ -52,6 +52,8 @@ with any pre-release suffix carried only by the tag.
 
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
 - With All Files on in the file browser, Quick Sort takes only the file on screen along, as the other commands do.
+- With All Files on in the file browser, checked photos that were moved, deleted or renamed could lose what belongs to them: a
+  Live Photo's video or an `.xmp` file stayed behind, without a message, when the browser showed another folder or was hidden.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
 - Windows: Blaze no longer needs Microsoft's Visual C++ runtime on the PC. Where it was missing, Setup stopped to download it and
