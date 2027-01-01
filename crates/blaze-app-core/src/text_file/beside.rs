@@ -9,8 +9,9 @@
 //!
 //! All of it goes by names alone. Listing a folder must not open what's in it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::hash::Hash;
 use std::path::Path;
 
 use super::names::TextKind;
@@ -134,6 +135,30 @@ fn shares_its_stem(name: &str, kind: LibraryItemKind) -> bool {
         Media::of_name(name, kind),
         Media::Photo | Media::Video | Media::Audio
     )
+}
+
+/// The texts among these files, and what each of them is in its own folder. A file is its number, something that only its folder has,
+/// and its name. Empty while nobody is interested in texts.
+pub fn in_their_folders<'a, F: Hash + Eq>(
+    files: impl Iterator<Item = (usize, F, &'a str)>,
+) -> HashMap<usize, Here> {
+    let mut all = HashMap::new();
+    if !super::enabled() {
+        return all;
+    }
+    let mut folders: HashMap<F, Vec<(usize, &OsStr)>> = HashMap::new();
+    for (i, folder, name) in files {
+        let name = OsStr::new(crate::browse::file_name(name));
+        folders.entry(folder).or_default().push((i, name));
+    }
+    for files in folders.values() {
+        let Some(beside) = Beside::of(files.iter().map(|f| f.1)) else {
+            continue;
+        };
+        let here = files.iter().map(|(i, name)| (*i, beside.is(name)));
+        all.extend(here.filter(|(_, here)| *here != Here::Else));
+    }
+    all
 }
 
 /// Whether a text file shows where it's `here`. `code`: what was chosen for code and data.
