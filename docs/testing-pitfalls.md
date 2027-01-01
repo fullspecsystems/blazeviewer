@@ -457,6 +457,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A font that's right by every test is drawn with its letters moved to the left.** The test read the outlines only. Systems move each glyph to the left side bearing
   in `hmtx`, and it was 0 for all of them. (Hit 2027-01-01.)
 
+- **A test program on Windows ends with 0xC0000005, once in thirty runs and without a failed test.** A test draws something that asks Windows
+  for a file type's name or icon (`SHGetFileInfoW`), and its thread has no COM. Other tests' threads have it and give it back, and the call
+  lands in between. The window's thread always has it. Call `OleInitialize` at the start of the test. To find such a place without a
+  debugger: `AddVectoredExceptionHandler` in the test, printing `Backtrace::force_capture()`, and the suspects again and again. (Hit 2027-01-01.)
+
 ## Comparing pictures with a reference
 
 - **Nearly every picture matches its reference, and real files still come out wrong.** Three things together hid that most labels were
