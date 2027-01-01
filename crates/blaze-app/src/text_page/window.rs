@@ -49,7 +49,9 @@ impl App {
             self.overlay_dirty |= done.changed && self.text_find.follow(&mut self.core);
         }
         if done.shown && (done.changed || !self.core.text_page_lies()) {
-            self.core.lay_text_page(page.target(), done.legible);
+            if let Some(of) = page.of() {
+                self.core.lay_text_page(page.target(), of, done.legible);
+            }
             window.request_redraw();
         } else if done.changed {
             self.core.take_text_page_away();

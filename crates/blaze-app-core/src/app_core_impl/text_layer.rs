@@ -7,15 +7,19 @@
 use super::*;
 use crate::pdf_text::OVERLAY_WAIT;
 
-/// An item, and which folder's it is.
-type Of = (usize, u64);
+/// Which file a page is of: an item, and the source that it's in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextOf {
+    item: usize,
+    source: u64,
+}
 
 #[derive(Default)]
 pub(super) struct TextLayer {
     /// This host draws the pages of texts.
     lays: bool,
     /// Whose page is there.
-    of: Option<Of>,
+    of: Option<TextOf>,
     /// There's something to read on it, or the reason why not.
     legible: bool,
     /// And that was on the screen.
@@ -30,12 +34,30 @@ impl AppCore {
         self.text_view.layer.lays = true;
     }
 
-    /// The page of the text on the screen. `legible`: there's something to read on it, or the reason why not.
-    pub fn lay_text_page(&mut self, page: &blaze_render::wgpu::Texture, legible: bool) {
-        if let Some(renderer) = self.renderer.as_mut() {
+    /// The file whose text [`Self::text_frame`] has. `None` between two texts: the one on the screen is another already, and opens with the
+    /// next turn of the host's loop. Until then there's nothing to draw.
+    pub fn text_page_of(&self) -> Option<TextOf> {
+        let open = self.open_text()?;
+        let of = TextOf {
+            item: open.item,
+            source: open.of,
+        };
+        (self.text_on_the_screen() == Some(of)).then_some(of)
+    }
+
+    /// The page that the host has drawn of this file. `legible`: there's something to read on it, or the reason why not. Returns whether it's
+    /// there now. It's refused when another file is on the screen, as it would count as that one's.
+    pub fn lay_text_page(
+        &mut self,
+        page: &blaze_render::wgpu::Texture,
+        of: TextOf,
+        legible: bool,
+    ) -> bool {
+        let fits = self.text_page_is_laid(of, legible);
+        if let Some(renderer) = self.renderer.as_mut().filter(|_| fits) {
             renderer.set_page_layer(Some(page));
         }
-        self.text_page_is_laid(legible);
+        fits
     }
 
     /// There's no text on the screen, or nothing to draw it with.
@@ -53,18 +75,22 @@ impl AppCore {
         of.is_some() && of == self.text_on_the_screen()
     }
 
-    fn text_page_is_laid(&mut self, legible: bool) {
-        let of = self.text_on_the_screen();
+    fn text_page_is_laid(&mut self, of: TextOf, legible: bool) -> bool {
+        if self.text_on_the_screen() != Some(of) {
+            return false;
+        }
         let layer = &mut self.text_view.layer;
-        if layer.of != of {
-            (layer.of, layer.seen) = (of, false);
+        if layer.of != Some(of) {
+            (layer.of, layer.seen) = (Some(of), false);
         }
         (layer.legible, layer.waits) = (legible, None);
+        true
     }
 
-    fn text_on_the_screen(&self) -> Option<Of> {
+    fn text_on_the_screen(&self) -> Option<TextOf> {
         let item = self.displayed_item.filter(|_| self.text_presented())?;
-        Some((item, self.content_epoch))
+        let source = self.content_gen;
+        Some(TextOf { item, source })
     }
 
     /// Asked before every draw. Another item's page goes at once. A text whose own page isn't there yet waits for it, so that nothing
@@ -113,6 +139,12 @@ mod tests {
     use super::super::text_file::tests::{files, Bench};
     use super::*;
 
+    /// The host lays the page of the text that's open.
+    fn lay(b: &mut Bench, legible: bool) {
+        let of = b.core.text_page_of().expect("it's the one on the screen");
+        assert!(b.core.text_page_is_laid(of, legible));
+    }
+
     /// Two texts and a photo, with the first text on the screen and read.
     fn read() -> Bench {
         let mut b = files(&[("a.txt", "one"), ("b.txt", "two"), ("c.jpg", "")]);
@@ -123,7 +155,7 @@ mod tests {
             b.core.redraw_pending && b.core.text_is_unseen(),
             "its page comes first"
         );
-        b.core.text_page_is_laid(true);
+        lay(&mut b, true);
         assert!(b.core.text_is_unseen(), "laid, but not drawn");
         b.core.draw();
         assert!(!b.core.redraw_pending && !b.core.text_is_unseen());
@@ -151,14 +183,34 @@ mod tests {
         assert!(b.core.redraw_pending, "nothing flashes up in between");
         assert_eq!(b.core.displayed_item_for_file_action(), None);
         // An empty page, while the file is read.
-        b.core.text_page_is_laid(false);
+        b.settle();
+        lay(&mut b, false);
         b.core.draw();
         assert!(!b.core.redraw_pending);
         assert_eq!(b.core.displayed_item_for_file_action(), None);
-        b.core.text_page_is_laid(true);
+        lay(&mut b, true);
         assert_eq!(b.core.displayed_item_for_file_action(), None);
         b.core.draw();
         assert_eq!(b.core.displayed_item_for_file_action(), Some(1));
+    }
+
+    /// From one text to the next, a resize came before the turn of the loop that opens the new one. The host drew what was open, and the old
+    /// page counted as the new file's, so that Quick Sort filed a text that nobody had seen (Codex, 2027-01-01).
+    #[test]
+    fn a_page_never_counts_as_another_files() {
+        let mut b = read();
+        let first = b.core.text_page_of().unwrap();
+        b.core.mark_resolved(1);
+        assert_eq!(b.core.text_page_of(), None, "the new one isn't open yet");
+        assert!(!b.core.text_page_is_laid(first, true));
+        b.core.draw();
+        assert!(!b.core.text_page_lies() && b.core.text_is_unseen());
+        assert_eq!(b.core.displayed_item_for_file_action(), None);
+        // The same when the files behind the numbers are others.
+        let mut b = read();
+        b.core.content_gen += 1;
+        assert_eq!(b.core.text_page_of(), None);
+        assert!(!b.core.text_page_is_laid(first, true) && b.core.text_is_unseen());
     }
 
     /// A host that doesn't get to its page mustn't freeze the window, and the old page mustn't stay.
@@ -179,8 +231,7 @@ mod tests {
     #[test]
     fn a_page_belongs_to_its_folder() {
         let mut b = read();
-        b.core.content_epoch += 1;
-        b.core.epoch = b.core.content_epoch;
+        b.core.invalidate_content();
         b.core.mark_resolved(0);
         assert!(!b.core.text_page_lies() && b.core.text_is_unseen());
     }

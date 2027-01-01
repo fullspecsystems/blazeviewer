@@ -45,6 +45,65 @@ fn every_letter_has_its_column() {
     assert!(line.parts(4, 4).is_empty());
 }
 
+/// Many matches are found in one go, and each is where it would be by itself.
+#[test]
+fn many_places_are_where_each_of_them_is() {
+    let text = "ab \u{5D0}\u{5D1} ae\u{301}b aaaa";
+    let Some(line) = line(text) else { return };
+    let places = [
+        (0, 1),
+        (1, 5),
+        (6, 8),
+        (8, 9),
+        (9, 12),
+        (13, 14),
+        (14, 15),
+        (16, 17),
+    ];
+    let mut each = Vec::new();
+    for (n, (from, to)) in places.iter().enumerate() {
+        each.extend(line.parts(*from, *to).into_iter().map(|(a, b)| (n, a, b)));
+    }
+    let mut all = line.each_part(&places);
+    all.sort_by_key(|p| p.0);
+    assert_eq!(all, each);
+    assert!(line.each_part(&[]).is_empty() && line.each_part(&[(8, 8)]).is_empty());
+}
+
+/// A row without line breaks can have thousands of matches, and they're drawn with each frame.
+#[test]
+fn thousands_of_matches_take_no_time() {
+    let text = "a".repeat(8190) + "\u{E9}";
+    let Some(line) = line(&text) else { return };
+    let places: Vec<(u32, u32)> = (0..8190).map(|n| (n, n + 1)).collect();
+    let begun = std::time::Instant::now();
+    assert_eq!(line.each_part(&places).len(), places.len());
+    // One by one it took over a second in a build like this one.
+    assert!(begun.elapsed() < std::time::Duration::from_millis(200));
+}
+
+/// A font that stays on the drive would be read by the window's thread.
+#[test]
+fn a_font_is_in_memory_or_isnt_used() {
+    let dir = std::env::temp_dir().join(format!("blaze_text_font_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, bytes: u64| {
+        let path = dir.join(name);
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(bytes)
+            .unwrap();
+        Source::File(path)
+    };
+    assert!(matches!(
+        in_memory(file("a.ttf", 9)),
+        Some(Source::Binary(_))
+    ));
+    assert!(in_memory(file("large.ttf", MAX_READ + 1)).is_none());
+    assert!(in_memory(Source::File(dir.join("missing.ttf"))).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_line_without_letters_is_empty() {
     let Some(line) = line("") else { return };

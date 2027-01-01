@@ -3,7 +3,7 @@
 
 use fontconfig_parser::FontConfig;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
 
 /// A portal that's there answers in a few milliseconds. Somebody waits for the text.
@@ -11,7 +11,8 @@ const PATIENCE: Duration = Duration::from_millis(400);
 
 /// What the desktop is set to, then what fontconfig puts first for "monospace", as the two can differ.
 pub fn monospace_names() -> Vec<String> {
-    let chosen = soon(PATIENCE, || setting("monospace-font-name"));
+    static FONT: Asked = Asked(OnceLock::new());
+    let chosen = FONT.or_ask(PATIENCE, || setting("monospace-font-name"));
     let chosen = chosen.as_deref().and_then(family_from);
     let mut names: Vec<String> = chosen.into_iter().collect();
     for name in preferred(&configs()) {
@@ -20,6 +21,20 @@ pub fn monospace_names() -> Vec<String> {
         }
     }
     names
+}
+
+/// A question that's asked once, with its answer, or that there was none. A bus that takes the connection and never answers keeps the thread
+/// that asks, and with a question for each text there would be more and more of them.
+struct Asked(OnceLock<Option<String>>);
+
+impl Asked {
+    fn or_ask(
+        &self,
+        wait: Duration,
+        ask: impl FnOnce() -> Option<String> + Send + 'static,
+    ) -> Option<String> {
+        self.0.get_or_init(|| soon(wait, ask)).clone()
+    }
 }
 
 /// The answer, if it comes in time. Nobody can break off a question over D-Bus, so it's asked on a thread of its own.
@@ -163,6 +178,18 @@ mod tests {
         assert_eq!(soon(Duration::from_millis(20), slow), None);
         assert!(begun.elapsed() < Duration::from_secs(10));
         assert_eq!(soon(Duration::from_secs(10), || Some(2)), Some(2));
+    }
+
+    #[test]
+    fn a_desktop_that_never_answers_is_asked_once() {
+        let asked = Asked(OnceLock::new());
+        let never = || {
+            std::thread::sleep(Duration::from_secs(20));
+            None
+        };
+        assert_eq!(asked.or_ask(Duration::from_millis(20), never), None);
+        let again = || panic!("one thread is enough");
+        assert_eq!(asked.or_ask(Duration::from_secs(10), again), None);
     }
 
     /// Here it only has to come back: a build machine has no desktop.
