@@ -242,6 +242,16 @@ impl Row {
             Row::Even { .. } => Vec::new(),
         }
     }
+
+    /// The same for many places, as [`Line::each_part`].
+    pub fn each_part(&self, places: &[(u32, u32)]) -> Vec<(usize, f32, f32)> {
+        match self {
+            Row::Whole(line) => line.each_part(places),
+            Row::Even { wide, .. } => (places.iter().enumerate())
+                .map(|(n, (from, to))| (n, *from as f32 * wide, *to as f32 * wide))
+                .collect(),
+        }
+    }
 }
 
 pub fn point(x: f64, y: f64) -> Pos2 {

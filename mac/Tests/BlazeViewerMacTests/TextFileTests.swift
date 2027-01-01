@@ -292,7 +292,7 @@ import XCTest
     /// A page can have hundreds of pictures. The nearest ones come first, and the farthest ones go when there are too many.
     func testPicturesOfAPageStayWithinTheirRoom() {
         func picture(_ at: Int, _ state: MarkdownPicture.State) -> MarkdownPicture {
-            MarkdownPicture(range: NSRange(location: at, length: 10), link: "", state: state)
+            MarkdownPicture(range: NSRange(location: at, length: 10), path: "", state: state)
         }
         let screen = 1000..<2000
         var all = [0, 900, 1500, 2500, 50_000].map { picture($0, .new) }
@@ -310,13 +310,57 @@ import XCTest
         all[0].state = .gone(10)
         XCTAssertNil(MarkdownPicture.next(all, screen, most: 35))
         XCTAssertEqual(MarkdownPicture.next(all, 0..<500, most: 35), 0)
+        // Only the part around the screen is looked at, however many there are.
+        let many = (0..<200_000).map { picture($0 * 20, .new) }
+        XCTAssertEqual(MarkdownPicture.next(many, 2_000_000..<2_001_000), 100_000)
+        let began = Date()
+        for _ in 0..<100 { _ = MarkdownPicture.next(many, 2_000_000..<2_001_000) }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1)
+    }
+
+    /// A page begins at its top, also when the window gets its size only after the page, and its pictures after that.
+    func testAPageBeginsAtItsTop() throws {
+        let image = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
+        let words = "# Top\n\n" + String(repeating: "Words that go on for more than one line in any window that somebody has.\n\n", count: 12) + "![a](a.png)\n\n" + String(repeating: "More words.\n\n", count: 20)
+        try open("a.md", words)
+        try settle { core.text_page_number() != 0 }
+        for sizes in [[NSSize.zero, NSSize(width: 1020, height: 640)], [NSSize(width: 1020, height: 640)], [NSSize(width: 300, height: 100), NSSize(width: 1200, height: 800), NSSize(width: 1020, height: 640)]] {
+            let page = MarkdownView(source: source)
+            page.top = 52
+            for (n, size) in sizes.enumerated() {
+                page.frame = NSRect(origin: .zero, size: size)
+                if n == 0 { page.follow() }
+                page.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            }
+            let end = Date(timeIntervalSinceNow: 20)
+            while page.pictures.contains(where: { $0.state == .new || $0.state == .asked }), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            XCTAssertEqual(page.text.enclosingScrollView!.contentView.bounds.minY, 0, "\(sizes)")
+            // Somebody has read on. In another size of the window the same words are on top.
+            let clip = page.text.enclosingScrollView!.contentView, words = page.text.string as NSString
+            let place = words.range(of: "More words.").location + 60
+            clip.scroll(to: NSPoint(x: 0, y: page.text.layoutManager!.boundingRect(forGlyphRange: NSRange(location: place, length: 1), in: page.text.textContainer!).minY + 16))
+            for size in [NSSize(width: 420, height: 300), NSSize(width: 1020, height: 300)] {
+                page.frame = NSRect(origin: .zero, size: size)
+                page.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+                let top = page.text.characterIndexForInsertion(at: NSPoint(x: page.text.textContainerInset.width, y: clip.bounds.minY + 4))
+                XCTAssertEqual(Double(top), Double(place), accuracy: 12, "\(size)")
+                // And the picture is as wide as the column.
+                let shown = page.text.textStorage!.attribute(.attachment, at: page.pictures[0].range.location, effectiveRange: nil) as? NSTextAttachment
+                let column = size.width - 2 * page.text.textContainerInset.width
+                XCTAssertEqual(try XCTUnwrap(shown).bounds.width, min(600, column - 10), accuracy: 20, "\(size)")
+            }
+        }
     }
 
     func testAPageHasThePicturesInItsFolder() throws {
         let image = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
         try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
         try FileManager.default.createSymbolicLink(at: folder.appending(path: "b.png"), withDestinationURL: folder.appending(path: "a.png"))
-        let page = try page("a.md", "One ![first](a.png) and ![second](b.png)\n")
+        let page = try page("a.md", "One ![first](a.png), ![far](https://example.com/c.png) and ![second](b.png)\n")
         let end = Date(timeIntervalSinceNow: 20)
         while page.pictures.contains(where: { $0.state == .new }), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
@@ -325,6 +369,17 @@ import XCTest
         let shown = page.text.textStorage?.attribute(.attachment, at: page.pictures[0].range.location, effectiveRange: nil) as? NSTextAttachment
         XCTAssertEqual(shown?.image?.size, NSSize(width: 20, height: 10))
         XCTAssertEqual(page.pictures[1].state, .asked, "a link can lead to another computer")
+        // Its source is on the screen: nothing of the page is kept or read, and it all comes back with the page.
+        XCTAssertEqual(page.pictures.count, 2, "one on a server isn't even counted")
+        core.menu_action("show_source")
+        try settle { core.text_page_number() == 0 }
+        page.follow()
+        XCTAssertEqual(page.pictures[0].state, .gone(bytes))
+        core.menu_action("show_source")
+        try settle { core.text_page_number() != 0 }
+        page.follow()
+        while page.pictures[0].state != .here(bytes), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        XCTAssertEqual(page.pictures[0].state, .here(bytes))
     }
 
     func testAPageIsSearchedAndCopied() throws {
@@ -332,8 +387,13 @@ import XCTest
         page.find("needle")
         XCTAssertEqual(page.search, .init(at: 1, count: 2))
         XCTAssertGreaterThan(page.text.enclosingScrollView!.contentView.bounds.minY, 500, "it's shown")
+        // The one it's at has letters that can be read on its colour, and the one before loses them again.
+        let words = page.text.string as NSString, layout = try XCTUnwrap(page.text.layoutManager)
+        func lettered(_ word: String) -> Bool { layout.temporaryAttribute(.foregroundColor, atCharacterIndex: words.range(of: word).location, effectiveRange: nil) != nil }
+        XCTAssertTrue(lettered("Needle") && !lettered("needle"))
         page.findNext(back: true)
         XCTAssertEqual(page.search?.at, 2)
+        XCTAssertTrue(!lettered("Needle") && lettered("needle"))
         page.find("")
         XCTAssertNil(page.search)
         // On a pasteboard of its own: nobody's clipboard changes.

@@ -20,6 +20,33 @@ fn utf16(text: &str, at: u32) -> u32 {
         .count() as u32
 }
 
+/// The same for many places in one line, from left to right. Each letter is counted once: a line can have thousands of places.
+struct Along<'a> {
+    text: &'a str,
+    byte: usize,
+    unit: u32,
+}
+
+impl<'a> Along<'a> {
+    fn of(text: &'a str) -> Self {
+        Along {
+            text,
+            byte: 0,
+            unit: 0,
+        }
+    }
+
+    fn to(&mut self, at: u32) -> u32 {
+        let at = self.text.floor_char_boundary(at as usize);
+        if at < self.byte {
+            (self.byte, self.unit) = (0, 0);
+        }
+        self.unit += self.text[self.byte..at].encode_utf16().count() as u32;
+        self.byte = at;
+        self.unit
+    }
+}
+
 /// The byte where the sign is that has this UTF-16 unit, or the end of the text.
 fn utf8(text: &str, at: usize) -> usize {
     let mut units = 0;
@@ -142,9 +169,10 @@ impl AppCoreHandle {
         let Some(line) = self.text.lines.get(line) else {
             return Vec::new();
         };
+        let mut along = Along::of(&line.text);
         let marks = line.marks.iter().flat_map(|&(from, to, stands)| {
             let broken = u32::from(stands == Stands::ForBroken);
-            [utf16(&line.text, from), utf16(&line.text, to), broken]
+            [along.to(from), along.to(to), broken]
         });
         marks.collect()
     }
@@ -154,17 +182,10 @@ impl AppCoreHandle {
             return Vec::new();
         };
         let mut spans = Vec::with_capacity(line.spans.len() * 4);
-        // They're in order, so the letters are counted once.
-        let (mut byte, mut unit) = (0, 0);
-        let mut count = |to: u32| {
-            let to = line.text.floor_char_boundary(to as usize).max(byte);
-            unit += line.text[byte..to].encode_utf16().count() as u32;
-            byte = to;
-            unit
-        };
+        let mut along = Along::of(&line.text);
         for s in &line.spans {
             let style = u32::from(s.bold) | u32::from(s.italic) << 1 | u32::from(s.underlined) << 2;
-            spans.extend([count(s.from), count(s.to), s.colour, style]);
+            spans.extend([along.to(s.from), along.to(s.to), s.colour, style]);
         }
         spans
     }
@@ -173,9 +194,10 @@ impl AppCoreHandle {
         let Some(line) = self.text.lines.get(line) else {
             return Vec::new();
         };
+        let mut along = Along::of(&line.text);
         let found = line.found.iter();
         found
-            .flat_map(|&(from, to)| [utf16(&line.text, from), utf16(&line.text, to)])
+            .flat_map(|&(from, to)| [along.to(from), along.to(to)])
             .collect()
     }
 
@@ -361,6 +383,24 @@ pub(crate) fn page_picture_is_inside(folder: &str, picture: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_are_counted_along_the_line() {
+        let text = "aé😀b";
+        let mut along = Along::of(text);
+        for (byte, unit) in [
+            (0, 0),
+            (1, 1),
+            (3, 2),
+            (5, 2),
+            (7, 4),
+            (8, 5),
+            (99, 5),
+            (1, 1),
+        ] {
+            assert_eq!(along.to(byte), unit, "{byte}");
+        }
+    }
 
     #[test]
     fn letters_are_counted_as_appkit_does() {

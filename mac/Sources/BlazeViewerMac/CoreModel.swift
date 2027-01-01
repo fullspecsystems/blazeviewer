@@ -4076,7 +4076,10 @@ final class CoreModel {
             syncToolbar()
         }
         let page = core.text_page_number()
-        if page != textPageNumber { textPageNumber = page }
+        if page != textPageNumber {
+            textPageNumber = page
+            if page == 0 { text.markdown?.follow() } // it's off the screen, and nothing more is read for it
+        }
         // The decode-failure placeholder (task #127): also content, pulled here for the same
         // reason as the door card — it tracks the item actually on screen (which lands from
         // the decode pool on no marker). Compare-then-assign so an unchanged state doesn't

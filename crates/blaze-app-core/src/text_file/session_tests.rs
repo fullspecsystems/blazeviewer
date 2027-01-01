@@ -340,16 +340,17 @@ fn a_copy_is_the_files_own_text() {
     let long = "z".repeat(30_000);
     let text = format!("one\r\n\ttwo\r\n{long}\nend");
     let (_dir, path, mut session) = a_file(&text);
-    look(&mut session, 0, 0, 9);
-    session.copy(0, text.len() as u64, Encoding::Utf8);
+    let window = look(&mut session, 0, 0, 9);
+    let window = Some(&window);
+    session.copy(0, text.len() as u64, Encoding::Utf8, window);
     assert_eq!(wait_copy(&mut session).as_ref(), Ok(&text));
-    session.copy(1, 8, Encoding::Utf8);
+    session.copy(1, 8, Encoding::Utf8, window);
     assert_eq!(wait_copy(&mut session).unwrap(), "ne\r\n\ttw");
-    session.copy(0, MOST_COPIED + 1, Encoding::Utf8);
+    session.copy(0, MOST_COPIED + 1, Encoding::Utf8, window);
     assert_eq!(wait_copy(&mut session), Err(Trouble::TooLarge));
     // Another file took its place. Nobody gets that one's letters for what they have selected.
     std::fs::write(&path, "something else entirely").unwrap();
-    session.copy(0, 8, Encoding::Utf8);
+    session.copy(0, 8, Encoding::Utf8, window);
     assert_eq!(wait_copy(&mut session), Err(Trouble::Changing));
 }
 
@@ -376,7 +377,7 @@ fn a_file_in_an_archive_is_read_once() {
     let window = look(&mut session, 0, 0, 9);
     assert_eq!((words(&window).len(), window.total), (2, Some(2)));
     look(&mut session, 5, 0, 9);
-    session.copy(4, 8, Encoding::Utf8);
+    session.copy(4, 8, Encoding::Utf8, None);
     assert_eq!(wait_copy(&mut session).unwrap(), "two\n");
     assert_eq!(packed.0.load(Ordering::Relaxed), 1);
 }
@@ -391,7 +392,7 @@ fn an_edit_in_the_middle_is_seen() {
     std::io::Seek::seek(&mut file, io::SeekFrom::Start(13_000)).unwrap();
     file.write_all(b"LINE").unwrap();
     drop(file);
-    session.copy(13_000, 13_012, window.encoding);
+    session.copy(13_000, 13_012, window.encoding, Some(&window));
     assert_eq!(wait_copy(&mut session), Err(Trouble::Changing));
     let window = look(&mut session, 13_000, 0, 1);
     assert_eq!(
@@ -443,7 +444,7 @@ fn colours_of_another_encoding_are_dropped() {
         let mut got = None;
         while session.waits() && got.is_none() {
             assert!(Instant::now() < end);
-            got = session.poll_paint(&now, true);
+            got = session.poll_paint(Some(&now), true);
         }
         assert_eq!(got.is_some(), !late);
     }
@@ -462,4 +463,67 @@ fn whats_left_behind_isnt_read_any_more() {
     let gone = Arc::clone(&session.gone);
     drop(session);
     assert!(gone.load(Ordering::Relaxed));
+}
+
+/// Another program changes a word and adds a line, and then the file looks as if it had only grown. What's on the screen is what's copied, or nothing.
+#[test]
+fn nobody_copies_a_word_that_isnt_on_the_screen() {
+    let text = "line of text\n".repeat(2000);
+    let (_dir, path, mut session) = a_file(&text);
+    let window = look(&mut session, 13_000, 2, 9);
+    let changed = text
+        .clone()
+        .replacen("line", "LINE", 1001)
+        .replacen("LINE", "line", 1000)
+        + "more\n";
+    assert_eq!(&changed[13_000..13_004], "LINE");
+    std::fs::write(&path, &changed).unwrap();
+    session.copy(13_000, 13_012, window.encoding, Some(&window));
+    assert_eq!(wait_copy(&mut session), Err(Trouble::Changing));
+    session.forget_all();
+    let window = look(&mut session, 13_000, 0, 1);
+    assert_eq!(words(&window)[0], "LINE of text");
+    session.copy(13_000, 13_012, window.encoding, Some(&window));
+    assert_eq!(wait_copy(&mut session).unwrap(), "LINE of text");
+    // A log that only grows is copied all the time.
+    std::fs::write(&path, changed + "and more\n").unwrap();
+    session.copy(13_000, 13_012, window.encoding, Some(&window));
+    assert_eq!(wait_copy(&mut session).unwrap(), "LINE of text");
+}
+
+/// The file changes while it's on the screen, and somebody scrolls to rows without colours. It's read anew once, and not painted over and over.
+#[test]
+fn painting_an_old_file_asks_for_the_new_one() {
+    let text = "fn main() {}\n".repeat(2000);
+    let (_dir, path, mut session) = a_file(&text);
+    let window = look(&mut session, 0, 0, 99);
+    std::fs::write(&path, text.replacen("main", "MAIN", 1)).unwrap();
+    session.paint("a.rs", &window, (0, 100), true);
+    let end = Instant::now() + Duration::from_secs(20);
+    while session.waits() {
+        assert!(Instant::now() < end);
+        // Without a window, too: a file that's gone has none, and the app mustn't go on asking.
+        assert!(session.poll_paint(None, true).is_none());
+    }
+    assert!(
+        !session.can_paint(),
+        "not before there's something new to paint"
+    );
+    assert!(session.take_changed() && !session.take_changed());
+    look(&mut session, 0, 0, 99);
+    assert!(session.can_paint());
+}
+
+/// 80 rows of a line without end, with the count long past it: everything that's read for it stays within what one look may read.
+#[test]
+fn a_window_in_a_line_without_end_is_read() {
+    let (_dir, _, mut session) = a_file(&"x".repeat(8 << 20));
+    for at in [u64::MAX, 2 << 20, 0, 5 << 20] {
+        let window = look(&mut session, at, 243, 324);
+        assert!(window.lines.len() > 90);
+        assert!(window
+            .lines
+            .iter()
+            .all(|l| l.number.is_some() == l.row.begins));
+    }
 }

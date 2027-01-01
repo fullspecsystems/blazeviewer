@@ -27,6 +27,8 @@ pub(crate) struct Packed {
     pub whole: Arc<dyn ItemSource>,
     /// The table of contents, for the files that aren't in `whole`. Empty as long as nobody has read it.
     pub contents: Arc<[Listed]>,
+    /// The names that the viewer has left aside for now ([`ItemSource::with_those_aside`]). Whoever opens one of them gets it.
+    pub aside: Arc<HashSet<String>>,
 }
 
 /// The table of contents of the archive that's open, for as long as somebody looks into it. The archive's own item source only has what Blaze can show, so the names of the
@@ -35,6 +37,7 @@ pub(crate) struct Names {
     /// The open archive that they're about.
     of: Weak<dyn ItemSource>,
     pub files: Arc<[Listed]>,
+    pub aside: Arc<HashSet<String>>,
     looking: Option<Receiver<Vec<Listed>>>,
     asked: Instant,
     progress: Arc<OpenProgress>,
@@ -63,6 +66,7 @@ impl Names {
             });
         }
         Names {
+            aside: Arc::new(left_aside(&archive.whole)),
             of: Arc::downgrade(&archive.whole),
             files: Arc::new([]),
             looking: kind.map(|_| answer),
@@ -100,6 +104,19 @@ impl Drop for Names {
         self.progress.request_cancel();
         self.off.store(true, Ordering::Relaxed);
     }
+}
+
+/// See [`Packed::aside`].
+pub(crate) fn left_aside(whole: &Arc<dyn ItemSource>) -> HashSet<String> {
+    let Some(all) = whole.with_those_aside() else {
+        return HashSet::new();
+    };
+    let here: HashSet<&str> = (0..whole.len()).map(|i| whole.name(i)).collect();
+    let names = (0..all.len()).map(|i| all.name(i));
+    names
+        .filter(|n| !here.contains(n))
+        .map(String::from)
+        .collect()
 }
 
 /// One file of a [`View`].
@@ -152,10 +169,8 @@ impl View {
         let Some(&Err(number)) = self.place.get(item) else {
             return false;
         };
-        // Data among photos was only left aside. Whoever opens it gets it.
-        let aside = self.of.whole.with_those_aside().is_some();
-        let name = |f: &Listed| crate::text_file::kind_of(crate::browse::file_name(&f.name));
-        !(aside && self.of.contents.get(number).and_then(name).is_some())
+        let name = self.of.contents.get(number).map(|f| f.name.as_str());
+        !name.is_some_and(|n| self.of.aside.contains(n))
     }
 
     /// The number a file has in `deck`, which is the open archive or a folder of it.

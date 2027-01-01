@@ -1066,11 +1066,41 @@
           {
             "id": 5,
             "title": "OpenSCAD: grammar or ported tokenizer, and where .scad source shows beside its render",
-            "description": "",
+            "description": "The grammar is in. Where a .scad's or an .svg's source shows beside its picture is JD's to say.",
             "status": "pending",
             "dependencies": [
               3
             ]
+          },
+          {
+            "id": 6,
+            "title": "Windows and Linux: the menu of kinds, View > Text, Markdown's page, Narrator",
+            "description": "Armin, on armin/text-windows. The text view, the Text tab, Find and the DOS font are in. Then text goes on by itself there.",
+            "status": "in-progress"
+          },
+          {
+            "id": 7,
+            "title": "Scene art: a ZIP's FILE_ID.DIZ on its card, and .nfo files with colour codes as pictures",
+            "description": "Fabio, on scene-art. Drawing, blinking and playing at a modem's speed are in. The card needs a mock-up for JD first.",
+            "status": "in-progress"
+          },
+          {
+            "id": 8,
+            "title": "A picture's own text beside it, in the Text tab",
+            "description": "Captions such as 0001.txt beside 0001.png. The mock-up waits for JD.",
+            "status": "pending"
+          },
+          {
+            "id": 9,
+            "title": "Offer Blaze for text files in Finder and File Explorer",
+            "description": "In Open With, never as the default. JD decides before a release.",
+            "status": "pending"
+          },
+          {
+            "id": 10,
+            "title": "VoiceOver past the lines on the screen",
+            "description": "The Mac's view reads what's on the screen. Needs somebody who listens to it.",
+            "status": "pending"
           }
         ],
         "details": "Plan, 2027-01-01: .taskmaster/docs/text-files-plan.md. It sets the order of work and replaces these notes where they differ: read in chunks and never memory-map user files. Scope rules: (1) A viewer, not an editor. Select and copy at most. No cursor, no saving. (2) No theme system. One light and one dark highlighting theme that follow the system appearance; add a setting only if someone asks. (3) Big files are the real engineering: a 2 GB log must open as fast as a 2 KB config. Memory-map or read in chunks, lay out only the visible lines, highlight lazily as you scroll, and turn highlighting off above a size cap. Very long lines (minified JS, one-line JSON) need their own cap. (4) Detect text by sniffing, not by extension: valid UTF-8 (or a BOM'd UTF-16) and no NUL bytes in the first few KB, so Makefile, .env.example and extensionless files work. Decide how to show other encodings (Latin-1 fallback?) and what happens to binary files that pass the sniff. (5) Markdown shows as highlighted source first. Rendered Markdown is a separate later task. Highlighter candidates: syntect (pure Rust, reads Sublime grammars, ships themes; check the regex backend builds the same on Mac, Windows and Linux, and its binary size) versus tree-sitter (per-language grammars, more work). OpenSCAD is not in syntect's default set: use a Sublime OpenSCAD grammar or port the Quick Look spike's tokenizer. Per the cross-platform rule, sniffing, decoding and tokenizing live in the shared core, test-first; each shell draws the spans natively (AppKit text on the Mac, egui on winit). RAM-only like every other panel cache. Open questions: does .scad source belong in the details panel beside its render or as a toggle on the item; how SVG and DXF (text, but rendered as pictures) offer their source; line numbers and word wrap defaults.",

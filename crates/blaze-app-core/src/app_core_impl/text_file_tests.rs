@@ -577,6 +577,20 @@ fn another_encoding_looks_for_the_same_words_again() {
     assert!(frame.lines.iter().all(|l| l.found.len() == 1));
 }
 
+/// Somebody chooses another encoding and changes what they look for before the file is read again. The newest words count, or none.
+#[test]
+fn what_is_typed_during_another_encoding_counts() {
+    for (typed, count) in [("", None), ("two", Some(1))] {
+        let mut b = files(&[("a.txt", "one one\ntwo")]);
+        b.core.text_find("one");
+        b.settle();
+        b.core.choose_text_encoding(Some(Encoding::Windows1252));
+        b.core.text_find(typed);
+        b.settle();
+        assert_eq!(b.core.text_search().map(|s| s.count), count, "{typed:?}");
+    }
+}
+
 /// A path that was copied after a text stays on the clipboard, however long the text takes.
 #[test]
 fn a_late_copy_doesnt_replace_a_newer_one() {

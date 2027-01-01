@@ -64,7 +64,7 @@ impl Bench {
 
     fn copied(&mut self) -> String {
         let (from, to) = self.view.selected().expect("something selected");
-        self.session.copy(from, to, Encoding::Utf8);
+        self.session.copy(from, to, Encoding::Utf8, None);
         loop {
             if let Some(text) = self.session.poll_copy() {
                 return text.unwrap();

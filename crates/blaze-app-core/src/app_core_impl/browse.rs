@@ -378,10 +378,11 @@ impl AppCore {
             at: at.to_path_buf(),
             whole: scope.full.clone(),
             contents: Arc::new([]),
+            aside: Arc::default(),
         };
         let names = self.browse.names.as_ref();
         if let Some(names) = names.filter(|n| n.are_of(&archive)) {
-            archive.contents = names.files.clone();
+            (archive.contents, archive.aside) = (names.files.clone(), names.aside.clone());
         }
         Some(archive)
     }
@@ -1754,11 +1755,7 @@ impl AppCore {
                 // Return may still be held down while another program is asked about.
                 Some(_) if self.dialog_open => {}
                 Some(path) if crate::text_file::enabled() => {
-                    let now = (
-                        self.content_gen,
-                        self.displayed_item,
-                        self.browse.place.clone(),
-                    );
+                    let now = self.what_is_looked_at();
                     let looking = Looking::at(path, &self.tree_readers, self.now, now);
                     self.browse.looking = Some(looking);
                 }
@@ -1778,14 +1775,21 @@ impl AppCore {
         true
     }
 
+    /// If that changes, somebody has gone on.
+    fn what_is_looked_at(&self) -> (u64, Option<usize>, Option<usize>, Place) {
+        let place = self.browse.place.clone();
+        (
+            self.content_gen,
+            self.displayed_item,
+            self.target_item,
+            place,
+        )
+    }
+
     /// A file whose name says nothing has been looked into. A text is opened here, and anything else is for another program.
     fn open_whats_looked_into(&mut self) {
         // Somebody has gone on to another file or folder, or has closed Browse.
-        let now = (
-            self.content_gen,
-            self.displayed_item,
-            self.browse.place.clone(),
-        );
+        let now = self.what_is_looked_at();
         let left = |l: &mut Looking| !self.browse.visible || l.before != now;
         if self.browse.looking.take_if(left).is_some() {
             return;

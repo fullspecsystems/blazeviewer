@@ -38,7 +38,7 @@ const LOOK: Budget = Budget {
 /// The most lines on the screen that somebody can ask for above and below.
 const MOST_LINES: usize = 1000;
 /// So many bytes above the place somebody looks at, and twice as many below it.
-const AROUND: u64 = 1 << 20;
+const AROUND: u64 = 768 << 10;
 /// As much of the file's beginning and of its end says whether it's still the same.
 const SAMPLE: u64 = 4096;
 /// A file up to this size has its lines counted with the first look. As far from a mark, or from the beginning, a look counts itself.
@@ -177,6 +177,14 @@ pub struct Window {
     pub endings: Endings,
     /// It begins as XML or JSON do, whatever its name says.
     pub markup: bool,
+}
+
+impl Window {
+    /// Its rows as they're in the file, and where.
+    fn shown(&self) -> Vec<(u64, Vec<u8>)> {
+        let row = |l: &Line| (l.row.start, l.bytes.clone());
+        self.lines.iter().map(row).collect()
+    }
 }
 
 /// Which systems' line breaks a text has. More than one is possible.
@@ -375,11 +383,7 @@ impl Known {
                         self.text = None;
                     }
                 }
-                Still::Another => {
-                    self.blocks = Blocks::default();
-                    self.edition += 1;
-                    self.text = None;
-                }
+                Still::Another => self.forget(),
             }
         }
         let sample = Sample::of(file, len)?;
@@ -422,6 +426,12 @@ impl Known {
         counts.lines = Lines::new(text.0.unit(), text.1);
         counts.of += 1;
         Ok(text)
+    }
+
+    fn forget(&mut self) {
+        self.blocks = Blocks::default();
+        self.edition += 1;
+        (self.text, self.seen) = (None, None);
     }
 
     fn look(
@@ -494,19 +504,19 @@ impl Known {
                 bytes += next.end - next.start;
                 row = next;
             }
-            let top = lines[0].row;
-            let mut number = self::number_of(&mut rows, &self.counts, unit, first, top)?;
-            let mut asked = false;
-            for (i, line) in lines.iter_mut().enumerate() {
-                if i > 0 && line.row.begins {
-                    number = number.map(|n| n + 1);
-                    // The first row was too deep in a long line to count from its beginning. The next line can be known all the same.
-                    if number.is_none() && !asked {
-                        number = self::number_of(&mut rows, &self.counts, unit, first, line.row)?;
-                        asked = true;
+            // From the first line that begins here on. Counting up to one that's far from a known line would take too long, and the next one may
+            // be nearer: that's so after a very long line. Rows that go on from above have no number, so nothing is read for them.
+            let (mut number, mut tries) = (None, 2);
+            for line in lines.iter_mut().filter(|l| l.row.begins) {
+                number = match number {
+                    Some(n) => Some(n + 1),
+                    None if tries > 0 => {
+                        tries -= 1;
+                        self::number_of(&mut rows, &self.counts, unit, first, line.row)?
                     }
-                }
-                line.number = number.filter(|_| line.row.begins);
+                    None => None,
+                };
+                line.number = number;
             }
         }
         Ok(Window {
@@ -630,6 +640,12 @@ pub struct Session {
     finding: Option<(Finding, Asking<Result<(), Trouble>>)>,
     /// Another number for each encoding that was chosen.
     reading: u64,
+    /// Painting has failed. It's tried again once the file has been read anew, and not with every tick.
+    paints_later: bool,
+    /// Whoever wanted to paint found another file than the one that's known.
+    changed: bool,
+    /// Nothing that's known of the file holds any more.
+    begins_anew: bool,
     /// Set when nobody has this file open any more. What still waits for a thread then is dropped. Not when only a newer look is wanted:
     /// what's known of the file goes along with each job, and has to come back.
     gone: Arc<AtomicBool>,
@@ -641,6 +657,9 @@ impl Drop for Session {
     }
 }
 
+/// What a painter brings back: itself, with all it knows, and the colours. `None`: this file has none.
+type Colours = (Painter, Option<Vec<Painted>>);
+
 /// Who knows the file's colours. It's for one edition of the file in one encoding.
 #[derive(Default)]
 enum Painting {
@@ -651,7 +670,7 @@ enum Painting {
     Away(
         (u64, Encoding),
         bool,
-        Asking<(Option<Painter>, Option<Vec<Painted>>)>,
+        Asking<Result<Colours, io::ErrorKind>>,
     ),
     /// This file has no colours.
     Never,
@@ -678,6 +697,9 @@ impl Session {
             painter: Painting::NotYet,
             finding: None,
             reading: 0,
+            paints_later: false,
+            changed: false,
+            begins_anew: false,
             gone: Arc::default(),
         }
     }
@@ -711,6 +733,9 @@ impl Session {
             return;
         };
         self.next = None;
+        if std::mem::take(&mut self.begins_anew) {
+            known.forget();
+        }
         // What was known may be somebody's choice, and not what the file says.
         if std::mem::take(&mut self.chosen_anew) {
             known.text = None;
@@ -753,6 +778,7 @@ impl Session {
         self.asking = None;
         self.go();
         if got.is_ok() {
+            self.paints_later = false;
             self.count();
         }
         Some(got)
@@ -842,37 +868,56 @@ impl Session {
                     &stop,
                 );
                 let _ = tell.send(match got {
-                    Ok((painter, painted)) => (Some(painter), painted),
-                    // The file has changed, or its drive is slow. It can be tried again.
-                    Err(e) if e.kind() != io::ErrorKind::Unsupported => (None, Some(Vec::new())),
-                    Err(_) => (None, None),
+                    Ok((painter, painted)) => Ok((painter, painted)),
+                    Err(e) => Err(e.kind()),
                 });
             });
         self.painter = Painting::Away(of, dark, Asking { off, answer });
     }
 
     /// The colours that have come, or `None` if nothing has.
-    pub fn poll_paint(&mut self, window: &Window, dark: bool) -> Option<Vec<Painted>> {
+    pub fn poll_paint(&mut self, window: Option<&Window>, dark: bool) -> Option<Vec<Painted>> {
         let Painting::Away(of, was_dark, asking) = &self.painter else {
             return None;
         };
-        let (of, dark_as_now, got) = match asking.answer.try_recv() {
+        let got = match asking.answer.try_recv() {
             Err(TryRecvError::Empty) => return None,
-            got => (*of, *was_dark == dark, got.unwrap_or((None, None))),
+            got => got.unwrap_or(Err(io::ErrorKind::Interrupted)),
         };
-        let (painter, painted) = got;
-        self.painter = match (painter, &painted) {
-            (_, None) => Painting::Never,
-            (Some(painter), _) => Painting::Here(painter, of),
-            (None, _) => Painting::NotYet,
+        let (of, dark_as_now) = (*of, *was_dark == dark);
+        let painted = match got {
+            Ok((painter, painted)) => {
+                self.painter = match painted {
+                    Some(_) => Painting::Here(painter, of),
+                    None => Painting::Never,
+                };
+                painted
+            }
+            Err(io::ErrorKind::Unsupported) => {
+                self.painter = Painting::Never;
+                None
+            }
+            // The file has changed, or its drive is slow.
+            Err(why) => {
+                self.painter = Painting::NotYet;
+                self.paints_later = true;
+                self.changed = why == io::ErrorKind::UnexpectedEof;
+                None
+            }
         };
         // Colours of the text as it was in another encoding would be in the middle of letters.
-        painted.filter(|_| of == (window.edition, window.encoding) && dark_as_now)
+        let here = window.map(|w| (w.edition, w.encoding));
+        painted.filter(|_| here == Some(of) && dark_as_now)
+    }
+
+    /// Whether the file has to be read anew, as it's another one by now. Says so once.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
     }
 
     /// Whether asking for colours now would bring some.
     pub fn can_paint(&self) -> bool {
-        matches!(self.painter, Painting::NotYet | Painting::Here(..))
+        !self.paints_later && matches!(self.painter, Painting::NotYet | Painting::Here(..))
     }
 
     /// Look for this text in the whole file, beginning at `at`. What's found is there at once, while the search goes on. `None`: the file's
@@ -921,13 +966,15 @@ impl Session {
 
     /// Ask for the text from `from` to `to`, to copy it. It has to be the file that was on the screen: if it's another by now, that's
     /// [`Trouble::Changing`]. Whoever copies again only gets the newer one.
-    pub fn copy(&mut self, from: u64, to: u64, encoding: Encoding) {
+    pub fn copy(&mut self, from: u64, to: u64, encoding: Encoding, window: Option<&Window>) {
         let (tell, answer) = mpsc::channel();
         let off = Arc::<AtomicBool>::default();
         let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
+        let shown = window.map(Window::shown).unwrap_or_default();
         self.readers
             .run(self.input.place(), Arc::clone(&off), move || {
-                let _ = tell.send(copied(&input, seen.as_deref(), from, to, encoding, &stop));
+                let seen = seen.as_deref();
+                let _ = tell.send(copied(&input, seen, (from, to), encoding, &shown, &stop));
             });
         self.copying = Some(Asking { off, answer });
     }
@@ -942,12 +989,19 @@ impl Session {
         let off = Arc::<AtomicBool>::default();
         let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
         let (from, to, encoding) = (window.first, window.len, window.encoding);
+        let shown = window.shown();
         self.readers
             .run(self.input.place(), Arc::clone(&off), move || {
-                let text = copied(&input, seen.as_deref(), from, to, encoding, &stop);
+                let seen = seen.as_deref();
+                let text = copied(&input, seen, (from, to), encoding, &shown, &stop);
                 let _ = tell.send(make(text));
             });
         Asking { off, answer }
+    }
+
+    /// The rows that are known aren't the file's any more, although it looked as if it had only grown. The next look begins anew.
+    pub fn forget_all(&mut self) {
+        self.begins_anew = true;
     }
 
     /// Somebody has copied something else meanwhile.
@@ -1044,9 +1098,9 @@ fn painted(
 fn copied(
     input: &Input,
     seen: Option<&Seen>,
-    from: u64,
-    to: u64,
+    (from, to): (u64, u64),
     encoding: Encoding,
+    shown: &[(u64, Vec<u8>)],
     off: &AtomicBool,
 ) -> Result<String, Trouble> {
     if to - from > MOST_COPIED {
@@ -1066,6 +1120,16 @@ fn copied(
         }
     }
     let bytes = read(&mut file, from, to).map_err(trouble)?;
+    // Somebody can have changed a word and added a line. That looks as if the file had only grown.
+    let same = |(at, row): &(u64, Vec<u8>)| {
+        let (a, b) = ((*at).max(from), (at + row.len() as u64).min(to));
+        a >= b
+            || bytes[(a - from) as usize..(b - from) as usize]
+                == row[(a - at) as usize..(b - at) as usize]
+    };
+    if !shown.iter().all(same) {
+        return Err(Trouble::Changing);
+    }
     // Somebody can have written to it while it was read.
     if let (Input::File(path), Some(seen)) = (input, seen) {
         let now = Revision::at(path).map_err(trouble)?;

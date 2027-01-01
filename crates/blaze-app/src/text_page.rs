@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use blaze_app_core::action::Action;
+use blaze_app_core::app_core_impl::TextOf;
 use blaze_app_core::contract::{CoreEvent, ScrollDelta};
 use blaze_app_core::text_file::theme;
 use blaze_app_core::text_file::view::{Drawn, Frame};
@@ -54,6 +55,7 @@ struct Seen {
     /// Its number, and whether there's none.
     font: (u32, bool),
     size: (u32, u32),
+    of: TextOf,
 }
 
 pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
@@ -174,6 +176,8 @@ pub struct TextPage {
     spread: f32,
     said: Option<(&'static str, &'static str)>,
     legible: bool,
+    /// Whose text was drawn last.
+    of: Option<TextOf>,
 }
 
 /// What [`TextPage::follow`] has done.
@@ -217,12 +221,18 @@ impl TextPage {
             spread: 1.0,
             said: None,
             legible: false,
+            of: None,
         }
     }
 
     /// The texture that the page is drawn into.
     pub fn target(&self) -> &wgpu::Texture {
         &self.target
+    }
+
+    /// The file that it was drawn from.
+    pub fn of(&self) -> Option<TextOf> {
+        self.of
     }
 
     /// What to say on the page because there's no text on it.
@@ -236,12 +246,20 @@ impl TextPage {
         if !core.text_presented() {
             (self.drawn, self.said) = (None, None);
             (self.held, self.hot, self.sideways) = (None, false, 0.0);
-            (self.glides, self.spread) = (None, 1.0);
+            (self.glides, self.spread, self.of) = (None, 1.0, None);
             return Followed {
                 changed: was,
                 ..Followed::default()
             };
         }
+        // Another text is there now, and opens with the next turn of the loop. What can be drawn until then is the one before it.
+        let Some(of) = core.text_page_of() else {
+            return Followed {
+                shown: was,
+                changed: false,
+                legible: self.legible,
+            };
+        };
         let name = core.settings.text_font.clone();
         let dos = core.text_is_dos();
         self.fonts.follow(&name, dos, &self.wake);
@@ -254,10 +272,10 @@ impl TextPage {
         );
         let px = core.settings.text_size * window.scale;
         let ligatures = core.settings.text_ligatures;
-        let of = (self.fonts.number(), px.to_bits(), ligatures);
-        if self.lines.of != Some(of) {
+        let letters = (self.fonts.number(), px.to_bits(), ligatures);
+        if self.lines.of != Some(letters) {
             self.lines = Lines {
-                of: Some(of),
+                of: Some(letters),
                 ..Lines::default()
             };
         }
@@ -285,6 +303,7 @@ impl TextPage {
             hot: self.hot || matches!(self.held, Some(Held::Thumb(_))),
             font: (self.fonts.number(), self.fonts.is_missing()),
             size: window.size,
+            of,
         };
         if self.drawn.as_ref().is_some_and(|d| d.0 == seen) {
             return Followed {
@@ -337,7 +356,7 @@ impl TextPage {
             &frame,
             &place,
         );
-        self.drawn = Some((seen, frame, place));
+        (self.drawn, self.of) = (Some((seen, frame, place)), Some(of));
         Followed {
             shown: true,
             changed: true,
@@ -731,10 +750,8 @@ impl Draws<'_> {
             let (from, to) = (begin + from, begin + to);
             Rect::from_min_max(pos2(from.round(), top), pos2(to.round(), top + cell.height))
         };
-        for (from, to) in &line.found {
-            for (a, b) in row.parts(*from, *to) {
-                mesh.add_colored_rect(area(a, b), ink.found);
-            }
+        for (_, a, b) in row.each_part(&line.found) {
+            mesh.add_colored_rect(area(a, b), ink.found);
         }
         // What's selected is the one that somebody looks for.
         let here = line.selected.is_some_and(|s| line.found.contains(&s));
@@ -755,7 +772,8 @@ impl Draws<'_> {
             if here && line.selected.is_some_and(|(a, b)| inside(at, a, b)) {
                 return ink.on_found;
             }
-            if line.marks.iter().any(|(a, b, _)| inside(at, *a, *b)) {
+            let n = line.marks.partition_point(|(_, to, _)| *to <= at);
+            if line.marks.get(n).is_some_and(|(from, ..)| *from <= at) {
                 return ink.stand_in;
             }
             let n = line.spans.partition_point(|s| s.to <= at);
@@ -781,13 +799,13 @@ impl Draws<'_> {
                 }
             }
         }
-        for span in line.spans.iter().filter(|s| s.underlined) {
-            let under = (top + cell.baseline + 2.0 * cell.underline).round();
-            for (a, b) in row.parts(span.from, span.to) {
-                let mut line = area(a, b);
-                (line.min.y, line.max.y) = (under, under + cell.underline);
-                mesh.add_colored_rect(line, over(page, span.colour));
-            }
+        let underlined: Vec<_> = line.spans.iter().filter(|s| s.underlined).collect();
+        let places: Vec<_> = underlined.iter().map(|s| (s.from, s.to)).collect();
+        let under = (top + cell.baseline + 2.0 * cell.underline).round();
+        for (n, a, b) in row.each_part(&places) {
+            let mut line = area(a, b);
+            (line.min.y, line.max.y) = (under, under + cell.underline);
+            mesh.add_colored_rect(line, over(page, underlined[n].colour));
         }
     }
 

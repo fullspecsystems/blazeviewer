@@ -15,7 +15,6 @@ use std::hash::Hash;
 use std::path::{Path, PathBuf};
 
 use super::names::TextKind;
-use crate::media::Media;
 use crate::video::{classify_library_file, LibraryItemKind};
 
 /// What a text file is in its folder.
@@ -73,9 +72,9 @@ impl Beside {
             match classify_library_file(&at) {
                 Some(LibraryItemKind::Text(_)) => texts.push(name),
                 Some(LibraryItemKind::Archive(_) | LibraryItemKind::PhotoLibrary) | None => {}
-                Some(kind) => {
+                Some(_) => {
                     here.others += 1;
-                    here.own(name, &at, kind);
+                    here.own(name, &at);
                 }
             }
         }
@@ -85,12 +84,11 @@ impl Beside {
         Some(here)
     }
 
-    fn own(&mut self, name: &str, at: &Path, kind: LibraryItemKind) {
-        let media = Media::of_name(name, kind);
-        let song = media == Media::Audio && !crate::karaoke::is_graphics(name);
+    fn own(&mut self, name: &str, at: &Path) {
+        let song = crate::quick_sort::is_song_name(name);
         let lower = name.to_ascii_lowercase();
         // `report.pdf` and `report.txt` are two documents. Only `report.pdf.txt` is about the PDF.
-        let shares_its_stem = song || matches!(media, Media::Photo | Media::Video);
+        let shares_its_stem = crate::quick_sort::shares_its_stem(at);
         if let Some((stem, _)) = lower.rsplit_once('.').filter(|_| shares_its_stem) {
             let new = Stem {
                 songs: 0,
@@ -359,7 +357,7 @@ mod tests {
         /// A text has no row of its own exactly when it goes along with something, whatever else is in the folder.
         #[test]
         fn what_has_no_row_goes_along(
-            names in proptest::collection::btree_set("(a|b|ab)(\\.(en|jpg|mp3))?\\.(jpg|HEIC|dng|mp4|mts|mp3|flac|cdg|pdf|stl|txt|JSON|yml|xml|srt|ass|lrc|cue|md|rs|zip)", 2..9),
+            names in proptest::collection::btree_set("(a|b|ab)(\\.(en|jpg|mp3))?\\.(jpg|HEIC|dng|mp4|mts|mp3|flac|cdg|pdf|stl|ans|svg|txt|JSON|yml|xml|srt|ass|lrc|cue|md|rs|zip)", 2..9),
         ) {
             let _songs = crate::audio::force(true);
             let _on = super::super::force(true);

@@ -52,12 +52,17 @@ struct MarkdownPage: NSViewRepresentable {
     /// Where somebody was in each file, as a letter of its page. For as long as Blaze runs.
     private var places: [String: Int] = [:]
     private var key = ""
+    /// The letter on top. Somebody has scrolled there, and it stays there when the window gets another size or a picture comes in above it.
+    private var onTop = 0
+    private var settles = false
     private var found: [NSRange] = []
     private var at: Int?
     private var looksFor = ""
     private(set) var pictures: [MarkdownPicture] = []
     private var folder = ""
     private var loading: Task<Void, Never>?
+    /// The page isn't on the screen.
+    private var away = false
 
     init(source: TextFileCore) {
         self.source = source
@@ -89,7 +94,19 @@ struct MarkdownPage: NSViewRepresentable {
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     }
 
-    @objc private func scrolled() { loadNext() }
+    @objc private func scrolled() {
+        if !settles { onTop = scroll.contentView.bounds.minY <= 0 ? 0 : topLetter }
+        loadNext()
+    }
+
+    /// Do something that moves the letters, and leave the one on top where it is.
+    private func keepingPlace(_ act: () -> Void) {
+        let was = settles
+        settles = true
+        act()
+        show(letter: onTop, atTop: true)
+        settles = was
+    }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
@@ -97,41 +114,56 @@ struct MarkdownPage: NSViewRepresentable {
 
     override func layout() {
         super.layout()
+        let (frame, side) = place()
+        guard frame != scroll.frame || side != text.textContainerInset.width else { return }
+        keepingPlace {
+            scroll.frame = frame
+            text.textContainerInset = NSSize(width: side, height: 20)
+            fitPictures()
+        }
+    }
+
+    private func place() -> (CGRect, CGFloat) {
         // Below the toolbar, as the plain text is. Words that run under it would be in the way of its buttons and the file's name.
-        scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
+        let frame = CGRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
         // A column in the middle, as wide as somebody reads well.
         let wide = look.map { $0.size * 48 } ?? 720
-        let side = max((bounds.width - wide) / 2, 28)
-        text.textContainerInset = NSSize(width: side, height: 20)
+        return (frame, max((bounds.width - wide) / 2, 28))
     }
 
     /// Something has changed: the page, the size of its letters, the colours, or a key was pressed.
     func follow() {
         let core = source.core
         let now = core.text_page_number()
-        guard now != 0 else { return }
+        guard now != 0 else { return leave() }
         let look = MarkdownLook(core.text_take(), family: source.textFont)
         if now != number || look != self.look {
             let same = now == number
             if !same {
-                if !key.isEmpty { places[key] = topLetter }
+                if !key.isEmpty { places[key] = onTop }
                 key = core.text_page_key().toString()
                 blocks = (try? JSONDecoder().decode(MarkdownBlocks.self, from: Data(core.text_page_json().toString().utf8)))?.blocks ?? []
             }
-            let place = same ? topLetter : places[key] ?? 0
+            if !same { onTop = places[key] ?? 0 }
             (number, self.look) = (now, look)
             let page = MarkdownSetter(look).set(blocks)
             anchors = page.anchors
+            settles = true
             text.textStorage?.setAttributedString(page.text)
+            settles = false
             text.selectedTextAttributes = [.backgroundColor: look.selection]
             scroll.backgroundColor = look.background
             layer?.backgroundColor = look.background.cgColor // behind the toolbar
             scroll.verticalScroller?.knobStyle = look.background.brightnessComponent < 0.5 ? .light : .dark
             needsLayout = true
             layoutSubtreeIfNeeded()
-            show(letter: place, atTop: true)
+            keepingPlace {}
             if !looksFor.isEmpty { find(looksFor) }
             loadPictures(page.pictures)
+        }
+        if away {
+            away = false
+            loadNext()
         }
         let moves = core.text_page_moves()
         for i in stride(from: 0, to: moves.count - 1, by: 2) { move(moves[i], CGFloat(moves[i + 1])) }
@@ -213,7 +245,7 @@ struct MarkdownPage: NSViewRepresentable {
     func find(_ words: String) {
         looksFor = words
         guard let manager = text.layoutManager, let all = text.textStorage?.string as NSString? else { return }
-        manager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: all.length))
+        for key in [NSAttributedString.Key.backgroundColor, .foregroundColor] { manager.removeTemporaryAttribute(key, forCharacterRange: NSRange(location: 0, length: all.length)) }
         (found, at) = ([], nil)
         guard !words.isEmpty, let look else { return }
         var from = 0
@@ -235,9 +267,12 @@ struct MarkdownPage: NSViewRepresentable {
 
     private func go(to n: Int) {
         guard let manager = text.layoutManager, let look else { return }
-        if let at { manager.addTemporaryAttribute(.backgroundColor, value: look.found.withAlphaComponent(0.35), forCharacterRange: found[at]) }
+        if let at {
+            manager.addTemporaryAttribute(.backgroundColor, value: look.found.withAlphaComponent(0.35), forCharacterRange: found[at])
+            manager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: found[at])
+        }
         at = n
-        manager.addTemporaryAttribute(.backgroundColor, value: look.found, forCharacterRange: found[n])
+        manager.addTemporaryAttributes([.backgroundColor: look.found, .foregroundColor: look.onFound], forCharacterRange: found[n])
         show(letter: found[n].location, atTop: false)
     }
 
@@ -251,8 +286,20 @@ struct MarkdownPage: NSViewRepresentable {
         loading?.cancel()
         loading = nil
         folder = source.core.text_page_folder().toString()
-        pictures = all.map { MarkdownPicture(range: $0.range, link: $0.link) }
+        // Most links to pictures lead to a server, and there's nothing to load for those.
+        pictures = all.lazy.filter { !$0.link.contains("://") }.prefix(5000).compactMap {
+            let path = self.source.core.text_page_picture($0.link).toString()
+            return path.isEmpty ? nil : MarkdownPicture(range: $0.range, path: path)
+        }
         loadNext()
+    }
+
+    /// Another file is on the screen, or this one's source. Nothing more is read for the page, and its pictures go. They come back with it.
+    private func leave() {
+        loading?.cancel()
+        loading = nil
+        for n in pictures.indices { drop(n) }
+        away = true
     }
 
     /// One after the other, from the nearest one on. A page can have hundreds, and only those near the screen are kept.
@@ -261,21 +308,24 @@ struct MarkdownPage: NSViewRepresentable {
         let sight = scroll.contentView.bounds
         let bottom = text.characterIndexForInsertion(at: NSPoint(x: bounds.width, y: sight.maxY))
         let screen = topLetter..<max(bottom, topLetter + 1)
-        while let n = MarkdownPicture.next(pictures, screen) {
-            pictures[n].state = .asked
-            let path = source.core.text_page_picture(pictures[n].link).toString()
-            if path.isEmpty { continue }
-            let file = URL(filePath: path, directoryHint: .notDirectory)
-            loading = Task { [weak self, folder] in
-                let image = await Task.detached(priority: .utility) { Self.picture(file, folder, 1600) }.value
-                guard !Task.isCancelled, let self else { return }
-                loading = nil
-                if let image { put(image, n) }
-                MarkdownPicture.tooMany(pictures, screen).forEach(drop)
-                loadNext()
-            }
-            return
+        guard let n = MarkdownPicture.next(pictures, screen) else { return }
+        let was = pictures[n].state
+        pictures[n].state = .asked
+        let file = URL(filePath: pictures[n].path, directoryHint: .notDirectory)
+        loading = Task { [weak self, folder] in
+            let image = await Task.detached(priority: .utility) { Self.picture(file, folder, 1600) }.value
+            guard let self else { return }
+            // Somebody has left the page meanwhile.
+            if Task.isCancelled { return putBack(n, file, was) }
+            loading = nil
+            if let image { put(image, n) }
+            MarkdownPicture.tooMany(pictures, screen).forEach(drop)
+            loadNext()
         }
+    }
+
+    private func putBack(_ n: Int, _ file: URL, _ was: MarkdownPicture.State) {
+        if pictures.indices.contains(n), pictures[n].path == file.path, pictures[n].state == .asked { pictures[n].state = was }
     }
 
     private nonisolated static func picture(_ file: URL, _ folder: String, _ most: Int) -> CGImage? {
@@ -296,27 +346,46 @@ struct MarkdownPage: NSViewRepresentable {
         guard let storage = text.textStorage, NSMaxRange(range) <= storage.length else { return }
         pictures[n].state = .here(image.bytesPerRow * image.height)
         let scale = window?.backingScaleFactor ?? 2
-        let room = max(text.frame.width - 2 * text.textContainerInset.width - 10, 100)
         let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-        let fit = min(1, room / size.width)
+        pictures[n].size = size
         let shown = NSTextAttachment()
         shown.image = NSImage(cgImage: image, size: size)
-        shown.bounds = CGRect(x: 0, y: 0, width: size.width * fit, height: size.height * fit)
-        let keep = topLetter
+        shown.bounds = fitted(size)
+        settles = true
         storage.beginEditing()
         storage.addAttribute(.attachment, value: shown, range: NSRange(location: range.location, length: 1))
         // Its name isn't needed any more, but nothing may move.
         storage.addAttributes([.font: NSFont.systemFont(ofSize: 0.1), .foregroundColor: NSColor.clear], range: NSRange(location: range.location + 1, length: range.length - 1))
         storage.endEditing()
-        if keep > range.location { show(letter: keep, atTop: true) }
+        settles = false
+        if onTop > range.location { keepingPlace {} }
+    }
+
+    /// As wide as the column at most.
+    private func fitted(_ size: CGSize) -> CGRect {
+        let room = max(text.frame.width - 2 * text.textContainerInset.width - 10, 100)
+        let fit = min(1, room / max(size.width, 1))
+        return CGRect(x: 0, y: 0, width: size.width * fit, height: size.height * fit)
+    }
+
+    private func attachment(_ n: Int) -> NSTextAttachment? {
+        text.textStorage?.attribute(.attachment, at: pictures[n].range.location, effectiveRange: nil) as? NSTextAttachment
+    }
+
+    /// The column has another width.
+    private func fitPictures() {
+        for n in pictures.indices {
+            guard let size = pictures[n].size, let shown = attachment(n), shown.bounds != fitted(size) else { continue }
+            shown.bounds = fitted(size)
+            text.layoutManager?.invalidateLayout(forCharacterRange: pictures[n].range, actualCharacterRange: nil)
+        }
     }
 
     /// Far from the screen, a picture leaves only its room.
     private func drop(_ n: Int) {
         guard case .here(let bytes) = pictures[n].state else { return }
         pictures[n].state = .gone(bytes)
-        let was = text.textStorage?.attribute(.attachment, at: pictures[n].range.location, effectiveRange: nil) as? NSTextAttachment
-        was?.image = NSImage(size: was?.bounds.size ?? .zero)
+        attachment(n)?.image = NSImage(size: pictures[n].size ?? .zero)
     }
 }
 
@@ -331,7 +400,9 @@ struct MarkdownPicture {
     }
 
     let range: NSRange
-    let link: String
+    let path: String
+    /// Its own, once it has been here.
+    var size: CGSize?
     var state = State.new
 
     static let most = 256 << 20
@@ -342,18 +413,25 @@ struct MarkdownPicture {
     private var bytes: Int { if case .here(let bytes) = state { bytes } else { 0 } }
 
     /// The one to load now: near the screen, the nearest first. One that had to go comes back only when there's room for it beside the nearer ones.
+    /// `all` is in the order of the page, and only the part around the screen is looked at.
     static func next(_ all: [MarkdownPicture], _ screen: Range<Int>, most: Int = most) -> Int? {
         let near = 3 * screen.count + 2000
-        let wanted = all.indices.filter { n in
-            let far = all[n].far(screen)
-            guard far <= near else { return false }
+        var (low, high) = (0, all.count)
+        while low < high {
+            let middle = (low + high) / 2
+            if NSMaxRange(all[middle].range) < screen.lowerBound - near { low = middle + 1 } else { high = middle }
+        }
+        let around = all.indices[low...].prefix { all[$0].range.location <= screen.upperBound + near }
+        var sum = 0
+        for n in around.sorted(by: { all[$0].far(screen) < all[$1].far(screen) }) {
             switch all[n].state {
-            case .new: return true
-            case .gone(let bytes): return all.reduce(bytes) { $0 + ($1.far(screen) <= far ? $1.bytes : 0) } <= most
-            case .asked, .here: return false
+            case .new: return n
+            case .gone(let bytes) where sum + bytes <= most: return n
+            case .asked, .gone: break
+            case .here(let bytes): sum += bytes
             }
         }
-        return wanted.min { all[$0].far(screen) < all[$1].far(screen) }
+        return nil
     }
 
     /// Those that have to go, from the farthest one on. What's on the screen stays.
@@ -389,7 +467,7 @@ final class MarkdownText: NSTextView {
 /// The sizes and colours of a page. They go with those of the plain text, so nothing flashes between the two.
 struct MarkdownLook: Equatable {
     var size: CGFloat
-    var background, foreground, selection, faint, found: NSColor
+    var background, foreground, selection, faint, found, onFound: NSColor
     var mono: NSFont
     var dark: Bool
 
@@ -401,6 +479,7 @@ struct MarkdownLook: Equatable {
         // The line numbers' grey is too dark for a list's numbers.
         faint = NSColor(rgba: page.foreground).withAlphaComponent(0.6)
         found = NSColor(rgba: page.found)
+        onFound = NSColor(rgba: page.on_found)
         mono = TextStyle.font(family, size: (size * 0.9).rounded())
         dark = background.brightnessComponent < 0.5
     }

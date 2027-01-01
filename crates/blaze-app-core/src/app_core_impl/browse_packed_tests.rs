@@ -722,6 +722,8 @@ fn data_thats_left_aside_opens_from_an_archive() {
         "log.csv",
         "note.txt",
         "plan.docx",
+        // A text by its name, which an archive doesn't know: only with an ending is a file in one.
+        "README",
     ];
     let mut o = open(&names);
     assert_eq!(rows(&o.core), ["a.jpg", "b.jpg", "c.jpg", "note.txt"]);
@@ -735,7 +737,12 @@ fn data_thats_left_aside_opens_from_an_archive() {
         std::thread::sleep(Duration::from_millis(1));
     }
     let other = |o: &Open, name| o.core.browse_row(o.row(name).row).unwrap().is_other;
-    assert!(!other(&o, "data.json") && other(&o, "plan.docx"));
+    assert!(!other(&o, "data.json") && other(&o, "plan.docx") && other(&o, "README"));
+    // Clicking that one shows no other file in its place.
+    let before = o.on_screen().to_string();
+    o.core.browse_click(o.row("README"));
+    settle(&mut o.core);
+    assert_eq!((o.on_screen(), o.core.source.len()), (&*before, 4));
     let at = o.row("data.json");
     assert!(o.core.browse_click(at));
     shown(&mut o.core);
