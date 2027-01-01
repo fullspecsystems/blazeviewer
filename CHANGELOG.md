@@ -20,7 +20,8 @@ with any pre-release suffix carried only by the tag.
   is drawn in the letters of a DOS screen.
 - **ANSI art (Mac).** .ans, .ice, .xb, .bin, .idf, .tnd and .adf files are drawn as they looked on a DOS screen, blinking
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
-  old modem. Shift+, and Shift+. choose 2,400, 14,400 or 28,800 baud.
+  old modem. Shift+, and Shift+. choose 2,400, 14,400 or 28,800 baud. An .nfo with color codes is drawn that way, too, and
+  Option-Command-U shows its text.
 - **Choose which files show where (Mac).** A menu in the file browser lists every kind of file in the folder. Its check
   puts a kind in the browser, and its eye lets the viewer stop on it. Option-click a kind to list only that one.
 - A photo folder shows its notes, and skips program code, data and the captions of its photos. In a folder that's mostly
