@@ -20,6 +20,7 @@ final class TextBar: NSScroller {
         super.init(frame: frame)
         // A style of its own, so that it answers the mouse in both ways. How it looks is decided below.
         scrollerStyle = .legacy
+        wantsLayer = true
         alphaValue = lies ? 0 : 1
         NotificationCenter.default.addObserver(
             self, selector: #selector(styleChanged), name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
@@ -96,19 +97,31 @@ final class TextBar: NSScroller {
         show()
     }
 
+    /// Otherwise it's the system's own layers, and nothing below is asked.
+    override var wantsUpdateLayer: Bool { lies ? false : super.wantsUpdateLayer }
+
+    private var wide: Bool { pointed || held }
+    private var ink: NSColor { knobStyle == .light ? .white : .black }
+
+    override func drawKnobSlot(in slot: NSRect, highlight: Bool) {
+        guard lies else { return super.drawKnobSlot(in: slot, highlight: highlight) }
+        guard wide else { return }
+        ink.withAlphaComponent(0.1).setFill()
+        bounds.fill()
+    }
+
+    override func drawKnob() {
+        guard lies else { return super.drawKnob() }
+        let width: CGFloat = wide ? 11 : 7
+        let room = rect(for: .knob)
+        let knob = NSRect(x: bounds.maxX - width - 2, y: room.minY + 2, width: width, height: max(room.height - 4, width))
+        ink.withAlphaComponent(0.5).setFill()
+        NSBezierPath(roundedRect: knob, xRadius: width / 2, yRadius: width / 2).fill()
+    }
+
     override func draw(_ dirty: NSRect) {
         guard lies else { return super.draw(dirty) }
-        let light = knobStyle == .light
-        let ink: NSColor = light ? .white : .black
-        let wide = pointed || held
-        if wide {
-            ink.withAlphaComponent(0.1).setFill()
-            bounds.fill()
-        }
-        let width: CGFloat = wide ? 11 : 7
-        var knob = rect(for: .knob)
-        knob = NSRect(x: bounds.maxX - width - 2, y: knob.minY + 2, width: width, height: max(knob.height - 4, width))
-        ink.withAlphaComponent(light ? 0.55 : 0.5).setFill()
-        NSBezierPath(roundedRect: knob, xRadius: width / 2, yRadius: width / 2).fill()
+        drawKnobSlot(in: bounds, highlight: false)
+        drawKnob()
     }
 }

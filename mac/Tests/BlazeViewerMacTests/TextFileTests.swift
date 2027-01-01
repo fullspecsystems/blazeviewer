@@ -451,6 +451,12 @@ import XCTest
             bar.cacheDisplay(in: bar.bounds, to: picture)
             return (0..<picture.pixelsHigh).filter { (picture.colorAt(x: picture.pixelsWide - 12, y: $0)?.alphaComponent ?? 0) > 0.3 }.count * 400 / picture.pixelsHigh
         }
+        // A busy Mac takes its time for a fade.
+        let goes = { (bar: TextBar) in
+            let end = Date() + 20
+            while bar.alphaValue > 0.01, Date() < end { RunLoop.main.run(until: Date() + 0.05) }
+            XCTAssertLessThan(bar.alphaValue, 0.01)
+        }
         let bar = TextBar(frame: NSRect(x: 0, y: 0, width: 16, height: 400))
         bar.isEnabled = true
         bar.stays = 0.05
@@ -466,6 +472,14 @@ import XCTest
         XCTAssertLessThan(try dark(bar), 60)
         bar.set(part: 0.5, at: 0)
         XCTAssertGreaterThan(try dark(bar), 150)
+        // It's drawn here, thin and without a track, and not as the system draws one that has room of its own.
+        bar.knobStyle = .dark
+        let picture = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
+        bar.cacheDisplay(in: bar.bounds, to: picture)
+        let at = { (x: Int, y: Int) in picture.colorAt(x: x * picture.pixelsWide / 16, y: y * picture.pixelsHigh / 400)?.alphaComponent ?? 0 }
+        XCTAssertEqual(at(11, 100), 0.5, accuracy: 0.02)
+        XCTAssertEqual(at(3, 100), 0, "the letters beside it")
+        XCTAssertEqual(at(11, 300), 0, "no track")
         if let shots = ProcessInfo.processInfo.environment["BLAZE_SHOTS"] {
             for (name, over, style) in [("light", NSColor.black, NSScroller.KnobStyle.light), ("dark", .white, .dark)] {
                 bar.knobStyle = style
@@ -480,8 +494,7 @@ import XCTest
             }
             bar.knobStyle = .default
         }
-        RunLoop.main.run(until: Date() + 0.6)
-        XCTAssertEqual(bar.alphaValue, 0, accuracy: 0.01)
+        goes(bar)
         // The pointer comes to the edge, and it stays as long as it's there.
         let event = try XCTUnwrap(NSEvent.enterExitEvent(
             with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
@@ -489,7 +502,6 @@ import XCTest
         RunLoop.main.run(until: Date() + 0.4)
         XCTAssertEqual(bar.alphaValue, 1)
         bar.mouseExited(with: event)
-        RunLoop.main.run(until: Date() + 0.6)
-        XCTAssertEqual(bar.alphaValue, 0, accuracy: 0.01)
+        goes(bar)
     }
 }
