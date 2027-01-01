@@ -1,4 +1,4 @@
-use super::super::rows::Rows;
+use super::super::rows::{Blocks, Rows};
 use super::*;
 use proptest::prelude::*;
 
@@ -17,7 +17,7 @@ proptest! {
         let unit = [Unit::Byte, Unit::Utf16Le, Unit::Utf16Be][wide];
         let text = text.concat();
         let bytes: Vec<u8> = match unit {
-            Unit::Byte => text.into_bytes(),
+            Unit::Byte | Unit::Mixed => text.into_bytes(),
             Unit::Utf16Le => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
             Unit::Utf16Be => text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
         };
@@ -28,7 +28,8 @@ proptest! {
         }
         lines.finish();
 
-        let mut rows = Rows::new(&bytes[..], unit, 0);
+        let mut blocks = Blocks::default();
+        let mut rows = Rows::new(&bytes[..], &mut blocks, unit, 0).unwrap();
         let (mut starts, mut next) = (Vec::new(), rows.row_at(0).unwrap());
         while let Some(row) = next {
             starts.push(row.start); // all lines here are short, so each is a row

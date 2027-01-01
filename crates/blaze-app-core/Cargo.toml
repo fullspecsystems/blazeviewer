@@ -44,6 +44,8 @@ blaze-source = { workspace = true }
 # "no winit/egui" invariant holds.
 blaze-hud = { workspace = true }
 blaze-tags = { workspace = true }
+# The encodings of text files (task #173). Already in the lock (acadrust, for DWG).
+encoding_rs = "0.8"
 # Renaming many files (task #369): the patterns, and what somebody looks for in a name. Its time grows with the text alone.
 blaze-pattern = { path = "../blaze-pattern" }
 regex = "1"

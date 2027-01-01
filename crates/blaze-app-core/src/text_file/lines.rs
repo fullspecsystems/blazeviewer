@@ -69,7 +69,7 @@ impl Lines {
     /// Count the next part of the file.
     pub fn count(&mut self, part: &[u8]) {
         match self.unit {
-            Unit::Byte => part.iter().for_each(|&b| self.letter(u16::from(b), 1)),
+            Unit::Byte | Unit::Mixed => part.iter().for_each(|&b| self.letter(u16::from(b), 1)),
             Unit::Utf16Le | Unit::Utf16Be => {
                 for &b in part {
                     let Some(first) = self.half.take() else {

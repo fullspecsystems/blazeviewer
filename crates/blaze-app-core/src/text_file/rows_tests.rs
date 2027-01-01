@@ -37,7 +37,7 @@ impl<F: Fn(u64) -> u8> ReadAt for &mut Counting<F> {
 }
 
 /// All rows from the start: one after the other.
-fn down<R: ReadAt>(rows: &mut Rows<R>) -> Vec<Row> {
+fn down<R: ReadAt>(rows: &mut Rows<'_, R>) -> Vec<Row> {
     let mut all = Vec::new();
     let mut next = rows.row_at(0).unwrap();
     while let Some(row) = next {
@@ -48,7 +48,8 @@ fn down<R: ReadAt>(rows: &mut Rows<R>) -> Vec<Row> {
 }
 
 fn texts(text: &str) -> Vec<String> {
-    let mut rows = Rows::new(text.as_bytes(), Unit::Byte, 0);
+    let mut blocks = Blocks::default();
+    let mut rows = Rows::new(text.as_bytes(), &mut blocks, Unit::Byte, 0).unwrap();
     let all = down(&mut rows);
     let text = |row: &Row| String::from_utf8(rows.text(*row).unwrap()).unwrap();
     all.iter().map(text).collect()
@@ -125,7 +126,8 @@ proptest! {
         let text = text.concat().into_bytes();
         let cut = 16;
         let want = by_the_rule(&text, cut);
-        let mut rows = Rows::with(&text[..], Unit::Byte, 0, cut, block);
+        let mut blocks = Blocks::of(block);
+        let mut rows = Rows::with(&text[..], &mut blocks, Unit::Byte, 0, cut, 4).unwrap();
         prop_assert_eq!(&down(&mut rows), &want);
         for row in &want {
             for at in row.start..row.end {
@@ -142,14 +144,15 @@ proptest! {
 
     /// Nothing that could be in a file makes it panic, lose a byte or make a row too long.
     #[test]
-    fn any_bytes_at_all(text in proptest::collection::vec(any::<u8>(), 0..400), unit in 0usize..3, first in 0u64..4, block in 1u64..50) {
-        let unit = [Unit::Byte, Unit::Utf16Le, Unit::Utf16Be][unit];
-        let mut rows = Rows::with(&text[..], unit, first, 16, block);
+    fn any_bytes_at_all(text in proptest::collection::vec(any::<u8>(), 0..400), unit in 0usize..4, first in 0u64..4, block in 1u64..50) {
+        let unit = [Unit::Byte, Unit::Mixed, Unit::Utf16Le, Unit::Utf16Be][unit];
+        let mut blocks = Blocks::of(block);
+        let mut rows = Rows::with(&text[..], &mut blocks, unit, first, 16, 4).unwrap();
         let all = down(&mut rows);
         let mut at = first;
         for row in &all {
             prop_assert_eq!(row.start, at);
-            prop_assert!(row.end > row.start && row.text_end - row.start < 2 * 16 + 8, "{:?}", row);
+            prop_assert!(row.end > row.start && row.text_end - row.start <= 2 * 16 + 4, "{:?}", row);
             at = row.end;
         }
         prop_assert!(at >= text.len() as u64 || all.is_empty());
@@ -175,7 +178,8 @@ fn utf16_finds_its_line_breaks_and_not_a_letter_that_looks_like_one() {
             text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
         ),
     ] {
-        let mut rows = Rows::new(&bytes[..], unit, 0);
+        let mut blocks = Blocks::default();
+        let mut rows = Rows::new(&bytes[..], &mut blocks, unit, 0).unwrap();
         let sizes: Vec<_> = down(&mut rows)
             .iter()
             .map(|r| r.text_end - r.start)
@@ -200,7 +204,8 @@ fn a_screen_costs_the_same_in_a_file_of_any_size() {
     for len in [2 << 10, 2 << 30, 5 * TB] {
         for part in [0.0, 0.31, 0.7, 1.0] {
             let mut file = Counting::new(len, log);
-            let mut rows = Rows::new(&mut file, Unit::Byte, 0);
+            let mut blocks = Blocks::default();
+            let mut rows = Rows::new(&mut file, &mut blocks, Unit::Byte, 0).unwrap();
             let mut row = rows.row_at((len as f64 * part) as u64).unwrap().unwrap();
             assert!(row.begins && row.ends);
             for _ in 0..60 {
@@ -223,7 +228,8 @@ fn a_screen_costs_the_same_in_a_file_of_any_size() {
 fn one_huge_line_is_cut_and_costs_no_more() {
     let len = 3 * TB + 12_345;
     let mut file = Counting::new(len, |_| b'x');
-    let mut rows = Rows::new(&mut file, Unit::Byte, 0);
+    let mut blocks = Blocks::default();
+    let mut rows = Rows::new(&mut file, &mut blocks, Unit::Byte, 0).unwrap();
     let first = rows.row_at(0).unwrap().unwrap();
     assert_eq!(
         (first.start, first.end, first.begins, first.ends),
@@ -246,7 +252,7 @@ fn one_huge_line_is_cut_and_costs_no_more() {
     assert!(file.bytes <= 8 * BLOCK, "{}", file.bytes);
 }
 
-/// The file is cut short after it was opened: what's gone is empty, and nothing panics.
+/// The file is cut short after it was opened. That's an error and not an empty row: whoever reads has to look at the file again.
 #[test]
 fn a_file_that_gets_shorter_while_its_open() {
     struct Shrunk(u64, Vec<u8>);
@@ -258,25 +264,81 @@ fn a_file_that_gets_shorter_while_its_open() {
             (&self.1[..]).read_at(at, buf)
         }
     }
-    let mut rows = Rows::new(Shrunk(1_000_000, b"one\ntwo".to_vec()), Unit::Byte, 0);
-    let first = rows.row_at(0).unwrap().unwrap();
-    assert_eq!(rows.text(first).unwrap(), b"one");
-    let gone = rows.row_at(900_000).unwrap().unwrap();
-    assert_eq!(rows.text(gone).unwrap(), b"");
+    let mut blocks = Blocks::default();
+    let file = || Shrunk(1_000_000, b"one\ntwo".to_vec());
+    for at in [0, 900_000] {
+        let mut rows = Rows::new(file(), &mut blocks, Unit::Byte, 0).unwrap();
+        let error = rows.row_at(at).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+    assert!(blocks.kept.is_empty(), "nothing of it is kept");
 }
 
-/// What a budget, a deadline or a disk says comes back as it is.
+/// What a budget, a deadline or a disk says comes back as it is, and what was read before it is still there for the next look.
 #[test]
 fn an_error_from_the_disk_comes_back() {
-    struct Broken;
-    impl ReadAt for Broken {
+    struct Breaks(u64);
+    impl ReadAt for Breaks {
         fn len(&self) -> u64 {
             1 << 20
         }
-        fn read_at(&mut self, _: u64, _: &mut [u8]) -> io::Result<usize> {
-            Err(io::ErrorKind::TimedOut.into())
+        fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+            if at >= self.0 {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            buf.fill(b'\n');
+            Ok(buf.len())
         }
     }
-    let error = Rows::new(Broken, Unit::Byte, 0).row_at(5).unwrap_err();
+    let mut blocks = Blocks::default();
+    let mut rows = Rows::new(Breaks(BLOCK), &mut blocks, Unit::Byte, 0).unwrap();
+    assert!(rows.row_at(5).is_ok());
+    let error = rows.row_at(3 * BLOCK).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    let mut rows = Rows::new(Breaks(0), &mut blocks, Unit::Byte, 0).unwrap();
+    assert!(rows.row_at(5).is_ok(), "no second read");
+}
+
+/// An archive's entry may not say how long it is.
+#[test]
+fn a_file_of_unknown_size_has_no_rows_yet() {
+    let mut file = Counting::new(u64::MAX, |_| b'x');
+    assert!(Rows::new(&mut file, &mut Blocks::default(), Unit::Byte, 0).is_none());
+}
+
+/// A row's text is never longer than it says, and no letter is torn. The line begins right after a place for a cut, so its first row is
+/// as long as one can be, and the emoji lies right over the next one.
+#[test]
+fn the_longest_row_there_is() {
+    let mut text = b"\n".to_vec();
+    text.resize(2 * CUT as usize - 1, b'x');
+    text.extend("🔥".as_bytes());
+    text.resize(4 * CUT as usize, b'y');
+    let mut blocks = Blocks::default();
+    let mut rows = Rows::new(&text[..], &mut blocks, Unit::Byte, 0).unwrap();
+    let row = rows.row_at(CUT).unwrap().unwrap();
+    assert_eq!((row.start, row.end), (1, 2 * CUT + 3));
+    assert!(row.text_end - row.start <= MOST);
+}
+
+/// In Shift-JIS the second byte of a letter can look like an ASCII letter or like the first byte of another one: ア is 83 41.
+#[test]
+fn a_long_line_of_shift_jis_is_cut_between_letters() {
+    for shift in 0..4 {
+        let mut text = vec![b'x'; shift];
+        while text.len() < 5 * CUT as usize {
+            text.extend([0x83, 0x41].repeat(40));
+            text.extend(b", "); // a sign that's always a whole one
+        }
+        let mut blocks = Blocks::default();
+        let mut rows = Rows::new(&text[..], &mut blocks, Unit::Mixed, 0).unwrap();
+        let all = down(&mut rows);
+        assert!(all.len() >= 4);
+        for row in all {
+            let bytes = rows.text(row).unwrap();
+            let (_, _, torn) = encoding_rs::SHIFT_JIS.decode(&bytes);
+            assert!(!torn && bytes.len() as u64 <= MOST, "{shift}: {row:?}");
+            assert_eq!(rows.row_at(row.end - 1).unwrap(), Some(row));
+        }
+    }
 }

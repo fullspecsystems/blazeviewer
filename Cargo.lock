@@ -881,6 +881,7 @@ dependencies = [
  "blaze-render",
  "blaze-source",
  "blaze-tags",
+ "encoding_rs",
  "flate2",
  "half",
  "image 0.25.10",

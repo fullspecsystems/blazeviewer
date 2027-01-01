@@ -6,23 +6,30 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::sync::Arc;
 
 use blaze_tags::ReadAt;
 
-/// A line longer than this is cut, at the next place in the file that's a multiple of it. A row has less than twice as many bytes.
+/// A line longer than this is cut, at the next place in the file that's a multiple of it, or a little after that.
 pub const CUT: u64 = 8 * 1024;
+/// The most bytes that the text of a row has.
+pub const MOST: u64 = 2 * CUT + REACH;
+/// In encodings where a byte can be the first or the second half of a letter, a line is cut before the next sign that's always a whole
+/// one, within this many bytes. If there's none, a letter may be torn there, and is shown as unreadable.
+const REACH: u64 = 256;
 /// What's read at once.
 const BLOCK: u64 = 64 * 1024;
 /// As many blocks are kept: a megabyte.
 const KEPT: usize = 16;
 
-/// How a file's line breaks are written. The older encodings with one byte for a letter, UTF-8 and Shift-JIS all have them as single
-/// bytes, which are never a part of something else.
+/// How a file's letters lie in its bytes, as far as it takes to find line breaks and not to tear a letter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Unit {
+    /// UTF-8, and the older encodings with one byte for a letter.
     #[default]
     Byte,
+    /// Shift-JIS, GB 18030, Big5 and the like: one byte or two, and which one a byte is, only what's before it can say. Line breaks
+    /// are single bytes that are never a part of a letter, and so is everything else below `0`.
+    Mixed,
     Utf16Le,
     Utf16Be,
 }
@@ -30,14 +37,14 @@ pub enum Unit {
 impl Unit {
     fn width(self) -> u64 {
         match self {
-            Unit::Byte => 1,
+            Unit::Byte | Unit::Mixed => 1,
             Unit::Utf16Le | Unit::Utf16Be => 2,
         }
     }
 
     fn at(self, bytes: &[u8]) -> Option<u16> {
         Some(match self {
-            Unit::Byte => u16::from(*bytes.first()?),
+            Unit::Byte | Unit::Mixed => u16::from(*bytes.first()?),
             Unit::Utf16Le => u16::from_le_bytes([*bytes.first()?, *bytes.get(1)?]),
             Unit::Utf16Be => u16::from_be_bytes([*bytes.first()?, *bytes.get(1)?]),
         })
@@ -61,31 +68,60 @@ pub struct Row {
     pub ends: bool,
 }
 
-/// The rows of a file. Reading goes through a budget of the caller's: an error from it comes back as it is.
-pub struct Rows<R> {
+/// What has been read of a file, for as long as it's open and the same. It outlives the readers, as each look at the file has a budget
+/// and a deadline of its own.
+pub struct Blocks {
+    size: u64,
+    kept: VecDeque<(u64, Box<[u8]>)>,
+}
+
+impl Default for Blocks {
+    fn default() -> Self {
+        Self::of(BLOCK)
+    }
+}
+
+impl Blocks {
+    fn of(size: u64) -> Self {
+        let kept = VecDeque::new();
+        Blocks { size, kept }
+    }
+}
+
+/// The rows of a file. Reading goes through a budget of the caller's: an error from it comes back as it is. A file that turns out
+/// shorter than it says is an [`io::ErrorKind::UnexpectedEof`]: it was changed, and everything known about it is void.
+pub struct Rows<'b, R> {
     file: R,
     unit: Unit,
     /// Where the text begins, after a byte order mark.
     first: u64,
     cut: u64,
-    block: u64,
-    blocks: VecDeque<(u64, Arc<[u8]>)>,
+    reach: u64,
+    blocks: &'b mut Blocks,
 }
 
-impl<R: ReadAt> Rows<R> {
-    pub fn new(file: R, unit: Unit, first: u64) -> Self {
-        Self::with(file, unit, first, CUT, BLOCK)
+impl<'b, R: ReadAt> Rows<'b, R> {
+    /// `None` for a file whose size isn't known, as its reader says with a number that no file has.
+    pub fn new(file: R, blocks: &'b mut Blocks, unit: Unit, first: u64) -> Option<Self> {
+        Self::with(file, blocks, unit, first, CUT, REACH)
     }
 
-    fn with(file: R, unit: Unit, first: u64, cut: u64, block: u64) -> Self {
-        Rows {
+    fn with(
+        file: R,
+        blocks: &'b mut Blocks,
+        unit: Unit,
+        first: u64,
+        cut: u64,
+        reach: u64,
+    ) -> Option<Self> {
+        (file.len() < 1 << 62).then_some(Rows {
             file,
             unit,
             first,
             cut,
-            block,
-            blocks: VecDeque::new(),
-        }
+            reach,
+            blocks,
+        })
     }
 
     /// The file's size as it was when it was opened.
@@ -127,7 +163,7 @@ impl<R: ReadAt> Rows<R> {
         self.row_at(row.start - 1)
     }
 
-    /// The bytes of a row's text. Never more than twice [`CUT`].
+    /// The bytes of a row's text, at most [`MOST`].
     pub fn text(&mut self, row: Row) -> io::Result<Vec<u8>> {
         self.read(row.start, row.text_end)
     }
@@ -246,6 +282,15 @@ impl<R: ReadAt> Rows<R> {
         let width = self.unit.width();
         // Never before the place itself: the next row would begin where this one does.
         let mut at = self.whole(place.max(self.first) + width - 1);
+        if self.unit == Unit::Mixed {
+            let whole = |letter: Option<u16>| letter.is_none_or(|l| l < u16::from(b'0'));
+            for next in at..at + self.reach {
+                if whole(self.unit_at(next)?) {
+                    return Ok(next + u64::from(self.splits_a_break(next)?));
+                }
+            }
+            return Ok(at);
+        }
         for _ in 0..3 {
             let goes_on = match (self.unit, self.unit_at(at)?) {
                 (_, None) => false,
@@ -265,60 +310,55 @@ impl<R: ReadAt> Rows<R> {
     }
 
     fn unit_at(&mut self, at: u64) -> io::Result<Option<u16>> {
-        let to = at + self.unit.width();
-        if to > self.len() {
+        let (size, width) = (self.blocks.size, self.unit.width());
+        if at + width > self.len() {
             return Ok(None);
         }
-        let from = at / self.block * self.block;
-        if to <= from + self.block {
-            let block = self.block_at(from)?;
-            return Ok(self
-                .unit
-                .at(block.get((at - from) as usize..).unwrap_or_default()));
+        let from = at / size * size;
+        if at + width <= from + size {
+            let unit = self.unit;
+            let block = self.block(from)?;
+            return Ok(unit.at(&block[(at - from) as usize..]));
         }
-        Ok(self.unit.at(&self.read(at, to)?))
+        Ok(self.unit.at(&self.read(at, at + width)?))
     }
 
     fn read(&mut self, from: u64, to: u64) -> io::Result<Vec<u8>> {
-        let to = to.min(self.len());
+        let (size, to) = (self.blocks.size, to.min(self.len()));
         let mut out = Vec::with_capacity(to.saturating_sub(from) as usize);
         let mut at = from;
         while at < to {
-            let start = at / self.block * self.block;
-            let block = self.block_at(start)?;
-            let part = block.get((at - start) as usize..).unwrap_or_default();
-            let part = &part[..part.len().min((to - at) as usize)];
-            if part.is_empty() {
-                break; // the file is shorter than it was
-            }
-            out.extend_from_slice(part);
-            at += part.len() as u64;
+            let start = at / size * size;
+            let end = to.min(start + size);
+            let block = self.block(start)?;
+            out.extend_from_slice(&block[(at - start) as usize..(end - start) as usize]);
+            at = end;
         }
         Ok(out)
     }
 
-    fn block_at(&mut self, start: u64) -> io::Result<Arc<[u8]>> {
-        if let Some(i) = self.blocks.iter().position(|(at, _)| *at == start) {
-            if i > 0 {
-                let block = self.blocks.remove(i).expect("just found");
-                self.blocks.push_front(block);
+    /// The block that starts here, as long as the file goes on for.
+    fn block(&mut self, start: u64) -> io::Result<&[u8]> {
+        let kept = &mut self.blocks.kept;
+        match kept.iter().position(|(at, _)| *at == start) {
+            Some(0) => {}
+            Some(i) => kept.swap(0, i),
+            None => {
+                let size = (self.file.len() - start).min(self.blocks.size) as usize;
+                let mut buf = vec![0; size];
+                let mut have = 0;
+                while have < size {
+                    match self.file.read_at(start + have as u64, &mut buf[have..])? {
+                        0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+                        n => have += n,
+                    }
+                }
+                let kept = &mut self.blocks.kept;
+                kept.truncate(KEPT - 1);
+                kept.push_front((start, buf.into()));
             }
-            return Ok(self.blocks[0].1.clone());
         }
-        let size = self.len().saturating_sub(start).min(self.block) as usize;
-        let mut buf = vec![0; size];
-        let mut have = 0;
-        while have < size {
-            match self.file.read_at(start + have as u64, &mut buf[have..])? {
-                0 => break,
-                n => have += n,
-            }
-        }
-        buf.truncate(have);
-        let block: Arc<[u8]> = buf.into();
-        self.blocks.truncate(KEPT - 1);
-        self.blocks.push_front((start, block.clone()));
-        Ok(block)
+        Ok(&self.blocks.kept[0].1)
     }
 }
 
