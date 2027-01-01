@@ -297,9 +297,10 @@ Still to do:
 
 - **On Windows and Linux:** the menu of kinds, View > Text, Markdown's page, what Narrator reads, and Reduce Motion on Linux. The text view, its Text tab, finding, the DOS font and Reduce Motion on Windows are there.
 - **VoiceOver** reads the lines on the screen, and not past them.
+- **An `.nfo` with colour codes inside an archive** stays text. What a look into a file has said is kept by its place on a drive, and an entry has none.
 - **A picture's text beside it.** It needs a mock-up first.
 - **View Source** for `.svg` and `.scad`. Where it goes is JD's to say.
-- **Codex's review of the code** (same day) had 25 findings, all of them real. They're fixed, each with a test where one could show it. A second review of the fixes and of what's new had 29. Those of the core and the Mac are fixed. Fabio has seven for scene art, and Armin five for Windows and Linux.
+- **Codex's review of the code** (same day) had 25 findings, all of them real. They're fixed, each with a test where one could show it. A second review of the fixes and of what's new had 29. They're fixed as well, but for two that no real file is known to run into: in Shift-JIS and EUC without any sign of one byte for 256 KB, a long line can be cut within a letter, and a picture's folder can be exchanged for a link in the moment between the question and the reading.
 - **The gate:** in an optimized build on a Mac Studio, a text that nobody has opened has its first lines in the core 0.38 ms after the key (p99 of 299), and a step of scrolling takes 0.03 ms (p99 of 20,000). Not measured: what the view adds to that, and the next photo's latency in a mixed folder.
 - **Before a release:** whether Blaze offers itself for text files in Finder and Explorer.
 
