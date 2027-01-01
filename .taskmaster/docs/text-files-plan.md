@@ -1,0 +1,245 @@
+# Text files, code and 90s scene art (#173)
+
+Rach, 1 January 2027, from a conversation with JD. Written against `d4cb09b0` (0.12.0). Revised the same day after an independent review and Rowan's reading of the code.
+
+**The goal:** landing on almost any text file shows it at once, whatever its size, extension or encoding. Blaze's edge is moving through a mixed folder without stalling. Text is the common kind that still sends people to another app.
+
+[Rafael's design exercise](pre-1.0/text.md) traced how a new kind reaches scanning, decoding, metadata and Copy, and set the gate for #173. Read it first. This plan adds the order of work, text detection, encodings, highlighting and scene files. Where #173 says "memory-map or read in chunks", use chunks (see Phase 1).
+
+## What JD decided
+
+- The order: a solid plain text reader first, then highlighting, structured data and themes, then Markdown, then scene files.
+- Very large files, terabytes included, must not crash Blaze.
+- The default themes are his own jDracula (dark) and jAlucard (light), in [`assets/themes`](../../assets/themes/README.md).
+- HTML shows as highlighted source, with a button that opens it in the default browser. Blaze doesn't render web pages.
+- Blaze is for media and text. Word, WordPerfect, Pages and spreadsheets are out of scope.
+
+Everything else below is a recommendation. Change it where the code or a measurement disagrees.
+
+## When text files show
+
+From JD, 1 January 2027. The idea is to separate files written for a person from files written for a program. Everything here is judged by file name alone, because listing a folder must not open its files.
+
+- **Documents show by default:** `.txt`, `.md`, `.nfo`, `.diz` and the others listed below. Next and Previous stop on them among pictures too. A `how-we-got-here.txt` belongs with the trip's photos.
+- **Code and data** (`.rs`, `.json`, `.xml`, `.yml` and the rest) show when the folder has more text files, documents included, than pictures, films, songs and PDFs together. So a code folder with a picture or two shows everything, and a photo folder skips its metadata.
+- **Opening a code or data file that is being skipped** brings the folder's other text files along, as opening a song does when songs are hidden (`Shown::opened_at`).
+- **Sidecars count as Other Files,** whatever their ending, and not towards the majority. A sidecar is a file named after a picture or film beside it, such as `IMG_1234.jpg.json` or `IMG_1234.txt`. Next never stops on one, but opening it shows it. Test this with a folder for training an image model: thousands of pairs like `0001.png` and `0001.txt`, where no `.txt` may show.
+- **`quick_sort::companions_in` says what a sidecar is,** so that Browse, Move and Quick Sort can't disagree. It has the list of endings, knows both ways of naming, and decides which of two pictures with the same name gets one.
+- **Each folder decides for itself.** With Include Subfolders on, a majority over the whole tree would be known only at the end, and files would appear or vanish late.
+- **Slideshows leave all text out,** documents too, as they pass over songs today. For JD to confirm.
+- **Sidecars stay companions.** As long as Other Files is unchecked, a sidecar goes along when its photo is moved, copied or renamed, as now. `sees_all_files` then asks about that check. Check Quick Sort's message and its Undo as well.
+- **Deleting a photo leaves its sidecars,** on purpose, as now. Without the photo, its `.txt` is an ordinary document and appears in the list. Nothing is deleted without being named, and what's left can be seen.
+- Opening any text file opens it in Blaze, without the question about another app.
+
+The folder's count follows what the folder shows by itself. The viewer's "3 / 41" follows its own list.
+
+The majority rule was tried on the tracked files of 66 repositories on JD's Mac: of 1,689 folders holding code or data, it would skip those files in 34. The ten of those that were looked at hold mostly pictures or films, such as test fixtures. Leaving PNG and SVG out of the count lowers 34 to 13, but then one `.json` would show in a folder of 400 screenshots, so they count as pictures.
+
+### The menu: a check and an eye for each kind
+
+JD chose this on 1 January 2027, from a mockup. It's a job of its own, to be done before Blaze starts to list text. It replaces Viewable Files and All Files, and today's filter by type.
+
+| | In the browser | In the viewer |
+|---|---|---|
+| Photos, Videos, Audio, Documents, Drawings, 3D Models, Archives | on | on |
+| Code & Data | by the majority rule | by the majority rule |
+| Other Files | off | never |
+
+- **The check lists a kind in the browser. The eye lets the viewer stop on it.** The eye is the same setting as the check mark in View > Show (#290), so both use the same kinds and names.
+- **Whatever the viewer stops on is in the browser.** Unchecking a kind closes its eye, and checking it again brings the eye back as it was. Opening the eye of an unchecked kind checks it.
+- **Code & Data follows the majority rule until somebody touches it.** After that it does what it was told. The menu shows what happens in this folder.
+- **The other kinds don't guess.** Off means off. The exception stays as it is for songs: a folder with nothing else shows them.
+- **Other Files** are those Blaze can't show, and sidecars. They have no eye.
+- **All Files** at the top checks every kind. Another click brings back the checks from before. It leaves the eyes alone.
+- **Option-click (Alt elsewhere) lists only that kind for now,** and again goes back. The button then says "View 41 Files" and loads exactly those, as the filter does today.
+- Only the kinds that the folder has are listed, with their numbers, as today. Both settings are remembered.
+- **Documents** holds PDFs and labels today and gets text as well. **Code & Data** is a new type in `Media`.
+- No native menu has two actions in a row, so this is a popover on each system. **It has to work with the keyboard and with screen readers as a menu does:** arrows, Space, Escape, typing to choose, and a name and state for each check and each eye.
+- The eye also marks the photo that's open in the viewer. JD is fine with both, as each means "in the viewer".
+
+### Which names are documents
+
+By extension, whatever the case:
+
+- **Documents:** `txt`, `text`, `md`, `markdown`, `mdown`, `mkd`, `rst`, `adoc`, `asciidoc`, `org`, `nfo`, `diz`, `asc`, `1st` and `me` (`README.1ST`, `READ.ME`).
+- **Data:** `log`, `csv`, `tsv`, `ini`, `cfg` and `conf`. So are `srt`, `vtt`, `ass` and `lrc`, unless they have the name of a film or song beside them, which makes them sidecars.
+- **Code:** `tex`, with the programming languages.
+- **Neither:** `rtf` belongs to a word processor. `ans`, `ice` and `xb` become pictures in Phase 7 and show as pictures do.
+
+Without an extension, whatever the case:
+
+- **Documents:** `README`, `LICENSE`, `LICENCE`, `COPYING`, `NOTICE`, `CHANGELOG`, `CHANGES`, `NEWS`, `HISTORY`, `AUTHORS`, `CONTRIBUTORS`, `CREDITS`, `INSTALL`, `TODO` and `FAQ`, also with a suffix after a dash or an underscore (`README-de`, `LICENSE-MIT`).
+- **Code:** `Makefile`, `GNUmakefile`, `Dockerfile`, `Containerfile`, `Gemfile`, `Rakefile`, `Vagrantfile`, `Jenkinsfile`, `Justfile`, `Procfile`, `BUILD`, `WORKSPACE`, and dot files such as `.gitignore` and `.editorconfig`.
+- **Anything else** is unknown and shows only in All Files. Opening it looks inside, and it may turn out to be text.
+
+## Rules for every phase
+
+- **Read-only.** Select, copy and find. No editing or saving.
+- **Nothing in a file runs or loads.** No scripts, includes or remote images.
+- **Nothing on disk.** Line indexes, positions and search results stay in memory.
+- **Every read has a limit,** and runs on a cancellable worker.
+- **Space stays "next item",** as everywhere in Blaze. Arrows, Page Up and Page Down scroll the text.
+- **A new item kind opts out of byte reads.** See the warning in `crates/blaze-app-core/CLAUDE.md`. Never add text to the image extension list.
+
+## Phase 1: bounded reading
+
+**Build the test source first.** It counts every read and fails on any whole-item call (`bytes`, `shared_bytes`, or the default `bytes_prefix`, which reads everything and then truncates).
+
+- Add an explicit way to read part of an item, which says what the item can do: seek, already in memory, forward only, or unavailable. Start with loose files. A compressed ZIP entry only reads forward, so jumping far into one costs everything before it. An unknown length is a case of its own.
+- **Keep what has been read apart from a single look's budget and deadline.** A reader whose deadline covers the whole session stops scrolling after a while. Charge what is really read and unpacked.
+- `crates/blaze-app-core/src/metered.rs` has budgets, deadlines and cancellation, and its `ReadAt` is worth reusing underneath. It can't interrupt a file system call that hangs. So count blocked jobs, never wait for them on leaving a file or quitting, and keep room for what's on screen.
+- **Don't memory-map user files.** If one is truncated or its drive disappears, touching the mapping can end the process, and Rust can't catch that.
+- Use 64-bit offsets. Navigate by byte position, so a jump to 70% is immediate. Find the nearest line start within a limit.
+- Count lines in the background and keep sparse checkpoints with a fixed memory ceiling: space them further apart as the file grows. Until the count arrives, line numbers are unknown, not guessed. Stop counting when the drive is slow or busy.
+- **Cut long lines into rows at fixed places.** A row is a piece of storage with a mark that it continues. It isn't a line of the file, nor a wrapped line on screen. Where an encoding can't be entered in the middle, such as Shift-JIS, rows need checkpoints or reading from a known start.
+- Carry the file's revision with each result and discard results from an older one. Growing, shortened and replaced files each need their own answer: a log that grows keeps its place, a shortened one loses the rows past its end, and a replaced one starts anew. Look at the old end again when a file grows, as a character or CRLF may have been cut there.
+
+**Done when** the counting source passes at 2 KiB, 2 GiB, one huge line and a slow drive, a sparse multi-terabyte file opens and jumps to its end, and truncating a file while it's open doesn't crash Blaze.
+
+### What Blaze does with a text item
+
+Settle this in Phase 1 or right after it, because Blaze treats anything it doesn't recognize as an image today.
+
+- **An item can be undecided** before anybody has looked inside. That's a state of its own, and neither text nor image.
+- **Text has its own states:** loading, readable, unavailable and failed. It also needs its own "it's on screen". Blaze judges that by a picture's pixels, so text could leave it waiting, or leave the last photo showing underneath.
+- **Moving past quickly** shows a cheap card at once.
+
+| Part of Blaze | With a text file |
+|---|---|
+| Details | Size, encoding, line endings, and the line count once it's known |
+| Thumbnails and Browse | An icon by type, without reading the file |
+| Slideshow | Skips it, also when there's nothing else |
+| Prefetch and sharpening | Leave it out |
+| Export, OCR, Describe | Off, and nothing is sent by itself, also while their panels are open |
+| Quick Look | Keeps its own preview with its own limit |
+| File commands | Act on the file. Selecting text never starts one |
+
+## Phase 2: is it text, and in which encoding?
+
+Look at the first 8 KB, not the extension:
+
+1. A byte order mark for UTF-8 or UTF-16: probably text. Look past it for the formats below first.
+2. A format Blaze already knows: use that. PDF and SVG also start like text, so this comes before the general tests.
+3. NUL bytes: binary, unless they alternate as in UTF-16 without a mark.
+4. Valid UTF-8, allowing for a character cut off at the end of the sample: text.
+5. Few control characters: probably text in an older encoding. Guess which one, and count ESC and the DOS picture characters as acceptable.
+6. Anything else: the card for an unsupported file.
+
+- **Show the guess and let people change it.** The bytes may fit several encodings. At least UTF-8, UTF-16, Windows-1252, Mac Roman, CP437 and Shift-JIS.
+- **An invalid byte late in the file** shows a replacement mark. It must not blank the page or change the encoding of what's already on screen.
+- **When name and contents disagree, believe the contents.** `.ts` and `.mts` are each TypeScript or video, and JD wants both to
+  open. An MPEG transport stream has the byte 0x47 at the start of every packet, so check several packets in a row. Packets are 188 bytes, 192 (`.m2ts`, with 4 bytes in front) or 204, and a recording may start partway through one.
+  Blaze plays `.m2ts` and `.mts` already but doesn't list `.ts` as video yet. Adding it is a small video task of its own. Test it with a real recording.
+- **Don't open files to list a folder.** The test is cheap but opening is not, above all over a network. Look when somebody lands on a file, and perhaps at the next one or two on a local drive.
+- **Never start a cloud download to look.** `browse_counts.rs` already recognizes files that aren't on this computer, on Mac and Windows but not on Linux. When it isn't certain, don't read ahead.
+- A short extension list is still useful for icons in listings. Unknown files stay unknown until somebody lands on them.
+
+**Done when** every file in the corpus's `text/` folder is classified correctly, and walking past 10,000 unknown files opens none of them.
+
+## Phase 3: the plain text reader
+
+**Start with a thin slice on the Mac,** in UTF-8 only, before the other encodings. Jump through the sparse terabyte file, select backwards past what's loaded, copy, resize, and move through it with VoiceOver. If the text view loses the selection or its place, change the approach before building on it.
+
+Don't write a text engine. The work is feeding a small window of a large file to one that exists.
+
+- **Mac:** an AppKit text view given the visible range and a margin. That brings font fallback and shaping. Left alone, its Copy, Select All and accessibility know only the loaded window.
+- **The selection belongs to the core,** as two places in the file. The hosts draw it. It survives scrolling, resizing and wrapping. Screen readers need the whole file too, across the edges of what's loaded.
+- **Windows and Linux:** `cosmic-text` is in `blaze-hud` for shaped names and subtitles. Compare it with egui's own text on selection, right-to-left text, fallback fonts and accessibility before choosing.
+- System monospace face, following the system's light or dark setting. Keep leading spaces. Scroll sideways by default, with a Wrap command. Line numbers optional.
+- Make invisible and direction-changing characters visible. They can make code read differently from what it does.
+- **Copy gives the decoded text with the file's own line breaks.** It never includes the cuts in long lines, line numbers or the signs for invisible characters. This replaces "exact bytes" in #173, which a clipboard can't hold for old encodings. Set a limit, say so when it's reached, and never cut silently.
+- Find searches in chunks, across their edges, and says how much it has covered. What somebody searches for stays off the Mac's shared find pasteboard.
+- **HTML goes to the browser only when somebody asks,** and never from inside an archive.
+- The scroll bar goes by position in the file, not by line.
+- Colour codes in an ordinary log are not scene art. Hide or apply them, but don't treat the file as ANSI art.
+
+**Done when** the gate in [Rafael's document](pre-1.0/text.md) passes on Mac, Windows and Linux: first screen, scroll p95 and p99, cancellation, peak memory and the next photo's latency.
+
+### Then: a picture's text beside it
+
+JD's idea, 1 January 2027. In a folder for training an image model, each `0001.png` has its caption in `0001.txt`. Next skips the caption, but whoever goes through such a folder wants to read it with its picture. So show a picture's `.txt` in a panel beside it, changing with each picture.
+
+- `quick_sort::companions_in` finds it. Only `.txt` at first. `.xmp`, `.json` and the others are for programs.
+- Read it only once the picture is up, within a small limit, so it never slows down Next.
+- Look at the panel for transcripts first, as it may be able to hold this too.
+- It's read-only, like the rest of the text work.
+
+## Phase 4: highlighting and two themes
+
+- Try `syntect` first. It's pure Rust with a regex backend to choose, reads Sublime grammars and `.tmTheme` files, and can pick a language from the extension or the first line. Measure binary size, cold start and worst time per chunk against tree-sitter and the OpenSCAD tokenizer from Quick Look.
+- Check the licence of every bundled grammar and theme.
+- Plain text appears first and colour follows. Never hold the page for it.
+- Syntect needs the state from the lines above. Keep checkpoints of both its parse and highlight states, with a memory ceiling. Never start in the middle as if it were the beginning. Show plain text after a jump if the state isn't cheap to get. Turn highlighting off above a size and line-length limit.
+- **One light and one dark theme, no picker:** [`jDracula.tmTheme` and `jAlucard.tmTheme`](../../assets/themes/README.md). Both load in `syntect` 5 and colour a short Rust sample as intended. Other languages haven't been tried. Compare a few with Sublime, as its grammars may be newer than `syntect`'s. Dracula's MIT notice ships with them.
+- Offer **View Source** for formats Blaze draws: `.scad`, SVG.
+
+## Phase 5: JSON and structured data
+
+- Formatted view for JSON, with a key back to the exact source. Source is the default.
+- It needs the whole file, so set a size limit and say when a file is over it. Limit nesting and the size of the output as well.
+- Keep key order, duplicate keys and numbers as written. Large integers must not pass through a float. If the file is invalid, show the source and where it breaks.
+- Start with JSON. Add JSON Lines, XML or others when wanted.
+
+## Phase 6: Markdown
+
+Highlighted source until this phase, then a rendered view with a key back to source. Raw HTML shows as text. Remote images show as a placeholder and are never fetched. Local images follow `ItemSource::beside` (ADR-025).
+
+## Phase 7: scene files
+
+`.nfo`, `.diz`, `.ans`, `.asc`, `.ice`, `.xb` and `.bin`. The aim is for these to look gorgeous, next to tracker modules and CD+G.
+
+Art is a grid of cells drawn into a picture, which Blaze then treats as an image. It needs Phase 1's limits but not the text reader, so it can be built beside the rest. A `.nfo` is both: it should keep selectable text and use the DOS font.
+
+### Drawing it right
+
+Sources: the [16colo.rs FAQ](https://16colo.rs/faq/), its [page on SAUCE flags](https://16colo.rs/ansiflags.php), and measurements of its renders.
+
+- **Play the codes into a grid.** ANSI files move the cursor around, so reading line by line isn't enough. 80 columns unless the file says otherwise. Width and height come from the file, so check them before allocating.
+- **Two looks, one toggle.** DOS: cells 9 pixels wide, stretched 35% taller (720x400 shown as 720x540). Modern: cells 8 pixels wide, square pixels. Spacing and aspect are independent in the file's flags: 8-pixel cells on a DOS screen are stretched 20% (640x400 shown as 640x480). 16colo.rs stretches some 8-pixel files by 35% all the same, such as `ACID-50.XB`, so don't take its render as the rule there. Amiga fonts have shapes of their own.
+- **The ninth column** repeats the eighth for characters 0xC0 to 0xDF, which covers most lines and the solid blocks. Everywhere else it's blank. So shaded blocks (0xB0 to 0xB2) have thin gaps in DOS mode, and that's correct.
+- **SAUCE** is a 128-byte record at the end of many files with title, artist, group, width, font and flags. Show it in Details. In the flags byte (offset 105), bit 0 is iCE colours, bits 1 and 2 are spacing (1 = 8 px, 2 = 9 px), and bits 3 and 4 are aspect (1 = DOS, 2 = square). 0 means not given and 3 is invalid. Check the comment block, and keep the record out of the picture. It may be missing or wrong.
+- **Choosing a look:** follow the flags. Without them, 16colo.rs uses DOS for artwork until 2000 and modern after that, with exceptions of its own.
+- **iCE colours** turn the blink bit into bright backgrounds. Without them, blinking is real. Follow the system's reduced motion setting.
+- **Scaling:** exact multiples stay sharp. The 35% stretch isn't one, so enlarge by a whole number first and then smooth down to the final size.
+- **24-bit colour:** PabloDraw's `ESC[...t` sequence. One corpus file uses it 2,416 times.
+- **XBIN** may carry its own font and palette. It has its own size, its own flag for blinking and an optional set of 512 characters.
+- **BinaryText** (`.bin`) has no header. With SAUCE, its width is twice the file type byte. Without, it's a guess.
+- **Big pieces need tiles.** `iks-oowop.XB` is 20,000 by 4,848 pixels, about 370 MiB as RGBA.
+
+### Fonts
+
+Fonts are small bitmap tables, 4 KB each (2 KB for 8x8), copied cell by cell. No font engine. Start with VGA 8x16, then VGA 8x8, then the Amiga set: Topaz 1 and 2 and MicroKnight, each with its "+" version, mOsOul and P0T-NOoDLE. About 40 KB in all.
+
+`libansilove` has them as C arrays and 16colo.rs is built with ansilove. Its code is BSD 2-clause. **Before bundling, trace where each font came from,** the Amiga ones above all, since that licence may not settle it. VileR's Oldschool PC Font Pack is CC BY-SA 4.0, so adaptations must be shared on compatible terms.
+
+### After the basics
+
+- Play animations at modem speed: 2400, 14.4k and 28.8k.
+- VT100 animations are a different terminal from DOS ANSI. Treat them as a separate, optional step.
+- Show a ZIP's `FILE_ID.DIZ` as its card. Going past an archive must still never decompress anything, so read it only once the deck is still, with a small limit.
+
+## Test corpus
+
+On Buzz, in `../blaze-text-corpus` beside the repository. 87 files. `manifest.csv` says what each one tests, and `README.md` has the details.
+
+| Folder | For |
+|---|---|
+| `text/` | Phases 2 to 6: encodings, edge cases, code, Markdown |
+| `huge/` | Phase 1. `make-huge.py` writes it, and `--log-gib 2` adds a 2 GiB log |
+| `ansi/`, `xbin-and-bin/`, `nfo/`, `diz/`, `ascii/`, `vt100-animation/`, `zip-cards/` | Phase 7 |
+| `reference-renders/` | 15 pictures from 16colo.rs to compare with. Five use the DOS shape and ten are square |
+
+**Never commit the scene files or the reference renders.** This repository is public and they belong to their authors. Don't use them in screenshots without the artist's permission. Everything in `text/` was written for this and may be copied into test fixtures. For scene files, make small synthetic ones for CI, covering each rule above.
+
+Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrusted files.
+
+## Open questions for JD
+
+1. Where does **View Source** live for `.scad` and SVG?
+2. Do slideshows leave out all text, documents too?
+
+## Handoff
+
+1 January 2027, Rach: the plan and the corpus. The corpus files match their checksums on Buzz. None has been opened in Blaze.
+
+1 January 2027, Rowan: Phase 1, on the branch `text-support`. The order is loose files first, then the thin slice on the Mac, then the other encodings. Scene art can be built beside them.

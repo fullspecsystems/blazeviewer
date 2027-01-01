@@ -17,6 +17,7 @@ Earlier plans and test reports use the original crate names. See the [internal r
 | [View, Browse and Inspect](./viewer-workflows.md) | What people need beside the media, the first Mac layout trial and three experiments to run next. |
 | [Which files will this command affect?](./interaction-model-plan.md) | #414 for 0.12. Current, Selected and Checked, focus and command rules, implementation order and cross-platform tests. |
 | [Browse: a file browser beside the viewer](./browse-plan.md) | For 0.12.0. The groundwork in the shared core is built, no interface yet. What the owner decided, and what's open for the conversation about the interface. |
+| [Text files, code and 90s scene art](./text-files-plan.md) | #173, not started. Bounded reading, text detection, the plain reader, highlighting, JSON, Markdown, then ANSI art and NFO files. |
 | [Several tools, one viewing session](./panel-architecture-plan.md) | Proposed 0.12.0 inspector work, performance gates and the route to movable tabs (#351, #352). |
 | [`architecture.md`](./architecture.md) | The system: threads, pipeline, caches, the keypress→photon path. |
 | [`decisions.md`](./decisions.md) | Architecture Decision Records + the open questions awaiting the owner. |
