@@ -12,18 +12,18 @@ with any pre-release suffix carried only by the tag.
 ### Highlights
 
 **Live Photos stay whole.** With All Files on in the file browser, moving or
-deleting checked photos could leave a Live Photo's video or a photo's .xmp
-file behind, without telling you. Now they always go together, unless you can
-see all the files and choose them yourself.
+deleting checked photos could leave a Live Photo's video behind, without
+telling you. Moving them could leave an .xmp file behind, too. Both are fixed.
 
 **Easier to install on Windows.** Setup no longer needs Microsoft's Visual C++
 runtime, or admin rights to install it.
 
 ### Fixed
 
-- With All Files on in the file browser, checked photos that were moved, copied, deleted or renamed could lose what belongs
-  to them: a Live Photo's video or an `.xmp` file stayed behind, without a message, when the browser showed another folder
-  or was hidden. Nothing was deleted: the files are still in the photos' old folder.
+- With All Files on in the file browser, checked photos that were moved, copied or renamed could lose what belongs to them: a Live
+  Photo's video or an `.xmp` file stayed behind, without a message, when the browser showed another folder or was hidden. When they
+  were deleted, the video stayed. Nothing was lost: the files are still in the photos' old folder. When you see all files of the
+  photos' own folder, exactly the ones you checked go, as before.
 - Windows: Blaze no longer needs Microsoft's Visual C++ runtime on the PC. Where it was missing, Setup stopped to download it and
   asked for admin rights, and the portable version didn't start.
 - Windows: a click into the file browser's filter field works right after a click on the photo, too. What you typed there went
