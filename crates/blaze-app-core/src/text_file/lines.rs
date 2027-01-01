@@ -125,6 +125,16 @@ impl Lines {
         self.lines += 1;
     }
 
+    /// How many lines have begun so far.
+    pub fn begun(&self) -> u64 {
+        self.lines
+    }
+
+    /// The file has grown, so its end is somewhere else.
+    pub fn goes_on(&mut self) {
+        self.done = false;
+    }
+
     /// The whole file has been counted.
     pub fn finish(&mut self) {
         self.done = true;

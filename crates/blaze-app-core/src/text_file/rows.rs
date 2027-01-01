@@ -174,6 +174,18 @@ impl<'b, R: ReadAt> Rows<'b, R> {
         self.read(row.start, row.text_end)
     }
 
+    /// The bytes from `from` to `to`, a part at a time.
+    pub fn each_part(&mut self, from: u64, to: u64, mut part: impl FnMut(&[u8])) -> io::Result<()> {
+        let (size, mut at) = (self.blocks.size, from);
+        while at < to {
+            let block = at / size * size;
+            let end = (block + size).min(to);
+            part(&self.block(block)?[(at - block) as usize..(end - block) as usize]);
+            at = end;
+        }
+        Ok(())
+    }
+
     /// The place itself, or the byte before it where letters have two and it's the second.
     fn whole(&self, at: u64) -> u64 {
         at - (at - self.first) % self.unit.width()
