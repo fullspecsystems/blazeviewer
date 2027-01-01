@@ -28,6 +28,13 @@ fn lock() -> MutexGuard<'static, Option<HashMap<PathBuf, LibraryItemKind>>> {
     SAID.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Another file has this name by now, and a look into it says nothing. Its name counts again.
+pub fn unsay(path: &Path) {
+    if let Some(said) = lock().as_mut() {
+        said.remove(path);
+    }
+}
+
 /// What a look into this file has said, if there was one. Asks no disk.
 pub fn known(path: &Path) -> Option<LibraryItemKind> {
     if !ANY.load(Ordering::Relaxed) {
@@ -50,7 +57,9 @@ fn is_unclear(path: &Path) -> bool {
     };
     let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
     let shared = ["ts", "mts"].iter().any(|e| e.eq_ignore_ascii_case(ending));
-    shared || crate::video::classify_library_file(path).is_none()
+    // It can be another file by now than the one that somebody looked into.
+    let said = matches!(known(path), Some(LibraryItemKind::Text(_)));
+    shared || said || crate::video::classify_library_file(path).is_none()
 }
 
 /// Look into a file that somebody opens, if its name doesn't say what it is. Reads a few kilobytes, so only on a worker.
@@ -78,7 +87,7 @@ pub fn look(path: &Path) {
             say(path, LibraryItemKind::Video(VideoContainer::Avchd))
         }
         Sniffed::Text(..) => say(path, LibraryItemKind::Text(kind(path, &sample))),
-        _ => {}
+        _ => unsay(path),
     }
 }
 
@@ -162,6 +171,21 @@ pub fn say(path: &Path, kind: LibraryItemKind) {
 mod tests {
     use super::*;
     use crate::video::classify_library_file;
+
+    /// Another file takes the place of one that somebody has looked into.
+    #[test]
+    fn what_was_said_holds_only_as_long_as_its_true() {
+        let _on = crate::text_file::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("minutes");
+        std::fs::write(&path, "We met at nine.").unwrap();
+        look(&path);
+        assert!(matches!(known(&path), Some(LibraryItemKind::Text(_))));
+        std::fs::write(&path, [0u8, 1, 2, 3, 0, 0, 255, 7].repeat(99)).unwrap();
+        look(&path);
+        assert_eq!(known(&path), None);
+        assert_eq!(classify_library_file(&path), None);
+    }
 
     #[test]
     fn a_look_says_what_a_name_doesnt() {
