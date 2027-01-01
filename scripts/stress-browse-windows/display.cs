@@ -1,0 +1,19 @@
+using System;using System.Collections.Generic;using System.Runtime.InteropServices;
+// The display's resolution, for as long as a test runs: it's never saved, and Back() returns to the saved one.
+public static class Md{ [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] public struct DM{ [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string n; public ushort v,dv,size,extra; public uint fields; public int x,y; public uint o,fo; public short c,du,yr,tt,co; [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string f; public ushort lp; public uint bpp,w,h,fl,hz; public uint a,b,cc,d,e,ff,g,hh; }
+ [StructLayout(LayoutKind.Sequential)] public struct RC{ public int L,T,R,B; public override string ToString(){ return (R-L)+"x"+(B-T)+" at "+L+","+T; } } [StructLayout(LayoutKind.Sequential)] struct MI{ public int size; public RC all,work; public uint fl; }
+ [DllImport("user32",CharSet=CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d,int i,ref DM m); [DllImport("user32",CharSet=CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref DM m,uint f); [DllImport("user32",EntryPoint="ChangeDisplaySettingsW")] static extern int BackW(IntPtr m,uint f);
+ [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr h,uint f); [DllImport("user32")] static extern bool GetMonitorInfoW(IntPtr m,ref MI i); [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr h,int a,out RC r,int n); [DllImport("user32")] static extern bool GetWindowRect(IntPtr h,out RC r); [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr h); [DllImport("user32")] public static extern bool IsZoomed(IntPtr h); [DllImport("user32",EntryPoint="GetWindowLongW")] public static extern int Style(IntPtr h,int i);
+ static DM Read(int i){ var m=new DM(); m.size=(ushort)Marshal.SizeOf(typeof(DM)); EnumDisplaySettingsW(null,i,ref m); return m; }
+ public static string Now(){ var m=Read(-1); return m.w+"x"+m.h; } public static string Saved(){ var m=Read(-2); return m.w+"x"+m.h; }
+ public static int Set(uint w,uint h){ var m=Read(-1); m.w=w; m.h=h; m.fields=0x180000; int t=ChangeDisplaySettingsW(ref m,2); return t!=0? t : ChangeDisplaySettingsW(ref m,0); }
+ public static int Back(){ return Now()==Saved()? 0 : BackW(IntPtr.Zero,0); }
+ public static RC Screen(IntPtr h,bool work){ var i=new MI(); i.size=Marshal.SizeOf(typeof(MI)); GetMonitorInfoW(MonitorFromWindow(h,2),ref i); return work? i.work : i.all; }
+ public static RC Frame(IntPtr h){ RC r; if(DwmGetWindowAttribute(h,9,out r,16)!=0) GetWindowRect(h,out r); return r; }
+ public static bool Inside(RC a,RC b){ return a.L>=b.L&&a.T>=b.T&&a.R<=b.R&&a.B<=b.B; } public static bool Same(RC a,RC b){ return a.L==b.L&&a.T==b.T&&a.R==b.R&&a.B==b.B; }
+ // Fine lines and small blocks, so that a photo drawn at the wrong size looks soft and compares badly.
+ public static int[] Photo(int w,int h){ var p=new int[w*h]; var r=new Random(7); var tile=new int[256*256]; for(int i=0;i<tile.Length;i++) tile[i]=r.Next(0x1000000);
+   for(int y=0;y<h;y++) for(int x=0;x<w;x++){ int v=tile[((y/6)&255)*256+((x/6)&255)]; if(x%24<2||y%24<2) v=0xffffff; if(x<16||y<16||x>=w-16||y>=h-16) v=0xff2020; p[y*w+x]=v; } return p; }
+ public static string Compare(int[] p,int[] q){ if(p.Length!=q.Length) return "different sizes"; long n=0,sum=0; for(int i=0;i<p.Length;i++){ int m=0; for(int s=0;s<24;s+=8) m=Math.Max(m,Math.Abs(((p[i]>>s)&255)-((q[i]>>s)&255))); sum+=m; if(m>8) n++; } return (100.0*n/p.Length).ToString("0.00")+" % of the pixels differ, by "+(1.0*sum/p.Length).ToString("0.0")+" on average"; }
+ // Where the photo's red frame is, as left, top, right, bottom.
+ public static string Edges(int[] p,int w,int h){ int l=w,t=h,r=-1,m=-1; for(int y=0;y<h;y++) for(int x=0;x<w;x++){ int v=p[y*w+x]; if(((v>>16)&255)>200&&((v>>8)&255)<70&&(v&255)<70){ if(x<l)l=x; if(x>r)r=x; if(y<t)t=y; if(y>m)m=y; } } return r<0? "no photo" : l+","+t+" to "+(r+1)+","+(m+1); } }
