@@ -55,8 +55,9 @@ struct LockedPage: View {
             .scaledToFit()
             .frame(height: Self.height)
             .overlay(alignment: .bottomTrailing) {
-                PadlockOver(padlock: padlock, side: Self.height, width: 0.32, right: -0.04, bottom: 0)
+                PadlockOver(padlock: padlock, side: Self.height, width: 0.33, right: -0.045, bottom: 0)
             }
+            .offset(x: -Self.height * 0.045 / 2) // the two are centred together
             .accessibilityHidden(true) // the card's title says it
     }
 }
