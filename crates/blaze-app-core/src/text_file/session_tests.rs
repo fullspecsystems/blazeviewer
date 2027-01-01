@@ -278,7 +278,7 @@ fn a_large_file_gets_its_line_numbers_later() {
     // It grows, and so do the numbers.
     let path = match &session.input {
         Input::File(path) => path.clone(),
-        Input::Inside(..) => unreachable!(),
+        _ => unreachable!(),
     };
     File::options()
         .append(true)

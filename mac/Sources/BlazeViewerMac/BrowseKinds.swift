@@ -112,6 +112,7 @@ struct BrowseKindsList: View {
         .focusable()
         .focusEffectDisabled()
         .focused($hasKeys)
+        .background(TakesKeys())
         .onKeyPress(phases: [.down, .repeat], action: press)
         .onAppear { hasKeys = true }
     }
@@ -203,6 +204,29 @@ struct BrowseKindsList: View {
         at = now
         return .handled
     }
+}
+
+/// A popover without a text field leaves the keys with the window behind it. This one is a menu, and the arrows are its own.
+private struct TakesKeys: NSViewRepresentable {
+    final class View: NSView {
+        private weak var before: NSWindow?
+
+        override func viewWillMove(toWindow new: NSWindow?) {
+            super.viewWillMove(toWindow: new)
+            // It closes, and the window behind it has them again.
+            if new == nil, window?.isKeyWindow == true { before?.makeKey() }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            before = NSApp.keyWindow
+            DispatchQueue.main.async { window.makeKey() }
+        }
+    }
+
+    func makeNSView(context: Context) -> View { View() }
+    func updateNSView(_ view: View, context: Context) {}
 }
 
 /// Something to click in the list, drawn as AppKit draws a menu's items.

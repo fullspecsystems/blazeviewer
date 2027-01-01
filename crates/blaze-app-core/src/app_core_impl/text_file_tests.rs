@@ -4,14 +4,14 @@ use crate::contract::{CoreEvent, Modifiers};
 use crate::settings::AsFits;
 use crate::text_file::{force, Forced};
 
-struct Bench {
-    core: AppCore,
+pub(in crate::app_core_impl) struct Bench {
+    pub core: AppCore,
     _on: Forced,
     dir: tempfile::TempDir,
 }
 
 /// These files in a folder, with the first one on the screen.
-fn files(files: &[(&str, &str)]) -> Bench {
+pub(in crate::app_core_impl) fn files(files: &[(&str, &str)]) -> Bench {
     let on = force(true);
     let dir = tempfile::tempdir().unwrap();
     let paths: Vec<_> = files.iter().map(|(n, _)| dir.path().join(n)).collect();
@@ -34,7 +34,7 @@ fn numbered(lines: usize) -> String {
 }
 
 impl Bench {
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             let now = Instant::now();
@@ -58,12 +58,12 @@ impl Bench {
         self.settle();
     }
 
-    fn texts(&self) -> Vec<String> {
+    pub fn texts(&self) -> Vec<String> {
         let frame = self.core.text_frame().expect("a text");
         frame.lines.into_iter().map(|l| l.text).collect()
     }
 
-    fn details(&self) -> Vec<(String, String)> {
+    pub fn details(&self) -> Vec<(String, String)> {
         let pair = |row| match row {
             DetailRow::Pair { label, value } => Some((label, value)),
             _ => None,

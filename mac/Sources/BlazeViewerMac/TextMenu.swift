@@ -44,6 +44,12 @@ import BlazeMacFfi
             item("Line Numbers", #selector(numbers), on: core.text_has_numbers()),
             encodings(core),
         ]
+        let source = core.text_shows_source()
+        if source != 0 {
+            let item = item("Show Source", #selector(source(_:)), key: "u", on: source == 1)
+            item.keyEquivalentModifierMask = [.command, .option]
+            all += [.separator(), item]
+        }
         if !core.text_for_a_browser().toString().isEmpty {
             all += [.separator(), item("Open in Web Browser", #selector(browser))]
         }
@@ -83,6 +89,7 @@ import BlazeMacFfi
     @objc private func find() { model?.textFinder.open() }
     @objc private func findNext() { model?.textFinder.next() }
     @objc private func findPrevious() { model?.textFinder.next(back: true) }
+    @objc private func source(_ sender: NSMenuItem) { model?.menuAction("show_source") }
     @objc private func wrap() { change { $0.toggle_text_wrap() } }
     @objc private func numbers() { change { $0.toggle_text_numbers() } }
     @objc private func choose(_ sender: NSMenuItem) { change { $0.choose_text_encoding(UInt32(sender.tag)) } }

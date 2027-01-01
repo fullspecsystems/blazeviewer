@@ -56,6 +56,8 @@ pub enum Input {
     File(PathBuf),
     /// A file in an archive that's open. Those can only be read from their beginning, so it's read whole, once, and kept.
     Inside(Arc<dyn ItemSource>, usize, Arc<OnceLock<Arc<Vec<u8>>>>),
+    /// A text that Blaze has made from a file, in UTF-8.
+    Made(Arc<Vec<u8>>),
 }
 
 impl Input {
@@ -70,6 +72,7 @@ impl Input {
         match self {
             Input::File(path) => Place::of(path),
             Input::Inside(source, item, _) => Place::of_item(source, *item),
+            Input::Made(bytes) => Place::Other(Arc::as_ptr(bytes) as usize),
         }
     }
 
@@ -90,6 +93,7 @@ impl Input {
                 let bytes = source.shared_bytes(*item)?;
                 Open::Whole(Arc::clone(kept.get_or_init(|| bytes)))
             }
+            Input::Made(bytes) => Open::Whole(Arc::clone(bytes)),
         })
     }
 }
@@ -551,9 +555,20 @@ fn count_on(input: &Input, seen: &Seen, counts: &Counts, of: u64, off: &AtomicBo
 
 type Answer = (Known, Result<Window, Trouble>);
 
-struct Asking<T> {
+/// Work on another thread. Dropped, nobody wants it any more.
+pub struct Asking<T> {
     off: Arc<AtomicBool>,
     answer: Receiver<T>,
+}
+
+impl<T> Asking<T> {
+    /// `None`: it isn't done. `lost` if it never will be.
+    pub fn poll(&self, lost: T) -> Option<T> {
+        match self.answer.try_recv() {
+            Err(TryRecvError::Empty) => None,
+            got => Some(got.unwrap_or(lost)),
+        }
+    }
 }
 
 impl<T> Drop for Asking<T> {
@@ -854,6 +869,24 @@ impl Session {
                 let _ = tell.send(copied(&input, seen.as_deref(), from, to, encoding, &stop));
             });
         self.copying = Some(Asking { off, answer });
+    }
+
+    /// Make something from the whole text, on a worker. Whoever asks has looked at how large the file is.
+    pub fn make<T: Send + 'static>(
+        &self,
+        window: &Window,
+        make: impl FnOnce(Result<String, Trouble>) -> T + Send + 'static,
+    ) -> Asking<T> {
+        let (tell, answer) = mpsc::channel();
+        let off = Arc::<AtomicBool>::default();
+        let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
+        let (from, to, encoding) = (window.first, window.len, window.encoding);
+        self.readers
+            .run(self.input.place(), Arc::clone(&off), move || {
+                let text = copied(&input, seen.as_deref(), from, to, encoding, &stop);
+                let _ = tell.send(make(text));
+            });
+        Asking { off, answer }
     }
 
     pub fn poll_copy(&mut self) -> Option<Result<String, Trouble>> {

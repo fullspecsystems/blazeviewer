@@ -8503,6 +8503,8 @@ mod ffi {
         fn text_find_next(&mut self, back: bool);
         fn text_search(&self) -> TextSearchFfi;
         // The menus: what the text on the screen does, and its encodings. Number 0 is Automatic.
+        // 0: the file only has its source, which is on the screen, 1, or not, 2.
+        fn text_shows_source(&self) -> u8;
         fn text_wraps(&self) -> bool;
         fn text_has_numbers(&self) -> bool;
         fn toggle_text_wrap(&mut self);

@@ -34,8 +34,8 @@ pub struct TextSettings {
 
 #[derive(Default)]
 pub struct TextViewing {
-    open: Option<Open>,
-    readers: crate::readers::Readers,
+    pub(super) open: Option<Open>,
+    pub(super) readers: crate::readers::Readers,
     /// The row on top of each file that somebody has left, for as long as the folder is open. Never written anywhere.
     places: HashMap<usize, u64>,
     places_of: u64,
@@ -46,22 +46,50 @@ pub struct TextViewing {
     /// What somebody has switched in the menu, for documents and for code. It goes on until the settings change or Blaze quits.
     wraps: [Option<bool>; 2],
     numbers: [Option<bool>; 2],
+    /// JSON opens formatted. It's what somebody did with the last one, and not kept.
+    pub(super) formats: bool,
 }
 
-struct Open {
-    item: usize,
+pub(super) struct Open {
+    pub(super) item: usize,
     of: u64,
-    session: Session,
-    view: View,
+    pub(super) session: Session,
+    pub(super) view: View,
     /// How many lines the file had when that was told last.
-    told: Option<u64>,
+    pub(super) told: Option<u64>,
     /// The theme that its colours are from.
     dark: bool,
-    search: Option<Search>,
+    pub(super) search: Option<Search>,
+    /// Its source while the formatted one is on the screen, and the other way around.
+    pub(super) other: Option<Pages>,
+    /// What's on the screen was made from the file.
+    pub(super) made: bool,
+    pub(super) making: Option<super::text_forms::Making>,
+    /// Whether it should open formatted has been looked at.
+    pub(super) asked_form: bool,
+}
+
+/// A text with its place, its selection and what was looked for in it.
+pub(super) struct Pages {
+    pub(super) session: Session,
+    pub(super) view: View,
+    pub(super) told: Option<u64>,
+    pub(super) search: Option<Search>,
+}
+
+impl Pages {
+    pub(super) fn new(session: Session, view: View) -> Self {
+        Pages {
+            session,
+            view,
+            told: None,
+            search: None,
+        }
+    }
 }
 
 /// Somebody looks for something in the text.
-struct Search {
+pub(super) struct Search {
     what: String,
     /// `None`: it can't be in there.
     found: Option<Finding>,
@@ -106,11 +134,11 @@ impl AppCore {
         self.text_view.seq
     }
 
-    fn text_changed(&mut self) {
+    pub(super) fn text_changed(&mut self) {
         self.text_view.seq += 1;
     }
 
-    fn open_text(&self) -> Option<&Open> {
+    pub(super) fn open_text(&self) -> Option<&Open> {
         self.text_view.open.as_ref()
     }
 
@@ -124,7 +152,7 @@ impl AppCore {
     }
 
     /// Wrap the text as its room, its kind and the settings want it.
-    fn fit_text(&mut self) {
+    pub(super) fn fit_text(&mut self) {
         let (lines, columns) = self.text_view.room;
         let Some(item) = self.open_text().map(|o| o.item) else {
             return;
@@ -209,6 +237,9 @@ impl AppCore {
     /// What to draw. Nothing until the first rows have come.
     pub fn text_frame(&self) -> Option<Frame> {
         let open = self.open_text()?;
+        if self.text_waits_for_its_form() {
+            return None;
+        }
         let mut frame = open.view.window().is_some().then(|| open.view.frame())?;
         if self.text_margin() == 0 {
             frame.lines.iter_mut().for_each(|l| l.number = None);
@@ -285,9 +316,14 @@ impl AppCore {
             self.go_on_reading(true);
             self.emit_panels_changed();
         }
+        self.open_in_its_form();
+        let makes = self.follow_making();
         self.paint_text();
         let searches = self.follow_search();
         let open = self.text_view.open.as_ref()?;
+        if makes {
+            return Some(now + Duration::from_millis(2));
+        }
         if searches {
             return Some(now + Duration::from_millis(16));
         }
@@ -343,6 +379,10 @@ impl AppCore {
             told: None,
             dark: self.hud_dark,
             search: None,
+            other: None,
+            made: false,
+            making: None,
+            asked_form: false,
         });
         self.fit_text();
         self.go_on_reading(false);
@@ -356,12 +396,13 @@ impl AppCore {
             if self.text_view.places.len() >= PLACES {
                 self.text_view.places.clear();
             }
-            self.text_view.places.insert(open.item, open.view.top());
+            let top = open.of_the_file().1.top();
+            self.text_view.places.insert(open.item, top);
         }
     }
 
     /// Ask for the rows that are needed next.
-    fn go_on_reading(&mut self, force: bool) {
+    pub(super) fn go_on_reading(&mut self, force: bool) {
         if let Some(open) = &mut self.text_view.open {
             if let Some(look) = open.view.wants(force) {
                 open.session.look(look);
@@ -668,14 +709,19 @@ impl AppCore {
 
     /// The encoding that's used, and whether somebody has chosen it.
     pub fn text_encoding(&self) -> Option<(Encoding, bool)> {
-        let open = self.open_text()?;
-        let chosen = open.session.chosen();
-        Some((chosen.or(open.view.encoding())?, chosen.is_some()))
+        let (session, view) = self.open_text()?.of_the_file();
+        let chosen = session.chosen();
+        Some((chosen.or(view.encoding())?, chosen.is_some()))
     }
 
     /// Read the file in this encoding. `None`: as its beginning says.
     pub fn choose_text_encoding(&mut self, encoding: Option<Encoding>) {
+        // It's about the file, so that's what's shown. What was made from it was made in the old one.
+        if self.text_shows_source() == Some(false) {
+            self.toggle_text_source();
+        }
         if let Some(open) = &mut self.text_view.open {
+            (open.other, open.making) = (None, None);
             open.session.choose(encoding);
             self.go_on_reading(true);
         }
@@ -690,7 +736,7 @@ impl AppCore {
         let mut rows = Vec::new();
         let size = self.exif_cache.get(&item).and_then(|d| d.file_size());
         let open = self.open_text().filter(|o| o.item == item);
-        let window = open.and_then(|o| o.view.window());
+        let window = open.and_then(|o| o.of_the_file().1.window());
         if let Some(size) = window.map(|w| w.len).or(size) {
             rows.push(pair(
                 "File Size",
@@ -710,11 +756,11 @@ impl AppCore {
     }
 
     pub(super) fn text_size_in_line(&self) -> Option<String> {
-        let window = self.open_text()?.view.window()?;
+        let window = self.open_text()?.of_the_file().1.window()?;
         Some(crate::meta::human_bytes(window.len))
     }
 }
 
 #[cfg(test)]
 #[path = "text_file_tests.rs"]
-mod tests;
+pub(super) mod tests;

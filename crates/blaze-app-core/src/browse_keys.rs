@@ -263,6 +263,7 @@ fn leaves_the_photo_alone(action: Action) -> bool {
             | OpenLibrary
             | ShowArchives
             | ShowAudio
+            | ShowSource
             | CancelScan
             // The last thing done to a file, whichever it was.
             | Undo

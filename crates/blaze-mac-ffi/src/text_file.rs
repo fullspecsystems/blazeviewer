@@ -192,6 +192,14 @@ impl AppCoreHandle {
         }
     }
 
+    pub(crate) fn text_shows_source(&self) -> u8 {
+        match self.core.text_shows_source() {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        }
+    }
+
     pub(crate) fn text_wraps(&self) -> bool {
         self.core.text_wraps()
     }
