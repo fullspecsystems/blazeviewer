@@ -210,6 +210,9 @@ impl VideoContainer {
 /// is a **union** predicate (image ∪ video), and `zip_indexes_videos_under_a_union_predicate…`
 /// pins it. Do not rely on "archive entries are images" or on video being path-only.
 pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
+    if let Some(said) = crate::text_file::proven::known(path) {
+        return Some(said);
+    }
     // Text comes last: what Blaze knows as something else stays that. Many of those files have no ending at all.
     by_its_ending(path).or_else(|| {
         let name = path.file_name()?.to_str()?;
@@ -286,6 +289,9 @@ pub(crate) fn why_it_cant_play(input: &VideoInput) -> Option<&'static str> {
 /// covers both worlds — a filesystem item's file name and an archive entry's
 /// archive-relative name both end in the real extension (a `ItemSource` contract).
 pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
+    if let Some(said) = source.path(item).and_then(crate::text_file::proven::known) {
+        return said;
+    }
     if let Some(movie) = source.feature(item) {
         return LibraryItemKind::Video(if movie.dvd.is_some() {
             VideoContainer::Mpeg

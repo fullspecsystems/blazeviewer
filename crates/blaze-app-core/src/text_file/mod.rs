@@ -10,6 +10,7 @@ pub mod grammar;
 pub mod lines;
 pub mod names;
 pub mod paint;
+pub mod proven;
 pub mod rows;
 pub mod session;
 pub mod shown;

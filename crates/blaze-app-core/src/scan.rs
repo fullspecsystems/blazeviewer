@@ -772,6 +772,9 @@ pub fn resolve_scan(
     shown: Shown,
     progress: Option<&ScanProgress>,
 ) -> Resolved {
+    if let open::Cursor::At(p) = cursor {
+        text_file::proven::look(p);
+    }
     let shown = shown.opened_at(cursor);
     let (paths, root, scan_root, recursive) = resolve_source(source, shown, progress);
     // Hide Live-Photo companion .movs — except an explicitly-opened one (Cursor::At),
@@ -879,6 +882,9 @@ pub fn stream_scan(
     progress: ScanProgress,
     tx: std::sync::mpsc::Sender<(u64, ScanUpdate)>,
 ) {
+    if let open::Cursor::At(p) = &cursor {
+        text_file::proven::look(p);
+    }
     let shown = shown.opened_at(&cursor);
     let mut paths: Vec<PathBuf> = Vec::new();
     // Songs that are hidden, unless it turns out that there's nothing else.
