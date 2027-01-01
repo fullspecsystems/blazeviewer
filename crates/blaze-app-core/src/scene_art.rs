@@ -57,6 +57,49 @@ pub struct State {
     /// The few threads that read a piece again, for blinking and for playing. A drive that
     /// has stopped answering holds on to no more than its share of them.
     pub readers: crate::readers::Readers,
+    /// The look into the text on screen that has one of scene art's endings: whether it's a
+    /// picture after all.
+    pub art_look: Option<ArtLook>,
+    /// What that look said, and about which file.
+    pub art_text: Option<(PathBuf, bool)>,
+}
+
+/// A look into a text file, whether it's art: colour codes, or a record that says so.
+pub struct ArtLook {
+    pub path: PathBuf,
+    pub answer: std::sync::mpsc::Receiver<bool>,
+    /// Nobody waits for it any more.
+    pub off: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for ArtLook {
+    fn drop(&mut self) {
+        self.off.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// The most of a text that's read to see whether it's art. An `.nfo` is a few kilobytes, and
+/// one with a picture in it a few dozen.
+pub const ART_TEXT_BYTES: usize = 1 << 20;
+
+/// Whether a name has one of the endings that are text, and now and then art: `.nfo`, `.diz`
+/// and `.asc`.
+pub fn may_be_art_text(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    enabled()
+        && ["nfo", "diz", "asc"]
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(ending))
+}
+
+/// Whether the text file at `path` is art: it has colour codes, or its record says it's a
+/// picture for a text screen. Reads at most a megabyte, on a worker. A larger file isn't.
+pub fn text_file_is_art(path: &Path) -> bool {
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path)
+        .and_then(|file| file.take(ART_TEXT_BYTES as u64 + 1).read_to_end(&mut bytes));
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    read.is_ok() && bytes.len() <= ART_TEXT_BYTES && blaze_decode::is_scene_file(name, &bytes)
 }
 
 /// One of blinking's two halves, as a picture at the size on screen.

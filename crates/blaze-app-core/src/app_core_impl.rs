@@ -90,6 +90,7 @@ pub mod rename_many;
 mod save_rotation;
 mod scad_watch;
 mod scene_art;
+mod scene_form;
 mod scene_play;
 mod secret;
 mod selection;
@@ -2365,6 +2366,7 @@ impl AppCore {
         let karaoke_wake = self.tick_karaoke(now);
         let blink_wake = self.tick_scene_blink(now);
         let modem_wake = self.tick_scene_play(now);
+        let art_form_wake = self.tick_art_form(now);
         let still_there_wake = self.tick_still_there(now);
         let file_news_wake = self.tick_file_news(now);
         let text_file_wake = self.tick_text_file(now);
@@ -2380,6 +2382,7 @@ impl AppCore {
             karaoke_wake,
             blink_wake,
             modem_wake,
+            art_form_wake,
             parked_wake,
             transcription_wake,
             transcript_wake,

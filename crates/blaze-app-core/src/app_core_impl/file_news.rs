@@ -159,7 +159,7 @@ impl AppCore {
     }
 
     /// Read a file's picture anew, with all that's known about it. The old one stays on screen until the new one is there. `now`: what the file is, if somebody has just looked.
-    fn read_again(&mut self, item: usize, now: Option<FileStamp>) {
+    pub(super) fn read_again(&mut self, item: usize, now: Option<FileStamp>) {
         if self.is_parked() {
             self.stop_playback(); // it's parked again with the new picture, if it's still a song
         }
