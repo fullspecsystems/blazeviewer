@@ -127,19 +127,20 @@ impl AppCore {
             self.show_art_as(false);
             return None;
         }
-        // Also with no text open, so that a look nobody waits for is let go.
+        // Also with no text open, so that a look nobody waits for any more is let go.
         self.take_art_answer();
         self.scene_art.art_look.as_ref()?;
         Some(now + self.frame_interval)
     }
 
     /// The look's answer, if it's there: a text that's art becomes its picture, while such
-    /// files open as pictures. What's about another file than the text on screen goes.
+    /// files open as pictures. What's about another file than the one on screen, or the one
+    /// somebody is on the way to, goes. It stays while the same file changes its form, so
+    /// that nobody has to look again to know that a text has a picture.
     fn take_art_answer(&mut self) {
         let now = self.now;
-        let shown = self
-            .open_text()
-            .and_then(|open| self.source.path(open.item));
+        let about = self.target_item.or(self.displayed_item);
+        let shown = about.and_then(|item| self.source.path(item));
         let shown = shown.map(Path::to_path_buf);
         let stale = |of: &PathBuf| shown.as_ref() != Some(of);
         let state = &mut self.scene_art;
@@ -405,6 +406,11 @@ mod tests {
             Some(LibraryItemKind::Text(_))
         ));
         land(&mut b, 0);
+        b.settle();
+        // Nobody has to look again to know that this text has a picture.
+        assert!(b.core.scene_art.art_look.is_none());
+        assert_eq!(b.core.text_shows_source(), Some(true));
+        assert_eq!(b.texts().len(), 1, "and it's drawn at once");
         settle(&mut b);
         // It stays a text now, and Show Source knows that there's a picture of it.
         assert!(matches!(
