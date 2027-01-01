@@ -30,7 +30,7 @@ own **native** box (no cross toolchain wired up), after building that arch's nat
 cannot ship, and `release-windows.ps1` throws if it can't find `installed\<triplet>\bin\heif.dll`).
 The script pins the vcpkg tree to a recorded commit (`-VcpkgRef`) and installs all three ports;
 `blaze-decode/build.rs` picks the vcpkg triplet from the target arch. The ship
-feature set is `--features libheif,dav1d,ffprobe`. ARM64 uses the `vcredist143-arm64` redist framework.
+feature set is `--features libheif,dav1d,ffprobe`. The VC++ runtime ships beside the exe (step 6a'' of the script), so Setup installs nothing first.
 
 > **`ffprobe` needs a VS Developer shell — it's the first feature that does.** FFmpeg's
 > `bindgen` runs its own clang, which reads `INCLUDE` to find `stdint.h`; a plain `cargo build`

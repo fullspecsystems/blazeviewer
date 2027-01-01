@@ -422,6 +422,16 @@ published.
 - Federico Landini, Ján Profant, Mireia Diez and Lukáš Burget, "Bayesian HMM clustering of x-vector sequences (VBx) in speaker
   diarization: theory, implementation and analysis on standard tasks", Computer Speech & Language, 2022.
 
+## Microsoft Visual C++ runtime (Windows) — Visual Studio Distributable Code
+
+The Windows package carries Microsoft's Visual C++ runtime in its own folder: `vcruntime140.dll`,
+`vcruntime140_1.dll` and `msvcp140.dll`, and on x64 `vcomp140.dll`, the OpenMP runtime the
+downloaded speech engine uses. They are Distributable Code from Visual Studio's `Redist` folder,
+which the Visual Studio license terms allow an application to ship beside its program, unchanged.
+Copyright (c) Microsoft Corporation. They keep Microsoft's signature, and each Blaze update brings
+the copies from the Visual Studio it was built with, so Setup no longer installs Microsoft's
+package first.
+
 ## Operating-system codecs (not bundled)
 
 Windows AVIF/HEIC still decode uses the user-installed Microsoft Store AV1/HEVC/HEIF extensions
