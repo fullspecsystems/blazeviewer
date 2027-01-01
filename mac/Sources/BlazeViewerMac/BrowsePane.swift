@@ -16,7 +16,7 @@ struct BrowsePane: View {
     static let bar: CGFloat = 28
     /// Under this the tree would leave no list.
     static let leastList: CGFloat = 190
-    private static let leastTree: CGFloat = 140
+    static let leastTree: CGFloat = 140
     /// The narrowest a list gets by itself, without anybody dragging: names and sizes still fit.
     private static let leastUsual: CGFloat = 230
 
@@ -52,10 +52,11 @@ struct BrowsePane: View {
         return gap - tree
     }
 
-    /// What becomes of the pane when its edge is dragged to `whole`, where the sidebar is there or can come back. `sidebar`: its room, with the line beside it. The edge stops where
-    /// the list is as narrow as it gets. Half of the sidebar's room further on the sidebar goes, as in Finder, and the list alone follows the pointer (the owner, 2026-12-31).
+    /// What becomes of the pane when its edge is dragged to `whole`, where the sidebar is there or can come back. `sidebar`: its room, with the line beside it. Where there's no room
+    /// for it and the narrowest list, the sidebar goes, as it does in a window that gets narrower. The edge doesn't stick there first, as Finder's does: it stays with the pointer
+    /// (the owner, 2026-12-31).
     static func pulled(to whole: CGFloat, sidebar: CGFloat) -> (sidebar: Bool, whole: CGFloat) {
-        whole > leastList + sidebar / 2 ? (true, max(whole, leastList + sidebar)) : (false, max(whole, leastList))
+        (whole >= leastList + sidebar, max(whole, leastList))
     }
 
     private func pull(to asked: CGFloat) {

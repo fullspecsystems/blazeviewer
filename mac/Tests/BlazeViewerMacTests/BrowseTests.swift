@@ -3765,8 +3765,8 @@ final class BrowseTests: XCTestCase {
         return (line, press)
     }
 
-    /// Dragged on to the left, the edge stops where the list is as narrow as it gets, and then the sidebar goes, as in Finder. What's left is a strip that follows the pointer.
-    /// The same drag brings it back. Once let go, it's hidden as from the menu (the owner, 2026-12-31: "Feels like a bug to fix").
+    /// Dragged on to the left, past where the list is as narrow as it gets, the sidebar goes, just as in a window that gets narrower. What's left is a strip, and the edge stays with
+    /// the pointer all the way. The same drag brings it back. Once let go, it's hidden as from the menu (the owner, 2026-12-31: "Feels like a bug to fix").
     func testDraggingOnHidesTheSidebar() throws {
         open("Iceland")
         browse.treeWidth = 160
@@ -3777,9 +3777,9 @@ final class BrowseTests: XCTestCase {
         // To and fro in one drag, as often as somebody likes.
         for round in 1...3 {
             for (pointer, edge, sidebar) in [
-                (400, 400, true), (352, 352, true), (330, 351, true), (275, 351, true), // it stops
-                (268, 268, false), (200, 200, false), (120, 190, false), (262, 262, false), // it's gone
-                (280, 351, true), (400, 400, true),
+                (400, 400, true), (352, 352, true), // both at their narrowest
+                (349, 349, false), (268, 268, false), (200, 200, false), (120, 190, false), (262, 262, false), (349, 349, false), // it's gone
+                (352, 352, true), (400, 400, true),
             ] as [(CGFloat, CGFloat, Bool)] {
                 try press(.leftMouseDragged, pointer)
                 XCTAssertEqual(try line(), edge, accuracy: 0.6, "round \(round), pointer at \(pointer)")
@@ -3802,6 +3802,20 @@ final class BrowseTests: XCTestCase {
         browse.toggleSidebar()
         XCTAssertTrue(browse.sidebar)
         XCTAssertEqual(try line(), 351, accuracy: 0.6, "back beside the narrowest list")
+    }
+
+    /// It goes at the same point, whether the edge is dragged or the window gets narrower (the owner: "if it matches up with how it collapses when you make the window narrow").
+    func testTheSidebarGoesAtTheSamePointEitherWay() {
+        let tree = BrowsePane.leastTree
+        let narrower = { (room: CGFloat) in
+            BrowsePane.widths(room: room, treeWidth: tree, listWidth: 190, something: true, sidebar: true).tree != nil
+        }
+        let least = tree + BrowsePane.leastList
+        XCTAssertTrue(narrower(least) && !narrower(least - 1))
+        // The edge counts the line between the two as well.
+        XCTAssertTrue(BrowsePane.pulled(to: least + 1, sidebar: tree + 1).sidebar)
+        XCTAssertFalse(BrowsePane.pulled(to: least, sidebar: tree + 1).sidebar)
+        XCTAssertEqual(BrowsePane.pulled(to: least, sidebar: tree + 1).whole, least, "and the edge stays where the pointer is")
     }
 
     /// In a narrow window the sidebar is gone by itself. A drag there doesn't turn it off for a wide one.

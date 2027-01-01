@@ -257,8 +257,8 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
     Trash took effect once the dialog was closed. Tried on ARM64 with real clicks, and on Linux. 0.11.2 has the drawing fault, too.
   - **Full screen after a change of the displays:** on the Mac `fillScreenWhenSettled`, on Windows `screens.rs`. Tried with other resolutions in the macOS 27 test Mac, and with other scales on ARM64.
     **Owed:** a real monitor plugged in and pulled out on the Mac (the owner), and another resolution on Windows with a real monitor.
-  - **Dragging Browse's edge on to the left hides the sidebar** (the owner, #439, Mac): `BrowsePane.pulled`. The edge stops at the narrowest list, half of the sidebar's room further the sidebar goes and
-    the strip follows the pointer, and the same drag brings it back. Let go, it's View > Hide Sidebar. A sidebar hidden otherwise, or by a narrow window, isn't touched by a drag. What's dragged is the
+  - **Dragging Browse's edge on to the left hides the sidebar** (the owner, #439, Mac): `BrowsePane.pulled`. Where there's no room for the sidebar and the narrowest list, the sidebar goes, at the same
+    point as in a window that gets narrower (the owner asked for that), and the edge stays with the pointer all the way. The same drag brings it back. Let go, it's View > Hide Sidebar. A sidebar hidden otherwise, or by a narrow window, isn't touched by a drag. What's dragged is the
     whole pane now, not the list. The list's kept width may be below zero with the sidebar hidden (`BrowseModel.width`).
   - **Screen readers on Windows** press nothing behind a question (`viewer_waits`, `waits::any_open`). **Windows 10:** Browse's icons come from Segoe MDL2 Assets there. Nobody has tried a real Windows 10 yet.
   - **The title that blinked while something was dragged** (the owner's recording, on a laptop): macOS lays the toolbar out without the title for a frame, Browse's button stands far from the next one then,
