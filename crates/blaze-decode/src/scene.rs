@@ -20,25 +20,39 @@ use crate::{common, DecodeError, DecodeRequest, DecodedImage, FitBox};
 /// The most pixels of one picture, as for a part of a vector picture.
 const MAX_PIXELS: u64 = crate::vector::MAX_REGION_PIXELS;
 
-/// Whether `ext` (no dot, any case) is one of scene art's endings. `bin` is among them and
-/// names many other things: ask [`is_scene_file`] with the file's bytes for that one.
+/// Whether `ext` (no dot, any case) is one of scene art's endings. Most of them need a look at
+/// the file too: ask [`is_scene_file`].
 pub fn is_scene_extension(ext: &str) -> bool {
     Format::from_extension(ext).is_some()
 }
 
-/// Whether a file named `name` with these bytes is scene art. A `.bin` must say so in its
-/// record, begin as an XBIN, or look like a screen's memory: the ending alone is a disc image
-/// as often. Whatever its name, a file whose record says it's text art or BinaryText counts,
-/// such as a piece saved as `.txt`.
+/// Whether a file named `name` with these bytes is a picture of scene art.
+///
+/// - `.ans`, `.ice` and `.xb` always are.
+/// - A `.bin` must say so in its record, begin as an XBIN, or look like a screen's memory: the
+///   ending alone is a disc image as often.
+/// - `.nfo`, `.diz` and `.asc` are text, and belong to the text view. They're pictures only
+///   with colour codes in them or a record that says so ([`text_is_art`]).
+/// - Whatever its name, a file whose record says it's art for a text screen is one, such as a
+///   piece saved as `.txt`.
 pub fn is_scene_file(name: &str, bytes: &[u8]) -> bool {
-    let says_art = record_says_art(bytes);
     match Format::from_extension(&crate::ext_of(name)) {
         Some(Format::Bin) => {
-            says_art || blaze_ansi::is_xbin(bytes) || blaze_ansi::looks_like_binary_text(bytes)
+            record_says_art(bytes)
+                || blaze_ansi::is_xbin(bytes)
+                || blaze_ansi::looks_like_binary_text(bytes)
         }
+        Some(Format::Text | Format::Diz) => text_is_art(bytes, bytes),
         Some(_) => true,
-        None => says_art,
+        None => record_says_art(bytes),
     }
+}
+
+/// Whether a text file is a picture after all: it has codes for colours or the cursor in the
+/// part given, or its record says it's art. `head` may be only the file's beginning and `tail`
+/// only its last 128 bytes, so a text reader can ask without reading the file.
+pub fn text_is_art(head: &[u8], tail: &[u8]) -> bool {
+    head.windows(2).any(|pair| pair == b"\x1b[") || record_says_art(tail)
 }
 
 /// Whether the record at the end of a file says it's art for a text screen. It's in the last
@@ -368,9 +382,16 @@ mod tests {
     #[test]
     fn every_ending_is_routed_and_bin_only_when_it_looks_like_one() {
         as_file(|| {
-            for name in ["a.ans", "a.ICE", "a.nfo", "a.diz", "a.asc"] {
+            for name in ["a.ans", "a.ICE"] {
                 let img = decode_named_bytes(name, b"text", fit(100, 100), false);
                 assert!(img.is_ok(), "{name}");
+            }
+            // Text is a picture only with codes in it. Plain, it's the text view's.
+            for name in ["a.nfo", "a.diz", "a.asc"] {
+                let art = decode_named_bytes(name, b"\x1b[1;36mtext", fit(100, 100), false);
+                assert!(art.is_ok(), "{name}");
+                let plain = decode_named_bytes(name, b"text", fit(100, 100), false);
+                assert!(plain.is_err(), "{name}");
             }
             let mut xb = blaze_ansi::xbin_header(2, 1, 16, 0);
             xb.extend(b"a\x07b\x07");
@@ -392,8 +413,17 @@ mod tests {
     fn what_is_scene_art_by_name_and_by_record() {
         assert!(is_scene_extension("ANS") && is_scene_extension("bin"));
         assert!(!is_scene_extension("txt") && !is_scene_extension(""));
-        assert!(is_scene_file("a.nfo", b""));
+        assert!(is_scene_file("a.ans", b"") && is_scene_file("a.xb", b""));
         assert!(!is_scene_file("a.txt", b"plain"));
+        // Text with one of scene art's endings: only with codes or a record. A PGP signature
+        // is called .asc too, and stays text.
+        assert!(!is_scene_file("a.nfo", b"plain"));
+        assert!(!is_scene_file("key.asc", b"-----BEGIN PGP SIGNATURE-----"));
+        assert!(is_scene_file("a.nfo", b"\x1b[0;1mbold"));
+        assert!(is_scene_file("a.diz", &modern(b"art")));
+        // Asked with the file's beginning and end only.
+        assert!(text_is_art(b"so \x1b[31m red", b""));
+        assert!(!text_is_art(b"an escape \x1b alone", b"short"));
         // A piece saved as .txt says what it is in its record, which is its last 128 bytes.
         let art = modern(b"art");
         assert!(is_scene_file("a.txt", &art));

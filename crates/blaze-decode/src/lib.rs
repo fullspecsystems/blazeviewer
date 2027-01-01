@@ -180,9 +180,12 @@ pub use label::{is_label, label_text, LabelInfo, LabelText};
 pub use vector::{is_vector_extension, VectorPicture, MAX_REGION_PIXELS};
 // Scene art (task #173): ANSI, BinaryText and XBIN files drawn in the DOS font through blaze-ansi.
 mod scene;
+/// The DOS font and character set, for whoever draws text in them: `blaze_ansi::Font::vga16()`
+/// has the glyphs, `blaze_ansi::cp437::from_char` the way from a letter to its code.
+pub use blaze_ansi;
 pub use scene::{
     is_scene_extension, is_scene_file, record_says_art, scene_info, scene_look, scene_text,
-    set_scene_look, SceneIce, SceneInfo, SceneLook, ScenePicture,
+    set_scene_look, text_is_art, SceneIce, SceneInfo, SceneLook, ScenePicture,
 };
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through blaze-mesh.
 mod model;

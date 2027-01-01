@@ -32,4 +32,12 @@ BIOS that Bochs, QEMU and SeaBIOS share, which begins:
   public-domain statement was found for it. `Font::with_narrow_letters` takes such a table when
   there's a decision to bundle one.
 - **The 8x8 font of libansilove** isn't the ROM's. It's the one from MS-DOS's code page files.
-- **The Amiga fonts** (Topaz, MicroKnight, mO'sOul, P0T-NOoDLE): not traced yet.
+- **The Amiga fonts** (Topaz 1 and 2, MicroKnight, mO'sOul, P0T-NOoDLE, and their "+" versions). Traced on
+  1 January 2027 to the set everyone uses, <https://github.com/rewtnull/amigafonts> (`d4298753`, 2020), which
+  libansilove's tables come from. Its README says: "These fonts are released under the GPL-FE license", and that
+  Topaz is © AmigaInc., P0T-NOoDLE © Leo "Nudel" Davidson, MicroKnight © Niels Krogh "Nölb/Grafictive" Mortensen
+  and mO'sOul © Desoto/Mo'Soul, with the converted files © dMG/t!s^dS!. An earlier notice of the same set, kept
+  by the Hoard of Bitfonts, names Creative Commons BY-NC-SA 3.0 and allows the GPL's font exception since 2013.
+  So: the people who drew the fonts gave no licence that's on record, the one who converted them allows the GPL
+  with its exception for fonts in documents or non-commercial use, and neither fits a table compiled into Blaze.
+  A piece that names one of them is drawn in VGA's font, and Details says which font it asked for.

@@ -61,6 +61,7 @@ an `AppCore` method.
 | AI description, OCR | `describe.rs`, `image_text.rs` |
 | What an audio file says about itself (titles, covers, chapters), and what FFmpeg gets to see of it | the `blaze-tags` crate: no dependencies, fuzzed (`fuzz_targets/audio_tags.rs`) |
 | 3D models: parsing, framing, the still render, the live camera (pure) | the `blaze-mesh` crate; its decode entry is `blaze-decode/src/model.rs` |
+| Scene art: the ANSI player, SAUCE, XBIN, BinaryText, the DOS fonts, and drawing any part of the grid at any size (pure) | the `blaze-ansi` crate, fuzzed (`fuzz_targets/ansi_play.rs`, `sauce.rs`, `xbin.rs`); its decode entry is `blaze-decode/src/scene.rs`. Fonts need a trace first: `crates/blaze-ansi/src/fonts/README.md` |
 | Live Photo motion through the video session (route, profile, revert, re-land) | `animation.rs` (`LiveRoute`) + `app_core_impl/live_photo.rs`; the session itself is `video_session.rs` |
 | the live 3D model view (prepare on park, input → camera, teardown) | `live_model.rs` + `app_core_impl/live_model.rs`; the GPU pass is `blaze-render/src/mesh.rs` |
 | OpenSCAD refresh: watch the design on screen and the files it reads, rebuild and swap it in on a change | `scad_watch.rs` + `app_core_impl/scad_watch.rs`; the stamps are `blaze_decode::ScadDeps` |

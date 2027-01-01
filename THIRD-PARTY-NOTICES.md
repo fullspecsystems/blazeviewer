@@ -303,6 +303,15 @@ and in the public domain, in the 95-character ASCII subset Paul Bourke compiled
 (https://paulbourke.net/dataformats/hershey/). No license text is required; this is
 acknowledgement.
 
+## VGA fonts (scene art) — public domain
+
+ANSI art, BinaryText, XBIN and DOS text are drawn in **VGA's 8x16 and 8x8 fonts**, embedded as data
+in `crates/blaze-ansi/src/fonts` (task #173). IBM drew them for the VGA's ROM. The tables are the
+ones in the VGA BIOS that Bochs, QEMU and SeaBIOS share (`vgafonts.h`), which says they come from
+Joseph Gil's `fntcol16.zip` and that "the individual fonts are public domain". No license text is
+required; this is acknowledgement. What was left out for want of such a statement (the text mode's
+narrower letters, the Amiga fonts) is listed in `crates/blaze-ansi/src/fonts/README.md`.
+
 ## Sparkle (macOS auto-update) — MIT
 
 Embedded as `Sparkle.framework` in `Blaze Viewer.app/Contents/Frameworks` (task #65). **macOS
