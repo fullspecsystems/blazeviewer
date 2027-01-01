@@ -2418,7 +2418,7 @@ fn door_card(
     let card_h = chrome_h + if show_art { art_size.y + GAP } else { 0.0 };
     let top_left = content.center() - egui::vec2(door_w, card_h) / 2.0;
     let offset = top_left - ctx.screen_rect().left_top();
-    sdf_panel(
+    card_panel(
         ctx,
         p,
         base_alpha,
@@ -2541,7 +2541,7 @@ fn door_card_with_contents(
     // From a size that's computed, as the plain card's is, so that its first frame is in the middle already.
     let top_left = content.center() - egui::vec2(width, height) / 2.0;
     let offset = top_left - ctx.screen_rect().left_top();
-    sdf_panel(
+    card_panel(
         ctx,
         p,
         base_alpha,
@@ -2787,7 +2787,7 @@ fn song_card(
         PANEL_RADIUS,
         egui::Margin::ZERO,
         1.0,
-        false,
+        Is::Picture,
         |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -2933,7 +2933,7 @@ fn failure_card(
     let show_art = art_pt > 32.0;
     let card_h = chrome_h + if show_art { art_pt + GAP } else { 0.0 };
     let top_left = content.center() - egui::vec2(width, card_h) / 2.0;
-    sdf_panel(
+    card_panel(
         ctx,
         p,
         base_alpha,
@@ -3241,12 +3241,61 @@ fn sdf_panel(
 ) {
     let place = (anchor, offset, max_h);
     sdf_window(
-        ctx, p, alpha, id, place, radius, margin, fade, true, content,
+        ctx,
+        p,
+        alpha,
+        id,
+        place,
+        radius,
+        margin,
+        fade,
+        Is::Panel,
+        content,
     );
 }
 
-/// [`sdf_panel`], or with `takes_pointer` off, something that looks like one but is part of the picture:
-/// a song's card, or its waveform over a large cover. Clicks and the wheel go through to the canvas.
+/// [`sdf_panel`] for a card that stands in for the photo. It's there at once, as a photo is (the owner).
+#[allow(clippy::too_many_arguments)]
+fn card_panel(
+    ctx: &egui::Context,
+    p: &Palette,
+    alpha: u8,
+    id: &str,
+    anchor: Align2,
+    offset: egui::Vec2,
+    max_h: f32,
+    radius: f32,
+    margin: egui::Margin,
+    fade: f32,
+    content: impl FnOnce(&mut egui::Ui),
+) {
+    let place = (anchor, offset, max_h);
+    sdf_window(
+        ctx,
+        p,
+        alpha,
+        id,
+        place,
+        radius,
+        margin,
+        fade,
+        Is::Card,
+        content,
+    );
+}
+
+/// What a window over the picture is.
+#[derive(Clone, Copy, PartialEq)]
+enum Is {
+    /// egui fades its contents in, as it does with every window.
+    Panel,
+    /// It stands in for the photo, so it's whole from its first frame on. With the fade it would be an empty card for 80 ms.
+    Card,
+    /// Part of the picture, such as a song's card, or its waveform over a large cover. Clicks and the wheel go through to the canvas.
+    Picture,
+}
+
+/// [`sdf_panel`], for whatever looks like one.
 #[allow(clippy::too_many_arguments)]
 fn sdf_window(
     ctx: &egui::Context,
@@ -3257,7 +3306,7 @@ fn sdf_window(
     radius: f32,
     margin: egui::Margin,
     fade: f32,
-    takes_pointer: bool,
+    is: Is,
     content: impl FnOnce(&mut egui::Ui),
 ) {
     let shown = egui::Window::new(id)
@@ -3265,7 +3314,8 @@ fn sdf_window(
         .resizable(false)
         .collapsible(false)
         .movable(false)
-        .interactable(takes_pointer)
+        .interactable(is != Is::Picture)
+        .fade_in(is != Is::Card)
         .anchor(anchor, offset)
         .max_height(max_h)
         .frame(egui::Frame::none().inner_margin(margin))
@@ -3285,15 +3335,21 @@ fn sdf_window(
             // — the folder tree while a scan streams rows in — `response.rect` lags behind and a
             // background sized to it ends above the last rows (they bleed past the panel). The
             // live content rect doesn't lag, so we union the two below.
-            (shadow, bg, ui.min_rect(), ui.clip_rect())
+            let measured_only = ui.is_sizing_pass();
+            (shadow, bg, ui.min_rect(), ui.clip_rect(), measured_only)
         });
     let Some(shown) = shown else {
         return;
     };
-    let Some((shadow_idx, bg_idx, content_rect, clip)) = shown.inner else {
+    let Some((shadow_idx, bg_idx, content_rect, clip, measured_only)) = shown.inner else {
         return;
     };
-    settle(ctx, id, content_rect, clip);
+    let cut = settle(ctx, id, content_rect, clip);
+    if is == Is::Card && (measured_only || cut) {
+        // egui only measures a window that's new, and cuts off one that has grown. For a frame that would be an empty card, or one without its
+        // last rows. So it's laid out once more before anybody sees it.
+        ctx.request_discard("a card's size");
+    }
     // Enclose whichever is larger: the window's (possibly stale) frame or the real content.
     let rect = shown.response.rect.union(content_rect);
     let painter = ctx.layer_painter(shown.response.layer_id);
@@ -3331,7 +3387,8 @@ const SETTLE_FRAMES: u8 = 3;
 /// late and clips the contents to the size it had, and the overlay draws only when asked, so after the window was made
 /// smaller and then larger, the next archive card lacked its last rows and its Open button until the mouse moved (Armin,
 /// 3 of 3 with a resize, 0 of 181 without). A panel whose size never settles stops asking after [`SETTLE_FRAMES`].
-fn settle(ctx: &egui::Context, id: &str, content: egui::Rect, clip: egui::Rect) {
+/// Whether they were cut off and it has asked.
+fn settle(ctx: &egui::Context, id: &str, content: egui::Rect, clip: egui::Rect) -> bool {
     let cut = (content.max - clip.max).max(clip.min - content.min);
     let key = egui::Id::new(("blaze_settle", id));
     let asked = ctx.data(|d| d.get_temp::<u8>(key)).unwrap_or(0);
@@ -3339,10 +3396,12 @@ fn settle(ctx: &egui::Context, id: &str, content: egui::Rect, clip: egui::Rect) 
         if asked < SETTLE_FRAMES {
             ctx.data_mut(|d| d.insert_temp(key, asked + 1));
             ctx.request_repaint();
+            return true;
         }
     } else if asked != 0 {
         ctx.data_mut(|d| d.insert_temp(key, 0u8));
     }
+    false
 }
 
 /// The opaque stand-in for `.secondary` used on icons / labels / ✕ so they stay legible
@@ -6813,6 +6872,58 @@ mod tests {
         assert!(lock.left() > paper.center().x && lock.top() > paper.center().y);
         assert!(drawn(PdfError::Locked, 200.).0.is_empty());
         assert!(drawn(PdfError::Corrupt, 600.).0.is_empty());
+    }
+
+    /// What stands in for the photo is whole in its first frame: not an empty card, nothing that's cut off, and nothing that gets stronger afterwards.
+    #[cfg(windows)]
+    #[test]
+    fn the_first_frame_of_a_card_is_the_finished_one() {
+        use blaze_app_core::app_core::DoorCard;
+        let locked = PanelFrame::snapshot(&failed_pdf(blaze_decode::pdf::PdfError::Locked));
+        let damaged = PanelFrame::snapshot(&failed_pdf(blaze_decode::pdf::PdfError::Corrupt));
+        let mut archive = PanelFrame::snapshot(&failed_pdf(blaze_decode::pdf::PdfError::Corrupt));
+        archive.failure = None;
+        archive.door = Some(DoorCard {
+            name: "Trip.zip".into(),
+            format: "ZIP Archive".into(),
+            shortcut: "P".into(),
+            size: "1.8 GB".into(),
+            contents: Default::default(),
+        });
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        let time = std::cell::Cell::new(0.);
+        for (what, frame) in [
+            ("locked", &locked),
+            ("damaged, a little smaller", &damaged),
+            ("archive", &archive),
+            ("locked, in the window the smaller one had", &locked),
+        ] {
+            let drawn = |later: f64| {
+                time.set(time.get() + later);
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800., 600.),
+                    )),
+                    time: Some(time.get()),
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    build(ctx, frame, &mut Vec::new());
+                });
+                ctx.tessellate(out.shapes, 1.)
+                    .into_iter()
+                    .map(|p| match p.primitive {
+                        egui::epaint::Primitive::Mesh(mesh) => Some(mesh),
+                        egui::epaint::Primitive::Callback(_) => None, // the card's own background
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let first = drawn(0.01);
+            assert!(first.len() > 4, "{what}: an empty card");
+            assert!(first == drawn(10.), "{what}: it changes afterwards");
+        }
     }
 
     /// Lay out just the info line in one egui frame at a fixed screen size.

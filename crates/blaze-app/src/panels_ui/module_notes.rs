@@ -250,7 +250,7 @@ fn small_card(
         PANEL_RADIUS,
         egui::Margin::ZERO,
         1.0,
-        false,
+        Is::Picture,
         draw,
     );
 }
