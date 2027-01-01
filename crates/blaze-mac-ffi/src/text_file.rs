@@ -3,7 +3,8 @@
 
 use std::time::Instant;
 
-use blaze_app_core::app_core_impl::text_file::MEASURE;
+use blaze_app_core::app_core_impl::text_file::{TextSettings, MEASURE};
+use blaze_app_core::settings::AsFits;
 use blaze_app_core::text_file::shown::Stands;
 use blaze_app_core::text_file::theme;
 
@@ -29,7 +30,46 @@ pub(crate) fn text_switch(on: bool) {
     blaze_app_core::text_file::switch(on);
 }
 
+pub(crate) fn text_enabled() -> bool {
+    blaze_app_core::text_file::enabled()
+}
+
+/// By their number on the bridge.
+const AS_FITS: [AsFits; 3] = [AsFits::Automatic, AsFits::Always, AsFits::Never];
+
+fn number(of: AsFits) -> u8 {
+    AS_FITS.iter().position(|a| *a == of).unwrap_or(0) as u8
+}
+
+fn as_fits(number: u8) -> AsFits {
+    AS_FITS
+        .get(usize::from(number))
+        .copied()
+        .unwrap_or_default()
+}
+
 impl AppCoreHandle {
+    pub(crate) fn text_settings(&self) -> ffi::TextSettingsFfi {
+        let settings = &self.core.settings;
+        ffi::TextSettingsFfi {
+            size: settings.text_size,
+            line_numbers: number(settings.text_line_numbers),
+            wrap: number(settings.text_wrap),
+            ligatures: settings.text_ligatures,
+        }
+    }
+
+    pub(crate) fn set_text_settings(&mut self, font: &str, chosen: ffi::TextSettingsFfi) {
+        self.core.now = Instant::now();
+        self.core.set_text_settings(TextSettings {
+            font: font.to_string(),
+            size: chosen.size,
+            line_numbers: as_fits(chosen.line_numbers),
+            wrap: as_fits(chosen.wrap),
+            ligatures: chosen.ligatures,
+        });
+    }
+
     pub(crate) fn text_presented(&self) -> bool {
         self.core.text_presented()
     }

@@ -42,7 +42,7 @@ mod tools;
 #[cfg(feature = "ffvideo")]
 mod voice_networks;
 use pdf_text::PdfTextInput;
-use text_file::text_switch;
+use text_file::{text_enabled, text_switch};
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
 #[cfg(feature = "ffvideo")]
@@ -7536,6 +7536,15 @@ mod ffi {
         stand_in: u32,
     }
 
+    // The Text tab of the settings. 0 is automatic, 1 always and 2 never.
+    #[swift_bridge(swift_repr = "struct")]
+    pub struct TextSettingsFfi {
+        size: f32,
+        line_numbers: u8,
+        wrap: u8,
+        ligatures: bool,
+    }
+
     // One line of it. Places are in UTF-16, as AppKit counts.
     #[swift_bridge(swift_repr = "struct")]
     pub struct TextLineFfi {
@@ -7641,6 +7650,7 @@ mod ffi {
         // the common signs as lines, each with its meaning after a tab.
         // For tests: text files are part of the library, or not.
         fn text_switch(on: bool);
+        fn text_enabled() -> bool;
         fn rename_capitals(n: usize) -> String;
         fn rename_endings(n: usize) -> String;
         fn rename_signs(text: &str, kind: u8, find: &str, regex: bool) -> Vec<usize>;
@@ -8442,6 +8452,8 @@ mod ffi {
         fn text_press(&mut self, line: usize, at: usize, clicks: u32, extend: bool);
         fn text_drag(&mut self, line: usize, at: usize);
         fn text_has_selection(&self) -> bool;
+        fn text_settings(&self) -> TextSettingsFfi;
+        fn set_text_settings(&mut self, font: &str, chosen: TextSettingsFfi);
         fn waveform_back(&self) -> String;
         fn waveform_go_back(&mut self);
         fn waveform_zoom(&mut self, closer: bool);

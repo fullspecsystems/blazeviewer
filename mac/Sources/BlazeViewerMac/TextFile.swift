@@ -605,6 +605,23 @@ final class TextTroubleView: NSView {
         moved()
     }
 
+    /// The Text tab of the settings.
+    var look: TextLook {
+        get {
+            let it = core.text_settings()
+            return TextLook(
+                font: textFont, size: Double(it.size), lineNumbers: Int(it.line_numbers), wrap: Int(it.wrap), ligatures: it.ligatures)
+        }
+        set {
+            core.set_text_settings(
+                newValue.font,
+                TextSettingsFfi(
+                    size: Float(newValue.size), line_numbers: UInt8(newValue.lineNumbers), wrap: UInt8(newValue.wrap),
+                    ligatures: newValue.ligatures))
+            moved()
+        }
+    }
+
     func textMenu(at event: NSEvent, in view: NSView) {
         model?.browse.leave()
         model?.contextMenu(at: event, in: view)

@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use super::*;
+use crate::settings::AsFits;
 use crate::text_file::encoding::{Encoding, Known};
 use crate::text_file::names::TextKind;
 use crate::text_file::session::{Input, Session, Trouble};
@@ -18,6 +19,17 @@ pub const MEASURE: u32 = 84;
 const SHORT: u64 = 100;
 /// So many files' places are kept.
 const PLACES: usize = 10_000;
+
+/// The Text tab of the settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextSettings {
+    /// Nothing: the system's own.
+    pub font: String,
+    pub size: f32,
+    pub line_numbers: AsFits,
+    pub wrap: AsFits,
+    pub ligatures: bool,
+}
 
 #[derive(Default)]
 pub struct TextViewing {
@@ -379,6 +391,25 @@ impl AppCore {
         }
         self.text_changed();
         self.show_toast(&format!("Text size {size}"));
+    }
+
+    /// Somebody has chosen how texts look.
+    pub fn set_text_settings(&mut self, chosen: TextSettings) {
+        let TextSettings {
+            font,
+            size,
+            line_numbers,
+            wrap,
+            ligatures,
+        } = chosen;
+        let settings = &mut self.settings;
+        settings.text_font = font;
+        settings.text_size = size_near(size);
+        settings.text_line_numbers = line_numbers;
+        settings.text_wrap = wrap;
+        settings.text_ligatures = ligatures;
+        self.save_settings_soon();
+        self.text_settings_changed();
     }
 
     /// The settings are others now.

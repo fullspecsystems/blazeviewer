@@ -1,5 +1,6 @@
 import AppKit
 import BlazeMacFfi
+import SwiftUI
 import XCTest
 
 @testable import BlazeViewerMac
@@ -154,6 +155,42 @@ import XCTest
         XCTAssertEqual(texts.first, "line 2")
         XCTAssertGreaterThan(view.linesDrawn, before)
         XCTAssertLessThanOrEqual(view.linesDrawn - before, 2)
+    }
+
+    func testFontsWithEvenLettersAreFound() {
+        let fonts = TextFonts.look()
+        XCTAssertTrue(fonts.contains("Menlo"))
+        XCTAssertTrue(fonts.contains("Courier New"))
+        XCTAssertFalse(fonts.contains("Helvetica"))
+        XCTAssertFalse(fonts.contains { $0.hasPrefix(".") })
+    }
+
+    /// What's chosen in the settings is in the text, and a font that isn't installed does no harm.
+    func testTheSettingsChangeTheText() throws {
+        try open("main.rs", "fn main() {}\n")
+        XCTAssertEqual(source.look, TextLook())
+        let before = try XCTUnwrap(view.cellSize)
+        source.look = TextLook(font: "No Such Font", size: 26, lineNumbers: 2, wrap: 1, ligatures: false)
+        try settle()
+        XCTAssertGreaterThan(try XCTUnwrap(view.cellSize).width, 1.5 * before.width)
+        XCTAssertEqual(source.textPage().margin, 0)
+        XCTAssertEqual(source.look.font, "No Such Font")
+    }
+
+    /// `BLAZE_TEXT_SHOTS`: the Text tab.
+    func testThePaneToLookAt() throws {
+        guard let out = ProcessInfo.processInfo.environment["BLAZE_TEXT_SHOTS"] else { throw XCTSkip("no folder") }
+        try open("main.rs", "fn main() {}\n")
+        source.look = TextLook(font: ProcessInfo.processInfo.environment["BLAZE_TEXT_FONT"] ?? "")
+        let host = NSHostingView(rootView: TextPane(text: source).frame(width: 560, height: 470))
+        host.frame = NSRect(x: 0, y: 0, width: 560, height: 470)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+        let it = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: it)
+        try XCTUnwrap(it.representation(using: .png, properties: [:])).write(to: URL(filePath: out).appending(path: "text-pane.png"))
     }
 
     /// Pictures of the text view, to look at: `BLAZE_TEXT_SHOTS=folder`, and `BLAZE_TEXT_FILES` with files in it, separated by colons.
