@@ -408,6 +408,49 @@ mod tests {
         }
     }
 
+    /// Edit > Select All and Copy, chosen with the mouse while somebody types in the field, are about its words and not about the
+    /// page (Codex, 2027-01-01).
+    #[test]
+    fn the_edit_menu_is_about_the_field_while_it_has_the_keys() {
+        use crate::search_keys::for_a_field;
+        use blaze_app_core::action::Action;
+        let field = FindField {
+            words: "two".into(),
+            said: "1 of 3".into(),
+            finds: true,
+            focused: true,
+            anew: false,
+        };
+        let all = for_a_field(Action::SelectAll).expect("it's the field's");
+        let copy = for_a_field(Action::Copy).expect("it's the field's");
+        assert!(
+            for_a_field(Action::Undo).is_none(),
+            "it names what it undoes"
+        );
+        let typed = vec![egui::Event::Text("x".into())];
+        let (_, actions) = run_find(
+            &field,
+            1000.,
+            vec![vec![], vec![], vec![all.clone()], typed],
+        );
+        let heard = |a: &PanelAction| matches!(a, PanelAction::TextFind(words) if words == "x");
+        assert!(
+            actions.iter().any(heard),
+            "what's typed takes the place of all"
+        );
+        let (ctx, _) = run_find(&field, 1000., vec![vec![], vec![], vec![all]]);
+        let input = egui::RawInput {
+            screen_rect: Some(ctx.screen_rect()),
+            events: vec![copy],
+            ..Default::default()
+        };
+        let at = (0., egui::pos2(988., 72.));
+        let out = ctx.run(input, |ctx| {
+            find(ctx, &Palette::new(true), 230, at, &field, &mut Vec::new())
+        });
+        assert_eq!(out.platform_output.copied_text, "two");
+    }
+
     #[test]
     fn what_is_typed_and_clicked_in_the_field_is_heard() {
         let field = FindField {

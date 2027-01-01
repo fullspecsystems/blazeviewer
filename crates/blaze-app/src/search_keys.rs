@@ -78,6 +78,24 @@ pub fn for_core(
     !focused || route(pressed, code, mods.ctrl, mods.alt, has_text) == SearchKey::App
 }
 
+/// What the overlay's field hears for a command from the menu, while somebody types in it: Select All and Copy are about its words
+/// then, as their keys are. They were about the page or the photo (Codex, 2027-01-01). `None`: the command isn't a field's. Undo
+/// isn't, as the menu names what it undoes.
+pub fn for_a_field(action: blaze_app_core::action::Action) -> Option<egui::Event> {
+    use blaze_app_core::action::Action;
+    match action {
+        Action::Copy => Some(egui::Event::Copy),
+        Action::SelectAll => Some(egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }),
+        _ => None,
+    }
+}
+
 /// Where `code` goes while the search field has the focus.
 pub fn route(pressed: bool, code: KeyCode, ctrl: bool, alt: bool, has_text: bool) -> SearchKey {
     if !pressed {

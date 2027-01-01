@@ -2377,17 +2377,39 @@ impl App {
         self.refresh_browse_menu();
     }
 
-    /// Edit ▸ Check All by the photo, Select All while Browse or a text field has the keys (the owner, 2026-12-30). muda
+    /// Edit ▸ Check All by the photo, Select All by a text and while Browse or a field has the keys (the owner, 2026-12-30). muda
     /// has no hook for a menu that's about to open, so it's kept in step as the keys move.
     fn refresh_all_label(&mut self) {
         let rows_or_text =
-            self.browse_keys() || self.types_in_a_field() || self.browse_filter_typing();
+            self.browse_keys() || self.a_field_has_the_keys() || self.text_is_shown();
         if self.all_label_shown != Some(rows_or_text) {
             if let Some(items) = &self.selection_items {
                 items.set_all_label(&self.core.keymap, rows_or_text);
                 self.all_label_shown = Some(rows_or_text);
             }
         }
+    }
+
+    /// Somebody types in a field that the overlay draws: Find's, the transcript's search or one of Browse's as egui draws it.
+    fn a_field_has_the_keys(&self) -> bool {
+        self.types_in_a_field() || self.browse_filter_typing()
+    }
+
+    /// Select All and Copy from the menu go to the field that somebody types in. Whether this was one of them.
+    fn field_hears(&mut self, action: Action) -> bool {
+        // A press that the panels haven't heard of can have moved the keys.
+        if self.unseen.waits() {
+            self.panels_catch_up();
+        }
+        let Some(event) = search_keys::for_a_field(action).filter(|_| self.a_field_has_the_keys())
+        else {
+            return false;
+        };
+        if let Some(overlay) = self.egui_overlay.as_mut() {
+            overlay.give(event);
+        }
+        self.browse_redraw();
+        true
     }
 
     /// The native menu's items that go with Browse, when they've changed: with either pane (no native menu on Linux).
@@ -4721,6 +4743,9 @@ impl App {
     /// the menu and the keyboard share one dispatcher, so they can never drift. The
     /// id→`MenuAction` mapping is the pure, unit-tested `menu::action_for`.
     fn dispatch_menu(&mut self, action: MenuAction) {
+        if self.field_hears(action.to_action()) {
+            return;
+        }
         // Everything but what the shell does itself goes to the core as the menu's, which asks Browse first, as the Mac's
         // menus do: File ▸ Delete deleted the photo on screen while a folder was selected in Browse (Armin, 2026-12-30).
         if !menu::shell_runs(action) {

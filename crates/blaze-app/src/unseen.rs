@@ -31,9 +31,14 @@ impl Unseen {
         self.0 = false;
     }
 
+    /// Whether there's such a press.
+    pub fn waits(&self) -> bool {
+        self.0
+    }
+
     /// Whether the panels have to be drawn before this event: a key going down, or a word from an input method.
     pub fn before(&self, event: &WindowEvent) -> bool {
-        self.0
+        self.waits()
             && matches!(
                 event,
                 WindowEvent::KeyboardInput {
