@@ -316,7 +316,14 @@ impl AppCore {
     ///   for its new size, a long one from its top, and the old picture stays up until then.
     /// - Pieces that are being drawn in the old look are stopped, and any that were already on
     ///   their way are dropped when they arrive ([`Self::scene_still_outdated`]).
+    ///
+    /// Browse has small pictures of its own, and it may be in another folder than the viewer: its pieces are made anew as well,
+    /// whatever the viewer has.
     pub(crate) fn redraw_scene_art(&mut self) {
+        self.browse.tiles.art_look = blaze_decode::look_generation();
+        self.browse
+            .tiles
+            .refresh_where(crate::scene_art::is_art_name);
         let source = Arc::clone(&self.source);
         let is_piece = |item: usize| {
             let kind = || crate::video::item_kind(source.as_ref(), item);

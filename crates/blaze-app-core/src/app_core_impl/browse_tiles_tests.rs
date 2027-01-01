@@ -274,6 +274,50 @@ fn a_changed_file(facts_come_along: bool) {
     assert_ne!(core.browse_tile(1).unwrap().key, before);
 }
 
+/// Another look for ANSI art is another shape for every piece, in Browse's own small pictures too. They were made once and
+/// kept, so the grid showed pieces in the old look beside a viewer in the new one, most plainly where Browse is in another
+/// folder than the viewer and the viewer has no piece at all (the review of 2027-01-01). The pieces' tiles are made anew,
+/// the old ones stay until then, and no photo's tile is touched.
+#[test]
+fn another_look_for_ansi_art_makes_the_pieces_tiles_anew() {
+    use crate::settings::AnsiArtLook;
+    let _look = blaze_decode::force_scene_look(
+        blaze_decode::SceneLook::AsFile,
+        blaze_decode::SceneIce::AsFile,
+    );
+    let (_dir, root) = tree(&["trip/a.jpg", "art/b.jpg", "art/p.ans"]);
+    let (mut core, made) = browsing(&root);
+    core.browse_to(root.join("art"));
+    settle(&mut core);
+    look(&mut core, 0..=1, 128);
+    assert_eq!(has_tile(&core), [true, true]);
+    let count = |name: &str| made.lock().unwrap().iter().filter(|n| *n == name).count();
+    assert_eq!((count("b.jpg"), count("p.ans")), (1, 1));
+    let before = (
+        core.browse_tile(0).unwrap().key,
+        core.browse_tile(1).unwrap().key,
+    );
+
+    core.set_ansi_art_look(AnsiArtLook::Square);
+    assert!(
+        core.browse_tile(1).is_some(),
+        "the old one stays until the new one is there"
+    );
+    finish(&mut core);
+    assert_eq!((count("b.jpg"), count("p.ans")), (1, 2));
+    let after = (
+        core.browse_tile(0).unwrap().key,
+        core.browse_tile(1).unwrap().key,
+    );
+    assert_eq!(after.0, before.0, "the photo's is the one it was");
+    assert_ne!(after.1, before.1);
+
+    // The same choice again is no change, and nothing is made.
+    core.set_ansi_art_look(AnsiArtLook::Square);
+    finish(&mut core);
+    assert_eq!((count("b.jpg"), count("p.ans")), (1, 2));
+}
+
 /// The strip and Browse at once, both with more in view than there's room for: together they never hold more than the
 /// strip did alone.
 #[test]
