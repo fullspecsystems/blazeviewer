@@ -521,8 +521,8 @@ impl Set<'_> {
         (n, byte)
     }
 
-    /// The link whose letters are at a place of the window.
-    pub fn link_at(&mut self, at: usize, off: f32, place: Pos2) -> Option<u32> {
+    /// The link or the picture whose letters are at a place of the window.
+    pub fn letters_at(&mut self, at: usize, off: f32, place: Pos2) -> Option<Letters> {
         let x = place.x - self.look.page.left() - self.look.left;
         let all = self.in_sight(at, off, place.y + 1.0);
         let (n, y, laid) = all.last()?;
@@ -537,8 +537,9 @@ impl Set<'_> {
             let parts = row.line.parts(l.from.max(row.from), l.to.min(row.to));
             (parts.iter()).any(|(a, b)| (*a..*b).contains(&(x - cell.x)))
         };
-        let links = piece.letters_in(row.from, row.to).iter();
-        links.filter(|l| l.link.is_some()).find(has)?.link
+        let all = piece.letters_in(row.from, row.to).iter();
+        let click = |l: &&Letters| l.link.is_some() || l.picture.is_some();
+        all.filter(click).find(has).copied()
     }
 }
 

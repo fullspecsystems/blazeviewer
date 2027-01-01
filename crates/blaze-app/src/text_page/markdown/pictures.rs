@@ -11,6 +11,7 @@ use blaze_app_core::text_file::markdown;
 use blaze_decode::{DecodedImage, FitBox, PixelFormat};
 
 use super::super::Wake;
+use super::near::is_here;
 
 /// The longest side that's kept of a picture.
 const SIDE: u32 = 1600;
@@ -24,6 +25,8 @@ pub enum State {
     New,
     /// It's being read, or there's nothing to show.
     Asked,
+    /// It's in the cloud or on a server, and only somebody's click brings it here.
+    Waits,
     /// With so many bytes.
     Here(usize),
     /// It had so many, and had to make room.
@@ -61,6 +64,8 @@ pub struct File {
     /// It's as large as its text says, in points, and has to be drawn again for another screen.
     drawn: bool,
     stale: bool,
+    /// Somebody has clicked its name.
+    fetch: bool,
 }
 
 impl File {
@@ -72,6 +77,7 @@ impl File {
             enough: 0,
             drawn: false,
             stale: false,
+            fetch: false,
         }
     }
 
@@ -130,11 +136,20 @@ impl Made {
     }
 }
 
+/// Why there's no picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Not {
+    /// Reading it would be a download.
+    Here,
+    /// It isn't in the page's folder, or it's no picture that Blaze can show.
+    Shown,
+}
+
 /// The one that's being read: its number, and for which scale of the window.
 struct Coming {
     file: usize,
     scale: f32,
-    made: Receiver<Option<Made>>,
+    made: Receiver<Result<Made, Not>>,
 }
 
 /// All pictures of one page.
@@ -181,25 +196,46 @@ impl Pictures {
         }
     }
 
-    /// The one that has come now, and whether it has another size than it had.
-    pub fn take(&mut self) -> Option<(usize, Made, bool)> {
+    /// The file of this place, if it waits for a click.
+    pub fn waiting(&self, place: usize) -> Option<usize> {
+        let waits = |n: &usize| self.files[*n].state == State::Waits;
+        self.file_of(place).filter(waits)
+    }
+
+    /// Somebody wants this file to be read, wherever it is.
+    pub fn fetch(&mut self, file: usize) {
+        let file = &mut self.files[file];
+        if file.state == State::Waits {
+            (file.state, file.fetch) = (State::New, true);
+        }
+    }
+
+    /// The one that has come now, and whether it has another size than it had. `Not::Here`: one waits for a click now.
+    pub fn take(&mut self) -> Option<Result<(usize, Made, bool), Not>> {
         let coming = self.coming.as_ref()?;
         let made = match coming.made.try_recv() {
             Err(TryRecvError::Empty) => return None,
-            got => got.ok().flatten(),
+            got => got.unwrap_or(Err(Not::Shown)),
         };
         let (n, scale) = (coming.file, coming.scale);
         self.coming = None;
         let file = &mut self.files[n];
-        let Some(made) = made else {
-            // What was there before can't be made any better.
-            file.enough = u32::MAX;
-            return None;
+        let made = match made {
+            Ok(made) => made,
+            Err(Not::Here) if file.size.is_none() => {
+                file.state = State::Waits;
+                return Some(Err(Not::Here));
+            }
+            Err(_) => {
+                // What was there before can't be made any better.
+                file.enough = u32::MAX;
+                return None;
+            }
         };
         let other = file.size != Some(made.size);
         (file.size, file.drawn, file.enough) = (Some(made.size), made.drawn, 0);
         file.stale = made.drawn && scale != self.scale;
-        Some((n, made, other))
+        Some(Ok((n, made, other)))
     }
 
     /// The widest that each file near the screen is drawn there, as `wide` says it for a place.
@@ -257,7 +293,7 @@ impl Pictures {
             match file.state {
                 State::New => sum < most,
                 State::Gone(bytes) => sum + bytes <= most,
-                State::Asked => false,
+                State::Asked | State::Waits => false,
                 State::Here(bytes) => {
                     sum += bytes;
                     file.stale
@@ -314,10 +350,11 @@ impl Pictures {
             };
             let (give, made) = std::sync::mpsc::channel();
             let (folder, wake, scale) = (folder.to_path_buf(), wake.clone(), self.scale);
+            let fetch = self.files[n].fetch;
             let started = std::thread::Builder::new()
                 .name("text-picture".into())
                 .spawn(move || {
-                    let _ = give.send(read(&folder, &file, scale));
+                    let _ = give.send(read(&folder, &file, scale, fetch));
                     wake();
                 });
             if started.is_ok() {
@@ -342,15 +379,22 @@ impl Pictures {
     }
 }
 
-/// On a thread of its own. Only a file that's really in the folder, and here and not in the cloud.
-fn read(folder: &Path, file: &Path, scale: f32) -> Option<Made> {
+/// On a thread of its own. Only a file that's really in the folder, and here, unless somebody has asked for it.
+fn read(folder: &Path, file: &Path, scale: f32, fetch: bool) -> Result<Made, Not> {
     if !markdown::is_inside(folder, file) {
-        return None;
+        return Err(Not::Shown);
     }
-    let about = std::fs::metadata(file).ok()?;
-    if !about.is_file() || about.len() > LARGEST || blaze_app_core::is_only_in_the_cloud(&about) {
-        return None;
+    let about = std::fs::metadata(file).map_err(|_| Not::Shown)?;
+    if !about.is_file() || about.len() > LARGEST {
+        return Err(Not::Shown);
     }
+    if !fetch && !is_here(file, &about) {
+        return Err(Not::Here);
+    }
+    decode(file, scale).ok_or(Not::Shown)
+}
+
+fn decode(file: &Path, scale: f32) -> Option<Made> {
     let open = |wide: u32, high: u32| {
         let fit = FitBox {
             max_width: wide,
@@ -456,7 +500,7 @@ mod tests {
     }
 
     /// As if it was being read, and has come.
-    fn come(pictures: &mut Pictures, file: usize, made: Option<Made>, scale: f32) {
+    fn come(pictures: &mut Pictures, file: usize, made: Result<Made, Not>, scale: f32) {
         let (give, receive) = std::sync::mpsc::channel();
         give.send(made).unwrap();
         pictures.coming = Some(Coming {
@@ -558,8 +602,8 @@ mod tests {
         let mut pictures = Pictures::new(places);
         assert_eq!((pictures.places.len(), pictures.files.len()), (300, 2));
         assert_eq!(pictures.wanted(&(0..2_000), MOST), [0, 1]);
-        come(&mut pictures, 1, Some(red(40, 20)), 0.0);
-        let (n, made, other) = pictures.take().unwrap();
+        come(&mut pictures, 1, Ok(red(40, 20)), 0.0);
+        let (n, made, other) = pictures.take().unwrap().unwrap();
         pictures.keep(n, made, &[]);
         assert!(other && n == 1);
         assert_eq!(pictures.size_of(7), Some((40, 20)));
@@ -584,8 +628,8 @@ mod tests {
             });
             (all, asked)
         };
-        come(&mut pictures, 0, Some(red(1600, 400)), 0.0);
-        let (n, made, _) = pictures.take().unwrap();
+        come(&mut pictures, 0, Ok(red(1600, 400)), 0.0);
+        let (n, made, _) = pictures.take().unwrap().unwrap();
         let (now, asked) = widths(&pictures, [100.0, 300.5, 900.0]);
         assert_eq!((now.as_slice(), asked), (&[(0, 301)][..], vec![0, 1]));
         let made = pictures.keep(n, made, &now);
@@ -599,14 +643,14 @@ mod tests {
         assert_eq!(pictures.wanted(&screen, MOST), [0]);
         assert_eq!(pictures.files[0].state, here, "it stays until then");
         // All of it has come, and it can't get any better.
-        come(&mut pictures, 0, Some(red(1600, 400)), 0.0);
-        let (n, made, other) = pictures.take().unwrap();
+        come(&mut pictures, 0, Ok(red(1600, 400)), 0.0);
+        let (n, made, other) = pictures.take().unwrap().unwrap();
         assert!(!other);
         pictures.files[0].stale = false;
         assert_eq!(pictures.keep(n, made, &[(0, 900)]).pixels, (1600, 400));
         assert!(widths(&pictures, [1600.0; 3]).0.is_empty());
         // Or the file is gone by now.
-        come(&mut pictures, 0, None, 0.0);
+        come(&mut pictures, 0, Err(Not::Shown), 0.0);
         assert!(pictures.take().is_none());
         assert!(matches!(pictures.files[0].state, State::Here(_)));
     }
@@ -621,8 +665,8 @@ mod tests {
         };
         pictures.at_scale(1.0);
         for (n, made) in [(0, drawing(30)), (1, red(30, 30))] {
-            come(&mut pictures, n, Some(made), 1.0);
-            let (n, made, _) = pictures.take().unwrap();
+            come(&mut pictures, n, Ok(made), 1.0);
+            let (n, made, _) = pictures.take().unwrap().unwrap();
             pictures.keep(n, made, &[(n, 30)]);
         }
         pictures.at_scale(1.0);
@@ -633,8 +677,8 @@ mod tests {
         // The window was moved on while it was being read.
         pictures.at_scale(1.5);
         pictures.files[0].stale = false;
-        come(&mut pictures, 0, Some(drawing(60)), 2.0);
-        let (_, _, other) = pictures.take().unwrap();
+        come(&mut pictures, 0, Ok(drawing(60)), 2.0);
+        let (_, _, other) = pictures.take().unwrap().unwrap();
         assert!(other && pictures.files[0].stale);
     }
 
@@ -649,6 +693,41 @@ mod tests {
     }
 
     #[test]
+    fn one_that_waits_is_read_when_somebody_asks() {
+        let mut pictures = all(&[State::Asked; 2]);
+        come(&mut pictures, 0, Err(Not::Here), 1.0);
+        assert_eq!(pictures.take(), Some(Err(Not::Here)));
+        assert_eq!((pictures.waiting(0), pictures.waiting(1)), (Some(0), None));
+        assert!(pictures.wanted(&(0..1000), MOST).is_empty());
+        pictures.fetch(1);
+        pictures.fetch(0);
+        assert_eq!(pictures.wanted(&(0..1000), MOST), [0]);
+        assert!(pictures.files[0].fetch && !pictures.files[1].fetch);
+    }
+
+    /// As OneDrive marks a file that's only in the cloud. This one is here, but its mark says that reading it would be a download.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_the_cloud_waits() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const OFFLINE: u32 = 0x1000;
+        let page = std::env::temp_dir().join(format!("blaze-md-cloud-{}", std::process::id()));
+        std::fs::create_dir_all(&page).unwrap();
+        let file = page.join("far.ppm");
+        let mut new = std::fs::OpenOptions::new();
+        let made = new.write(true).create_new(true).attributes(OFFLINE);
+        std::io::Write::write_all(&mut made.open(&file).unwrap(), b"P6 1 1 255\n\xFF\x00\x00")
+            .unwrap();
+        let (looked, asked) = (
+            read(&page, &file, 2.0, false),
+            read(&page, &file, 2.0, true),
+        );
+        std::fs::remove_dir_all(&page).unwrap();
+        assert_eq!(looked, Err(Not::Here));
+        assert_eq!(asked.unwrap().size, (1, 1));
+    }
+
+    #[test]
     fn a_picture_from_elsewhere_isnt_read() {
         let dir = std::env::temp_dir().join(format!("blaze-md-pictures-{}", std::process::id()));
         let page = dir.join("page");
@@ -659,13 +738,13 @@ mod tests {
         std::fs::write(dir.join("out.ppm"), red).unwrap();
         let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='30' height='20'><rect width='30' height='20'/></svg>";
         std::fs::write(page.join("in.svg"), svg).unwrap();
-        let drawn = read(&page, &page.join("in.svg"), 2.0);
-        let inside = read(&page, &page.join("in.ppm"), 2.0);
-        let outside = read(&page, &dir.join("out.ppm"), 2.0);
-        let up = read(&page, &page.join("..").join("out.ppm"), 2.0);
+        let drawn = read(&page, &page.join("in.svg"), 2.0, false);
+        let inside = read(&page, &page.join("in.ppm"), 2.0, false);
+        let outside = read(&page, &dir.join("out.ppm"), 2.0, false);
+        let up = read(&page, &page.join("..").join("out.ppm"), 2.0, false);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(drawn.unwrap().size, (60, 40), "in points");
         assert_eq!(inside.unwrap().levels, [vec![255, 0, 0, 255]]);
-        assert_eq!((outside, up), (None, None));
+        assert_eq!((outside, up), (Err(Not::Shown), Err(Not::Shown)));
     }
 }

@@ -4,6 +4,7 @@
 
 mod find;
 mod lay;
+mod near;
 mod paint;
 mod pictures;
 mod roll;
@@ -23,7 +24,7 @@ use egui::{pos2, Pos2, Rect, TextureId};
 use super::fonts::Opened;
 use super::Wake;
 use lay::{Cache, Look, Set};
-use pictures::{Made, Pictures};
+use pictures::{Made, Not, Pictures};
 use roll::Roll;
 use sheet::{Sheet, PICTURE};
 
@@ -33,10 +34,19 @@ const WAIT: Duration = Duration::from_millis(500);
 /// A piece of the page, and a byte of its text.
 pub type Spot = (usize, u32);
 
-/// A link under the mouse.
+/// What a click does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Click {
+    /// Follow this link of [`Sheet::links`].
+    Link(u32),
+    /// Bring this file of the pictures here.
+    Fetch(usize),
+}
+
+/// A link under the mouse, or a picture that waits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Hover {
-    link: u32,
+    click: Click,
     at: Pos2,
     since: Instant,
     says: bool,
@@ -83,7 +93,7 @@ pub struct Markdown {
     gone: Vec<TextureId>,
     hover: Option<Hover>,
     /// The link that the button went down on.
-    pressed: Option<u32>,
+    pressed: Option<Click>,
     /// It has to be drawn again.
     dirty: bool,
 }
@@ -277,7 +287,11 @@ impl Markdown {
             return;
         };
         self.pictures.at_scale(look.scale);
-        let come = self.pictures.take();
+        let come = self.pictures.take().and_then(|come| {
+            // The name of one that waits is drawn as a link.
+            self.dirty |= come == Err(Not::Here);
+            come.ok()
+        });
         if let Some((n, _, true)) = come {
             self.make_room(font, n);
         }
@@ -337,20 +351,24 @@ impl Markdown {
         })
     }
 
-    fn link_at(&mut self, font: &mut Opened, at: Pos2) -> Option<u32> {
+    /// A picture that waits comes first, and its link when it's here.
+    fn click_at(&mut self, font: &mut Opened, at: Pos2) -> Option<Click> {
         let look = self.look.filter(|l| l.page.contains(at))?;
         let (first, off) = (self.roll.at, self.roll.off);
         let at = pos2(at.x, at.y - look.page.min.y);
-        self.with(font, |_, set, _| set.link_at(first, off, at))?
+        let letters = self.with(font, |_, set, _| set.letters_at(first, off, at))??;
+        let waits = |n: u32| self.pictures.waiting(n as usize);
+        let fetch = letters.picture.and_then(waits).map(Click::Fetch);
+        fetch.or(letters.link.map(Click::Link))
     }
 
     /// The mouse is here, and holds nothing.
     pub fn hovers(&mut self, font: &mut Opened, at: Pos2, now: Instant) {
-        let link = self.link_at(font, at);
-        if link != self.hover.map(|h| h.link) {
+        let click = self.click_at(font, at);
+        if click != self.hover.map(|h| h.click) {
             self.dirty |= self.hover.is_some_and(|h| h.says);
-            self.hover = link.map(|link| Hover {
-                link,
+            self.hover = click.map(|click| Hover {
+                click,
                 at,
                 since: now,
                 says: false,
@@ -383,7 +401,7 @@ impl Markdown {
 
     /// The button went down. `clicks`: 2 for a word, and 3 for a paragraph.
     pub fn press(&mut self, font: &mut Opened, at: Pos2, clicks: u32, extend: bool) {
-        self.pressed = self.link_at(font, at).filter(|_| clicks == 1 && !extend);
+        self.pressed = self.click_at(font, at).filter(|_| clicks == 1 && !extend);
         let Some(spot) = self.spot_at(font, at) else {
             return;
         };
@@ -434,9 +452,18 @@ impl Markdown {
 
     /// The button is up again. Returns where the link leads that was clicked.
     pub fn release(&mut self, font: &mut Opened, at: Pos2) -> Option<String> {
-        let link = self.pressed.take()?;
-        let same = self.selected().is_none() && self.link_at(font, at) == Some(link);
-        same.then(|| self.sheet.links[link as usize].clone())
+        let click = self.pressed.take()?;
+        if self.selected().is_some() || self.click_at(font, at) != Some(click) {
+            return None;
+        }
+        match click {
+            Click::Link(link) => Some(self.sheet.links[link as usize].clone()),
+            Click::Fetch(file) => {
+                self.pictures.fetch(file);
+                (self.hover, self.dirty) = (None, true);
+                None
+            }
+        }
     }
 
     /// The button that went down on a link won't come up there.

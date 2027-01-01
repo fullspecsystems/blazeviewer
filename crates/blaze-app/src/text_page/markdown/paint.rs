@@ -13,7 +13,7 @@ use super::super::{over, ATLAS};
 use super::lay::{self, Laid, Look};
 use super::pictures::Made;
 use super::sheet::{Letters, Piece, Shape};
-use super::{Markdown, Spot, Texture};
+use super::{Click, Markdown, Spot, Texture};
 use blaze_app_core::text_file::theme;
 
 /// The longest address that shows under the mouse, in letters.
@@ -193,8 +193,11 @@ impl Markdown {
             jobs.push(job(look.page, mesh));
         }
         let tip = self.hover.filter(|h| h.says).map(|h| {
-            let link = self.sheet.links[h.link as usize].as_str();
-            address(pen.font, pen.atlas, link, h.at, &look, &ink)
+            let words = match h.click {
+                Click::Link(link) => self.sheet.links[link as usize].as_str(),
+                Click::Fetch(_) => "This picture isn't on this computer. Click to load it.",
+            };
+            address(pen.font, pen.atlas, words, h.at, &look, &ink)
         });
         jobs.extend(tip.into_iter().flatten().map(|m| job(look.page, m)));
         jobs
@@ -342,7 +345,7 @@ impl Markdown {
             }
             let past = piece.letters.partition_point(|l| l.to <= at);
             match piece.letters.get(past).filter(|l| l.from <= at) {
-                Some(l) => colour_of(l, ink, plain),
+                Some(l) => self.colour_of(l, ink, plain),
                 None => plain,
             }
         };
@@ -369,8 +372,8 @@ impl Markdown {
                     }
                     let hair = (look.size / 15.0).round().max(1.0);
                     let px = look.manner(piece).px;
-                    let colour = colour_of(l, ink, plain);
-                    if l.link.is_some() {
+                    let colour = self.colour_of(l, ink, plain);
+                    if l.link.is_some() || self.waits(l.picture) {
                         let y = (baseline + 0.12 * px).round();
                         for (a, b) in row.line.parts(from, to) {
                             pen.line(x + a, y, x + b, y + hair, colour);
@@ -384,6 +387,23 @@ impl Markdown {
                     }
                 }
             }
+        }
+    }
+
+    /// Only a click brings this picture here.
+    fn waits(&self, picture: Option<u32>) -> bool {
+        picture.is_some_and(|n| self.pictures.waiting(n as usize).is_some())
+    }
+
+    fn colour_of(&self, l: &Letters, ink: &Ink, plain: Color32) -> Color32 {
+        if let Some(colours) = l.colours {
+            return ink.of(colours[usize::from(ink.dark)]);
+        }
+        match (l.link, l.picture) {
+            (Some(_), _) => ink.link,
+            (None, Some(_)) if self.waits(l.picture) => ink.link,
+            (None, Some(_)) => ink.pale(0.6),
+            (None, None) => plain,
         }
     }
 
@@ -405,7 +425,11 @@ impl Markdown {
         let Some((wide, high)) = self.size_of(picture) else {
             let px = (0.9 * look.size).round();
             let bottom = baseline + 0.1 * look.size;
-            return pen.sign(Icon::Image, left, bottom, px, ink.pale(0.6));
+            let colour = match self.waits(Some(picture)) {
+                true => ink.link,
+                false => ink.pale(0.6),
+            };
+            return pen.sign(Icon::Image, left, bottom, px, colour);
         };
         let file = self.pictures.file_of(picture as usize);
         // One that had to go for a while leaves its room.
@@ -416,17 +440,6 @@ impl Markdown {
         let high = (high as f32 * (right - left) / wide as f32).round();
         let area = Rect::from_min_max(pos2(left, baseline - high), pos2(right, baseline));
         pictures.push((area, texture.id));
-    }
-}
-
-fn colour_of(l: &Letters, ink: &Ink, plain: Color32) -> Color32 {
-    if let Some(colours) = l.colours {
-        return ink.of(colours[usize::from(ink.dark)]);
-    }
-    match (l.link, l.picture) {
-        (Some(_), _) => ink.link,
-        (None, Some(_)) => ink.pale(0.6),
-        (None, None) => plain,
     }
 }
 

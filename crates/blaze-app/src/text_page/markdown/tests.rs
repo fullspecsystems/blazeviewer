@@ -127,6 +127,35 @@ fn a_link_is_followed_when_the_button_comes_up_on_it() {
     assert!(b.page.copied().unwrap().contains(" and a "));
 }
 
+/// Nobody's download begins because a page is looked at. A click on the picture's name begins it, and the next one follows the link around it.
+#[test]
+fn a_picture_that_waits_comes_with_a_click() {
+    use pictures::State;
+    let text = "![a tree](tree.png) and [![a badge](badge.png)](https://example.com)";
+    let Some(mut b) = bench(text, 1600.0, 2400.0) else {
+        return;
+    };
+    let states = |b: &Bench| (b.page.pictures.files.iter().map(|f| f.state)).collect::<Vec<_>>();
+    let link = Some("https://example.com".to_string());
+    assert_eq!(b.click("a tree", 1), None);
+    assert_eq!(b.click("a badge", 1), link);
+    assert_eq!(states(&b), [State::New; 2]);
+    for file in &mut b.page.pictures.files {
+        file.state = State::Waits;
+    }
+    let tree = b.at("a tree");
+    b.page.hovers(&mut b.font, tree, Instant::now());
+    assert!(b.page.is_on_link());
+    assert_eq!(b.click("and", 1), None);
+    assert_eq!(b.click("a tree", 2), None, "a word is selected");
+    assert_eq!(states(&b), [State::Waits; 2]);
+    assert_eq!(b.click("a tree", 1), None);
+    assert_eq!(states(&b), [State::New, State::Waits]);
+    assert_eq!(b.click("a badge", 1), None);
+    assert_eq!(states(&b), [State::New; 2]);
+    assert_eq!(b.click("a badge", 1), link);
+}
+
 #[test]
 fn a_links_address_shows_after_a_moment() {
     let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {
