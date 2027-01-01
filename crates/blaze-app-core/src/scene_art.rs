@@ -431,8 +431,8 @@ pub fn diz_from(bytes: &[u8]) -> Option<Diz> {
     })
 }
 
-/// The largest file that's read whole to see whether it's a screen's memory: 4,000 rows of 160
-/// columns, which is as far as `blaze_ansi::looks_like_binary_text` goes.
+/// The largest file that may be a screen's memory: 4,000 rows of 160 columns, which is as far
+/// as `blaze_ansi::looks_like_binary_text` goes.
 const WHOLE: u64 = 4000 * 320;
 /// Past this a `.bin` isn't scene art, whatever its record says: no piece comes near it.
 const LARGEST: u64 = 16 << 20;
@@ -445,13 +445,11 @@ static LOOKED: Mutex<Option<HashMap<PathBuf, (blaze_source::Revision, bool)>>> =
 
 /// Looks into a `.bin` that's neither a karaoke song nor a disc, whether it's scene art: its
 /// record says so, it begins as an XBIN, or it's a screen's memory. If so it's a picture from
-/// now on. Reads at most 1.3 MB, and of a larger file 136 bytes, so only on a worker.
+/// now on. Reads 136 bytes of most files and 24 KB more of a few, so only on a worker: whoever
+/// counts what's in a folder comes by here for every `.bin` in it.
 pub fn look_into_bin(path: &Path) {
     if enabled() {
-        look(path, || {
-            let bytes = sample(path)?;
-            Some(blaze_decode::is_scene_file("a.bin", &bytes))
-        });
+        look(path, || bin_is_art(path).0);
     }
 }
 
@@ -516,30 +514,69 @@ fn look(path: &Path, is_art: impl FnOnce() -> Option<bool>) {
     looked.insert(path.to_path_buf(), (now, is_art));
 }
 
-/// What says whether a `.bin` is scene art: all of a file small enough to be a screen's memory,
-/// and of a larger one its first bytes and its last 128, with nothing in between.
-fn sample(path: &Path) -> Option<Vec<u8>> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let about = file.metadata().ok()?;
-    let len = about.len();
-    if !about.is_file() || len == 0 {
-        return None;
-    }
+/// Whether the `.bin` at `path` is scene art, and how many bytes were read to say so. As little
+/// as will do, in this order:
+///
+/// 1. Its size: past 16 MB it's no piece, and nothing is read.
+/// 2. Its first 8 bytes and its last 128: an XBIN begins with its name, and a record at the
+///    end says what the file is.
+/// 3. Without either it has to be a screen's memory, which is whole rows of 160 columns: its
+///    size says whether it can be. Most files stop here.
+/// 4. Then what it's made of (`blaze_ansi::looks_like_binary_text`): all of a file of up to
+///    three screens, and of a longer one a screen from its top, its middle and its end.
+///
+/// `None`: nothing can be said, as for a file that's empty or can't be read just now.
+fn bin_is_art(path: &Path) -> (Option<bool>, u64) {
+    use blaze_decode::blaze_ansi;
+    /// A row of 160 columns, and a screen of 25 of them.
+    const ROW: u64 = 320;
+    const SCREEN: u64 = 25 * ROW;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return (None, 0);
+    };
+    let len = match file.metadata() {
+        Ok(about) if about.is_file() && about.len() > 0 => about.len(),
+        _ => return (None, 0),
+    };
     if len > LARGEST {
-        // No piece is that large: nothing of it is read, and the answer is no.
-        return Some(Vec::new());
+        return (Some(false), 0);
     }
-    if len <= WHOLE {
-        let mut all = Vec::with_capacity(len as usize);
-        file.take(WHOLE).read_to_end(&mut all).ok()?;
-        return Some(all);
+    let mut read = 0u64;
+    let mut part = |file: &mut std::fs::File, from: u64, len: u64| -> Option<Vec<u8>> {
+        let mut bytes = vec![0u8; len as usize];
+        file.seek(SeekFrom::Start(from)).ok()?;
+        file.read_exact(&mut bytes).ok()?;
+        read += len;
+        Some(bytes)
+    };
+    let ends =
+        part(&mut file, 0, len.min(8)).zip(part(&mut file, len.saturating_sub(128), len.min(128)));
+    let Some((head, tail)) = ends else {
+        return (None, read);
+    };
+    if blaze_decode::record_says_art(&tail) || blaze_ansi::is_xbin(&head) {
+        return (Some(true), read);
     }
-    // The start says whether it's an XBIN, and the end has the record.
-    let mut ends = vec![0u8; 8 + 128];
-    file.read_exact(&mut ends[..8]).ok()?;
-    file.seek(SeekFrom::End(-128)).ok()?;
-    file.read_exact(&mut ends[8..]).ok()?;
-    Some(ends)
+    if !len.is_multiple_of(ROW) || len > WHOLE {
+        return (Some(false), read);
+    }
+    let parts = match len <= 3 * SCREEN {
+        true => vec![(0, len)],
+        // A screen from its top, its middle and its end.
+        false => vec![
+            (0, SCREEN),
+            ((len / 2 / ROW) * ROW, SCREEN),
+            (len - SCREEN, SCREEN),
+        ],
+    };
+    let mut rows = Vec::new();
+    for (from, len) in parts {
+        match part(&mut file, from, len) {
+            Some(bytes) => rows.extend(bytes),
+            None => return (None, read),
+        }
+    }
+    (Some(blaze_ansi::looks_like_binary_text(&rows)), read)
 }
 
 /// The rows Details shows for a piece, after its size in the window and before the file's.
@@ -1146,6 +1183,47 @@ mod tests {
         assert!(matches!(said, Some(LibraryItemKind::Text(_))));
         look(&ts, || Some(false));
         assert_eq!(classify_library_file(&ts), said);
+    }
+
+    /// Whoever counts what's in a folder looks into every `.bin` in it, so a look has to be
+    /// cheap: the file's size, its first 8 bytes and its last 128 say most of the time, and of
+    /// a file that might be a screen's memory a few screens are read, never all of it. It was
+    /// all of any file up to 1.28 MB: a count of a folder of 100,000 such files asked the
+    /// drive for nearly 100 GiB (the review of 2027-01-01).
+    #[test]
+    fn a_look_into_a_bin_reads_little() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        // A megabyte of zeros, as a program's data is: its size isn't whole rows.
+        let zeros = file("zeros.bin", &vec![0u8; 1 << 20]);
+        assert_eq!(bin_is_art(&zeros), (Some(false), 136));
+        // A megabyte that is whole rows: three screens of it are read.
+        let rows = file("rows.bin", &vec![0u8; 1_024_000]);
+        assert_eq!(bin_is_art(&rows), (Some(false), 136 + 3 * 8000));
+        // A long piece of blocks is still one, by three screens of it.
+        let long = file("long.bin", &[0xDB, 0x1F].repeat(160 * 2000));
+        assert_eq!(bin_is_art(&long), (Some(true), 136 + 3 * 8000));
+        // A screen, and a piece with a record, are read as they were.
+        let screen = file("screen.bin", &[0xDB, 0x1F].repeat(160 * 25));
+        assert_eq!(bin_is_art(&screen), (Some(true), 136 + 8000));
+        use blaze_decode::blaze_ansi::sauce;
+        let mut recorded = b"A\x07".repeat(333);
+        recorded.push(0x1A);
+        recorded.extend(sauce::record(sauce::BINARY_TEXT, 0, [0, 0], 0, ""));
+        let recorded = file("recorded.bin", &recorded);
+        assert_eq!(bin_is_art(&recorded), (Some(true), 136));
+        // Past 16 MB nothing is read at all, and of an empty file nothing can be said.
+        let huge = dir.path().join("huge.bin");
+        std::fs::File::create(&huge)
+            .unwrap()
+            .set_len(LARGEST + 1)
+            .unwrap();
+        assert_eq!(bin_is_art(&huge), (Some(false), 0));
+        assert_eq!(bin_is_art(&file("empty.bin", b"")), (None, 0));
     }
 
     #[test]
