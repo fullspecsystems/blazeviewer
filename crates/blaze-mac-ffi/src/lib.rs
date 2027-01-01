@@ -4856,6 +4856,12 @@ impl AppCoreHandle {
             .is_some()
     }
 
+    /// Reduce Motion was switched on in System Settings, or off: blinking text in scene art
+    /// stands still with it on (task #173). Told at the start and whenever it changes.
+    fn set_reduce_motion(&mut self, reduce: bool) {
+        self.core.set_reduce_motion(reduce);
+    }
+
     /// The display's EDR headroom (max EDR color component value; ≥ 1.0) for the
     /// highlight roll-off — macOS hard-clips above it (unlike Windows' DWM tone-map).
     fn set_edr_headroom(&mut self, headroom: f32) {
@@ -8697,6 +8703,7 @@ mod ffi {
         fn render(&mut self);
         fn wants_edr(&self) -> bool;
         fn set_edr_headroom(&mut self, headroom: f32);
+        fn set_reduce_motion(&mut self, reduce: bool);
     }
 }
 
