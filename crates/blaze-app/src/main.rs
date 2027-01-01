@@ -86,6 +86,8 @@ mod md;
 mod menu;
 mod menu_loop;
 #[cfg(windows)]
+mod menu_native;
+#[cfg(windows)]
 mod motion;
 #[cfg(target_os = "linux")]
 #[path = "motion_linux.rs"]
@@ -4542,6 +4544,7 @@ impl App {
                     let _ = menu.show_for_hwnd(hwnd);
                 } else {
                     let _ = menu.init_for_hwnd(hwnd);
+                    menu_native::watch(hwnd, menu);
                     self.menu_attached = true;
                 }
             } else if self.menu_attached {
@@ -6214,6 +6217,7 @@ impl ApplicationHandler for App {
                     unsafe {
                         let _ = menu.init_for_hwnd(hwnd);
                     }
+                    menu_native::watch(hwnd, menu);
                     self.menu_attached = true;
                 }
             }
@@ -7635,7 +7639,7 @@ impl ApplicationHandler for App {
         if let Some(folder) = self.folder_menu_asked.take() {
             self.show_folder_menu(folder);
         }
-        while let Ok(ev) = muda::MenuEvent::receiver().try_recv() {
+        while let Some(id) = menu_click() {
             // One that was chosen while the question came up.
             if self.dialog.as_ref().is_some_and(|d| d.kind().asks()) {
                 self.menu_state = None;
@@ -7646,25 +7650,25 @@ impl ApplicationHandler for App {
             // verb, so it can't go through `dispatch_menu`: `Action` is the *keyboard's*
             // fixed vocabulary, and a track pick has an argument. Same core call the Mac
             // host's `pickSubtitleTrack` and the playback bar's popover make.
-            if let Some(pick) = menu::folder_pick(ev.id.as_ref()) {
+            if let Some(pick) = menu::folder_pick(id.as_ref()) {
                 self.folder_menu_picked(pick);
-            } else if let Some(row) = menu::subtitle_track_row(ev.id.as_ref()) {
+            } else if let Some(row) = menu::subtitle_track_row(id.as_ref()) {
                 self.core.select_subtitle_row(row);
                 self.menu_state = None;
                 self.subtitle_menu_sig = None;
-            } else if let Some((deck, index)) = menu::title_row(ev.id.as_ref()) {
+            } else if let Some((deck, index)) = menu::title_row(id.as_ref()) {
                 self.core.play_disc_title(deck, index);
                 self.title_menu_state = None;
-            } else if let Some((session, index)) = menu::chapter_row(ev.id.as_ref()) {
+            } else if let Some((session, index)) = menu::chapter_row(id.as_ref()) {
                 self.core.jump_chapter(session, index);
                 // Undo muda's optimistic checkmark until the new frame lands.
                 if let Some(entry) = self.chapter_menu.rows.get(index) {
                     entry.set_checked(self.core.current_chapter() == Some(index));
                 }
-            } else if let Some(row) = menu::speed_row(ev.id.as_ref()) {
+            } else if let Some(row) = menu::speed_row(id.as_ref()) {
                 self.choose_speed(row);
                 self.speed_menu_shows = None; // muda moved the tick by itself
-            } else if let Some(row) = menu::audio_track_row(ev.id.as_ref()) {
+            } else if let Some(row) = menu::audio_track_row(id.as_ref()) {
                 // A Playback ▸ Audio Track row — same shape, but the tick does NOT move
                 // here: the shell attempts the switch and the engine confirms it (#99);
                 // the flyout re-ticks when the report lands. The sig reset is what undoes
@@ -7673,7 +7677,7 @@ impl ApplicationHandler for App {
                 self.select_audio_track(row);
                 self.menu_state = None;
                 self.audio_menu_sig = None;
-            } else if let Some(action) = menu::action_for(ev.id.as_ref()) {
+            } else if let Some(action) = menu::action_for(id.as_ref()) {
                 self.dispatch_menu(action);
                 // muda auto-flips a clicked CheckMenuItem's native checkmark, which can
                 // desync from the real state (e.g. clicking the already-active scale mode
@@ -8374,6 +8378,15 @@ fn drops_arrive(window: &Window) -> bool {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = window.window_handle().map(|h| h.as_raw());
     !matches!(handle, Ok(RawWindowHandle::Wayland(_)))
+}
+
+/// The next click in a menu: the bar's by its place, and a right-click's from muda.
+fn menu_click() -> Option<muda::MenuId> {
+    #[cfg(windows)]
+    if let Some(id) = menu_native::next() {
+        return Some(id);
+    }
+    muda::MenuEvent::receiver().try_recv().ok().map(|e| e.id)
 }
 
 /// The window's Win32 `HWND` as an `isize` (what muda's `init_for_hwnd` expects),

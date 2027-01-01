@@ -305,3 +305,12 @@ fn a_dos_screens_blocks_join() {
     }
     assert!(all[..32].iter().any(|r| r[48..64].contains(&true)), "an A");
 }
+
+#[test]
+fn shift_turns_the_wheel_sideways() {
+    assert_eq!(turned(0.0, -2.0, false), (0.0, -2.0));
+    assert_eq!(turned(0.0, -2.0, true), (-2.0, 0.0), "down is to the right");
+    // A wheel that tilts is sideways already.
+    assert_eq!(turned(1.0, 0.0, false), (1.0, 0.0));
+    assert_eq!(turned(1.0, 0.0, true), (1.0, 0.0));
+}

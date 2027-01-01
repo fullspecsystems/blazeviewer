@@ -851,7 +851,10 @@ impl TextPage {
                     larger(core, y > 0.0);
                 }
             }
-            ScrollDelta::Lines { x, y } => self.wheel(core, x, y),
+            ScrollDelta::Lines { x, y } => {
+                let (x, y) = turned(x, y, core.mods.shift);
+                self.wheel(core, x, y);
+            }
             ScrollDelta::Pixels { x, y } => self.pan(core, x, y),
         }
         true
@@ -904,6 +907,15 @@ fn page_of(frame: &Frame, place: &Place) -> f32 {
         lines => lines as f32,
     };
     (lines - 3.0).max(1.0)
+}
+
+/// By so many notches. With Shift the wheel goes sideways, as in browsers and editors.
+fn turned(x: f32, y: f32, shift: bool) -> (f32, f32) {
+    if shift && x == 0.0 {
+        (y, 0.0)
+    } else {
+        (x, y)
+    }
 }
 
 fn job(clip_rect: Rect, mesh: Mesh) -> ClippedPrimitive {
