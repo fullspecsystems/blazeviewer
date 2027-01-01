@@ -9,10 +9,10 @@ const FILES: [&str; 9] = [
     "trip/a.jpg",
     "trip/day 1/b.jpg",
     "trip/day 1/c.mp4",
-    "trip/day 1/notes.txt",
+    "trip/day 1/notes.docx",
     "trip/day 1/more/d.jpg",
     "trip/day 1/more/e.jpg",
-    "trip/day 2/f.txt",
+    "trip/day 2/f.docx",
     "trip/Blaze Test Drive/g.jpg",
     "other/h.jpg",
 ];

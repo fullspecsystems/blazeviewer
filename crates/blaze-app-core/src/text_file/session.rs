@@ -9,16 +9,23 @@
 
 use std::fs::File;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
-use blaze_source::Revision;
+use blaze_source::{ItemSource, Revision};
 use blaze_tags::ReadAt;
 
-use super::rows::{Blocks, Row, Rows, Unit};
+use super::encoding::{sniff, Encoding, Known as Format, Sniffed};
+use super::find::{self, Finding, Needle};
+use super::grammar;
+use super::lines::{Lines, Mark};
+use super::paint::{self, Painted, Painter};
+use super::rows::{Blocks, Row, Rows, Unit, BLOCK};
+use super::shown::{plain, shown, Shown};
+use super::wrap::breaks;
 use crate::metered::{Budget, MeteredFile};
 use crate::readers::{Place, Readers};
 
@@ -28,24 +35,113 @@ const LOOK: Budget = Budget {
     seeks: 64,
     deadline: Duration::from_secs(10),
 };
-/// The most rows that somebody can ask for above and below.
-const MOST_ROWS: usize = 400;
+/// The most lines on the screen that somebody can ask for above and below.
+const MOST_LINES: usize = 1000;
 /// As much of the file's beginning and of its end says whether it's still the same.
 const SAMPLE: u64 = 4096;
+/// A file up to this size has its lines counted with the first look. As far from a mark, or from the beginning, a look counts itself.
+const COUNTED_AT_ONCE: u64 = 1 << 20;
+/// Lines further into the file than this have no number. Nobody reads that far by lines, and the disk has better things to do.
+const COUNTED: u64 = 1 << 30;
+/// How much of the file the count reads at a time, and how long that may take. A drive that's slower, or busy, is left alone.
+const PART: u64 = 1 << 20;
+const PART_MAY_TAKE: Duration = Duration::from_millis(250);
+/// The most of a file that's copied at once, and the largest file in an archive that's read.
+pub const MOST_COPIED: u64 = 64 << 20;
+pub const MOST_INSIDE: u64 = 64 << 20;
 
-/// A place in the file, and how many rows are wanted around it.
+/// Where the text comes from.
+#[derive(Clone)]
+pub enum Input {
+    File(PathBuf),
+    /// A file in an archive that's open. Those can only be read from their beginning, so it's read whole, once, and kept.
+    Inside(Arc<dyn ItemSource>, usize, Arc<OnceLock<Arc<Vec<u8>>>>),
+}
+
+impl Input {
+    pub fn of(source: &Arc<dyn ItemSource>, item: usize) -> Input {
+        match source.path(item) {
+            Some(path) => Input::File(path.to_path_buf()),
+            None => Input::Inside(Arc::clone(source), item, Arc::default()),
+        }
+    }
+
+    fn place(&self) -> Place {
+        match self {
+            Input::File(path) => Place::of(path),
+            Input::Inside(source, item, _) => Place::of_item(source, *item),
+        }
+    }
+
+    fn open<'a>(&self, budget: Budget, off: &'a AtomicBool) -> io::Result<Open<'a>> {
+        Ok(match self {
+            Input::File(path) => {
+                let file = File::open(path)?;
+                let now = Revision::of(&file)?;
+                Open::File(MeteredFile::over(file, budget, Some(off))?, now)
+            }
+            Input::Inside(source, item, kept) => {
+                if let Some(bytes) = kept.get() {
+                    return Ok(Open::Whole(Arc::clone(bytes)));
+                }
+                if source.size_hint(*item).is_some_and(|n| n > MOST_INSIDE) {
+                    return Err(io::ErrorKind::FileTooLarge.into());
+                }
+                let bytes = source.shared_bytes(*item)?;
+                Open::Whole(Arc::clone(kept.get_or_init(|| bytes)))
+            }
+        })
+    }
+}
+
+enum Open<'a> {
+    File(MeteredFile<'a>, Revision),
+    Whole(Arc<Vec<u8>>),
+}
+
+impl ReadAt for Open<'_> {
+    fn len(&self) -> u64 {
+        match self {
+            Open::File(file, _) => file.len(),
+            Open::Whole(bytes) => bytes.len() as u64,
+        }
+    }
+    fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Open::File(file, _) => file.read_at(at, buf),
+            Open::Whole(bytes) => (&bytes[..]).read_at(at, buf),
+        }
+    }
+}
+
+/// A place in the file, and how many lines on the screen are wanted around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
     /// A place past the end means the last row.
     pub at: u64,
     pub above: usize,
     pub below: usize,
+    /// How many columns a line on the screen has. 0: rows aren't wrapped.
+    pub columns: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub row: Row,
+    /// From 0 on, for a row that begins a line. `None` for the others, and as long as it isn't known.
+    pub number: Option<u64>,
+    /// As it is in the file, without the line break.
     pub bytes: Vec<u8>,
+    pub shown: Shown,
+    /// Where in the shown text another line on the screen begins.
+    pub breaks: Vec<u32>,
+}
+
+impl Line {
+    /// How many lines on the screen it takes.
+    pub fn tall(&self) -> usize {
+        self.breaks.len() + 1
+    }
 }
 
 /// The rows that somebody asked for.
@@ -56,10 +152,58 @@ pub struct Window {
     pub edition: u64,
     /// How large the file is.
     pub len: u64,
+    /// Where its text begins, after a byte order mark.
+    pub first: u64,
+    pub encoding: Encoding,
     /// From top to bottom, one after the other without a gap. Empty for a file without text.
     pub lines: Vec<Line>,
     /// The one with [`Look::at`] in it.
     pub wanted: usize,
+    /// How many lines the file has, if that's known by now.
+    pub total: Option<u64>,
+    /// Which line breaks the file's beginning has.
+    pub endings: Endings,
+}
+
+/// Which systems' line breaks a text has. More than one is possible.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Endings {
+    /// LF, as on the Mac and on Linux.
+    pub lf: bool,
+    /// CR and LF, as on Windows.
+    pub crlf: bool,
+    /// CR alone, as on a Mac before 2001.
+    pub cr: bool,
+}
+
+impl Endings {
+    fn of(sample: &[u8]) -> Self {
+        // UTF-16 has zeros between them.
+        let letters: Vec<u8> = sample.iter().copied().filter(|b| *b != 0).collect();
+        let mut found = Endings::default();
+        for (i, b) in letters.iter().enumerate() {
+            let before = i.checked_sub(1).map(|i| letters[i]);
+            match b {
+                b'\n' if before == Some(b'\r') => found.crlf = true,
+                b'\n' => found.lf = true,
+                _ if before == Some(b'\r') => found.cr = true,
+                _ => {}
+            }
+        }
+        found.cr |= letters.len() > 1 && letters.ends_with(b"\r") && !found.crlf;
+        found
+    }
+
+    /// Nothing for a text of a single line.
+    pub fn words(self) -> Option<String> {
+        let all = [(self.lf, "LF"), (self.crlf, "CRLF"), (self.cr, "CR")];
+        let all: Vec<_> = all
+            .iter()
+            .filter(|(has, _)| *has)
+            .map(|(_, w)| *w)
+            .collect();
+        (!all.is_empty()).then(|| all.join(", "))
+    }
 }
 
 /// Why there are no rows.
@@ -73,6 +217,10 @@ pub enum Trouble {
     Slow,
     /// It was changed while it was read, more than once in a row.
     Changing,
+    /// It has the name of a text file, and something else in it.
+    NotText(Option<Format>),
+    /// In an archive, where it would have to be unpacked whole, or more than can be copied.
+    TooLarge,
     Failed,
 }
 
@@ -83,18 +231,10 @@ impl Trouble {
             io::ErrorKind::PermissionDenied => Trouble::Forbidden,
             io::ErrorKind::TimedOut => Trouble::Slow,
             io::ErrorKind::UnexpectedEof => Trouble::Changing,
+            io::ErrorKind::FileTooLarge => Trouble::TooLarge,
             _ => Trouble::Failed,
         }
     }
-}
-
-/// What's known of the file.
-#[derive(Default)]
-struct Known {
-    blocks: Blocks,
-    edition: u64,
-    /// The file as it was with the last look, and samples of it.
-    seen: Option<(Revision, Sample)>,
 }
 
 /// The first and the last bytes of a file with this size.
@@ -107,114 +247,372 @@ struct Sample {
 
 impl Sample {
     fn of(file: &mut impl ReadAt, len: u64) -> io::Result<Self> {
-        let mut part = |from: u64, to: u64| -> io::Result<Vec<u8>> {
-            let mut bytes = vec![0; (to - from) as usize];
-            let mut have = 0;
-            while have < bytes.len() {
-                match file.read_at(from + have as u64, &mut bytes[have..])? {
-                    0 => return Err(io::ErrorKind::UnexpectedEof.into()),
-                    n => have += n,
-                }
-            }
-            Ok(bytes)
-        };
         Ok(Sample {
             len,
-            first: part(0, len.min(SAMPLE))?,
-            last: part(len.saturating_sub(SAMPLE), len)?,
+            first: read(file, 0, len.min(SAMPLE))?,
+            last: read(file, len.saturating_sub(SAMPLE), len)?,
         })
     }
 }
 
+pub(super) fn read(file: &mut impl ReadAt, from: u64, to: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = vec![0; (to - from) as usize];
+    let mut have = 0;
+    while have < bytes.len() {
+        match file.read_at(from + have as u64, &mut bytes[have..])? {
+            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+            n => have += n,
+        }
+    }
+    Ok(bytes)
+}
+
+/// The file as it was with the last look.
+struct Seen {
+    revision: Revision,
+    sample: Sample,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Still {
+    Same,
+    /// It goes on after where it ended.
+    Grown,
+    Another,
+}
+
+impl Seen {
+    fn still(&self, file: &mut impl ReadAt, now: &Revision) -> io::Result<Still> {
+        if self.revision.holds(now) {
+            return Ok(Still::Same);
+        }
+        // It may only have grown, as a log does, or not be changed at all.
+        let (before, len) = (self.sample.len, file.len());
+        if len < before || Sample::of(file, before)? != self.sample {
+            return Ok(Still::Another);
+        }
+        Ok(if len > before {
+            Still::Grown
+        } else {
+            Still::Same
+        })
+    }
+}
+
+/// The count of the lines, which a worker of its own goes on with.
+struct Count {
+    lines: Lines,
+    /// Another number means that this is another count, and who goes on with the one from before has to stop.
+    of: u64,
+}
+
+type Counts = Arc<Mutex<Count>>;
+
+fn lock(counts: &Counts) -> MutexGuard<'_, Count> {
+    counts.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What's known of the file.
+struct Known {
+    blocks: Blocks,
+    edition: u64,
+    seen: Option<Arc<Seen>>,
+    /// What the look into the file's beginning said, or what somebody chose.
+    text: Option<(Encoding, u64)>,
+    endings: Endings,
+    counts: Counts,
+}
+
 impl Known {
+    fn new(counts: Counts) -> Self {
+        Known {
+            blocks: Blocks::default(),
+            edition: 0,
+            seen: None,
+            text: None,
+            endings: Endings::default(),
+            counts,
+        }
+    }
+
     /// Whether it's still the same file, and what of it still holds.
-    fn check(&mut self, file: &mut impl ReadAt, now: Revision) -> io::Result<()> {
+    fn check(&mut self, file: &mut Open) -> io::Result<()> {
+        let now = match file {
+            Open::File(_, now) => *now,
+            Open::Whole(_) => return Ok(()),
+        };
         let len = file.len();
-        if let Some((before, sample)) = &self.seen {
-            if before.holds(&now) {
-                return Ok(());
-            }
-            // It may only have grown, as a log does, or not be changed at all: then what's kept holds, except for its end.
-            if len >= sample.len && Sample::of(file, sample.len)? == *sample {
-                self.blocks.grew_from(sample.len);
-            } else {
-                self.blocks = Blocks::default();
-                self.edition += 1;
+        if let Some(seen) = self.seen.clone() {
+            match seen.still(file, &now)? {
+                Still::Same if seen.revision.holds(&now) => return Ok(()),
+                Still::Same => {}
+                Still::Grown => {
+                    self.blocks.grew_from(seen.sample.len);
+                    lock(&self.counts).lines.goes_on();
+                    if seen.sample.len == 0 {
+                        self.text = None;
+                    }
+                }
+                Still::Another => {
+                    self.blocks = Blocks::default();
+                    self.edition += 1;
+                    self.text = None;
+                }
             }
         }
-        self.seen = Some((now, Sample::of(file, len)?));
+        let sample = Sample::of(file, len)?;
+        self.seen = Some(Arc::new(Seen {
+            revision: now,
+            sample,
+        }));
         Ok(())
     }
 
-    fn look(&mut self, path: &Path, look: Look, off: &AtomicBool) -> io::Result<Window> {
-        let file = File::open(path)?;
-        let now = Revision::of(&file)?;
-        let mut file = MeteredFile::over(file, LOOK, Some(off))?;
-        self.check(&mut file, now)?;
-        let len = file.len();
-        let mut lines = Vec::new();
-        let mut wanted = 0;
-        let rows = Rows::new(file, &mut self.blocks, Unit::Byte, 0);
+    /// The file's encoding, and where its text begins.
+    fn text(
+        &mut self,
+        file: &mut Open,
+        chosen: Option<Encoding>,
+    ) -> Result<(Encoding, u64), Trouble> {
+        if let Some(known) = self.text {
+            if chosen.is_none_or(|c| c == known.0) {
+                return Ok(known);
+            }
+        }
+        let len = file.len().min(BLOCK);
+        let sample = read(file, 0, len).map_err(|e| Trouble::of(&e))?;
+        let said = sniff(&sample, len == file.len());
+        let text = match (chosen, said) {
+            (None, Sniffed::Text(encoding, first)) => (encoding, first),
+            (None, Sniffed::Known(format)) => return Err(Trouble::NotText(Some(format))),
+            (None, Sniffed::Binary) => return Err(Trouble::NotText(None)),
+            (Some(encoding), Sniffed::Text(guess, first)) if encoding == guess => (encoding, first),
+            (Some(encoding), _) => (encoding, 0),
+        };
+        self.text = Some(text);
+        self.endings = Endings::of(&sample);
+        let mut counts = lock(&self.counts);
+        counts.lines = Lines::new(text.0.unit(), text.1);
+        counts.of += 1;
+        Ok(text)
+    }
+
+    fn look(
+        &mut self,
+        input: &Input,
+        look: Look,
+        chosen: Option<Encoding>,
+        off: &AtomicBool,
+    ) -> Result<Window, Trouble> {
+        let trouble = |e: io::Error| Trouble::of(&e);
+        let mut file = input.open(LOOK, off).map_err(trouble)?;
+        self.check(&mut file).map_err(trouble)?;
+        let (encoding, first) = self.text(&mut file, chosen)?;
+        self.rows(file, look, encoding, first).map_err(trouble)
+    }
+
+    fn rows(
+        &mut self,
+        file: Open,
+        look: Look,
+        encoding: Encoding,
+        first: u64,
+    ) -> io::Result<Window> {
+        let (len, unit) = (file.len(), encoding.unit());
+        let rows = Rows::new(file, &mut self.blocks, unit, first);
         let mut rows = rows.ok_or(io::ErrorKind::Unsupported)?;
+        if len <= COUNTED_AT_ONCE && lock(&self.counts).lines.total().is_none() {
+            let mut lines = Lines::new(unit, first);
+            rows.each_part(first.min(len), len, |part| lines.count(part))?;
+            lines.finish();
+            let mut counts = lock(&self.counts);
+            counts.lines = lines;
+            counts.of += 1;
+        }
+        let (mut lines, mut wanted) = (Vec::new(), 0);
         if let Some(middle) = rows.row_at(look.at)? {
-            let mut all = vec![middle];
-            while all.len() <= look.above.min(MOST_ROWS) {
-                let Some(row) = rows.before(all[all.len() - 1])? else {
+            let line = |rows: &mut Rows<'_, Open<'_>>, row: Row| -> io::Result<Line> {
+                let bytes = rows.text(row)?;
+                let shown = shown(encoding, &bytes);
+                let breaks = breaks(&shown.text, look.columns);
+                Ok(Line {
+                    row,
+                    number: None,
+                    bytes,
+                    shown,
+                    breaks,
+                })
+            };
+            lines.push(line(&mut rows, middle)?);
+            let (mut row, mut have) = (middle, 0);
+            while have < look.above.min(MOST_LINES) {
+                let Some(before) = rows.before(row)? else {
                     break;
                 };
-                all.push(row);
+                lines.push(line(&mut rows, before)?);
+                have += lines[lines.len() - 1].tall();
+                row = before;
             }
-            wanted = all.len() - 1;
-            all.reverse();
-            let mut row = middle;
-            for _ in 0..look.below.min(MOST_ROWS) {
+            wanted = lines.len() - 1;
+            lines.reverse();
+            (row, have) = (middle, 0);
+            while have < look.below.min(MOST_LINES) {
                 let Some(next) = rows.next(row)? else {
                     break;
                 };
-                all.push(next);
+                lines.push(line(&mut rows, next)?);
+                have += lines[lines.len() - 1].tall();
                 row = next;
             }
-            for row in all {
-                let bytes = rows.text(row)?;
-                lines.push(Line { row, bytes });
+            let top = lines[0].row;
+            let mut number = self::number_of(&mut rows, &self.counts, unit, first, top)?;
+            for (i, line) in lines.iter_mut().enumerate() {
+                if i > 0 && line.row.begins {
+                    number = number.map(|n| n + 1);
+                }
+                line.number = number.filter(|_| line.row.begins);
             }
         }
-        let edition = self.edition;
         Ok(Window {
             look,
-            edition,
+            edition: self.edition,
             len,
+            first,
+            encoding,
             lines,
             wanted,
+            total: lock(&self.counts).lines.total(),
+            endings: self.endings,
         })
+    }
+}
+
+/// The number of the line that `row` is in, if it's known or can be counted from somewhere near.
+fn number_of(
+    rows: &mut Rows<'_, Open<'_>>,
+    counts: &Counts,
+    unit: Unit,
+    first: u64,
+    row: Row,
+) -> io::Result<Option<u64>> {
+    let near = Mark { at: first, line: 0 };
+    let mark = lock(counts).lines.mark(row.start).unwrap_or(near);
+    if row.start - mark.at > COUNTED_AT_ONCE {
+        return Ok(None);
+    }
+    let mut from_there = Lines::new(unit, mark.at);
+    rows.each_part(mark.at, row.start, |part| from_there.count(part))?;
+    let begun = mark.line + from_there.begun();
+    Ok(Some(if row.begins {
+        begun
+    } else {
+        begun.saturating_sub(1)
+    }))
+}
+
+/// Count on from where the count has come to, until it's done, somebody else counts, or the drive is too slow for that.
+fn count_on(input: &Input, seen: &Seen, counts: &Counts, of: u64, off: &AtomicBool) {
+    let budget = Budget {
+        bytes: 2 * COUNTED,
+        seeks: u32::MAX as _,
+        deadline: Duration::from_secs(120),
+    };
+    let Ok(mut file) = input.open(budget, off) else {
+        return;
+    };
+    if let Open::File(_, now) = &file {
+        let now = *now;
+        if !matches!(seen.still(&mut file, &now), Ok(Still::Same)) {
+            return;
+        }
+    }
+    let len = file.len();
+    loop {
+        let from = lock(counts).lines.next();
+        let to = (from + PART).min(len);
+        let begun = Instant::now();
+        let Ok(part) = read(&mut file, from.min(to), to) else {
+            return;
+        };
+        let slow = begun.elapsed() > PART_MAY_TAKE;
+        let mut counts = lock(counts);
+        if counts.of != of || off.load(Ordering::Relaxed) {
+            return;
+        }
+        counts.lines.count(&part);
+        if to == len {
+            return counts.lines.finish();
+        }
+        if slow || to >= COUNTED {
+            return;
+        }
     }
 }
 
 type Answer = (Known, Result<Window, Trouble>);
 
-struct Asking {
+struct Asking<T> {
     off: Arc<AtomicBool>,
-    answer: Receiver<Answer>,
+    answer: Receiver<T>,
+}
+
+impl<T> Drop for Asking<T> {
+    fn drop(&mut self) {
+        self.off.store(true, Ordering::Relaxed);
+    }
 }
 
 /// A text file that's open. It belongs to the app's own thread, and nothing it does there waits for the disk.
 pub struct Session {
-    path: PathBuf,
+    input: Input,
     readers: Readers,
     /// `None` while it's with a worker.
     known: Option<Known>,
-    asking: Option<Asking>,
+    counts: Counts,
+    /// The file as the last answer had it.
+    seen: Option<Arc<Seen>>,
+    chosen: Option<Encoding>,
+    asking: Option<Asking<Answer>>,
     next: Option<Look>,
+    counting: Option<(u64, Asking<()>)>,
+    copying: Option<Asking<Result<String, Trouble>>>,
+    painter: Painting,
+    finding: Option<(Finding, Asking<Result<(), Trouble>>)>,
+}
+
+/// Who knows the file's colours. It's for one edition of the file in one encoding.
+#[derive(Default)]
+enum Painting {
+    #[default]
+    NotYet,
+    Here(Painter, (u64, Encoding)),
+    Away(
+        (u64, Encoding),
+        Asking<(Option<Painter>, Option<Vec<Painted>>)>,
+    ),
+    /// This file has no colours.
+    Never,
 }
 
 impl Session {
-    pub fn new(path: PathBuf, readers: Readers) -> Self {
+    pub fn new(input: Input, readers: Readers) -> Self {
+        let counts = Arc::new(Mutex::new(Count {
+            lines: Lines::new(Unit::Byte, 0),
+            of: 0,
+        }));
         Session {
-            path,
+            input,
             readers,
-            known: Some(Known::default()),
+            known: Some(Known::new(Arc::clone(&counts))),
+            counts,
+            seen: None,
+            chosen: None,
             asking: None,
             next: None,
+            counting: None,
+            copying: None,
+            painter: Painting::NotYet,
+            finding: None,
         }
     }
 
@@ -224,24 +622,36 @@ impl Session {
         self.go();
     }
 
+    /// Read the file in this encoding from the next look on, also if it doesn't look like text. `None`: as its beginning says.
+    pub fn choose(&mut self, encoding: Option<Encoding>) {
+        self.chosen = encoding;
+    }
+
+    pub fn chosen(&self) -> Option<Encoding> {
+        self.chosen
+    }
+
     fn go(&mut self) {
         let Some(look) = self.next else { return };
         let Some(mut known) = self.known.take() else {
             return;
         };
         self.next = None;
+        if self.chosen.is_none() && self.chosen != known.text.map(|t| t.0) && known.seen.is_none() {
+            known.text = None;
+        }
         let (tell, answer) = mpsc::channel();
         let off = Arc::<AtomicBool>::default();
-        let (path, stop) = (self.path.clone(), Arc::clone(&off));
-        // Whoever goes on to the next item doesn't wait for this, so it isn't dropped with `off`: what's known would be gone.
+        let (input, chosen, stop) = (self.input.clone(), self.chosen, Arc::clone(&off));
+        // It isn't dropped with `off` before it has begun: what's known would be gone.
         self.readers
-            .run(Place::of(&self.path), Default::default(), move || {
-                let mut window = known.look(&path, look, &stop);
+            .run(self.input.place(), Default::default(), move || {
+                let mut window = known.look(&input, look, chosen, &stop);
                 // Changed right while it was read: once more with the file as it is now.
-                if matches!(&window, Err(e) if e.kind() == io::ErrorKind::UnexpectedEof) {
-                    window = known.look(&path, look, &stop);
+                if matches!(window, Err(Trouble::Changing)) {
+                    window = known.look(&input, look, chosen, &stop);
                 }
-                let _ = tell.send((known, window.map_err(|e| Trouble::of(&e))));
+                let _ = tell.send((known, window));
             });
         self.asking = Some(Asking { off, answer });
     }
@@ -251,33 +661,309 @@ impl Session {
         let asking = self.asking.as_ref()?;
         let got = match asking.answer.try_recv() {
             Ok((known, window)) => {
+                self.seen.clone_from(&known.seen);
                 self.known = Some(known);
                 window
             }
             Err(TryRecvError::Empty) => return None,
             // The worker is gone, and what was known with it.
             Err(TryRecvError::Disconnected) => {
-                self.known = Some(Known::default());
+                self.known = Some(Known::new(Arc::clone(&self.counts)));
                 Err(Trouble::Failed)
             }
         };
         self.asking = None;
         self.go();
+        if got.is_ok() {
+            self.count();
+        }
         Some(got)
     }
 
     /// Whether an answer is still to come.
     pub fn waits(&self) -> bool {
         self.asking.is_some()
+            || self.copying.is_some()
+            || matches!(self.painter, Painting::Away(..))
+    }
+
+    /// Go on counting lines, unless somebody does or nothing is left to count.
+    fn count(&mut self) {
+        let (of, done) = {
+            let counts = lock(&self.counts);
+            let far = counts.lines.next() >= COUNTED;
+            (counts.of, far || counts.lines.total().is_some())
+        };
+        let same = self.counting.as_ref().is_some_and(|(n, asking)| {
+            *n == of && matches!(asking.answer.try_recv(), Err(TryRecvError::Empty))
+        });
+        let Some(seen) = self.seen.clone().filter(|_| !done && !same) else {
+            return;
+        };
+        let (tell, answer) = mpsc::channel();
+        let off = Arc::<AtomicBool>::default();
+        let (input, counts, stop) = (self.input.clone(), Arc::clone(&self.counts), off.clone());
+        self.readers
+            .run(self.input.place(), Arc::clone(&off), move || {
+                count_on(&input, &seen, &counts, of, &stop);
+                let _ = tell.send(());
+            });
+        self.counting = Some((of, Asking { off, answer }));
+    }
+
+    /// Whether somebody is still counting lines.
+    pub fn counts(&self) -> bool {
+        let counting = self.counting.as_ref().filter(|_| self.total().is_none());
+        counting.is_some_and(|(_, c)| matches!(c.answer.try_recv(), Err(TryRecvError::Empty)))
+    }
+
+    /// How many lines the file has, once that's known.
+    pub fn total(&self) -> Option<u64> {
+        lock(&self.counts).lines.total()
+    }
+
+    /// Whether a look at this place would give its lines numbers by now.
+    pub fn knows_line_at(&self, at: u64) -> bool {
+        lock(&self.counts).lines.mark(at).is_some()
+    }
+
+    /// Where a line that somebody wants to go to begins, or a place shortly before it and how many lines are between. Counts from 0.
+    pub fn mark_of_line(&self, line: u64) -> Option<Mark> {
+        lock(&self.counts).lines.mark_of_line(line)
+    }
+
+    /// Ask for the colours of the rows in this part of the window. `name`: the file's, which says what language it is. Whoever asks again
+    /// before they're here calls the first ones off.
+    pub fn paint(&mut self, name: &str, window: &Window, range: (u64, u64), dark: bool) {
+        let of = (window.edition, window.encoding);
+        let painter = match std::mem::take(&mut self.painter) {
+            Painting::Never => return self.painter = Painting::Never,
+            Painting::Here(painter, was) => (was == of).then_some(painter),
+            Painting::NotYet => None,
+            // It has to come back first, with all it knows.
+            Painting::Away(was, asking) => {
+                asking.off.store(true, Ordering::Relaxed);
+                return self.painter = Painting::Away(was, asking);
+            }
+        };
+        let (tell, answer) = mpsc::channel();
+        let off = Arc::<AtomicBool>::default();
+        let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
+        let (name, text) = (name.to_string(), (window.encoding, window.first));
+        self.readers
+            .run(self.input.place(), Default::default(), move || {
+                let got = painted(
+                    &input,
+                    seen.as_deref(),
+                    painter,
+                    &name,
+                    text,
+                    range,
+                    dark,
+                    &stop,
+                );
+                let _ = tell.send(match got {
+                    Ok((painter, painted)) => (Some(painter), painted),
+                    // The file has changed, or its drive is slow. It can be tried again.
+                    Err(e) if e.kind() != io::ErrorKind::Unsupported => (None, Some(Vec::new())),
+                    Err(_) => (None, None),
+                });
+            });
+        self.painter = Painting::Away(of, Asking { off, answer });
+    }
+
+    /// The colours that have come, or `None` if nothing has.
+    pub fn poll_paint(&mut self) -> Option<Vec<Painted>> {
+        let Painting::Away(of, asking) = &self.painter else {
+            return None;
+        };
+        let (of, got) = match asking.answer.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            got => (*of, got.unwrap_or((None, None))),
+        };
+        let (painter, painted) = got;
+        self.painter = match (painter, &painted) {
+            (_, None) => Painting::Never,
+            (Some(painter), _) => Painting::Here(painter, of),
+            (None, _) => Painting::NotYet,
+        };
+        painted
+    }
+
+    /// Whether asking for colours now would bring some.
+    pub fn can_paint(&self) -> bool {
+        matches!(self.painter, Painting::NotYet | Painting::Here(..))
+    }
+
+    /// Look for this text in the whole file, beginning at `at`. What's found is there at once, while the search goes on. `None`: the file's
+    /// encoding doesn't even have its letters. Looking for something else ends the search before.
+    pub fn find(&mut self, what: &str, window: &Window, at: u64) -> Option<Finding> {
+        self.finding = None;
+        let needle = Needle::new(what, window.encoding)?;
+        let found = Finding::default();
+        let (tell, answer) = mpsc::channel();
+        let off = Arc::<AtomicBool>::default();
+        let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
+        let (first, all) = (window.first, Arc::clone(&found));
+        self.readers
+            .run(self.input.place(), Arc::clone(&off), move || {
+                let _ = tell.send(search(
+                    &input,
+                    seen.as_deref(),
+                    first,
+                    at,
+                    &needle,
+                    &all,
+                    &stop,
+                ));
+            });
+        self.finding = Some((Arc::clone(&found), Asking { off, answer }));
+        Some(found)
+    }
+
+    /// Whether the search still goes on, or what has ended it.
+    pub fn searches(&mut self) -> Result<bool, Trouble> {
+        let Some((_, asking)) = &self.finding else {
+            return Ok(false);
+        };
+        let said = match asking.answer.try_recv() {
+            Err(TryRecvError::Empty) => return Ok(true),
+            said => said.unwrap_or(Ok(())),
+        };
+        self.finding = None;
+        said.map(|()| false)
+    }
+
+    /// Nobody looks for anything any more.
+    pub fn stop_finding(&mut self) {
+        self.finding = None;
+    }
+
+    /// Ask for the text from `from` to `to`, to copy it. It has to be the file that was on the screen: if it's another by now, that's
+    /// [`Trouble::Changing`]. Whoever copies again only gets the newer one.
+    pub fn copy(&mut self, from: u64, to: u64, encoding: Encoding) {
+        let (tell, answer) = mpsc::channel();
+        let off = Arc::<AtomicBool>::default();
+        let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
+        self.readers
+            .run(self.input.place(), Arc::clone(&off), move || {
+                let _ = tell.send(copied(&input, seen.as_deref(), from, to, encoding, &stop));
+            });
+        self.copying = Some(Asking { off, answer });
+    }
+
+    pub fn poll_copy(&mut self) -> Option<Result<String, Trouble>> {
+        let got = match self.copying.as_ref()?.answer.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            got => got.unwrap_or(Err(Trouble::Failed)),
+        };
+        self.copying = None;
+        Some(got)
     }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        if let Some(asking) = &self.asking {
-            asking.off.store(true, Ordering::Relaxed);
+/// Look through the file, on a worker.
+fn search(
+    input: &Input,
+    seen: Option<&Seen>,
+    first: u64,
+    at: u64,
+    needle: &Needle,
+    found: &Finding,
+    off: &AtomicBool,
+) -> Result<(), Trouble> {
+    // As long as it takes. Whoever closes the file or the search ends it.
+    let budget = Budget {
+        bytes: u64::MAX,
+        seeks: u32::MAX,
+        deadline: Duration::from_secs(24 * 3600),
+    };
+    let trouble = |e: io::Error| Trouble::of(&e);
+    let mut file = input.open(budget, off).map_err(trouble)?;
+    if let (Open::File(_, now), Some(seen)) = (&file, seen) {
+        let now = *now;
+        if seen.still(&mut file, &now).map_err(trouble)? == Still::Another {
+            return Err(Trouble::Changing);
         }
     }
+    find::find(&mut file, first, at, needle, found, off).map_err(trouble)
+}
+
+/// The colours of these rows, on a worker.
+#[allow(clippy::too_many_arguments)] // it's the job's own list
+fn painted(
+    input: &Input,
+    seen: Option<&Seen>,
+    painter: Option<Painter>,
+    name: &str,
+    window: (Encoding, u64),
+    range: (u64, u64),
+    dark: bool,
+    off: &AtomicBool,
+) -> io::Result<(Painter, Option<Vec<Painted>>)> {
+    let budget = Budget {
+        bytes: 2 * paint::MOST,
+        seeks: 64,
+        deadline: Duration::from_secs(20),
+    };
+    let nothing = || io::Error::from(io::ErrorKind::Unsupported);
+    let (encoding, first) = window;
+    let mut file = input.open(budget, off)?;
+    if file.len() > paint::MOST {
+        return Err(nothing());
+    }
+    if let (Open::File(_, now), Some(seen)) = (&file, seen) {
+        let now = *now;
+        if seen.still(&mut file, &now)? == Still::Another {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+    }
+    let mut blocks = Blocks::default();
+    let rows = Rows::new(file, &mut blocks, encoding.unit(), first);
+    let mut rows = rows.ok_or_else(nothing)?;
+    let mut painter = match painter {
+        Some(painter) => painter,
+        None => {
+            let top = match rows.row_at(first)? {
+                Some(row) => encoding.decode(&rows.text(row)?),
+                None => String::new(),
+            };
+            Painter::new(grammar::of(name, &top).ok_or_else(nothing)?, first)
+        }
+    };
+    match painter.paint(&mut rows, encoding, range, dark, off) {
+        // Somebody has gone on, and what was found out is good for the next time.
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok((painter, Some(Vec::new()))),
+        painted => painted.map(|p| (painter, p)),
+    }
+}
+
+fn copied(
+    input: &Input,
+    seen: Option<&Seen>,
+    from: u64,
+    to: u64,
+    encoding: Encoding,
+    off: &AtomicBool,
+) -> Result<String, Trouble> {
+    if to - from > MOST_COPIED {
+        return Err(Trouble::TooLarge);
+    }
+    let budget = Budget {
+        bytes: 2 * MOST_COPIED,
+        seeks: 64,
+        deadline: Duration::from_secs(60),
+    };
+    let trouble = |e: io::Error| Trouble::of(&e);
+    let mut file = input.open(budget, off).map_err(trouble)?;
+    if let (Open::File(_, now), Some(seen)) = (&file, seen) {
+        let now = *now;
+        if seen.still(&mut file, &now).map_err(trouble)? == Still::Another {
+            return Err(Trouble::Changing);
+        }
+    }
+    let bytes = read(&mut file, from, to).map_err(trouble)?;
+    Ok(plain(encoding, &bytes))
 }
 
 #[cfg(test)]

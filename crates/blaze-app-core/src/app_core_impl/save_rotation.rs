@@ -83,6 +83,10 @@ impl AppCore {
                 self.show_toast("Can't save rotation for audio");
                 return;
             }
+            crate::video::LibraryItemKind::Text(_) => {
+                self.show_toast("Can't save rotation for a text file");
+                return;
+            }
             // Refused above, like everything in one.
             crate::video::LibraryItemKind::PhotoLibrary => return,
             // Exhaustive so a new kind states its own answer: what follows assumes a

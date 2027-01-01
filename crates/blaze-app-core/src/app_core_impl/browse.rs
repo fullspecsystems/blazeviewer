@@ -176,7 +176,8 @@ impl AppCore {
     /// in the list, such as its `.xmp` or a Live Photo's movie. **The rule: nothing goes along that has a row of its own.** So a type that Blaze learns to show has to
     /// stop being a companion.
     pub(super) fn sees_all_files(&self) -> bool {
-        self.browse_visible() && self.all_files() == Some(true)
+        let others = self.settings.browse_others && self.all_files().is_some();
+        self.browse_visible() && (self.all_files() == Some(true) || others)
     }
 
     /// What's said when there are no rows, and whether there are files to list that Blaze can't show.
@@ -909,7 +910,7 @@ impl AppCore {
     }
 
     /// Have the folder read, if it has to be. The drive is asked on one of the tree's threads.
-    fn read_for_browse(&mut self) {
+    pub(super) fn read_for_browse(&mut self) {
         let b = &mut self.browse;
         let lists = b.reads().or_else(|| b.packed()).map(Path::to_path_buf);
         let Some(folder) = lists else {

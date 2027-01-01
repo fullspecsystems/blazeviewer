@@ -493,7 +493,7 @@ fn undoing_a_copied_folder_keeps_new_work_in_it() {
     assert!(core.browse_put(vec![root.join("trip/out")], &root.join("other"), Put::Copy));
     done(&mut core);
     let copy = root.join("other/out");
-    let new = copy.join("new-work.txt");
+    let new = copy.join("new-work.docx");
     std::fs::write(&new, b"only copy").unwrap();
     core.undo();
     done(&mut core);
@@ -515,10 +515,10 @@ fn undoing_a_moved_folder_leaves_another_one_alone() {
     let now = root.join("other/out");
     std::fs::rename(&now, root.join("kept")).unwrap();
     std::fs::create_dir(&now).unwrap();
-    std::fs::write(now.join("other.txt"), b"different folder").unwrap();
+    std::fs::write(now.join("other.docx"), b"different folder").unwrap();
     core.undo();
     done(&mut core);
-    assert!(now.join("other.txt").is_file() && !old.exists());
+    assert!(now.join("other.docx").is_file() && !old.exists());
     assert_eq!(
         said(&core),
         "Couldn't move out back. Another folder is in its place now."
@@ -534,11 +534,11 @@ fn a_moved_folder_goes_back_once_its_name_is_free() {
     done(&mut core);
     let now = root.join("other/out");
     std::fs::create_dir(&old).unwrap();
-    std::fs::write(old.join("other.txt"), b"different folder").unwrap();
+    std::fs::write(old.join("other.docx"), b"different folder").unwrap();
     core.undo();
     done(&mut core);
     assert_eq!(said(&core), "Couldn't move out back. That name is taken.");
-    assert!(now.is_dir() && old.join("other.txt").is_file());
+    assert!(now.is_dir() && old.join("other.docx").is_file());
     let undo = core.undo_stack.last().map(|a| a.menu_label());
     assert_eq!(undo.as_deref(), Some("Undo Move out"));
     std::fs::rename(&old, root.join("kept")).unwrap();
@@ -663,7 +663,7 @@ fn a_menu_is_about_what_was_there_when_it_opened() {
         match name {
             "out" => {
                 std::fs::create_dir(&it).unwrap();
-                std::fs::write(it.join("new.txt"), "somebody else's").unwrap();
+                std::fs::write(it.join("new.docx"), "somebody else's").unwrap();
             }
             _ => std::fs::write(&it, "somebody else's").unwrap(),
         }
@@ -689,14 +689,14 @@ fn a_selected_file_doesnt_become_a_folder() {
         let a = root.join("trip/a.jpg");
         std::fs::rename(&a, root.join("kept.jpg")).unwrap();
         std::fs::create_dir(&a).unwrap();
-        std::fs::write(a.join("work.txt"), "somebody else's").unwrap();
+        std::fs::write(a.join("work.docx"), "somebody else's").unwrap();
         core.browse_refresh();
         settle(&mut core);
         let row = core.browse_row(at(&core, "a.jpg", 0).row).unwrap();
         assert!(!row.selected, "several: {several}");
         core.browse_trash_picked();
         done(&mut core);
-        assert!(a.join("work.txt").is_file(), "{}", said(&core));
+        assert!(a.join("work.docx").is_file(), "{}", said(&core));
     }
 }
 
@@ -861,13 +861,13 @@ fn with_others(folder: &str) -> (tempfile::TempDir, PathBuf, AppCore) {
         "trip/a.jpg",
         "trip/live.heic",
         "trip/live.mov",
-        "trip/notes.txt",
+        "trip/notes.docx",
         "trip/plan.docx",
         "trip/.hidden",
-        "papers/one.txt",
+        "papers/one.docx",
         "papers/two.xlsx",
         "papers/.hidden",
-        "one/only.txt",
+        "one/only.docx",
         "none/.hidden",
     ]);
     let mut core = viewing(&root, "trip", 0);
@@ -892,11 +892,11 @@ fn all_files_are_listed_when_somebody_wants_them() {
     assert_eq!(core.browse_view().all_files, Some(false));
     core.browse_set_all_files(true);
     settle(&mut core);
-    let all = ["a.jpg", "live.heic", "live.mov", "notes.txt", "plan.docx"];
+    let all = ["a.jpg", "live.heic", "live.mov", "notes.docx", "plan.docx"];
     assert_eq!(names(&core), all);
     let other =
         |core: &AppCore, name: &str| core.browse_row(at(core, name, 0).row).unwrap().is_other;
-    assert!(other(&core, "notes.txt") && !other(&core, "a.jpg") && !other(&core, "live.mov"));
+    assert!(other(&core, "notes.docx") && !other(&core, "a.jpg") && !other(&core, "live.mov"));
     let view = core.browse_view();
     let count = |m: crate::media::Media| view.counts[m as usize];
     assert_eq!(
@@ -909,7 +909,7 @@ fn all_files_are_listed_when_somebody_wants_them() {
     // Only those of a kind.
     core.browse_set_types(crate::media::Types::default().with(crate::media::Media::Other, true));
     settle(&mut core);
-    assert_eq!(names(&core), ["notes.txt", "plan.docx"]);
+    assert_eq!(names(&core), ["notes.docx", "plan.docx"]);
     core.browse_set_types(Default::default());
     core.browse_set_all_files(false);
     settle(&mut core);
@@ -958,17 +958,17 @@ fn the_viewer_leaves_other_files_out() {
             .to_string()
     };
     let before = on_screen(&core);
-    let notes = at(&core, "notes.txt", 0);
+    let notes = at(&core, "notes.docx", 0);
     assert!(core.browse_click(notes));
     settle(&mut core);
     assert_eq!(on_screen(&core), before);
     let view = core.browse_view();
     assert_eq!(view.focus, Some(notes.row));
-    let txt = |i| core.source.name(i).ends_with(".txt");
+    let txt = |i| core.source.name(i).ends_with(".docx");
     assert!(!(0..core.source.len()).any(txt));
     core.effects.clear();
     core.browse_open(notes);
-    assert_eq!(elsewhere(&mut core), ["ask notes.txt"]);
+    assert_eq!(elsewhere(&mut core), ["ask notes.docx"]);
     core.elsewhere_answer(crate::elsewhere::Answer::Cancel, false);
     assert!(elsewhere(&mut core).is_empty() && !core.dialog_open);
     // Several of them, and one that can be shown.
@@ -979,9 +979,9 @@ fn the_viewer_leaves_other_files_out() {
     core.browse_view_picked();
     settle(&mut core);
     assert!(on_screen(&core).ends_with("a.jpg"));
-    let txt = |i| core.source.name(i).ends_with(".txt");
+    let txt = |i| core.source.name(i).ends_with(".docx");
     assert!(!(0..core.source.len()).any(txt));
-    assert!(root.join("trip/notes.txt").is_file());
+    assert!(root.join("trip/notes.docx").is_file());
 }
 
 /// They're files like the others for everything that's done with files.
@@ -990,13 +990,13 @@ fn other_files_can_be_checked_and_deleted() {
     let (_dir, root, mut core) = with_others("trip");
     core.browse_set_all_files(true);
     settle(&mut core);
-    assert!(core.browse_check(at(&core, "notes.txt", 0), false));
+    assert!(core.browse_check(at(&core, "notes.docx", 0), false));
     assert!(
-        core.browse_row(at(&core, "notes.txt", 0).row)
+        core.browse_row(at(&core, "notes.docx", 0).row)
             .unwrap()
             .checked
     );
-    core.browse_check(at(&core, "notes.txt", 0), false);
+    core.browse_check(at(&core, "notes.docx", 0), false);
     core.browse_focus(at(&core, "plan.docx", 0));
     core.browse_trash_picked();
     done(&mut core);
@@ -1011,7 +1011,7 @@ fn other_files_can_be_checked_and_deleted() {
     }
     done(&mut core);
     settle(&mut core);
-    assert_eq!(names(&core), ["a.jpg", "notes.txt"], "{}", said(&core));
+    assert_eq!(names(&core), ["a.jpg", "notes.docx"], "{}", said(&core));
     let said = said(&core);
     assert!(!said.is_empty() && !said.contains("ouldn"), "{said}");
 }
@@ -1031,7 +1031,7 @@ fn back_leads_back_from_everywhere() {
         "trip/a.jpg",
         "trip/in/x.jpg",
         "trip/in/deep/y.jpg",
-        "trip/papers/notes.txt",
+        "trip/papers/notes.docx",
         "trip/papers/none/.hidden",
         "other/z.jpg",
     ]);
@@ -1127,7 +1127,7 @@ fn elsewhere(core: &mut AppCore) -> Vec<String> {
 fn another_program_gets_a_file_only_after_a_yes() {
     use crate::elsewhere::{Answer, Usual};
     let (_dir, root, mut core) = with_others("trip");
-    std::fs::write(root.join("trip/setup.command"), "echo").unwrap();
+    std::fs::write(root.join("trip/setup.pkg"), "echo").unwrap();
     core.browse_set_all_files(true);
     core.browse_refresh();
     settle(&mut core);
@@ -1149,7 +1149,7 @@ fn another_program_gets_a_file_only_after_a_yes() {
     core.elsewhere_answer(Answer::Open, false);
     assert!(elsewhere(&mut core).is_empty(), "one yes is for one file");
     assert_eq!(core.elsewhere_question(word), None);
-    for (name, starts) in [("setup.command", false), ("plan.docx", true)] {
+    for (name, starts) in [("setup.pkg", false), ("plan.docx", true)] {
         let row = at(&core, name, 0);
         core.browse_open(row);
         core.elsewhere_answer(Answer::Open, starts);
@@ -1180,7 +1180,7 @@ fn flint3_menu_during_initial_look() {
     let menu = core.browse_to_trash(at(&core, "out", 0)).unwrap();
     std::fs::rename(&out, root.join("kept")).unwrap();
     std::fs::create_dir(&out).unwrap();
-    let new = out.join("only-copy.txt");
+    let new = out.join("only-copy.docx");
     std::fs::write(&new, b"new work").unwrap();
     late::let_go();
     core.browse_trash_these(menu);
@@ -1225,7 +1225,7 @@ fn flint3_single_kind_change_between_refreshes() {
     let a = root.join("trip/a.jpg");
     std::fs::rename(&a, root.join("kept.jpg")).unwrap();
     std::fs::create_dir(&a).unwrap();
-    let child = a.join("only-copy.txt");
+    let child = a.join("only-copy.docx");
     std::fs::write(&child, b"only here").unwrap();
     core.browse_trash_picked();
     done(&mut core);
@@ -1311,7 +1311,7 @@ fn flint3_all_files_film_move_keeps_unselected_document() {
     let (still, movie) = crate::live_pair::tests::pair("01234567-89AB-CDEF-0123-456789ABCDEF");
     let photo = root.join("trip/live.heic");
     let film = root.join("trip/live.mov");
-    let text = root.join("trip/live.txt");
+    let text = root.join("trip/live.docx");
     std::fs::write(&photo, &still).unwrap();
     std::fs::write(&film, &movie).unwrap();
     std::fs::write(&text, "unrelated notes").unwrap();
@@ -1333,7 +1333,7 @@ fn flint3_all_files_film_move_keeps_unselected_document() {
 #[test]
 fn flint3_all_files_film_rename_keeps_unselected_document() {
     let (_dir, root, mut core) = with_others("trip");
-    let notes = root.join("trip/live.txt");
+    let notes = root.join("trip/live.docx");
     std::fs::write(&notes, "unrelated notes").unwrap();
     core.browse_set_all_files(true);
     settle(&mut core);

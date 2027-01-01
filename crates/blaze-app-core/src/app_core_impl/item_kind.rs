@@ -90,6 +90,14 @@ impl AppCore {
         )
     }
 
+    /// Whether item `item` is a text file (task #173), going by its name. Never true unless [`crate::text_file::enabled`].
+    pub fn item_is_text(&self, item: usize) -> bool {
+        matches!(
+            crate::video::item_kind(self.source.as_ref(), item),
+            crate::video::LibraryItemKind::Text(_)
+        )
+    }
+
     /// Take a full decode's original size (and codec) into `item`'s cached facts and, when
     /// it's on screen, the live mirror. Used for a video, whose cache the flat placeholder
     /// preview may have seeded at 320×180 before the poster landed (see `drain_results`).
@@ -174,6 +182,7 @@ impl AppCore {
             crate::video::LibraryItemKind::Image
             | crate::video::LibraryItemKind::Video(_)
             | crate::video::LibraryItemKind::Audio(_)
+            | crate::video::LibraryItemKind::Text(_)
             | crate::video::LibraryItemKind::PhotoLibrary => None,
         }
     }

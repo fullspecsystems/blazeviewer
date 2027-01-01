@@ -12,6 +12,7 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
+use crate::media::Media;
 
 impl AppCore {
     pub fn disc_notice(&self) -> Option<(u64, &'static str)> {
@@ -99,7 +100,7 @@ impl AppCore {
     /// displayed item or it has no on-disk path (an archive entry, or nothing shown yet). This
     /// snippet was duplicated verbatim in both shells' `toggle_recursive` / `rescan_current_folder`
     /// (#131 A.1).
-    fn current_photo_cursor(&self) -> blaze_core::open::Cursor {
+    pub(super) fn current_photo_cursor(&self) -> blaze_core::open::Cursor {
         self.displayed_item
             .and_then(|i| self.source.path(i))
             .map(std::path::Path::to_path_buf)
@@ -125,7 +126,7 @@ impl AppCore {
         }
     }
 
-    fn emit_rescan_at(&mut self, recursive: bool, cursor: blaze_core::open::Cursor) {
+    pub(super) fn emit_rescan_at(&mut self, recursive: bool, cursor: blaze_core::open::Cursor) {
         let roots = self.can_read_again();
         if roots.is_empty() {
             return;
@@ -193,46 +194,13 @@ impl AppCore {
     /// preference flip happens even for an archive/explicit deck (the rescan then no-ops).
     /// (#131 A.1 — inverted off `ShellFlowAction`; was duplicated in both shells.)
     pub fn toggle_show_archives(&mut self) {
-        let on = !self.settings.show_archives;
-        self.settings.show_archives = on;
-        if self.persist_prefs {
-            self.settings.save();
-        }
-        self.rescan_current_folder();
-        self.show_toast(if on {
-            "Show archives: on"
-        } else {
-            "Show archives: off"
-        });
+        self.view_kind(Media::Archive, !self.settings.show_archives);
     }
 
     /// Toggle View ▸ Show Audio Files (#179), like archives. Hidden while a song is on screen, the
     /// nearest photo or video takes its place. In a folder of nothing but songs they stay.
     pub fn toggle_show_audio(&mut self) {
-        let on = !self.settings.show_audio;
-        self.settings.show_audio = on;
-        if self.persist_prefs {
-            self.settings.save();
-        }
-        let mut message = match on {
-            true => "Show audio files: on",
-            false => "Show audio files: off",
-        };
-        let mut cursor = self.current_photo_cursor();
-        if let Some(here) = self
-            .displayed_item
-            .filter(|&i| !on && self.item_is_audio(i))
-        {
-            let other = (here + 1..self.source.len())
-                .chain((0..here).rev())
-                .find(|&i| !self.item_is_audio(i));
-            match other.and_then(|i| self.source.path(i)) {
-                Some(path) => cursor = blaze_core::open::Cursor::At(path.to_path_buf()),
-                None => message = "Show audio files: off. This folder has nothing else.",
-            }
-        }
-        self.emit_rescan_at(self.recursive, cursor);
-        self.show_toast(message);
+        self.view_kind(Media::Audio, !self.settings.show_audio);
     }
 
     /// A live view of the walk in flight, for whatever scan chrome a shell draws. `None` when

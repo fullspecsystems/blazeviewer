@@ -470,6 +470,23 @@ struct ContentView: View {
                         .transition(.identity)
                 }
             }
+            // So is a text file's text (task #173), and it covers the whole window.
+            .overlay {
+                if model.textVisible {
+                    TextFile(model: model)
+                        .ignoresSafeArea()
+                        .transition(.identity)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if model.textVisible, model.textFinder.shown {
+                    TextFinderView(finder: model.textFinder) { model.closeTextFinder() }
+                        .padding(.top, model.glassTopInsetPoints + edge)
+                        // Left of Details, if that's there.
+                        .padding(.trailing, selectedSignInset)
+                        .ignoresSafeArea()
+                }
+            }
             // A song's waveform and card are its content, so every panel goes over them.
             .overlay(alignment: .bottom) {
                 if let waveform = model.waveform {

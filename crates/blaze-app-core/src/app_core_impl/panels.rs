@@ -734,7 +734,9 @@ impl AppCore {
             // (resolved on the scan worker) precisely because this runs on the frame
             // path and may never touch the disk.
             let label = meta.model.as_ref().and_then(|m| m.label.as_ref());
-            if let Some(label) = label {
+            if self.displayed_item.is_some_and(|i| self.item_is_text(i)) {
+                parts.extend(self.text_size_in_line());
+            } else if let Some(label) = label {
                 parts.push(crate::meta::label_size(label, true));
             } else if let Some(model) = &meta.model {
                 parts.push(model.geometry.as_ref().map_or_else(
@@ -900,6 +902,10 @@ impl AppCore {
     pub(super) fn no_picture(&self) -> Option<String> {
         if self.current_nothing_to_show() {
             return Some(self.current_decode_error());
+        }
+        // Its words are text already, and nothing of it is sent anywhere.
+        if self.displayed_item.is_some_and(|i| self.item_is_text(i)) {
+            return Some("This is a text file, not a picture".into());
         }
         self.song_card().map(|_| NO_COVER.into())
     }

@@ -6,8 +6,10 @@
 //! the question about access to every photo.
 
 use std::cmp::Ordering;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+
+use crate::text_file::beside::{Beside, Here};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -16,6 +18,23 @@ enum Kind {
     Library,
     /// A link, which is never followed, or a device.
     Other,
+}
+
+/// Say of each text file what it is among the others in its folder.
+pub(crate) fn place_texts<T>(all: &mut [T], entry: impl Fn(&mut T) -> &mut Entry + Copy) {
+    if !crate::text_file::enabled() {
+        return;
+    }
+    let names: Vec<OsString> = (all.iter_mut().map(entry))
+        .filter(|e| e.is_file())
+        .map(|e| e.file_name().to_owned())
+        .collect();
+    let Some(beside) = Beside::of(names.iter().map(OsString::as_os_str)) else {
+        return;
+    };
+    for entry in all.iter_mut().map(entry).filter(|e| e.is_file()) {
+        entry.here = beside.is(entry.file_name());
+    }
 }
 
 /// Something found in a folder, or the folder the walk started from (depth 0).
@@ -28,6 +47,8 @@ pub struct Entry {
     /// A folder that's there, but whose contents aren't, or aren't the drive's to say: a OneDrive folder that isn't on
     /// this computer, or one behind a filter nobody knows. Listed as a folder; a walk doesn't go into it.
     closed: bool,
+    /// What a text file is in its folder (task #173).
+    here: Here,
 }
 
 impl Entry {
@@ -53,6 +74,7 @@ impl Entry {
             kind,
             hidden,
             closed: false,
+            here: Here::default(),
         }
     }
 
@@ -102,6 +124,10 @@ impl Entry {
     }
 
     /// A folder to look inside. A photo library isn't one.
+    pub(crate) fn here(&self) -> Here {
+        self.here
+    }
+
     pub fn is_folder(&self) -> bool {
         self.kind == Kind::Folder
     }
@@ -146,6 +172,12 @@ impl Walk {
     }
 
     fn read(&self, folder: &Path, depth: usize) -> Vec<Entry> {
+        let mut entries = self.names(folder, depth);
+        place_texts(&mut entries, |e| e);
+        entries
+    }
+
+    fn names(&self, folder: &Path, depth: usize) -> Vec<Entry> {
         #[cfg(test)]
         OPENED.with(|o| o.borrow_mut().push(folder.to_owned()));
         let Ok(dir) = std::fs::read_dir(folder) else {

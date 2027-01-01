@@ -19,6 +19,10 @@ use blaze_source::{
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::media::{Media, Types};
+use crate::settings::AsFits;
+use crate::text_file::{self, beside::Here};
+use crate::video::LibraryItemKind;
 use crate::walk::{Entry, Walk};
 
 /// A resolved playlist: the concrete [`ItemSource`] plus the framing the app needs (display
@@ -98,7 +102,7 @@ fn build_folder(
 /// A [`Resolved`] for an archive `source`: the archive path is the display root, and entry names
 /// are already archive-relative (so the info panel uses them).
 pub fn archive_resolved(path: &Path, source: Arc<dyn ItemSource>) -> Resolved {
-    let source = without_songs_graphics(source);
+    let source = without_asides(without_songs_graphics(source));
     Resolved {
         root: path.to_path_buf(),
         source,
@@ -127,6 +131,38 @@ fn without_songs_graphics(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
     }
     let belongs = |i: usize| belong.contains(names[i].as_str());
     Arc::new(blaze_source::ScopedSource::without(source, belongs))
+}
+
+/// The texts in an archive, too, show as they do in a folder: none that's only about a picture beside it, and no code among photos.
+fn without_asides(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
+    let name = |i: usize| source.name(i).rsplit('/').next().unwrap_or_default();
+    if !text_file::enabled() || !(0..source.len()).any(|i| text_file::kind_of(name(i)).is_some()) {
+        return source;
+    }
+    let mut folders: std::collections::HashMap<&str, Vec<usize>> = Default::default();
+    for i in 0..source.len() {
+        let folder = source.name(i).rsplit_once('/').map_or("", |(f, _)| f);
+        folders.entry(folder).or_default().push(i);
+    }
+    let mut aside = std::collections::HashSet::new();
+    for items in folders.values() {
+        let names = items.iter().map(|i| std::ffi::OsStr::new(name(*i)));
+        let Some(beside) = text_file::beside::Beside::of(names) else {
+            continue;
+        };
+        aside.extend(items.iter().copied().filter(|i| {
+            let kind = text_file::kind_of(name(*i));
+            let here = beside.is(name(*i).as_ref());
+            kind.is_some_and(|k| !text_file::beside::shows(k, here, true, AsFits::Automatic))
+        }));
+    }
+    let whole = Arc::clone(&source);
+    match aside.len() {
+        0 => whole,
+        _ => Arc::new(blaze_source::ScopedSource::without(whole, |i| {
+            aside.contains(&i)
+        })),
+    }
 }
 
 /// A message from the streaming scan worker (`stream_scan`). The walk runs off the event loop and
@@ -172,6 +208,7 @@ pub fn is_supported_archive_entry(ext: &str) -> bool {
     is_supported_extension(ext)
         || crate::video::VideoContainer::from_extension(ext).is_some()
         || crate::audio::container(ext).is_some()
+        || text_file::kind_of(&format!("a.{ext}")).is_some()
 }
 
 /// Whether a path is a library item the **filesystem scanner** lists: a supported image
@@ -185,8 +222,10 @@ pub fn is_supported_library_file(p: &Path) -> bool {
 /// Show Audio Files (#179).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shown {
-    pub archives: bool,
-    pub audio: bool,
+    /// The kinds of files. Code and data are in `code`.
+    pub kinds: Types,
+    /// Automatic: where the folder is mostly text (`text_file::beside`).
+    pub code: AsFits,
     /// Every file, also those that Blaze can't show. **Only Browse lists them** ([`crate::browse_folder::read`]); the viewer never has one.
     pub others: bool,
 }
@@ -194,35 +233,69 @@ pub struct Shown {
 impl Shown {
     /// All that Blaze can show.
     pub const ALL: Shown = Shown {
-        archives: true,
-        audio: true,
+        kinds: Types::ALL,
+        code: AsFits::Always,
         others: false,
     };
 
+    pub fn has(self, media: Media) -> bool {
+        self.kinds.has(media)
+    }
+
     fn with_audio(self) -> Shown {
-        Shown {
-            audio: true,
-            ..self
+        self.with(Media::Audio)
+    }
+
+    fn with(self, media: Media) -> Shown {
+        match media {
+            Media::Code => Shown {
+                code: AsFits::Always,
+                ..self
+            },
+            _ => Shown {
+                kinds: self.kinds.with(media, true),
+                ..self
+            },
         }
     }
 
-    /// Whoever opens a song wants to hear it, and the ones beside it.
+    /// Whoever opens a song wants to hear it, and the ones beside it. It's the same with every kind that's off.
     fn opened_at(self, cursor: &open::Cursor) -> Shown {
         match cursor {
-            open::Cursor::At(p) if is_audio(p) => self.with_audio(),
-            _ => self,
+            open::Cursor::At(p) => media_of(p).map_or(self, |m| self.with(m)),
+            open::Cursor::First => self,
+        }
+    }
+
+    fn admits(self, p: &Path, kind: LibraryItemKind, here: Here) -> bool {
+        let of = |kind| Media::of_name(&p.file_name().unwrap_or_default().to_string_lossy(), kind);
+        match kind {
+            LibraryItemKind::Text(text) => {
+                text_file::beside::shows(text, here, self.has(Media::Document), self.code)
+            }
+            // A video file that identification found holds only sound is a song (audio plan §4).
+            LibraryItemKind::Video(c) => match crate::video::identified_audio_at(p, c) {
+                None => self.has(Media::Video),
+                Some(_) => self.has(Media::Audio),
+            },
+            kind => self.has(of(kind)),
         }
     }
 }
 
 #[cfg(test)]
 pub(crate) const NO_ARCHIVES: Shown = Shown {
-    archives: false,
-    audio: true,
-    others: false,
+    kinds: Types::ALL.with(Media::Archive, false),
+    ..Shown::ALL
 };
 
-fn is_audio(p: &Path) -> bool {
+/// What a person calls this file, if Blaze can show it.
+fn media_of(p: &Path) -> Option<Media> {
+    let name = p.file_name()?.to_string_lossy();
+    crate::video::classify_library_file(p).map(|kind| Media::of_name(&name, kind))
+}
+
+pub(crate) fn is_audio(p: &Path) -> bool {
     matches!(
         crate::video::classify_library_file(p),
         Some(crate::video::LibraryItemKind::Audio(_))
@@ -235,6 +308,24 @@ pub(crate) fn lets_in(p: &Path, shown: Shown) -> bool {
     admits_library_file(p, shown)
 }
 
+/// The same for one that was found in its folder, where a text file's neighbours count.
+pub(crate) fn lets_in_here(entry: &Entry, shown: Shown) -> bool {
+    crate::karaoke::look_into_bin(entry.path());
+    // `.zshrc` and the like are hidden everywhere else, too. Whoever opens one sees it.
+    if entry.is_hidden() && entry.here() != Here::Else {
+        return false;
+    }
+    admits_here(entry.path(), shown, entry.here())
+}
+
+/// What a person calls a file that was found in its folder. What Blaze can't show is another file, and so is a text that's only about a picture.
+pub(crate) fn media_here(entry: &Entry) -> Media {
+    match media_of(entry.path()) {
+        Some(media) if entry.here() != Here::Sidecar => media,
+        _ => Media::Other,
+    }
+}
+
 /// The scanner's admission test: images and videos always pass, an archive "door" or a song only
 /// when it's [`Shown`]. This is the one gate the
 /// deck builders + the folder-skip probe consult, so hiding them is uniform — the
@@ -244,20 +335,15 @@ pub(crate) fn lets_in(p: &Path, shown: Shown) -> bool {
 /// macOS writes a `._IMG_1.CR3` beside `IMG_1.CR3` on cards and shares that can't hold its extra
 /// data. It has the photo's extension but no photo in it.
 pub fn admits_library_file(p: &Path, shown: Shown) -> bool {
+    admits_here(p, shown, Here::default())
+}
+
+fn admits_here(p: &Path, shown: Shown, here: Here) -> bool {
     let name = p.file_name().unwrap_or_default().as_encoded_bytes();
     if name.starts_with(b"._") {
         return false;
     }
-    match crate::video::classify_library_file(p) {
-        None => false,
-        Some(crate::video::LibraryItemKind::Archive(_)) => shown.archives,
-        Some(crate::video::LibraryItemKind::Audio(_)) => shown.audio,
-        // A video file that identification found holds only sound is a song (audio plan §4).
-        Some(crate::video::LibraryItemKind::Video(c)) => {
-            shown.audio || crate::video::identified_audio_at(p, c).is_none()
-        }
-        Some(_) => true,
-    }
+    crate::video::classify_library_file(p).is_some_and(|kind| shown.admits(p, kind, here))
 }
 
 /// Hide Live-Photo companions from a gathered path list: a `.mov`/`.qt` whose
@@ -578,7 +664,7 @@ pub fn dir_has_image(
         // Honors Show Archives (task #104): with archives hidden, a folder of only
         // archives reads as empty here too, so ⌘←/→ skips it instead of dead-ending
         // on a deck that would show nothing.
-        if entry.is_item() && lets_in(entry.path(), shown) {
+        if entry.is_item() && lets_in_here(&entry, shown) {
             return Probe::Found;
         }
     }
@@ -624,7 +710,7 @@ pub fn collect_images(
             if let Some(p) = progress {
                 p.set_current(rel_display(entry.path(), dir));
             }
-        } else if entry.is_item() && lets_in(entry.path(), shown) {
+        } else if entry.is_item() && lets_in_here(&entry, shown) {
             if let Some(p) = progress {
                 p.incr_found();
             }
@@ -693,7 +779,7 @@ pub fn resolve_source(
                 paths
             };
             let mut paths = all(shown);
-            if paths.is_empty() && !shown.audio {
+            if paths.is_empty() && !shown.has(Media::Audio) {
                 // Nothing but songs, so they aren't in the way of anything.
                 paths = all(shown.with_audio());
             }
@@ -731,6 +817,9 @@ pub fn resolve_scan(
     shown: Shown,
     progress: Option<&ScanProgress>,
 ) -> Resolved {
+    if let open::Cursor::At(p) = cursor {
+        text_file::proven::look(p);
+    }
     let shown = shown.opened_at(cursor);
     let (paths, root, scan_root, recursive) = resolve_source(source, shown, progress);
     // Hide Live-Photo companion .movs — except an explicitly-opened one (Cursor::At),
@@ -838,6 +927,9 @@ pub fn stream_scan(
     progress: ScanProgress,
     tx: std::sync::mpsc::Sender<(u64, ScanUpdate)>,
 ) {
+    if let open::Cursor::At(p) = &cursor {
+        text_file::proven::look(p);
+    }
     let shown = shown.opened_at(&cursor);
     let mut paths: Vec<PathBuf> = Vec::new();
     // Songs that are hidden, unless it turns out that there's nothing else.
@@ -1006,7 +1098,14 @@ pub fn stream_scan(
                         last_emit = Instant::now();
                     }
                 }
-            } else if entry.is_item() && lets_in(entry.path(), shown) {
+            } else if entry.is_item()
+                // A disc's own lists and notes aren't for anybody to read, and the subtitles beside it belong to its film.
+                && !(assets && entry.here() != Here::Else)
+                && (features.is_empty() || media_here(&entry) != Media::Code)
+                && (lets_in_here(&entry, shown)
+                    // The file that somebody opened is there, also one that's only about the picture beside it.
+                    || target.as_deref() == Some(entry.path()) && lets_in(entry.path(), shown))
+            {
                 // Leave an explicitly requested stream accessible.
                 if (assets
                     || r.file_name()
@@ -1473,7 +1572,7 @@ pub(crate) mod archive_video_tests {
     #[test]
     fn load_archive_with_cache_on_an_image_less_encrypted_zip_needs_no_password() {
         use crate::SecretString;
-        let zip = write_encrypted_zip("emptyenc", "pw123", &[("notes.txt", b"no images here")]);
+        let zip = write_encrypted_zip("emptyenc", "pw123", &[("notes.docx", b"no images here")]);
         let cached = [SecretString::new("pw123")];
         let prog = blaze_source::OpenProgress::new();
         let (res, winner) = load_archive_with_cache(&zip, ArchiveKind::Zip, &cached, &prog);
@@ -1513,7 +1612,7 @@ pub(crate) mod archive_video_tests {
             is_supported_archive_entry("PDF"),
             blaze_decode::pdf::AVAILABLE
         );
-        for ext in ["txt", "exe", ""] {
+        for ext in ["docx", "exe", ""] {
             assert!(!is_supported_archive_entry(ext), "{ext} must be excluded");
         }
     }
@@ -1615,7 +1714,7 @@ pub(crate) mod archive_video_tests {
         let mp4 = Path::new("/p/clip.mp4");
         let zip = Path::new("/p/pack.zip");
         let tgz = Path::new("/p/backup.tar.gz");
-        let txt = Path::new("/p/notes.txt");
+        let txt = Path::new("/p/notes.docx");
 
         // Images/videos: admitted regardless of the flag.
         for p in [jpg, mp4] {
@@ -1667,9 +1766,8 @@ pub(crate) mod archive_video_tests {
             std::fs::write(root.join(name), b"x").unwrap();
         }
         let hidden = Shown {
-            archives: true,
-            audio: false,
-            others: false,
+            kinds: Types::ALL.with(Media::Audio, false),
+            ..Shown::ALL
         };
         let album = root.join("Album");
         let at = |name: &str| open::Cursor::At(root.join(name));
@@ -1794,7 +1892,7 @@ pub(crate) mod archive_video_tests {
             &[
                 ("photo.jpg", b"J".as_slice()),
                 ("clip.mp4", b"fake mp4"),
-                ("notes.txt", b"never indexed"),
+                ("notes.docx", b"never indexed"),
             ],
         );
         let r = open_archive(&zip, None).expect("open");
@@ -1814,7 +1912,7 @@ pub(crate) mod archive_video_tests {
     /// A truly empty archive (nothing indexable at all) still refuses with `Empty`.
     #[test]
     fn a_zip_with_no_indexable_entries_still_reports_empty() {
-        let zip = write_zip("empty", &[("readme.txt", b"nope".as_slice())]);
+        let zip = write_zip("empty", &[("readme.docx", b"nope".as_slice())]);
         match open_archive(&zip, None) {
             Err(crate::archive::ArchiveOpenError::Empty) => {}
             other => panic!("expected Empty, got {other:?}"),
@@ -1847,7 +1945,7 @@ pub(crate) mod archive_video_tests {
             &[
                 ("photo.jpg", b"J".as_slice()),
                 ("clip.mp4", b"fake mp4"),
-                ("notes.txt", b"never indexed"),
+                ("notes.docx", b"never indexed"),
             ],
         );
         let r = open_archive(&tar, None).expect("a tar must open through the dispatch");
@@ -1891,7 +1989,7 @@ pub(crate) mod archive_video_tests {
         assert_eq!(archive_kind(&path), Some(ArchiveKind::Rar));
         let r = open_archive(&path, None).expect("a cbr must open");
         let names: Vec<&str> = (0..r.source.len()).map(|i| r.source.name(i)).collect();
-        assert_eq!(names, vec!["a.jpg", "b.png", "sub/c.webp"]);
+        assert_eq!(names, vec!["a.jpg", "b.png", "notes.txt", "sub/c.webp"]);
         assert!(r.source.bytes(0).is_ok(), "entries decode");
         let _ = std::fs::remove_file(&path);
     }
@@ -2360,7 +2458,11 @@ mod stream_video_tests {
             stream_scan(
                 vec![dir.to_owned()],
                 recursive,
-                Shown::ALL,
+                // As people have it. A caption without its film isn't listed by itself.
+                Shown {
+                    code: AsFits::Automatic,
+                    ..Shown::ALL
+                },
                 cursor,
                 dir.to_owned(),
                 Some(dir.to_owned()),

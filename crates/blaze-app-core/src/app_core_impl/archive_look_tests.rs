@@ -49,7 +49,7 @@ fn the_card_says_whats_inside() {
         ),
         ("broken.zip", &[]),
         ("all.tar.gz", &[]),
-        ("texts.zip", &[("a.txt", b"a")]),
+        ("texts.zip", &[("a.docx", b"a")]),
     ]);
     let card = core.door_card().unwrap();
     assert_eq!(card.contents, Contents::Coming);

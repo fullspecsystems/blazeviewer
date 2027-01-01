@@ -1,0 +1,244 @@
+//! The text view for the Mac (task #173): what `blaze_app_core::text_file::view` has on the screen, line by line. AppKit counts letters
+//! in UTF-16, the core in UTF-8, and here's where one becomes the other.
+
+use std::time::Instant;
+
+use blaze_app_core::app_core_impl::text_file::{TextSettings, MEASURE};
+use blaze_app_core::settings::AsFits;
+use blaze_app_core::text_file::shown::Stands;
+use blaze_app_core::text_file::theme;
+
+use crate::{ffi, AppCoreHandle};
+
+fn utf16(text: &str, at: u32) -> u32 {
+    text[..at as usize].encode_utf16().count() as u32
+}
+
+/// The byte where the sign is that has this UTF-16 unit, or the end of the text.
+fn utf8(text: &str, at: usize) -> usize {
+    let mut units = 0;
+    for (byte, c) in text.char_indices() {
+        units += c.len_utf16();
+        if units > at {
+            return byte;
+        }
+    }
+    text.len()
+}
+
+pub(crate) fn text_switch(on: bool) {
+    blaze_app_core::text_file::switch(on);
+}
+
+pub(crate) fn text_enabled() -> bool {
+    blaze_app_core::text_file::enabled()
+}
+
+/// By their number on the bridge.
+const AS_FITS: [AsFits; 3] = [AsFits::Automatic, AsFits::Always, AsFits::Never];
+
+fn number(of: AsFits) -> u8 {
+    AS_FITS.iter().position(|a| *a == of).unwrap_or(0) as u8
+}
+
+fn as_fits(number: u8) -> AsFits {
+    AS_FITS
+        .get(usize::from(number))
+        .copied()
+        .unwrap_or_default()
+}
+
+impl AppCoreHandle {
+    pub(crate) fn text_settings(&self) -> ffi::TextSettingsFfi {
+        let settings = &self.core.settings;
+        ffi::TextSettingsFfi {
+            size: settings.text_size,
+            line_numbers: number(settings.text_line_numbers),
+            wrap: number(settings.text_wrap),
+            ligatures: settings.text_ligatures,
+        }
+    }
+
+    pub(crate) fn set_text_settings(&mut self, font: &str, chosen: ffi::TextSettingsFfi) {
+        self.core.now = Instant::now();
+        self.core.set_text_settings(TextSettings {
+            font: font.to_string(),
+            size: chosen.size,
+            line_numbers: as_fits(chosen.line_numbers),
+            wrap: as_fits(chosen.wrap),
+            ligatures: chosen.ligatures,
+        });
+    }
+
+    pub(crate) fn text_presented(&self) -> bool {
+        self.core.text_presented()
+    }
+
+    pub(crate) fn text_seq(&self) -> u64 {
+        self.core.text_seq()
+    }
+
+    pub(crate) fn text_resize(&mut self, lines: f32, columns: u32) {
+        self.core.now = Instant::now();
+        self.core.text_resize(lines, columns);
+    }
+
+    pub(crate) fn text_take(&mut self) -> ffi::TextPageFfi {
+        let frame = self.core.text_frame().unwrap_or_default();
+        let page = theme::page(self.core.hud_dark);
+        let settings = &self.core.settings;
+        let view = ffi::TextPageFfi {
+            lines: frame.lines.len() as u32,
+            off: frame.off,
+            thumb_at: frame.thumb.0,
+            thumb_size: frame.thumb.1,
+            margin: self.core.text_margin(),
+            measure: if self.core.text_is_set() { MEASURE } else { 0 },
+            widest: frame.widest,
+            font_size: settings.text_size,
+            ligatures: settings.text_ligatures,
+            background: page.background,
+            foreground: page.foreground,
+            selection: page.selection,
+            numbers: page.numbers,
+            stand_in: page.stand_in,
+            found: page.found,
+            on_found: page.on_found,
+        };
+        self.text = frame;
+        view
+    }
+
+    pub(crate) fn text_line(&self, line: usize) -> ffi::TextLineFfi {
+        let line = self.text.lines.get(line).cloned().unwrap_or_default();
+        let (from, to) = line.selected.unwrap_or((0, 0));
+        ffi::TextLineFfi {
+            number: line.number.unwrap_or(0),
+            selected_from: utf16(&line.text, from),
+            selected_to: utf16(&line.text, to),
+            selected_past: line.selected_past,
+            row: line.row,
+            from: line.from,
+        }
+    }
+
+    pub(crate) fn text_line_string(&self, line: usize) -> String {
+        let line = self.text.lines.get(line);
+        line.map(|l| l.text.clone()).unwrap_or_default()
+    }
+
+    pub(crate) fn text_line_marks(&self, line: usize) -> Vec<u32> {
+        let Some(line) = self.text.lines.get(line) else {
+            return Vec::new();
+        };
+        let marks = line.marks.iter().flat_map(|&(from, to, stands)| {
+            let broken = u32::from(stands == Stands::ForBroken);
+            [utf16(&line.text, from), utf16(&line.text, to), broken]
+        });
+        marks.collect()
+    }
+
+    pub(crate) fn text_line_spans(&self, line: usize) -> Vec<u32> {
+        let Some(line) = self.text.lines.get(line) else {
+            return Vec::new();
+        };
+        let mut spans = Vec::with_capacity(line.spans.len() * 4);
+        // They're in order, so the letters are counted once.
+        let (mut byte, mut unit) = (0, 0);
+        let mut count = |to: u32| {
+            unit += line.text[byte..to as usize].encode_utf16().count() as u32;
+            byte = to as usize;
+            unit
+        };
+        for s in &line.spans {
+            let style = u32::from(s.bold) | u32::from(s.italic) << 1 | u32::from(s.underlined) << 2;
+            spans.extend([count(s.from), count(s.to), s.colour, style]);
+        }
+        spans
+    }
+
+    pub(crate) fn text_line_found(&self, line: usize) -> Vec<u32> {
+        let Some(line) = self.text.lines.get(line) else {
+            return Vec::new();
+        };
+        let found = line.found.iter();
+        found
+            .flat_map(|&(from, to)| [utf16(&line.text, from), utf16(&line.text, to)])
+            .collect()
+    }
+
+    pub(crate) fn text_find(&mut self, what: &str) {
+        self.core.now = Instant::now();
+        self.core.text_find(what);
+    }
+
+    pub(crate) fn text_find_next(&mut self, back: bool) {
+        self.core.now = Instant::now();
+        self.core.text_find_next(back);
+    }
+
+    pub(crate) fn text_search(&self) -> ffi::TextSearchFfi {
+        let search = self.core.text_search();
+        let looks = search.is_some();
+        let search = search.unwrap_or_default();
+        ffi::TextSearchFfi {
+            looks,
+            at: search.at,
+            count: search.count,
+            more: search.more,
+            done: search.done,
+            covered: search.covered,
+        }
+    }
+
+    pub(crate) fn text_font(&self) -> String {
+        self.core.settings.text_font.clone()
+    }
+
+    pub(crate) fn text_trouble(&self) -> Vec<String> {
+        let trouble = self.core.text_trouble();
+        trouble.map_or_else(Vec::new, |(a, b)| vec![a.into(), b.into()])
+    }
+
+    pub(crate) fn text_scroll(&mut self, lines: f32) {
+        self.core.now = Instant::now();
+        self.core.text_scroll(lines);
+    }
+
+    pub(crate) fn text_scroll_to(&mut self, part: f64) {
+        self.core.now = Instant::now();
+        self.core.text_scroll_to(part);
+    }
+
+    pub(crate) fn text_press(&mut self, line: usize, at: usize, clicks: u32, extend: bool) {
+        self.core.now = Instant::now();
+        if let Some(line) = self.text.lines.get(line) {
+            let at = utf8(&line.text, at);
+            self.core.text_press(line, at, clicks, extend);
+        }
+    }
+
+    pub(crate) fn text_drag(&mut self, line: usize, at: usize) {
+        self.core.now = Instant::now();
+        if let Some(line) = self.text.lines.get(line) {
+            self.core.text_drag(line, utf8(&line.text, at));
+        }
+    }
+
+    pub(crate) fn text_has_selection(&self) -> bool {
+        self.core.text_has_selection()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_are_counted_as_appkit_does() {
+        let text = "aé😀b";
+        assert_eq!(utf16(text, text.len() as u32), 5);
+        let bytes: Vec<_> = (0..6).map(|at| utf8(text, at)).collect();
+        assert_eq!(bytes, [0, 1, 3, 3, 7, 8]);
+    }
+}

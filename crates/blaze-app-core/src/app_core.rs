@@ -1043,6 +1043,8 @@ pub struct AppCore {
     /// The threads that read the tree's folders (task #313). Not the tree's own: one that's stuck in a dead share still
     /// counts when another tree has taken its place.
     pub tree_readers: crate::readers::Readers,
+    /// The text file on the screen (task #173).
+    pub text_view: crate::app_core_impl::text_file::TextViewing,
     /// Whether what's in the viewer is still in its folder, asked when Blaze comes to the front.
     pub still_there: crate::app_core_impl::still_there::StillThere,
     /// The in-flight tree-io worker (the settled `read_dir` derivation, or a Go

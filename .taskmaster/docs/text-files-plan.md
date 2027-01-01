@@ -64,7 +64,7 @@ By extension, whatever the case:
 - **Documents:** `txt`, `text`, `md`, `markdown`, `mdown`, `mkd`, `rst`, `adoc`, `asciidoc`, `org`, `nfo`, `diz`, `asc`, `1st` and `me` (`README.1ST`, `READ.ME`).
 - **Data:** `log`, `csv`, `tsv`, `ini`, `cfg` and `conf`. So are `srt`, `vtt`, `ass` and `lrc`, unless they have the name of a film or song beside them, which makes them sidecars.
 - **Code:** `tex`, with the programming languages.
-- **Neither:** `rtf` belongs to a word processor. `ans`, `ice` and `xb` become pictures in Phase 7 and show as pictures do.
+- **Neither:** `rtf` needs a reader of its own (see "Later: RTF"). `ans`, `ice` and `xb` become pictures in Phase 7 and show as pictures do.
 
 Without an extension, whatever the case:
 
@@ -164,6 +164,18 @@ JD's idea, 1 January 2027. In a folder for training an image model, each `0001.p
 - Look at the panel for transcripts first, as it may be able to hold this too.
 - It's read-only, like the rest of the text work.
 
+### What Windows makes hard
+
+From Ember, 1 January 2027, hardest first.
+
+- **Shaping decides for `cosmic-text`.** egui doesn't shape: no ligatures, Hebrew and Arabic from left to right, no complex scripts. So the caret, the selection and where the mouse points are drawn and worked out by us over its layouts, with a cache of laid-out rows.
+- **Narrator reads only what's loaded** through AccessKit. The whole file would need a text provider of our own beside it. Start with the loaded rows and an announcement when they change, and say so.
+- **There's no system monospace.** Cascadia Mono where it's installed, or else Consolas. DirectWrite says which fonts have letters of equal width.
+- **The menu with a check and an eye** is a small window of its own beside its button. It closes on Esc, on a click outside and when it's no longer active, and that click isn't passed on, as with Windows' menus. For Narrator, each kind is a row with two checkboxes, up and down between rows, left and right between the two.
+- **Alt-click** may wake the menu bar. Try it early; Ctrl-click is the way out.
+- **Ctrl with + and -** already zooms photos, and + has its own key on German and French keyboards. In a text it's the size.
+- **A large copy** can be handed over only when somebody pastes it (`WM_RENDERFORMAT`).
+
 ## Phase 4: highlighting and two themes
 
 - Try `syntect` first. It's pure Rust with a regex backend to choose, reads Sublime grammars and `.tmTheme` files, and can pick a language from the extension or the first line. Measure binary size, cold start and worst time per chunk against tree-sitter and the OpenSCAD tokenizer from Quick Look.
@@ -183,6 +195,16 @@ JD's idea, 1 January 2027. In a folder for training an image model, each `0001.p
 ## Phase 6: Markdown
 
 Highlighted source until this phase, then a rendered view with a key back to source. Raw HTML shows as text. Remote images show as a placeholder and are never fetched. Local images follow `ItemSource::beside` (ADR-025).
+
+## Later: RTF
+
+Low priority (JD, 1 January 2027): he has hardly ever used it, but it would be handy to have something nice to open one with. TextEdit saves RTF by default, and Windows 11 no longer comes with WordPad. Word documents stay out of scope.
+
+- It comes after Markdown, because both need the same formatted page.
+- Text, bold, italics, sizes, colours, alignment, simple lists and ordinary pictures. Tables only roughly.
+- **Never open embedded objects.** Show a placeholder. They're a known way to carry malware.
+- macOS can read RTF by itself. For the others, look at the `rtf-parser` crate or a small reader of our own. Neither has been tried.
+- An RTF is a document, so it then joins that list.
 
 ## Phase 7: scene files
 
@@ -236,7 +258,6 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 ## Open questions for JD
 
 1. Where does **View Source** live for `.scad` and SVG?
-2. Do slideshows leave out all text, documents too?
 
 ## How the text view looks
 
@@ -246,7 +267,10 @@ JD said yes to a mock-up on 1 January 2027.
 - **Line numbers** are on, except for documents of fewer than 100 lines (JD). That's decided once, with the first look at the file, so that they don't come and go: a document whose first 256 KB hold fewer than 100 lines has none.
 - **Settings get a tab of their own, Text:** the font (the system's monospace, or any installed one with letters of equal width), its size, line numbers and wrapping, both as Automatic, Always and Never. Command or Ctrl with + and - changes the size while reading.
 - **More themes later** (JD: "eventually"). One light and one dark one come first. They're read from `.tmTheme` files from the beginning, so that another one is only another file.
-- Ligatures as the font has them. Encoding, line endings and the number of lines are in Details, not on the page.
+- **Ligatures** have a switch in that tab, on at first (JD). Fonts are only offered if they're installed: JD's own MonoLisa is a commercial one.
+- **No font comes with Blaze** (JD, 1 January 2027). It uses the system's monospace, and screenshots needn't match between systems. On Linux, take the desktop's own setting first (`monospace-font-name` in GNOME) and then what fontconfig gives for `monospace`, as the two can differ. If there is neither, say so instead of showing an empty page.
+- **Nerd Fonts** are no exception. Their icons use private characters that are common in terminals and rare in files: one of 14,219 text files in JD's repositories has any, and those aren't icons. Whoever has such a font can choose it. A private character without a glyph gets a visible sign, as invisible characters do.
+- Encoding, line endings and the number of lines are in Details, not on the page.
 
 ## Handoff
 

@@ -1403,6 +1403,7 @@ impl App {
             folder_tree_panel: None,
             folder_tree_counts: None,
             tree_readers: Default::default(),
+            text_view: Default::default(),
             still_there: Default::default(),
             tree_io: None,
             fs_tree: None,
@@ -9013,7 +9014,8 @@ mod tests {
                 blaze_app_core::video::LibraryItemKind::Archive(_) => {}
                 blaze_app_core::video::LibraryItemKind::PhotoLibrary => {}
                 // A track is never read whole either (audio plan §5.5).
-                blaze_app_core::video::LibraryItemKind::Audio(_) => {}
+                blaze_app_core::video::LibraryItemKind::Audio(_)
+                | blaze_app_core::video::LibraryItemKind::Text(_) => {}
             }
             if let Some(p) = source.path(i) {
                 let _ = fs::metadata(p).expect("stat");

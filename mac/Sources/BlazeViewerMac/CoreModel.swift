@@ -453,6 +453,16 @@ final class CoreModel {
     /// not a nag about it, so it stays put — including while blazing, where suppressing it
     /// would leave an entirely blank screen.
     private(set) var doorVisible = false
+    /// A text file is on the screen (task #173), and the view that draws it.
+    private(set) var textVisible = false
+    @ObservationIgnored weak var textFile: TextFileView?
+    @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
+    @ObservationIgnored private(set) lazy var textFinder = TextFinder(text: text)
+
+    func closeTextFinder() {
+        textFinder.close()
+        focusPhoto()
+    }
     private(set) var doorName = ""
     private(set) var doorFormat = ""
     private(set) var doorShortcut = ""
@@ -865,6 +875,14 @@ final class CoreModel {
                 return nil
             }
         }
+        // ⌘F in a text file looks for words in it (task #173), unless somebody is at work in Browse.
+        if event.type == .keyDown, name.uppercased() == "F", textVisible, !browse.state.hasKeys,
+            f.intersection([.command, .control, .option, .shift]) == .command,
+            !core.key_is_bound(name, false, false, false, true)
+        {
+            textFinder.open()
+            return nil
+        }
         // ⌘F with the transcript open, unless somebody is at work in Browse.
         if event.type == .keyDown, name.uppercased() == "F", toolOnScreen(InspectorTool.transcript),
             !browse.state.hasKeys,
@@ -910,6 +928,18 @@ final class CoreModel {
         }
         // Typing a speaker's name. Return and Esc are the field's own.
         if speakerNaming, event.type == .keyDown, !f.contains(.command) { return event }
+        // Looking for words in a text file (task #173). ⌘G goes on, also while the keys are the text's.
+        if textVisible, textFinder.shown, event.type == .keyDown {
+            if f.contains(.command), name.uppercased() == "G", !f.contains(.control), !f.contains(.option) {
+                textFinder.next(back: f.contains(.shift))
+                return nil
+            }
+            let composing = TextFocus.isComposing(host.firstResponder)
+            if textFinder.typing, !f.contains(.command), let key = TextFinder.key(for: name, shift: f.contains(.shift), composing: composing) {
+                if key == .close { closeTextFinder() } else { textFinder.press(key) }
+                return nil
+            }
+        }
         // Typing in the transcript's search field.
         if transcriptTyping, event.type == .keyDown, !f.contains(.command) {
             let composing = TextFocus.isComposing(host.firstResponder)
@@ -2529,6 +2559,7 @@ final class CoreModel {
     /// thumbnail, which it has none of (task #105). Typed off the path: the strip never
     /// opens an archive to fill a cell.
     func thumbArchive(_ i: Int) -> Bool { core.thumb_archive(UInt(i)) }
+    func thumbText(_ i: Int) -> Bool { core.thumb_text(UInt(i)) }
     func thumbRotation(_ i: Int) -> Int { Int(core.thumb_rotation(UInt(i))) }
     func thumbFailed(_ i: Int) -> Bool { core.thumb_failed(UInt(i)) }
 
@@ -2617,6 +2648,12 @@ final class CoreModel {
             item.representedObject = id
             menu.addItem(item)
         }
+        let text = core.text_presented()
+        if text {
+            if core.text_has_selection() { add("copy", "Copy") }
+            add("select_all", "Select All")
+            menu.addItem(.separator())
+        }
         if pdfText.hasSelection {
             add("copy_pdf_text", "Copy Text")
             menu.items.last?.keyEquivalent = "c"
@@ -2627,14 +2664,16 @@ final class CoreModel {
         add("random", "Random")
         add("random_prev", "Previous Random")
         menu.addItem(.separator())
-        add("rotate_ccw", "Rotate Left")
-        add("rotate_cw", "Rotate Right")
-        menu.addItem(.separator())
+        if !text {
+            add("rotate_ccw", "Rotate Left")
+            add("rotate_cw", "Rotate Right")
+            menu.addItem(.separator())
+        }
         add("toggle_selected", selectedHere ? "Uncheck" : "Check")
         // Flicker compare (task #43): the pin item flips to its unpin reading on the
         // pinned photo; the flip appears only once a pin exists (menu-bar parity).
-        add("compare_pin", comparePinnedHere ? "Unpin from Compare" : "Pin for Compare")
-        if comparePinned {
+        if !text { add("compare_pin", comparePinnedHere ? "Unpin from Compare" : "Pin for Compare") }
+        if comparePinned, !text {
             add("compare_toggle", "Compare with Pinned")
         }
         if hasMotion {
@@ -2643,12 +2682,17 @@ final class CoreModel {
         menu.addItem(.separator())
         add("slideshow", "Start/Stop Slideshow")
         menu.addItem(.separator())
-        add("copy", core.pdf_page_key().valid ? "Copy Page as Image" : "Copy Image")
+        // With nothing selected, Copy means the file.
+        if !text {
+            add("copy", core.pdf_page_key().valid ? "Copy Page as Image" : "Copy Image")
+        } else if !core.text_has_selection() {
+            add("copy", "Copy File")
+        }
         let library = core.tree_is_library()
         if !library { add("copy_path", "Copy File Path") }
-        add("copy_image_details", "Copy Image Details")
-        add("copy_text", "Copy Text from Image")
-        if !library {
+        add("copy_image_details", text ? "Copy Details" : "Copy Image Details")
+        if !text { add("copy_text", "Copy Text from Image") }
+        if !library, !text {
             menu.addItem(.separator())
             add("describe", "Describe Image")
             add("ask_image", "Ask About Image…")
@@ -3700,6 +3744,7 @@ final class CoreModel {
         }
         core.tick()
         drainEffects()
+        textFile?.follow()
         // Browse goes with the photo while a key is held. No refresh comes then, and this costs three numbers.
         browse.followTick()
         // Reconcile the native video against the core's authority: if we hold a player the
@@ -3993,6 +4038,7 @@ final class CoreModel {
         // There at once and gone at once, like the photo it stands in for. It faded as the panels do, 0.2 s each way: while blazing it was never quite there, and it lay over the
         // next photo for a dozen frames (the owner, 2026-12-31).
         if door.visible != doorVisible { doorVisible = door.visible }
+        if core.text_presented() != textVisible { textVisible.toggle() }
         // The decode-failure placeholder (task #127): also content, pulled here for the same
         // reason as the door card — it tracks the item actually on screen (which lands from
         // the decode pool on no marker). Compare-then-assign so an unchanged state doesn't
@@ -4057,7 +4103,7 @@ final class CoreModel {
 
     /// Any input may start work (a hold, a decode, an open) — make sure the loop is alive;
     /// it re-pauses itself once the engine goes quiet.
-    private func kick() {
+    func kick() {
         framePump?.paused = false
     }
 

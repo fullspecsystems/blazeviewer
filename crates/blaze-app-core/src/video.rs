@@ -54,6 +54,9 @@ pub enum LibraryItemKind {
     /// only while [`crate::audio::enabled`]. Never read whole: its cover and tags come from
     /// bounded reads, and it plays from the file through the restricted input (plan §5).
     Audio(crate::audio::AudioContainer),
+    /// A text file, going by its name (task #173), and only while [`crate::text_file::enabled`]. Never read whole: the text view reads
+    /// the rows around what's on the screen.
+    Text(crate::text_file::names::TextKind),
 }
 
 impl LibraryItemKind {
@@ -63,6 +66,7 @@ impl LibraryItemKind {
             LibraryItemKind::Video(_) | LibraryItemKind::Audio(_) => true,
             LibraryItemKind::Image
             | LibraryItemKind::Archive(_)
+            | LibraryItemKind::Text(_)
             | LibraryItemKind::PhotoLibrary => false,
         }
     }
@@ -74,6 +78,7 @@ impl LibraryItemKind {
             LibraryItemKind::Image | LibraryItemKind::Video(_) => true,
             LibraryItemKind::Audio(_)
             | LibraryItemKind::Archive(_)
+            | LibraryItemKind::Text(_)
             | LibraryItemKind::PhotoLibrary => false,
         }
     }
@@ -86,6 +91,7 @@ impl LibraryItemKind {
             LibraryItemKind::Image
             | LibraryItemKind::Video(_)
             | LibraryItemKind::Archive(_)
+            | LibraryItemKind::Text(_)
             | LibraryItemKind::PhotoLibrary => false,
         }
     }
@@ -204,6 +210,17 @@ impl VideoContainer {
 /// is a **union** predicate (image ∪ video), and `zip_indexes_videos_under_a_union_predicate…`
 /// pins it. Do not rely on "archive entries are images" or on video being path-only.
 pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
+    if let Some(said) = crate::text_file::proven::known(path) {
+        return Some(said);
+    }
+    // Text comes last: what Blaze knows as something else stays that. Many of those files have no ending at all.
+    by_its_ending(path).or_else(|| {
+        let name = path.file_name()?.to_str()?;
+        crate::text_file::kind_of(name).map(LibraryItemKind::Text)
+    })
+}
+
+fn by_its_ending(path: &Path) -> Option<LibraryItemKind> {
     let ext = path.extension()?.to_str()?;
     if blaze_decode::is_supported_extension(ext) {
         return Some(LibraryItemKind::Image);
@@ -272,6 +289,9 @@ pub(crate) fn why_it_cant_play(input: &VideoInput) -> Option<&'static str> {
 /// covers both worlds — a filesystem item's file name and an archive entry's
 /// archive-relative name both end in the real extension (a `ItemSource` contract).
 pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
+    if let Some(said) = source.path(item).and_then(crate::text_file::proven::known) {
+        return said;
+    }
     if let Some(movie) = source.feature(item) {
         return LibraryItemKind::Video(if movie.dvd.is_some() {
             VideoContainer::Mpeg
@@ -311,6 +331,9 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
         .is_some_and(blaze_source::is_photo_library)
     {
         return LibraryItemKind::PhotoLibrary;
+    }
+    if let Some(kind) = crate::text_file::kind_of(source.name(item)) {
+        return LibraryItemKind::Text(kind);
     }
     LibraryItemKind::Image
 }
@@ -644,7 +667,7 @@ mod tests {
             Some(VideoContainer::ThreeGp)
         );
         // Images, junk, and empty never classify as video.
-        for not_video in ["jpg", "heic", "avif", "gif", "txt", "", "mp3", "wav"] {
+        for not_video in ["jpg", "heic", "avif", "gif", "docx", "", "mp3", "wav"] {
             assert_eq!(
                 VideoContainer::from_extension(not_video),
                 None,
@@ -742,7 +765,7 @@ mod tests {
             Some(LibraryItemKind::Video(VideoContainer::Mkv))
         );
         assert_eq!(
-            classify_library_file(&PathBuf::from(r"C:\pics\note.txt")),
+            classify_library_file(&PathBuf::from(r"C:\pics\note.docx")),
             None
         );
         assert_eq!(
@@ -1150,7 +1173,7 @@ mod tests {
             classify_library_file(Path::new("/p/a.mp4")),
             Some(LibraryItemKind::Video(VideoContainer::Mp4))
         );
-        assert_eq!(classify_library_file(Path::new("/p/a.txt")), None);
+        assert_eq!(classify_library_file(Path::new("/p/a.docx")), None);
     }
 
     /// The scanner's gate and the decode dispatch must agree, or an item is

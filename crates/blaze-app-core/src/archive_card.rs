@@ -75,6 +75,7 @@ fn what(counts: &[(Media, usize)]) -> String {
         Media::Video => some(n, "video", "videos"),
         Media::Audio => some(n, "song", "songs"),
         Media::Document => some(n, "document", "documents"),
+        Media::Code => some(n, "code file", "code files"),
         Media::Drawing => some(n, "drawing", "drawings"),
         Media::Model => some(n, "3D model", "3D models"),
         Media::Archive | Media::Other => some(n, "file", "files"),
@@ -319,6 +320,6 @@ mod tests {
         assert_eq!(fit(9, 1), (0, "9 items".into()));
         assert_eq!(fit(1300, 99), (8, "and 1,292 more".into()));
         assert_eq!(inside(&[]).what, "Nothing Blaze can show");
-        assert_eq!(inside(&[("a.txt", 1)]).what, "Nothing Blaze can show");
+        assert_eq!(inside(&[("a.docx", 1)]).what, "Nothing Blaze can show");
     }
 }

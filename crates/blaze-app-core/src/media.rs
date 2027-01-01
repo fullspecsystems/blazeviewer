@@ -7,16 +7,21 @@
 //! It goes by the name and by what's known already. No file is read for it.
 
 use blaze_source::ItemSource;
+use serde::{Deserialize, Serialize};
 
+use crate::text_file::names::TextKind;
 use crate::video::{item_kind, LibraryItemKind};
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Media {
     Photo,
     Video,
     Audio,
-    /// PDFs and labels.
+    /// PDFs, labels and texts written for a person.
     Document,
+    /// What was written for a program.
+    Code,
     /// SVG, DXF and DWG.
     Drawing,
     Model,
@@ -28,11 +33,12 @@ pub enum Media {
 
 impl Media {
     /// In the order a menu lists them.
-    pub const ALL: [Media; 8] = [
+    pub const ALL: [Media; 9] = [
         Media::Photo,
         Media::Video,
         Media::Audio,
         Media::Document,
+        Media::Code,
         Media::Drawing,
         Media::Model,
         Media::Archive,
@@ -49,6 +55,8 @@ impl Media {
             LibraryItemKind::Video(_) => return Media::Video,
             LibraryItemKind::Audio(_) => return Media::Audio,
             LibraryItemKind::Archive(_) | LibraryItemKind::PhotoLibrary => return Media::Archive,
+            LibraryItemKind::Text(TextKind::Document) => return Media::Document,
+            LibraryItemKind::Text(_) => return Media::Code,
             LibraryItemKind::Image => {}
         }
         let ending = ending(name);
@@ -70,6 +78,7 @@ impl Media {
             Media::Video => "Videos",
             Media::Audio => "Audio",
             Media::Document => "Documents",
+            Media::Code => "Code & Data",
             Media::Drawing => "Drawings",
             Media::Model => "3D Models",
             Media::Archive => "Archives",
@@ -89,12 +98,14 @@ pub(crate) fn ending(name: &str) -> &str {
 pub struct Types(u32);
 
 impl Types {
+    pub const ALL: Types = Types((1 << Media::ALL.len()) - 1);
+
     pub fn has(self, media: Media) -> bool {
         self.0 >> media as u32 & 1 == 1
     }
 
     #[must_use]
-    pub fn with(self, media: Media, on: bool) -> Self {
+    pub const fn with(self, media: Media, on: bool) -> Self {
         let bit = 1 << media as u32;
         Types(if on { self.0 | bit } else { self.0 & !bit })
     }

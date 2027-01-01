@@ -397,6 +397,11 @@ struct ThumbCell: View {
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
                 .frame(width: boxWidth, height: boxHeight)
+        } else if model.thumbText(index) {
+            Image(nsImage: BrowseIcon.of(name: model.thumbName(index)))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: boxWidth, height: boxHeight)
         } else if let image = model.thumbImage(index) {
             let quarter = model.thumbRotation(index)
             Image(nsImage: image)

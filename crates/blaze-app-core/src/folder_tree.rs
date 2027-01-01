@@ -793,7 +793,7 @@ fn sibling_target(
     deadline: Instant,
 ) -> Option<DiskTarget> {
     let parent = anchor.parent().filter(|p| !p.as_os_str().is_empty())?;
-    let children = dir_children(parent, shown.archives);
+    let children = dir_children(parent, shown.has(crate::media::Media::Archive));
     // Match by file name (as the old subdirs walk did) — robust to path-normalization quirks,
     // and an archive's name (`foo.zip`) can't collide with a folder's (`foo`).
     let anchor_name = anchor.file_name()?;
@@ -1205,7 +1205,7 @@ mod tests {
         std::fs::create_dir_all(base.join("alpha/deep")).unwrap();
         std::fs::write(base.join("alpha/deep/a.jpg"), b"x").unwrap();
         std::fs::create_dir_all(base.join("beta/nested/empty")).unwrap();
-        std::fs::write(base.join("beta/nested/notes.txt"), b"x").unwrap();
+        std::fs::write(base.join("beta/nested/notes.docx"), b"x").unwrap();
         std::fs::create_dir_all(base.join("gamma")).unwrap();
         std::fs::write(base.join("gamma/g.png"), b"x").unwrap();
         std::fs::create_dir_all(base.join("delta")).unwrap();

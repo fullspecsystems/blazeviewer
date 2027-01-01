@@ -1230,6 +1230,8 @@ pub fn decode_item_cancellable(
             return decode_item_cancellable(source, item, fit, allow_preview, cancel);
         }
         crate::video::LibraryItemKind::Archive(kind) => return Ok(archive_placeholder(kind)),
+        // The text view reads the rows it needs itself, and lies over this.
+        crate::video::LibraryItemKind::Text(_) => return Ok(clear_pixel("Text")),
         // A track (audio plan §5.5): never read whole, never poster-walked. Its picture comes
         // from bounded reads of the cover and folder art, or it's a card with the title.
         crate::video::LibraryItemKind::Audio(container) => {
@@ -2732,6 +2734,7 @@ mod tests {
     #[test]
     fn a_door_is_never_read_through_any_entry_point() {
         use crate::decode_pool::Purpose;
+        let _text = crate::text_file::force(true);
         let cancel = AtomicBool::new(false);
         for file in [
             "holiday.zip",
@@ -2740,6 +2743,9 @@ mod tests {
             "book.cbr",
             "backup.tar.gz",
             "backup.tar.zst",
+            // A text file is read in pieces, by the text view alone.
+            "notes.txt",
+            "server.log",
         ] {
             let src = ExplodingSource(PathBuf::from(r"C:\photos").join(file));
             for (entry, got) in [
@@ -2887,9 +2893,8 @@ mod tests {
         );
         // With Show Audio Files off, a scan hides the song it has become, and only that.
         let hide = crate::scan::Shown {
-            archives: true,
-            audio: false,
-            others: false,
+            kinds: crate::media::Types::ALL.with(crate::media::Media::Audio, false),
+            ..crate::scan::Shown::ALL
         };
         assert!(!crate::scan::admits_library_file(&song, hide));
         assert!(crate::scan::admits_library_file(&film, hide));

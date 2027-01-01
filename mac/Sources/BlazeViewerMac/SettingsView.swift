@@ -3,7 +3,7 @@ import BlazeMacFfi
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum SettingsTab { case general, appearance, video, ai, quickSort, shortcuts }
+enum SettingsTab { case general, appearance, text, video, ai, quickSort, shortcuts }
 
 /// The Settings window auto-saves form changes after a short debounce.
 /// Shortcuts commit immediately. Closing the window flushes pending edits.
@@ -62,6 +62,12 @@ struct SettingsView: View {
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Appearance", symbol: "paintbrush") }
                 .tag(SettingsTab.appearance)
+            if text_enabled() {
+                TextPane(text: model.text)
+                    .settingsTab(cap: settingsHeightCap)
+                    .tabItem { tabLabel("Text", symbol: "doc.plaintext") }
+                    .tag(SettingsTab.text)
+            }
             VideoPane(
                 model: model, deinterlace: $draft.deinterlace,
                 movieNightMode: $draft.movieNightMode,

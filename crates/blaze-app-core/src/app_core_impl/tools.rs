@@ -171,7 +171,9 @@ impl AppCore {
     /// Transcript's few numbers.
     fn tool_stamp(&self, tool: Tool) -> Option<u64> {
         let item = self.displayed_item?;
-        let no_picture = || self.current_nothing_to_show() || self.song_card().is_some();
+        let no_picture = || {
+            self.current_nothing_to_show() || self.item_is_text(item) || self.song_card().is_some()
+        };
         match tool {
             Tool::Text => {
                 // One that waits to be asked says which key reads it, and that's no version of the text.

@@ -14,12 +14,17 @@ fn wait(session: &mut Session) -> Result<Window, Trouble> {
 }
 
 fn look(session: &mut Session, at: u64, above: usize, below: usize) -> Window {
-    session.look(Look { at, above, below });
+    session.look(Look {
+        at,
+        above,
+        below,
+        columns: 0,
+    });
     wait(session).expect("rows")
 }
 
 fn words(window: &Window) -> Vec<String> {
-    let text = |l: &Line| String::from_utf8(l.bytes.clone()).unwrap();
+    let text = |l: &Line| l.shown.text.clone();
     window.lines.iter().map(text).collect()
 }
 
@@ -27,7 +32,7 @@ fn a_file(text: &str) -> (tempfile::TempDir, PathBuf, Session) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("notes.txt");
     std::fs::write(&path, text).unwrap();
-    let session = Session::new(path.clone(), Readers::default());
+    let session = Session::new(Input::File(path.clone()), Readers::default());
     (dir, path, session)
 }
 
@@ -97,6 +102,7 @@ fn whats_wrong_is_said() {
         at: 0,
         above: 0,
         below: 0,
+        columns: 0,
     });
     assert_eq!(wait(&mut session), Err(Trouble::Gone));
     // It's back, and so are its rows.
@@ -114,6 +120,7 @@ fn only_the_last_look_counts() {
             at: at * 10,
             above: 0,
             below: 0,
+            columns: 0,
         });
     }
     let mut seen = Vec::new();
@@ -137,11 +144,12 @@ fn a_dead_drive_holds_up_nobody() {
         assert!(readers.run_now(Place::of(&files[0]), stuck));
     }
     let begun = Instant::now();
-    let mut session = Session::new(files[0].clone(), readers);
+    let mut session = Session::new(Input::File(files[0].clone()), readers);
     session.look(Look {
         at: 0,
         above: 0,
         below: 50,
+        columns: 0,
     });
     assert!(session.poll().is_none() && session.waits());
     drop(session);
@@ -164,6 +172,8 @@ fn a_file_of_terabytes_opens_at_once() {
     file.write_all_at(b"\nthe middle\n", len / 2).unwrap();
     file.write_all_at(b"\nthe last", len - 9).unwrap();
     drop(file);
+    // What takes no room is zeros, and a file with those isn't text by itself.
+    session.choose(Some(Encoding::Utf8));
     let begun = Instant::now();
     assert_eq!(
         words(&look(&mut session, 0, 9, 1)),
@@ -189,7 +199,7 @@ fn how_long_a_look_takes() {
         return;
     };
     let len = std::fs::metadata(&path).unwrap().len();
-    let mut session = Session::new(path.into(), Readers::default());
+    let mut session = Session::new(Input::File(path.into()), Readers::default());
     let mut time = |what: &str, looks: Vec<Look>| {
         let mut took = Vec::new();
         for look in looks {
@@ -212,6 +222,7 @@ fn how_long_a_look_takes() {
         at,
         above: 60,
         below: 120,
+        columns: 0,
     };
     time("first screen", vec![screen(0)]);
     time(
@@ -224,4 +235,148 @@ fn how_long_a_look_takes() {
         "scrolling",
         (0..400u64).map(|n| screen(len / 2 + n * 2000)).collect(),
     );
+}
+
+fn numbers(window: &Window) -> Vec<Option<u64>> {
+    window.lines.iter().map(|l| l.number).collect()
+}
+
+#[test]
+fn small_files_have_their_line_numbers_at_once() {
+    let long = "y".repeat(20_000);
+    let (_dir, _, mut session) = a_file(&format!("one\r\ntwo\n{long}\nfour\n"));
+    let window = look(&mut session, 0, 0, 9);
+    let some = [Some(0), Some(1), Some(2), None, Some(3)];
+    assert_eq!(numbers(&window), some);
+    assert_eq!(window.total, Some(4));
+    // From the middle of the long line on.
+    let window = look(&mut session, 17_000, 0, 1);
+    assert_eq!(numbers(&window), [None, Some(3)]);
+}
+
+/// A large file's lines are counted beside it. Until then, those at the beginning have numbers, and those further on have none.
+#[test]
+fn a_large_file_gets_its_line_numbers_later() {
+    let text: String = (0..400_000).map(|n| format!("line {n}\n")).collect();
+    let (_dir, _, mut session) = a_file(&text);
+    let window = look(&mut session, 0, 0, 2);
+    assert_eq!(numbers(&window), [Some(0), Some(1), Some(2)]);
+    assert_eq!(window.total, None);
+    let end = Instant::now() + Duration::from_secs(20);
+    while session.total().is_none() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let at = text.find("line 312345\n").unwrap() as u64;
+    assert!(session.knows_line_at(at));
+    let window = look(&mut session, at, 1, 1);
+    assert_eq!(
+        numbers(&window),
+        [Some(312_344), Some(312_345), Some(312_346)]
+    );
+    assert_eq!(window.total, Some(400_000));
+    // It grows, and so do the numbers.
+    let path = match &session.input {
+        Input::File(path) => path.clone(),
+        Input::Inside(..) => unreachable!(),
+    };
+    File::options()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(b"more\n")
+        .unwrap();
+    assert_eq!(words(&look(&mut session, u64::MAX, 0, 0)), ["more"]);
+    while session.total() != Some(400_001) {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn an_old_encoding_is_read_and_another_one_can_be_chosen() {
+    let (_dir, path, mut session) = a_file("");
+    std::fs::write(&path, b"Caf\x8e, na\x95ve\rSecond\r").unwrap();
+    let window = look(&mut session, 0, 0, 9);
+    assert_eq!(window.encoding, Encoding::MacRoman);
+    assert_eq!(words(&window), ["Café, naïve", "Second"]);
+    session.choose(Some(Encoding::Cp437));
+    let window = look(&mut session, 0, 0, 0);
+    assert_eq!(words(&window), ["CafÄ, naòve"]);
+    session.choose(None);
+    assert_eq!(look(&mut session, 0, 0, 0).edition, window.edition);
+}
+
+/// A file that isn't text, whatever its name says, isn't shown as text, unless somebody wants that.
+#[test]
+fn whats_no_text_says_so() {
+    let (_dir, path, mut session) = a_file("");
+    std::fs::write(&path, b"GIF89a\0\0\x01\0\x02").unwrap();
+    session.look(Look {
+        at: 0,
+        above: 0,
+        below: 9,
+        columns: 0,
+    });
+    assert_eq!(wait(&mut session), Err(Trouble::NotText(None)));
+    session.choose(Some(Encoding::Windows1252));
+    assert!(words(&look(&mut session, 0, 0, 0))[0].starts_with("GIF89a"));
+}
+
+fn wait_copy(session: &mut Session) -> Result<String, Trouble> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(text) = session.poll_copy() {
+            return text;
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_micros(200));
+    }
+}
+
+/// With the file's own line breaks and tabs, and without the cuts in a long line.
+#[test]
+fn a_copy_is_the_files_own_text() {
+    let long = "z".repeat(30_000);
+    let text = format!("one\r\n\ttwo\r\n{long}\nend");
+    let (_dir, path, mut session) = a_file(&text);
+    look(&mut session, 0, 0, 9);
+    session.copy(0, text.len() as u64, Encoding::Utf8);
+    assert_eq!(wait_copy(&mut session).as_ref(), Ok(&text));
+    session.copy(1, 8, Encoding::Utf8);
+    assert_eq!(wait_copy(&mut session).unwrap(), "ne\r\n\ttw");
+    session.copy(0, MOST_COPIED + 1, Encoding::Utf8);
+    assert_eq!(wait_copy(&mut session), Err(Trouble::TooLarge));
+    // Another file took its place. Nobody gets that one's letters for what they have selected.
+    std::fs::write(&path, "something else entirely").unwrap();
+    session.copy(0, 8, Encoding::Utf8);
+    assert_eq!(wait_copy(&mut session), Err(Trouble::Changing));
+}
+
+#[test]
+fn a_file_in_an_archive_is_read_once() {
+    use std::sync::atomic::AtomicUsize;
+    #[derive(Default)]
+    struct Packed(AtomicUsize);
+    impl ItemSource for Packed {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            "notes.txt"
+        }
+        fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(b"one\ntwo\n".to_vec())
+        }
+    }
+    let packed = Arc::new(Packed::default());
+    let source: Arc<dyn ItemSource> = packed.clone();
+    let mut session = Session::new(Input::of(&source, 0), Readers::default());
+    let window = look(&mut session, 0, 0, 9);
+    assert_eq!((words(&window).len(), window.total), (2, Some(2)));
+    look(&mut session, 5, 0, 9);
+    session.copy(4, 8, Encoding::Utf8);
+    assert_eq!(wait_copy(&mut session).unwrap(), "two\n");
+    assert_eq!(packed.0.load(Ordering::Relaxed), 1);
 }

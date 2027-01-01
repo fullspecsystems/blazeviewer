@@ -737,6 +737,7 @@ impl AppCore {
                 crate::video::LibraryItemKind::Video(_)
                 | crate::video::LibraryItemKind::Audio(_)
                 | crate::video::LibraryItemKind::Archive(_)
+                | crate::video::LibraryItemKind::Text(_)
                 | crate::video::LibraryItemKind::PhotoLibrary => None,
             };
             let place = still.as_deref().map(crate::readers::Place::of);

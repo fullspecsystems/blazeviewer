@@ -12,6 +12,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::media::{Media, Types};
+use crate::scan::Shown;
 use serde::{Deserialize, Serialize};
 
 /// How much browsing a photo library downloads.
@@ -81,6 +83,33 @@ pub enum AppearanceMode {
     System,
     Light,
     Dark,
+}
+
+/// Something in a text file that Blaze decides by what the file is, until somebody has chosen (task #173).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AsFits {
+    #[default]
+    Automatic,
+    Always,
+    Never,
+}
+
+impl AsFits {
+    pub fn of(on: bool) -> Self {
+        match on {
+            true => AsFits::Always,
+            false => AsFits::Never,
+        }
+    }
+
+    pub fn or(self, fits: bool) -> bool {
+        match self {
+            AsFits::Automatic => fits,
+            AsFits::Always => true,
+            AsFits::Never => false,
+        }
+    }
 }
 
 /// Where the chrome accent color comes from (task: brand-vs-system accent). `System` (the
@@ -275,6 +304,17 @@ pub struct Settings {
     pub show_archives: bool,
     /// Show audio files among the photos and videos of a folder (View ▸ Show Audio Files).
     pub show_audio: bool,
+    /// The other kinds of files that the viewer passes over, and those that Browse doesn't list (task #290). What Browse doesn't list, the
+    /// viewer passes over as well, and its own choice is kept for when the kind is back.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub viewer_skips: Vec<Media>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub browse_hides: Vec<Media>,
+    /// Code and data show in folders that are mostly text, until somebody has chosen.
+    pub code_in_viewer: AsFits,
+    pub code_in_browse: AsFits,
+    /// Browse lists what Blaze can't show, and files that are only about another one beside them.
+    pub browse_others: bool,
     /// Playback ▸ Play Folder (task #179): when a song or recording has played to its end, the next
     /// one in the folder starts. Off unless chosen.
     pub play_folder: bool,
@@ -508,6 +548,15 @@ pub struct Settings {
     /// Whether Browse was open when somebody last opened or closed it. Then it comes back with the first folder that's opened after a
     /// start, and never for a single photo (the owner, 2026-12-29).
     pub browse_open: bool,
+    /// How a text file looks (task #173): the font's name, or nothing for the system's own with letters of equal width, and its size in
+    /// points.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text_font: String,
+    pub text_size: f32,
+    pub text_line_numbers: AsFits,
+    pub text_wrap: AsFits,
+    /// Signs such as `->` drawn as one, if the font can.
+    pub text_ligatures: bool,
     /// Browse lists all files, and not only those that Blaze can show (the owner, 2026-12-30).
     pub browse_all_files: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -541,6 +590,11 @@ impl Default for Settings {
             recursive: true,
             show_archives: true, // archives are browsable doors by default (task #104)
             show_audio: true,
+            viewer_skips: Vec::new(),
+            browse_hides: Vec::new(),
+            code_in_viewer: AsFits::Automatic,
+            code_in_browse: AsFits::Automatic,
+            browse_others: false,
             play_folder: false,
             automatic_transcription: false,
             whisper_only_speech: false,
@@ -612,6 +666,11 @@ impl Default for Settings {
             browse_columns: None,
             browse_grid: false,
             browse_open: false,
+            text_font: String::new(),
+            text_size: crate::text_file::SIZE,
+            text_line_numbers: AsFits::Automatic,
+            text_wrap: AsFits::Automatic,
+            text_ligatures: true,
             browse_all_files: false,
             browse_sort: String::new(),
             browse_sort_reversed: false,
@@ -654,6 +713,14 @@ fn keep_theirs(now: &mut toml::Table, base: &toml::Table, theirs: &toml::Table) 
     }
 }
 
+fn put(list: &mut Vec<Media>, media: Media, on: bool) {
+    list.retain(|m| *m != media);
+    if on {
+        list.push(media);
+        list.sort();
+    }
+}
+
 /// The settings this process last read from the file or wrote to it.
 fn lock_base() -> std::sync::MutexGuard<'static, Option<toml::Table>> {
     static BASE: std::sync::Mutex<Option<toml::Table>> = std::sync::Mutex::new(None);
@@ -662,22 +729,80 @@ fn lock_base() -> std::sync::MutexGuard<'static, Option<toml::Table>> {
 
 impl Settings {
     /// What a folder shows besides photos and videos.
-    pub fn shown(&self) -> crate::scan::Shown {
-        crate::scan::Shown {
-            archives: self.show_archives,
-            audio: self.show_audio,
+    pub fn shown(&self) -> Shown {
+        let kinds = Media::ALL
+            .into_iter()
+            .filter(|m| self.viewer_has(*m) != AsFits::Never);
+        Shown {
+            kinds: kinds.fold(Types::default(), |all, m| all.with(m, true)),
+            code: self.viewer_has(Media::Code),
             others: false,
         }
     }
 
+    /// Whether the viewer stops on files of this kind.
+    pub fn viewer_has(&self, media: Media) -> AsFits {
+        let listed = self.browse_has(media);
+        if listed == AsFits::Never {
+            return AsFits::Never;
+        }
+        match media {
+            Media::Other => AsFits::Never,
+            Media::Code => self.code_in_viewer,
+            Media::Archive => AsFits::of(self.show_archives),
+            Media::Audio => AsFits::of(self.show_audio),
+            _ => AsFits::of(!self.viewer_skips.contains(&media)),
+        }
+    }
+
+    /// Whether Browse lists files of this kind, apart from All Files.
+    pub fn browse_has(&self, media: Media) -> AsFits {
+        match media {
+            Media::Other => AsFits::of(self.browse_others),
+            Media::Code => self.code_in_browse,
+            _ => AsFits::of(!self.browse_hides.contains(&media)),
+        }
+    }
+
+    /// Let the viewer stop on this kind, or not. What it stops on is listed in Browse, too.
+    pub fn set_viewer_has(&mut self, media: Media, on: bool) {
+        match media {
+            Media::Other => return,
+            Media::Code => self.code_in_viewer = AsFits::of(on),
+            Media::Archive => self.show_archives = on,
+            Media::Audio => self.show_audio = on,
+            _ => put(&mut self.viewer_skips, media, !on),
+        }
+        let listed = self.browse_has(media);
+        if on && listed == AsFits::Never || on && media == Media::Code && listed != AsFits::Always {
+            self.set_browse_has(media, true);
+        }
+    }
+
+    /// List this kind in Browse, or not. The viewer's own choice stays as it was, for when it's listed again.
+    pub fn set_browse_has(&mut self, media: Media, on: bool) {
+        match media {
+            Media::Other => self.browse_others = on,
+            Media::Code => self.code_in_browse = AsFits::of(on),
+            _ => put(&mut self.browse_hides, media, !on),
+        }
+    }
+
     /// What Browse lists in a folder. All files means all of them, also archives and songs that are hidden elsewhere.
-    pub(crate) fn browse_shown(&self) -> crate::scan::Shown {
-        match self.browse_all_files {
-            true => crate::scan::Shown {
+    pub(crate) fn browse_shown(&self) -> Shown {
+        if self.browse_all_files {
+            return Shown {
                 others: true,
-                ..crate::scan::Shown::ALL
-            },
-            false => self.shown(),
+                ..Shown::ALL
+            };
+        }
+        let kinds = Media::ALL
+            .into_iter()
+            .filter(|m| self.browse_has(*m) != AsFits::Never);
+        Shown {
+            kinds: kinds.fold(Types::default(), |all, m| all.with(m, true)),
+            code: self.code_in_browse,
+            others: self.browse_others,
         }
     }
 
@@ -710,6 +835,7 @@ impl Settings {
         self.max_advance_rate = self.max_advance_rate.min(1000);
         self.hold_delay_ms = self.hold_delay_ms.min(2000);
         self.panel_opacity = self.panel_opacity.clamp(50, 100);
+        self.text_size = crate::text_file::size_near(self.text_size);
         self.model_spin_rpm = clamp_spin_rpm(self.model_spin_rpm);
         // Keep the response cap sane (a stray 0 would ask for an empty reply; a huge value
         // could stall the panel). Covers the presets 256/512/1024 with headroom.
@@ -1131,6 +1257,59 @@ mod tests {
 
     /// The see-through setting Windows and Linux had before (#325) comes along once. Setting the new
     /// one back to its default afterwards holds, as nothing of the old one is left in the file.
+    /// The check and the eye of each kind of file (task #290).
+    #[test]
+    fn what_browse_doesnt_list_the_viewer_passes_over() {
+        use AsFits::{Always, Automatic, Never};
+        let mut s = Settings::default();
+        for media in Media::ALL {
+            let viewer = match media {
+                Media::Other => Never,
+                Media::Code => Automatic,
+                _ => Always,
+            };
+            assert_eq!(s.viewer_has(media), viewer, "{media:?}");
+        }
+        // Its eye closes with the check, and opens with it again.
+        s.set_browse_has(Media::Video, false);
+        assert_eq!(
+            (s.browse_has(Media::Video), s.viewer_has(Media::Video)),
+            (Never, Never)
+        );
+        s.set_browse_has(Media::Video, true);
+        assert_eq!(s.viewer_has(Media::Video), Always);
+        // One that was closed by itself stays closed.
+        s.set_viewer_has(Media::Archive, false);
+        s.set_browse_has(Media::Archive, false);
+        s.set_browse_has(Media::Archive, true);
+        assert_eq!(
+            (s.browse_has(Media::Archive), s.viewer_has(Media::Archive)),
+            (Always, Never)
+        );
+        assert!(!s.show_archives);
+        // Opening the eye of a kind that isn't listed lists it.
+        s.set_browse_has(Media::Model, false);
+        s.set_viewer_has(Media::Model, true);
+        assert_eq!(
+            (s.browse_has(Media::Model), s.viewer_has(Media::Model)),
+            (Always, Always)
+        );
+        // Code follows the folder until somebody has chosen.
+        s.set_viewer_has(Media::Code, true);
+        assert_eq!(
+            (s.browse_has(Media::Code), s.viewer_has(Media::Code)),
+            (Always, Always)
+        );
+        s.set_browse_has(Media::Code, false);
+        assert_eq!(s.viewer_has(Media::Code), Never);
+        assert_eq!(s.shown().code, Never);
+        // What can't be shown has no eye.
+        s.set_viewer_has(Media::Other, true);
+        assert_eq!(s.viewer_has(Media::Other), Never);
+        let text = toml::to_string(&s).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
+    }
+
     #[test]
     fn the_old_panel_opacity_is_gone_after_a_save() {
         let old = "# mine\nfullscreen = true\ninfo_opacity = 88\n";

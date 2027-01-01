@@ -367,10 +367,13 @@ enum BrowseIcon {
     static let folder = NSWorkspace.shared.icon(for: .folder)
 
     static func of(_ row: BrowseRow) -> NSImage {
-        if row.isArchive { return archive(row.name) }
-        let ending = row.isFolder ? "/" : (row.name as NSString).pathExtension.lowercased()
+        row.isArchive ? archive(row.name) : of(name: row.name, isFolder: row.isFolder)
+    }
+
+    static func of(name: String, isFolder: Bool = false) -> NSImage {
+        let ending = isFolder ? "/" : (name as NSString).pathExtension.lowercased()
         if let had = kept[ending] { return had }
-        let type = row.isFolder ? .folder : type(ending) ?? .data
+        let type = isFolder ? .folder : type(ending) ?? .data
         let icon = NSWorkspace.shared.icon(for: type)
         kept[ending] = icon
         return icon

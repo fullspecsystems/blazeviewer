@@ -17,7 +17,7 @@ pub const MOST: u64 = 2 * CUT + REACH;
 /// one, within this many bytes. If there's none, a letter may be torn there, and is shown as unreadable.
 const REACH: u64 = 256;
 /// What's read at once.
-const BLOCK: u64 = 64 * 1024;
+pub const BLOCK: u64 = 64 * 1024;
 /// As many blocks are kept: a megabyte.
 const KEPT: usize = 16;
 
@@ -174,6 +174,18 @@ impl<'b, R: ReadAt> Rows<'b, R> {
         self.read(row.start, row.text_end)
     }
 
+    /// The bytes from `from` to `to`, a part at a time.
+    pub fn each_part(&mut self, from: u64, to: u64, mut part: impl FnMut(&[u8])) -> io::Result<()> {
+        let (size, mut at) = (self.blocks.size, from);
+        while at < to {
+            let block = at / size * size;
+            let end = (block + size).min(to);
+            part(&self.block(block)?[(at - block) as usize..(end - block) as usize]);
+            at = end;
+        }
+        Ok(())
+    }
+
     /// The place itself, or the byte before it where letters have two and it's the second.
     fn whole(&self, at: u64) -> u64 {
         at - (at - self.first) % self.unit.width()
@@ -297,10 +309,10 @@ impl<'b, R: ReadAt> Rows<'b, R> {
             }
             return Ok(at);
         }
-        for _ in 0..3 {
+        // UTF-8 has up to three bytes after a letter's first, and UTF-16 one more pair.
+        for _ in 0..if width == 1 { 3 } else { 1 } {
             let goes_on = match (self.unit, self.unit_at(at)?) {
                 (_, None) => false,
-                // UTF-8 has up to three bytes after a letter's first, and UTF-16 one more pair.
                 (Unit::Byte, Some(here)) => here & 0xC0 == 0x80,
                 (_, Some(here)) => (0xDC00..0xE000).contains(&here),
             };

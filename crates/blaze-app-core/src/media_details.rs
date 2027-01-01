@@ -611,6 +611,10 @@ fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> It
         };
         return ItemDetails::ready(size, vec![("Format".to_string(), format)]);
     }
+    // Its encoding and its lines are the text view's to say, which reads the file in pieces.
+    if let crate::video::LibraryItemKind::Text(_) = crate::video::item_kind(source, item) {
+        return ItemDetails::ready(size, Vec::new());
+    }
 
     // An ambiguous container is identified before any reader opens it (audio plan §4); one
     // that holds only sound gets a song's Details below.

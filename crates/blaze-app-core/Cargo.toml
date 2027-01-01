@@ -46,6 +46,13 @@ blaze-hud = { workspace = true }
 blaze-tags = { workspace = true }
 # The encodings of text files (task #173). Already in the lock (acadrust, for DWG).
 encoding_rs = "0.8"
+# Guesses an old encoding, as Firefox does for a page that names none. MIT or Apache-2.0.
+chardetng = { version = "1.0.0", default-features = false }
+unicode-width = "0.2"
+# The colours of program code: Sublime Text's grammars, as `bat` ships them, and the regular expressions in pure Rust. MIT, and the
+# grammars MIT, BSD or Apache-2.0 (THIRD-PARTY-NOTICES.md).
+syntect = { version = "5.3", default-features = false, features = ["parsing", "plist-load", "dump-load", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 # Renaming many files (task #369): the patterns, and what somebody looks for in a name. Its time grows with the text alone.
 blaze-pattern = { path = "../blaze-pattern" }
 regex = "1"

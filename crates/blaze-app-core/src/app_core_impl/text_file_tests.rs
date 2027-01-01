@@ -1,0 +1,415 @@
+use super::super::test_support::{clipboard_text_effects, test_core};
+use super::*;
+use crate::contract::{CoreEvent, Modifiers};
+use crate::settings::AsFits;
+use crate::text_file::{force, Forced};
+
+struct Bench {
+    core: AppCore,
+    _on: Forced,
+    dir: tempfile::TempDir,
+}
+
+/// These files in a folder, with the first one on the screen.
+fn files(files: &[(&str, &str)]) -> Bench {
+    let on = force(true);
+    let dir = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = files.iter().map(|(n, _)| dir.path().join(n)).collect();
+    for (path, (_, text)) in paths.iter().zip(files) {
+        std::fs::write(path, text).unwrap();
+    }
+    let mut core = test_core();
+    core.native_toast = true;
+    core.source = Arc::new(FsSource::new(paths));
+    core.playlist = Playlist::new(files.len(), 0);
+    core.text_resize(10.0, 60);
+    core.mark_resolved(0);
+    let mut bench = Bench { core, _on: on, dir };
+    bench.settle();
+    bench
+}
+
+fn numbered(lines: usize) -> String {
+    (1..=lines).map(|n| format!("line {n}\n")).collect()
+}
+
+impl Bench {
+    fn settle(&mut self) {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let now = Instant::now();
+            self.core.now = now;
+            if self.core.tick_text_file(now).is_none() {
+                return;
+            }
+            assert!(now < end);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+
+    fn key(&mut self, key: BlazeKey) {
+        let mods = Modifiers::NONE;
+        self.core.handle(CoreEvent::KeyDown {
+            key,
+            mods,
+            repeat: false,
+        });
+        self.core.handle(CoreEvent::KeyUp { key });
+        self.settle();
+    }
+
+    fn texts(&self) -> Vec<String> {
+        let frame = self.core.text_frame().expect("a text");
+        frame.lines.into_iter().map(|l| l.text).collect()
+    }
+
+    fn details(&self) -> Vec<(String, String)> {
+        let pair = |row| match row {
+            DetailRow::Pair { label, value } => Some((label, value)),
+            _ => None,
+        };
+        let item = self.core.displayed_item.unwrap();
+        self.core
+            .text_rows(item)
+            .into_iter()
+            .filter_map(pair)
+            .collect()
+    }
+}
+
+#[test]
+fn a_text_file_opens_when_its_on_the_screen() {
+    let mut b = files(&[
+        ("notes.txt", "one\r\ntwo\r\n"),
+        ("main.rs", "fn main() {}\n"),
+    ]);
+    assert!(b.core.text_presented());
+    assert_eq!(b.texts(), ["one", "two"]);
+    let rows = |r: &[(&str, &str)]| {
+        r.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let want = [
+        ("File Size", "10 bytes"),
+        ("Encoding", "UTF-8"),
+        ("Lines", "2"),
+        ("Line Endings", "CRLF"),
+    ];
+    assert_eq!(b.details(), rows(&want));
+    let seq = b.core.text_seq();
+    b.core.mark_resolved(1);
+    b.settle();
+    assert_eq!(b.texts(), ["fn main() {}"]);
+    assert!(b.core.text_seq() > seq);
+}
+
+#[test]
+fn without_the_switch_theres_no_text() {
+    let b = files(&[("notes.txt", "one")]);
+    let _off = force(false);
+    assert!(!b.core.text_presented());
+}
+
+#[test]
+fn keys_scroll_the_text_and_leave_the_folder_alone() {
+    let mut b = files(&[("a.txt", &numbered(500)), ("b.txt", "b")]);
+    for (key, first) in [
+        (BlazeKey::ArrowDown, "line 2"),
+        (BlazeKey::PageDown, "line 10"),
+        (BlazeKey::ArrowUp, "line 9"),
+        (BlazeKey::End, "line 491"),
+        (BlazeKey::PageUp, "line 483"),
+        (BlazeKey::Home, "line 1"),
+    ] {
+        b.key(key);
+        assert_eq!(b.texts()[0], first, "{key:?}");
+        assert_eq!(b.core.playlist.current(), Some(0));
+    }
+}
+
+/// Whoever comes back to a file finds it where they left it.
+#[test]
+fn a_file_keeps_its_place() {
+    let mut b = files(&[("a.txt", &numbered(50_000)), ("b.txt", "b")]);
+    b.core.text_scroll_to(0.5);
+    b.settle();
+    let here = b.texts();
+    b.core.mark_resolved(1);
+    b.settle();
+    assert_eq!(b.texts(), ["b"]);
+    b.core.mark_resolved(0);
+    b.settle();
+    assert_eq!(b.texts(), here);
+    // Another folder has other files.
+    b.core.content_gen += 1;
+    b.settle();
+    assert_eq!(b.texts()[0], "line 1");
+}
+
+#[test]
+fn copy_means_the_selected_text_and_without_any_the_file() {
+    let mut b = files(&[("a.txt", "one\n\ttwo\nthree\n")]);
+    assert!(!b.core.text_command(Action::Copy), "nothing selected");
+    let lines = b.core.text_frame().unwrap().lines;
+    b.core.text_press(&lines[0], 1, 1, false);
+    b.core.text_drag(&lines[1], 6);
+    b.core.dispatch_action(Action::Copy);
+    b.settle();
+    let copied = clipboard_text_effects(&b.core);
+    assert_eq!(
+        copied,
+        [("ne\n\ttw".to_string(), Some("Copied text".to_string()))]
+    );
+    b.core.effects.clear();
+    b.core.dispatch_action(Action::SelectAll);
+    b.core.dispatch_action(Action::Copy);
+    b.settle();
+    assert_eq!(clipboard_text_effects(&b.core)[0].0, "one\n\ttwo\nthree\n");
+    b.core.dispatch_action(Action::DeselectAll);
+    assert!(!b.core.text_has_selection());
+}
+
+/// A text somebody copies after they've gone on isn't put over something newer.
+#[test]
+fn a_copy_of_a_file_thats_closed_never_comes() {
+    let mut b = files(&[("a.txt", "one"), ("b.txt", "two")]);
+    b.core.dispatch_action(Action::SelectAll);
+    b.core.dispatch_action(Action::Copy);
+    b.core.mark_resolved(1);
+    b.settle();
+    assert!(clipboard_text_effects(&b.core).is_empty());
+}
+
+#[test]
+fn line_numbers_are_on_except_for_short_documents() {
+    let mut b = files(&[
+        ("short.txt", &numbered(99)),
+        ("long.md", &numbered(100)),
+        ("a.rs", "fn a() {}"),
+        ("b.json", "{}"),
+    ]);
+    for (item, margin) in [(0, 0), (1, 6), (2, 5), (3, 5)] {
+        b.core.mark_resolved(item);
+        b.settle();
+        assert_eq!(b.core.text_margin(), margin, "{item}");
+        let numbered = b.core.text_frame().unwrap().lines[0].number.is_some();
+        assert_eq!(numbered, margin > 0, "{item}");
+    }
+    b.core.settings.text_line_numbers = AsFits::Never;
+    b.core.text_settings_changed();
+    assert_eq!(b.core.text_margin(), 0);
+}
+
+#[test]
+fn documents_wrap_and_code_doesnt() {
+    let long = "word ".repeat(40);
+    let mut b = files(&[("a.txt", &long), ("a.rs", &long)]);
+    assert!(b.texts().len() > 1 && b.core.text_is_set());
+    b.core.text_resize(10.0, 500);
+    b.settle();
+    assert!(
+        b.texts()[0].trim_end().len() <= MEASURE as usize,
+        "never wider than this"
+    );
+    b.core.mark_resolved(1);
+    b.settle();
+    assert_eq!(b.texts(), [long.as_str()]);
+    b.core.settings.text_wrap = AsFits::Always;
+    b.core.text_settings_changed();
+    b.settle();
+    assert!(!b.texts()[0].is_empty() && !b.core.text_is_set());
+}
+
+#[test]
+fn zoom_changes_the_texts_size() {
+    let mut b = files(&[("a.txt", "one")]);
+    b.core.dispatch_action(Action::ZoomIn);
+    b.core.dispatch_action(Action::ZoomIn);
+    assert_eq!(b.core.settings.text_size, 15.0);
+    b.core.dispatch_action(Action::ScaleFit);
+    assert_eq!(b.core.settings.text_size, SIZE);
+    for _ in 0..50 {
+        b.core.dispatch_action(Action::ZoomOut);
+    }
+    assert_eq!(b.core.settings.text_size, 8.0);
+    assert_eq!(b.core.view.zoom, 1.0, "the photo's zoom is left alone");
+}
+
+#[test]
+fn what_cant_be_shown_says_why() {
+    let b = files(&[("a.txt", "nothing\0but\0zeros\0")]);
+    assert!(b.core.text_frame().is_none());
+    assert_eq!(b.core.text_trouble().unwrap().0, "This isn't a text file");
+    // Somebody knows better.
+    let mut b = b;
+    b.core.choose_text_encoding(Some(Encoding::Windows1252));
+    b.settle();
+    assert_eq!(b.texts(), ["nothing␀but␀zeros␀"]);
+    assert_eq!(b.core.text_encoding(), Some((Encoding::Windows1252, true)));
+    std::fs::remove_file(b.dir.path().join("a.txt")).unwrap();
+    b.core.choose_text_encoding(None);
+    b.settle();
+    assert_eq!(
+        b.core.text_trouble().unwrap().0,
+        "This file isn't there anymore"
+    );
+}
+
+/// Viewing leaves nothing behind (privacy): no file in the folder, and no settings saved for it.
+#[test]
+fn viewing_a_text_file_writes_nothing_to_disk() {
+    let mut b = files(&[("a.txt", &numbered(5000))]);
+    b.key(BlazeKey::End);
+    b.core.dispatch_action(Action::SelectAll);
+    b.core.dispatch_action(Action::Copy);
+    b.settle();
+    let left: Vec<_> = std::fs::read_dir(b.dir.path()).unwrap().collect();
+    assert_eq!(left.len(), 1);
+    assert!(b.core.settings == crate::settings::Settings::default());
+}
+
+#[test]
+fn a_slideshow_passes_over_text() {
+    let on = force(true);
+    let mut core = test_core();
+    core.source = super::super::test_support::photos_named(&["a.jpg", "b.txt", "c.rs", "d.jpg"]);
+    core.playlist = Playlist::new(4, 0).with_cursor(1);
+    core.pass_over_songs(Nav::Forward, None);
+    assert_eq!(core.playlist.current(), Some(3));
+    drop(on);
+}
+
+#[test]
+fn code_gets_its_colours_and_a_note_doesnt() {
+    let mut b = files(&[
+        ("a.rs", "fn main() {}\n// done\n"),
+        ("a.txt", "fn main() {}\n"),
+    ]);
+    let spans = |b: &Bench| {
+        b.core
+            .text_frame()
+            .unwrap()
+            .lines
+            .iter()
+            .map(|l| l.spans.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = spans(&b);
+    assert!(before.iter().all(|s| !s.is_empty()), "{before:?}");
+    // The other theme has other colours for the same words.
+    b.core.hud_dark = !b.core.hud_dark;
+    b.settle();
+    let after = spans(&b);
+    assert_eq!(after[0].len(), before[0].len());
+    assert!(after[0][0].colour != before[0][0].colour);
+    b.core.mark_resolved(1);
+    b.settle();
+    assert!(spans(&b)[0].is_empty());
+}
+
+/// The colours go on with the text while somebody scrolls, and each row is painted once.
+#[test]
+fn colours_follow_the_scrolling() {
+    let text: String = (0..3000)
+        .map(|n| format!("let x{n} = {n}; // number {n}\n"))
+        .collect();
+    let mut b = files(&[("a.rs", &text)]);
+    for part in [0.3, 0.9, 0.1] {
+        b.core.text_scroll_to(part);
+        b.settle();
+        let frame = b.core.text_frame().unwrap();
+        assert!(frame.lines.iter().all(|l| l.spans.len() > 3), "{part}");
+        assert!(frame
+            .lines
+            .iter()
+            .all(|l| l.spans.iter().all(|s| s.to as usize <= l.text.len())));
+    }
+}
+
+/// Nothing of a text is recognized, described, turned or exported, and nothing is sent for it.
+#[test]
+fn commands_for_pictures_leave_a_text_alone() {
+    let mut b = files(&[("a.txt", "one")]);
+    assert!(b.core.no_picture().is_some());
+    for action in [
+        Action::DescribeImage,
+        Action::AskImage,
+        Action::CopyImageText,
+        Action::RotateCw,
+    ] {
+        b.core.dispatch_action(action);
+        assert!(
+            b.core.describe_scan.is_none() && b.core.rotations.is_empty(),
+            "{action:?}"
+        );
+        // In a message, or in the tab that it opens.
+        let said = b.core.toast_native.is_some() || b.core.panels.inspector.is_some();
+        assert!(said, "{action:?} says why");
+        b.core.toast_native = None;
+    }
+    assert!(!b.core.can_export());
+}
+
+#[test]
+fn finding_goes_to_the_nearest_one_and_on_from_there() {
+    let text: String = (0..30_000)
+        .map(|n| {
+            if n % 10_000 == 5_000 {
+                format!("here is a Needle {n}\n")
+            } else {
+                format!("line {n}\n")
+            }
+        })
+        .collect();
+    let mut b = files(&[("a.log", &text)]);
+    b.core.text_scroll_to(0.4);
+    b.settle();
+    b.core.text_find("needle");
+    b.settle();
+    let on_screen = |b: &Bench| {
+        let frame = b.core.text_frame().unwrap();
+        let line = frame
+            .lines
+            .into_iter()
+            .find(|l| l.selected.is_some())
+            .expect("it's on the screen");
+        let (from, to) = line.selected.unwrap();
+        assert_eq!(&line.text[from as usize..to as usize], "Needle");
+        assert_eq!(line.found, [(from, to)]);
+        line.text
+    };
+    assert_eq!(on_screen(&b), "here is a Needle 15000");
+    let search = b.core.text_search().unwrap();
+    assert_eq!(
+        (search.at, search.count, search.done, search.covered),
+        (2, 3, true, 1.0)
+    );
+    for (back, line, at) in [
+        (false, 25_000, 3),
+        (false, 5_000, 1),
+        (true, 25_000, 3),
+        (true, 15_000, 2),
+    ] {
+        b.core.text_find_next(back);
+        b.settle();
+        assert_eq!(on_screen(&b), format!("here is a Needle {line}"));
+        assert_eq!(b.core.text_search().unwrap().at, at);
+    }
+    // What isn't there, and letters that the file can't have.
+    b.core.text_find("needles");
+    b.settle();
+    assert_eq!(
+        b.core.text_search().map(|s| (s.count, s.done)),
+        Some((0, true))
+    );
+    b.core.text_find("");
+    assert!(b.core.text_search().is_none());
+    assert!(b
+        .core
+        .text_frame()
+        .unwrap()
+        .lines
+        .iter()
+        .all(|l| l.found.is_empty()));
+}

@@ -60,6 +60,7 @@ mod frame_capture;
 mod image_text;
 mod item_kind;
 mod karaoke;
+pub mod kinds;
 mod library_change;
 mod library_describe;
 mod library_fetch;
@@ -96,6 +97,7 @@ pub mod song_words;
 pub mod speakers;
 pub(crate) mod still_there;
 mod subtitles;
+pub mod text_file;
 mod thumbs;
 mod toast;
 mod tools;
@@ -469,6 +471,7 @@ impl AppCore {
             folder_tree_panel: None,
             folder_tree_counts: None,
             tree_readers: Default::default(),
+            text_view: Default::default(),
             still_there: Default::default(),
             fs_tree: None,
             fs_tree_io: None,
@@ -742,6 +745,9 @@ impl AppCore {
         // Any command moves past an export notice (task #89) — except the one that acts on it.
         if action != Action::RevealLastExport {
             self.export.notice = None;
+        }
+        if self.text_command(action) {
+            return;
         }
         match action {
             Action::SkipNext if self.play_next_at_end() => {}
@@ -1045,6 +1051,7 @@ impl AppCore {
                         && (self.esc_stops_renaming() || self.esc_stops_files()) => {}
                     // While Browse has the keys, nothing meant for a row there reaches the photo.
                     _ if self.browse_key(key, mods, repeat) => {}
+                    _ if self.text_key(key, mods) => {}
                     // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick, Enter =
                     // Export…) comes first.
                     _ if self.export_key(key, mods, repeat, res) => {}
@@ -2339,6 +2346,7 @@ impl AppCore {
         let karaoke_wake = self.tick_karaoke(now);
         let still_there_wake = self.tick_still_there(now);
         let file_news_wake = self.tick_file_news(now);
+        let text_file_wake = self.tick_text_file(now);
         // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
         let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
         let browse_wake = self.tick_browse(now);
@@ -2347,6 +2355,7 @@ impl AppCore {
             art_wake,
             archive_wake,
             file_news_wake,
+            text_file_wake,
             karaoke_wake,
             parked_wake,
             transcription_wake,

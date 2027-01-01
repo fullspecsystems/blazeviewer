@@ -1,0 +1,160 @@
+use super::super::test_support::test_core;
+use super::*;
+use crate::text_file::force;
+
+/// A folder with these files, in the viewer and in Browse.
+fn folder(names: &[&str]) -> (AppCore, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    for name in names {
+        std::fs::write(dir.path().join(name), b"x").unwrap();
+    }
+    let mut core = test_core();
+    core.native_toast = true;
+    core.scan_root = Some(dir.path().into());
+    let paths = names.iter().map(|n| dir.path().join(n)).collect();
+    core.source = Arc::new(FsSource::new(paths));
+    core.displayed_item = Some(0);
+    core.toggle_browse();
+    core.browse_to(dir.path().to_path_buf());
+    settle(&mut core);
+    (core, dir)
+}
+
+fn settle(core: &mut AppCore) {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        core.now = Instant::now();
+        core.tick_browse(core.now);
+        if !core.browse.pending() && core.browse.listing.is_some() {
+            return;
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn listed(core: &AppCore) -> Vec<String> {
+    let rows = core.browse_view().rows;
+    (0..rows)
+        .filter_map(|i| core.browse_row(i))
+        .map(|r| r.name)
+        .collect()
+}
+
+fn kind(core: &AppCore, media: Media) -> Option<(usize, bool, Option<bool>)> {
+    let kinds = core.browse_kinds();
+    let one = kinds.iter().find(|k| k.media == media);
+    one.map(|k| (k.count, k.listed, k.viewed))
+}
+
+#[test]
+fn a_photo_folder_offers_what_it_has() {
+    let _on = force(true);
+    let (core, _dir) = folder(&[
+        "a.jpg",
+        "a.txt",
+        "b.jpg",
+        "lake.mp4",
+        "notes.txt",
+        "data.json",
+        "old.zip",
+        "x.xyz",
+    ]);
+    assert_eq!(
+        listed(&core),
+        ["a.jpg", "b.jpg", "lake.mp4", "notes.txt", "old.zip"]
+    );
+    let all: Vec<_> = core.browse_kinds().iter().map(|k| k.media).collect();
+    let want = [
+        Media::Photo,
+        Media::Video,
+        Media::Document,
+        Media::Code,
+        Media::Archive,
+        Media::Other,
+    ];
+    assert_eq!(all, want);
+    assert_eq!(kind(&core, Media::Photo), Some((2, true, Some(true))));
+    assert_eq!(
+        kind(&core, Media::Code),
+        Some((1, false, Some(false))),
+        "it's a photo folder"
+    );
+    assert_eq!(
+        kind(&core, Media::Other),
+        Some((2, false, None)),
+        "x.xyz, and the text about a.jpg"
+    );
+}
+
+#[test]
+fn a_check_lists_a_kind_and_an_eye_lets_the_viewer_stop_on_it() {
+    let _on = force(true);
+    let (mut core, _dir) = folder(&["a.jpg", "lake.mp4", "data.json"]);
+    core.list_kind(Media::Code, true);
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a.jpg", "data.json", "lake.mp4"]);
+    assert_eq!(
+        kind(&core, Media::Code),
+        Some((1, true, Some(false))),
+        "the eye still goes by the folder"
+    );
+    core.view_kind(Media::Code, true);
+    settle(&mut core);
+    assert_eq!(kind(&core, Media::Code), Some((1, true, Some(true))));
+    core.view_kind(Media::Video, false);
+    settle(&mut core);
+    assert_eq!(listed(&core).len(), 3, "it's still listed");
+    assert_eq!(kind(&core, Media::Video), Some((1, true, Some(false))));
+    core.list_kind(Media::Photo, false);
+    settle(&mut core);
+    assert_eq!(kind(&core, Media::Photo), Some((1, false, Some(false))));
+    assert_eq!(listed(&core), ["data.json", "lake.mp4"]);
+}
+
+#[test]
+fn all_files_gives_way_to_a_choice() {
+    let _on = force(true);
+    let (mut core, _dir) = folder(&["a.jpg", "lake.mp4", "data.json", "x.xyz"]);
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    assert!(core.browse_kinds().iter().all(|k| k.listed));
+    assert_eq!(listed(&core).len(), 4);
+    // Everything but films.
+    core.list_kind(Media::Video, false);
+    settle(&mut core);
+    assert!(!core.settings.browse_all_files);
+    assert_eq!(listed(&core), ["a.jpg", "data.json", "x.xyz"]);
+    // And all of it once more, and back to that.
+    core.browse_set_all_files(true);
+    settle(&mut core);
+    core.browse_set_all_files(false);
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a.jpg", "data.json", "x.xyz"]);
+}
+
+/// The photo on the screen is of a kind that goes: the nearest other one comes.
+#[test]
+fn what_goes_makes_room_for_its_neighbour() {
+    use blaze_core::open::Cursor;
+    let _on = force(true);
+    let (mut core, dir) = folder(&["a.jpg", "b.pdf", "c.mp4"]);
+    core.effects.clear();
+    core.view_kind(Media::Photo, false);
+    let to = core.effects.iter().find_map(|e| match e {
+        contract::CoreEffect::BeginDirScan { cursor, .. } => Some(cursor.clone()),
+        _ => None,
+    });
+    assert_eq!(to, Some(Cursor::At(dir.path().join("b.pdf"))));
+    assert_eq!(
+        core.toast_native.as_ref().unwrap().message,
+        "Show photos: off"
+    );
+    // What only changes the list leaves the viewer alone.
+    core.effects.clear();
+    core.list_kind(Media::Other, true);
+    assert!(!core
+        .effects
+        .iter()
+        .any(|e| matches!(e, contract::CoreEffect::BeginDirScan { .. })));
+}
