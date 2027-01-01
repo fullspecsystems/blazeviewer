@@ -505,3 +505,52 @@ fn a_file_from_dos_looks_like_one() {
     }
     assert_eq!(files(&[("a.txt", "words")]).core.text_measure(), MEASURE);
 }
+
+/// How long a key waits for a text, and a step of scrolling for its lines. To be read, in an optimized build:
+/// `cargo test --release -p blaze-app-core --lib -- --ignored --nocapture how_fast_a_text_is`
+#[test]
+#[ignore = "a measurement"]
+fn how_fast_a_text_is() {
+    let said = |name: &str, mut all: Vec<Duration>| {
+        all.sort();
+        let at = |part: f64| all[((all.len() - 1) as f64 * part) as usize].as_secs_f64() * 1e3;
+        let (n, [half, most, nearly]) = (all.len(), [0.5, 0.95, 0.99].map(at));
+        println!("{name}: {n} times, p50 {half:.2} ms, p95 {most:.2} ms, p99 {nearly:.2} ms");
+    };
+    let code = include_str!("text_file.rs").repeat(3);
+    let all: Vec<(String, String)> = (0..300)
+        .map(|n| (format!("{n:03}.rs"), format!("// {n}\n{code}")))
+        .collect();
+    let all: Vec<(&str, &str)> = all.iter().map(|(n, t)| (&**n, &**t)).collect();
+    let mut b = files(&all);
+    let mut lands = Vec::new();
+    for item in 1..300 {
+        let began = Instant::now();
+        b.core.mark_resolved(item);
+        loop {
+            b.core.now = Instant::now();
+            b.core.tick_text_file(b.core.now);
+            if b.core.text_frame().is_some_and(|f| !f.lines.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_micros(50));
+        }
+        lands.push(began.elapsed());
+    }
+    said("from a key to the first lines, cold", lands);
+    let long = code.repeat(60);
+    let mut b = files(&[("long.rs", &long)]);
+    b.core.text_resize(60.0, 160);
+    b.settle();
+    let mut steps = Vec::new();
+    for n in 0..20_000u32 {
+        let began = Instant::now();
+        b.core.now = began;
+        b.core.text_scroll(if n % 4000 < 2000 { 3.0 } else { -3.0 });
+        b.core.tick_text_file(began);
+        assert!(!b.core.text_frame().unwrap().lines.is_empty());
+        steps.push(began.elapsed());
+    }
+    let size = long.len() as f64 / 1e6;
+    said(&format!("a step of scrolling in {size:.0} MB"), steps);
+}

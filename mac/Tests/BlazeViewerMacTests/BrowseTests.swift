@@ -295,10 +295,10 @@ final class BrowseTests: XCTestCase {
     func testAllFiles() throws {
         let papers = root.appending(path: "Rome/Papers")
         try FileManager.default.createDirectory(at: papers, withIntermediateDirectories: true)
-        for name in ["one.txt", "two.docx", ".hidden"] {
+        for name in ["one.xlsx", "two.docx", ".hidden"] {
             try Data("words".utf8).write(to: papers.appending(path: name))
         }
-        try Data("words".utf8).write(to: root.appending(path: "Rome/notes.txt"))
+        try Data("words".utf8).write(to: root.appending(path: "Rome/notes.docx"))
         open("Rome")
         let browse = try XCTUnwrap(browse)
         let names = { (0..<browse.state.rows).map { browse.row($0).name } }
@@ -308,13 +308,13 @@ final class BrowseTests: XCTestCase {
         wait("the papers") { browse.state.offersAllFiles }
         XCTAssertEqual(browse.state.empty, "No viewable files. There are 2 other files in here.")
         browse.setAllFiles(true)
-        wait("all of it") { names() == ["one.txt", "two.docx"] }
+        wait("all of it") { names() == ["one.xlsx", "two.docx"] }
         XCTAssertEqual(browse.state.allFiles, true)
         XCTAssertEqual(browse.state.empty, "")
         XCTAssertEqual(browse.kinds.last?.name, "Other Files")
         XCTAssertEqual(browse.kinds.last?.count, 2)
         browse.back()
-        wait("back") { names() == ["Papers", "Fountain.jpg", "notes.txt"] }
+        wait("back") { names() == ["Papers", "Fountain.jpg", "notes.docx"] }
         browse.setAllFiles(false)
         wait("as before") { names() == ["Papers", "Fountain.jpg"] }
     }
