@@ -509,8 +509,21 @@ fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
         false => crate::scan::dedup_companions(paths, None),
     };
     let mut left = paths.iter().peekable();
-    let stays = |(path, facts)| left.next_if(|p| **p == path).map(|_| facts);
-    let of_files: Vec<_> = all.into_iter().zip(facts).filter_map(stays).collect();
+    // A film that went has no row, so it isn't one of the videos that the menu of kinds counts: whoever picks Videos gets as many rows.
+    let mut gone = |path: &Path| {
+        let dot = name(path).to_string_lossy().starts_with('.');
+        if let Some(media) = crate::scan::media_of(path).filter(|_| !dot) {
+            here[media as usize] = here[media as usize].saturating_sub(1);
+        }
+    };
+    let mut stays = |(path, facts): (PathBuf, _)| {
+        let stays = left.next_if(|p| **p == path).map(|_| facts);
+        if stays.is_none() {
+            gone(&path);
+        }
+        stays
+    };
+    let of_files: Vec<_> = all.into_iter().zip(facts).filter_map(&mut stays).collect();
     let (folders, of_folders): (Vec<_>, Vec<_>) = folders.into_iter().unzip();
     let facts: Option<Vec<Facts>> = of_folders.into_iter().chain(of_files).collect();
     Ok(Listing {
@@ -688,5 +701,35 @@ pub(crate) struct Reading {
 impl Drop for Reading {
     fn drop(&mut self) {
         self.off.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The menu of kinds says how many of each are in the folder, and whoever picks one gets as many rows. A Live Photo's film
+    /// has no row of its own: it's its photo's. It was counted all the same, before it was taken out, so the menu offered
+    /// "Videos 1" and showing only videos showed none (the second look at the repairs, 2027-01-01).
+    #[test]
+    fn a_live_photos_film_isnt_counted_as_a_video() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["p.jpg", "p.mov", "film.mov", "q.jpg"] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        let off = AtomicBool::new(false);
+        let listing = read(dir.path(), Shown::ALL, &off).ok().unwrap();
+        let names: Vec<&str> = (0..listing.len()).map(|e| listing.name(e)).collect();
+        assert_eq!(names, ["film.mov", "p.jpg", "q.jpg"]);
+        assert_eq!(listing.here[Media::Video as usize], 1);
+        assert_eq!(listing.here[Media::Photo as usize], 2);
+        // With all files listed, the film has a row, and is one of them.
+        let with_others = Shown {
+            others: true,
+            ..Shown::ALL
+        };
+        let all = read(dir.path(), with_others, &off).ok().unwrap();
+        assert_eq!(all.len(), 4);
+        assert_eq!(all.here[Media::Video as usize], 2);
     }
 }
