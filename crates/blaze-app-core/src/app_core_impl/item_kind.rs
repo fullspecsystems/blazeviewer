@@ -45,6 +45,7 @@ impl AppCore {
             || self.video.is_some()
             || song
             || self.pending_disc_play.is_some()
+            || self.scene_art_playing()
         {
             return 0; // engaged — no hint while it plays/pauses
         }
@@ -63,7 +64,11 @@ impl AppCore {
             0 // nobody has to press P
         } else if self.is_live_photo(item) || self.library_live_photo(item) {
             1
-        } else if self.shows_animation() || self.item_is_video(item) || self.item_is_audio(item) {
+        } else if self.shows_animation()
+            || self.item_is_video(item)
+            || self.item_is_audio(item)
+            || self.scene_art_plays()
+        {
             2
         } else if self.live_model_ready() && !self.live_model.active {
             4

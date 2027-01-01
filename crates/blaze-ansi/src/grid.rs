@@ -100,6 +100,20 @@ impl Grid {
         }
     }
 
+    /// `count` rows from row `from` on, blank where this grid has none. At least one row.
+    pub(crate) fn window(&self, from: u32, count: u32) -> Grid {
+        let width = self.width as usize;
+        let mut cells = vec![Cell::BLANK; width * count.max(1) as usize];
+        for (row, into) in cells.chunks_exact_mut(width).enumerate() {
+            let have = self.row(from.saturating_add(row as u32));
+            into[..have.len()].copy_from_slice(have);
+        }
+        Grid {
+            width: self.width,
+            cells,
+        }
+    }
+
     /// The same rows cut to `width` columns, at least one.
     pub(crate) fn cut_to(&self, width: u32) -> Grid {
         let width = width.clamp(1, self.width);

@@ -1,0 +1,628 @@
+//! **Scene art at a modem's speed** (task #173, phase 7): an ANSI file played as it arrived
+//! over the telephone, a few hundred bytes a second, on a screen that scrolls like a
+//! terminal's. The `AppCore` half is `app_core_impl/scene_play.rs` (two-halves rule).
+//!
+//! [`Screening`] has no clock and no thread: it's told the time, plays the bytes that have
+//! arrived by then and draws the screen. [`Modem`] runs one on a worker, which reads the file
+//! and draws, and keeps the newest picture for whoever shows it. Nothing is written anywhere.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use blaze_decode::blaze_ansi::{Look, Playback};
+use blaze_source::ItemSource;
+
+/// The speeds, in bits a second, slowest first: the modems of 1987, 1991 and 1994.
+pub const BAUDS: [u32; 3] = [2_400, 14_400, 28_800];
+
+/// Which of [`BAUDS`] it starts with: 14,400, at which a screen takes about three seconds.
+pub const USUAL: usize = 1;
+
+/// How many bytes a modem delivers in `time`. Ten bits make a byte on the line: one to start
+/// it, its eight, and one to stop.
+pub fn bytes_in(time: Duration, baud: u32) -> f64 {
+    time.as_secs_f64() * baud as f64 / 10.0
+}
+
+/// What a speed is called, as in "14,400 baud".
+pub fn name(baud: u32) -> String {
+    format!("{} baud", blaze_hud::hud::format_thousands(baud as u64))
+}
+
+/// The screen a piece is played on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screen {
+    /// How many of the piece's rows it shows at a time.
+    pub rows: u32,
+    /// The size of its picture in pixels.
+    pub size: (u32, u32),
+}
+
+/// The screen for a piece that's `size` pixels to look at and `columns` by `rows` characters,
+/// in a window of `window` pixels.
+///
+/// A piece that's shown whole is played whole, at the size its still picture has. A long one
+/// ([`crate::scene_art::long_room`]) is played as wide as its still picture is, on as many
+/// rows as the window holds, and the screen scrolls as a terminal's did.
+pub fn screen(size: (u32, u32), columns: u32, rows: u32, window: (u32, u32)) -> Option<Screen> {
+    let (width, height) = (size.0 as f64, size.1 as f64);
+    let (window_width, window_height) = (window.0 as f64, window.1 as f64);
+    if size.0 == 0 || size.1 == 0 || window.0 == 0 || window.1 == 0 || rows == 0 {
+        return None;
+    }
+    let pixels = |side: f64, most: u32| (side.round() as u32).clamp(1, most);
+    let Some(room) = crate::scene_art::long_room(size, columns, window) else {
+        let scale = (window_width / width).min(window_height / height);
+        let size = (
+            pixels(width * scale, window.0),
+            pixels(height * scale, window.1),
+        );
+        return Some(Screen { rows, size });
+    };
+    let wide = window_width * room.width as f64;
+    // A row's height at that width.
+    let row = height / rows as f64 * (wide / width);
+    let shown = ((window_height / row).floor() as u32).clamp(1, rows);
+    Some(Screen {
+        rows: shown,
+        size: (pixels(wide, window.0), pixels(shown as f64 * row, window.1)),
+    })
+}
+
+/// One picture of the screen: RGBA, opaque.
+pub struct Frame {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Everything has arrived: this is the last picture until it's played again.
+    pub done: bool,
+}
+
+/// A piece on its screen, by the time it's told.
+pub struct Screening {
+    playback: Playback,
+    look: Look,
+    screen: Screen,
+    /// The first of the piece's rows on the screen.
+    top: u32,
+    /// The bytes that have arrived, with the part of one that's on its way.
+    arrived: f64,
+    /// Up to when they're counted.
+    at: Duration,
+    baud: u32,
+    paused: bool,
+    /// Nothing is left to play.
+    ended: bool,
+    /// The screen hasn't changed since its last picture.
+    drawn: bool,
+}
+
+impl Screening {
+    /// `None` when the window has no room at all.
+    pub fn new(playback: Playback, look: Look, window: (u32, u32), baud: u32) -> Option<Self> {
+        let whole = playback.whole();
+        let grid = &whole.grid;
+        let screen = screen(whole.size(look), grid.width(), grid.height(), window)?;
+        Some(Screening {
+            playback,
+            look,
+            screen,
+            top: 0,
+            arrived: 0.0,
+            at: Duration::ZERO,
+            baud,
+            paused: false,
+            ended: false,
+            drawn: false,
+        })
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
+    /// Whether time passes for it: not while it's paused or at its end.
+    pub fn runs(&self) -> bool {
+        !self.paused && !self.ended
+    }
+
+    /// Counts what has arrived up to `now`, at the speed that held until now.
+    fn settle(&mut self, now: Duration) {
+        if self.runs() {
+            self.arrived += bytes_in(now.saturating_sub(self.at), self.baud);
+        }
+        self.at = self.at.max(now);
+    }
+
+    /// Another speed from `now` on. What arrived before came at the old one.
+    pub fn set_baud(&mut self, now: Duration, baud: u32) {
+        self.settle(now);
+        self.baud = baud;
+    }
+
+    pub fn set_paused(&mut self, now: Duration, paused: bool) {
+        self.settle(now);
+        self.paused = paused;
+    }
+
+    /// Once more from an empty screen, starting at `now`.
+    pub fn restart(&mut self, now: Duration) {
+        self.playback.rewind();
+        (self.arrived, self.top, self.at) = (0.0, 0, now);
+        (self.paused, self.ended, self.drawn) = (false, false, false);
+    }
+
+    /// The screen has to be drawn again although nothing arrived: its picture was lost.
+    pub fn again(&mut self) {
+        self.drawn = false;
+    }
+
+    /// Plays what has arrived by `now` and draws the screen. `None` when it's the picture
+    /// that was drawn last.
+    pub fn frame(&mut self, now: Duration) -> Option<Frame> {
+        self.settle(now);
+        let due = self.arrived.min(self.playback.len() as f64) as usize;
+        let more = due.saturating_sub(self.playback.position());
+        if more > 0 && !self.ended {
+            self.ended = !self.playback.advance(more);
+            self.follow();
+            self.drawn = false;
+        }
+        if self.drawn {
+            return None;
+        }
+        self.drawn = true;
+        let (width, height) = self.screen.size;
+        let on_screen = self.playback.so_far().window(self.top, self.screen.rows);
+        let rgba = on_screen
+            .draw(self.look, [0.0, 0.0, 1.0, 1.0], (width, height))
+            .ok()?;
+        Some(Frame {
+            rgba,
+            width,
+            height,
+            done: self.ended,
+        })
+    }
+
+    /// Scrolls like a terminal: the row the cursor is in is on the screen. Past the piece's
+    /// last row there's nothing to scroll to, so the end of a piece fills the screen.
+    fn follow(&mut self) {
+        let (_, row) = self.playback.cursor();
+        let rows = self.screen.rows;
+        if row >= self.top.saturating_add(rows) {
+            self.top = row + 1 - rows;
+        } else if row < self.top {
+            self.top = row;
+        }
+        let last = self.playback.whole().grid.height().saturating_sub(rows);
+        self.top = self.top.min(last);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn top(&self) -> u32 {
+        self.top
+    }
+}
+
+/// The piece that's being played, as the core keeps it.
+pub struct Playing {
+    pub item: usize,
+    pub modem: Modem,
+    pub paused: bool,
+    /// Everything has arrived. P plays it once more.
+    pub done: bool,
+    /// A picture of its screen is up, in place of the still one.
+    pub showing: bool,
+    /// What it was started for: the folder's contents, the window's size and the look. When
+    /// one of them changes, the playing ends.
+    pub key: (u64, u64, u64),
+    /// The still picture it was put over. Another one ends it too.
+    pub over: Option<Instant>,
+}
+
+/// What the one who shows it asks of the worker.
+enum Ask {
+    Baud(u32),
+    Paused(bool),
+    Restart,
+    Again,
+}
+
+/// How often the screen is drawn while bytes arrive: sixty times a second at most.
+const PICTURE: Duration = Duration::from_micros(16_667);
+/// How long the worker sleeps when nothing arrives: it wakes for what it's asked.
+const IDLE: Duration = Duration::from_millis(500);
+
+/// A piece being played on a worker. Dropping it ends the worker.
+pub struct Modem {
+    asks: Sender<Ask>,
+    newest: Arc<Mutex<Option<Frame>>>,
+    failed: Arc<AtomicBool>,
+}
+
+impl Modem {
+    /// Reads item `item` and plays it from an empty screen at `baud`, for a window of
+    /// `window` pixels. The file is read on the worker, and never more than a piece has.
+    pub fn start(source: Arc<dyn ItemSource>, item: usize, window: (u32, u32), baud: u32) -> Modem {
+        let (asks, asked) = channel();
+        let newest = Arc::new(Mutex::new(None));
+        let failed = Arc::new(AtomicBool::new(false));
+        let (slot, flag) = (Arc::clone(&newest), Arc::clone(&failed));
+        std::thread::spawn(move || {
+            let opened = crate::scene_art::bytes(source.as_ref(), item)
+                .ok()
+                .and_then(|bytes| blaze_decode::scene_playback(source.name(item), &bytes))
+                .and_then(|(playback, look)| Screening::new(playback, look, window, baud));
+            match opened {
+                Some(screening) => run(screening, asked, slot),
+                None => flag.store(true, Ordering::Release),
+            }
+        });
+        Modem {
+            asks,
+            newest,
+            failed,
+        }
+    }
+
+    pub fn set_baud(&self, baud: u32) {
+        let _ = self.asks.send(Ask::Baud(baud));
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        let _ = self.asks.send(Ask::Paused(paused));
+    }
+
+    pub fn restart(&self) {
+        let _ = self.asks.send(Ask::Restart);
+    }
+
+    /// The screen's picture once more, as it is now.
+    pub fn again(&self) {
+        let _ = self.asks.send(Ask::Again);
+    }
+
+    /// The newest picture, if there's one since the last that was taken.
+    pub fn take(&self) -> Option<Frame> {
+        self.newest.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    /// The file couldn't be read or isn't one that plays.
+    pub fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+}
+
+/// The worker: draws the screen as bytes arrive, and does what it's asked, until nobody asks
+/// any more.
+fn run(mut screening: Screening, asked: Receiver<Ask>, newest: Arc<Mutex<Option<Frame>>>) {
+    let started = Instant::now();
+    let does = |screening: &mut Screening, ask: Ask| {
+        let now = started.elapsed();
+        match ask {
+            Ask::Baud(baud) => screening.set_baud(now, baud),
+            Ask::Paused(paused) => screening.set_paused(now, paused),
+            Ask::Restart => screening.restart(now),
+            Ask::Again => screening.again(),
+        }
+    };
+    loop {
+        loop {
+            match asked.try_recv() {
+                Ok(ask) => does(&mut screening, ask),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return,
+            }
+        }
+        let drawing = Instant::now();
+        if let Some(frame) = screening.frame(started.elapsed()) {
+            *newest.lock().unwrap_or_else(|e| e.into_inner()) = Some(frame);
+        }
+        let wait = match screening.runs() {
+            true => PICTURE
+                .saturating_sub(drawing.elapsed())
+                .max(Duration::from_millis(1)),
+            false => IDLE,
+        };
+        match asked.recv_timeout(wait) {
+            Ok(ask) => does(&mut screening, ask),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// A piece of `rows` rows of 80 columns, each a letter and a line break: three bytes a
+    /// row. 8-pixel cells and square pixels, so a row is 16 pixels of 640.
+    fn piece(rows: u32) -> Vec<u8> {
+        use blaze_decode::blaze_ansi::sauce;
+        let mut file = Vec::new();
+        for row in 0..rows {
+            file.push(b'a' + (row % 26) as u8);
+            if row + 1 < rows {
+                file.extend(b"\r\n");
+            }
+        }
+        file.push(0x1A);
+        file.extend(sauce::record(
+            sauce::CHARACTER,
+            1,
+            [80, rows as u16],
+            0b10010,
+            "",
+        ));
+        file
+    }
+
+    fn screening(rows: u32, window: (u32, u32), baud: u32) -> Screening {
+        let (playback, look) = blaze_decode::scene_playback("a.ans", &piece(rows)).unwrap();
+        Screening::new(playback, look, window, baud).unwrap()
+    }
+
+    /// The letters that are on the screen, row by row, from a frame: a row with a letter has
+    /// a pixel that isn't black.
+    fn lit_rows(frame: &Frame, rows: u32) -> Vec<bool> {
+        let row_height = frame.height as usize / rows as usize;
+        let stride = frame.width as usize * 4;
+        (0..rows as usize)
+            .map(|row| {
+                let from = row * row_height * stride;
+                let pixels = &frame.rgba[from..from + row_height * stride];
+                pixels.chunks_exact(4).any(|p| p[..3] != [0, 0, 0])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_modem_sends_a_byte_for_every_ten_bits() {
+        assert_eq!(bytes_in(SECOND, 2_400), 240.0);
+        assert_eq!(bytes_in(SECOND, 14_400), 1440.0);
+        assert_eq!(bytes_in(SECOND / 2, 28_800), 1440.0);
+        assert_eq!(bytes_in(Duration::ZERO, 28_800), 0.0);
+        assert_eq!(name(14_400), "14,400 baud");
+        assert_eq!(BAUDS[USUAL], 14_400);
+    }
+
+    /// A piece that's shown whole is played on a screen of all its rows, at the size its
+    /// still picture has in the window.
+    #[test]
+    fn a_screen_of_25_rows_is_played_whole() {
+        // 640 by 400 in 2,560 by 1,440: the height decides, 3.6 times.
+        let whole = screen((640, 400), 80, 25, (2560, 1440)).unwrap();
+        assert_eq!(
+            whole,
+            Screen {
+                rows: 25,
+                size: (2304, 1440)
+            }
+        );
+        let wide = screen((640, 400), 80, 25, (1280, 1440)).unwrap();
+        assert_eq!(
+            wide,
+            Screen {
+                rows: 25,
+                size: (1280, 800)
+            }
+        );
+        for nothing in [
+            ((0, 400), 25, (100, 100)),
+            ((640, 400), 0, (100, 100)),
+            ((640, 400), 25, (0, 9)),
+        ] {
+            assert_eq!(screen(nothing.0, 80, nothing.1, nothing.2), None);
+        }
+    }
+
+    /// A long piece is as wide as the window, as its still picture is, and the screen has as
+    /// many rows as fit: at four times, a row of 16 is 64 pixels, and 1,440 hold 22 of them.
+    #[test]
+    fn a_long_piece_is_played_on_the_rows_the_window_holds() {
+        let long = screen((640, 3200), 80, 200, (2560, 1440)).unwrap();
+        assert_eq!(
+            long,
+            Screen {
+                rows: 22,
+                size: (2560, 1408)
+            }
+        );
+        // 40 columns get half the window, as when it stands still: 22 rows again.
+        let narrow = screen((320, 3200), 40, 200, (2560, 1440)).unwrap();
+        assert_eq!(
+            narrow,
+            Screen {
+                rows: 22,
+                size: (1280, 1408)
+            }
+        );
+    }
+
+    /// At 2,400 baud, 240 bytes arrive in a second: 80 rows of three bytes each.
+    #[test]
+    fn bytes_arrive_at_the_modems_speed() {
+        let mut play = screening(25, (640, 400), 2_400);
+        // Before anything has arrived the screen is there, and black.
+        let first = play.frame(Duration::ZERO).unwrap();
+        assert_eq!((first.width, first.height, first.done), (640, 400, false));
+        assert_eq!(lit_rows(&first, 25), [false; 25]);
+        assert!(play.frame(Duration::ZERO).is_none(), "nothing new to draw");
+        // A tenth of a second: 24 bytes, eight rows.
+        let frame = play.frame(SECOND / 10).unwrap();
+        let lit = lit_rows(&frame, 25);
+        assert_eq!(lit.iter().filter(|&&lit| lit).count(), 8, "{lit:?}");
+        assert!(lit[..8].iter().all(|&lit| lit));
+        // 25 rows are 73 bytes: all there after a third of a second, and that's the end.
+        let frame = play.frame(SECOND / 3).unwrap();
+        assert!(frame.done);
+        assert_eq!(lit_rows(&frame, 25), [true; 25]);
+        assert!(!play.runs());
+        assert!(play.frame(SECOND * 9).is_none());
+    }
+
+    /// Twelve times the speed brings twelve times the bytes.
+    #[test]
+    fn a_faster_modem_brings_more() {
+        let count = |baud: u32| {
+            let mut play = screening(200, (640, 3200), baud);
+            let frame = play.frame(SECOND / 100).unwrap();
+            lit_rows(&frame, 200).iter().filter(|&&lit| lit).count()
+        };
+        // A hundredth of a second: 2.4 bytes and 28.8 bytes, so one row and ten.
+        assert_eq!((count(2_400), count(28_800)), (1, 10));
+    }
+
+    /// A pause stops the bytes, and another speed counts from when it was set.
+    #[test]
+    fn a_pause_holds_the_line_and_a_speed_counts_from_its_moment() {
+        let mut play = screening(200, (640, 3200), 2_400);
+        let rows = |play: &mut Screening, at: Duration| {
+            play.frame(at)
+                .map(|frame| lit_rows(&frame, 200).iter().filter(|&&lit| lit).count())
+        };
+        assert_eq!(rows(&mut play, SECOND / 10), Some(8));
+        play.set_paused(SECOND / 10, true);
+        assert!(!play.runs());
+        assert_eq!(
+            rows(&mut play, SECOND * 5),
+            None,
+            "nothing arrives while it's paused"
+        );
+        play.set_paused(SECOND * 5, false);
+        // A tenth of a second after it goes on: eight rows more.
+        assert_eq!(rows(&mut play, SECOND * 5 + SECOND / 10), Some(16));
+        // Then at 28,800 for a hundredth: 28.8 bytes, so 76.8 in all, which is 26 rows.
+        play.set_baud(SECOND * 5 + SECOND / 10, 28_800);
+        assert_eq!(
+            rows(&mut play, SECOND * 5 + SECOND / 10 + SECOND / 100),
+            Some(26)
+        );
+    }
+
+    /// A long piece scrolls like a terminal: the newest row is the screen's last, and at the
+    /// end the piece's last rows fill the screen.
+    #[test]
+    fn the_screen_follows_the_cursor() {
+        // 100 rows on a screen of 640 by 160: ten rows.
+        let mut play = screening(100, (640, 160), 2_400);
+        assert_eq!(
+            play.screen(),
+            Screen {
+                rows: 10,
+                size: (640, 160)
+            }
+        );
+        // Eight rows: all on the screen, from the top.
+        let frame = play.frame(SECOND / 10).unwrap();
+        assert_eq!(play.top(), 0);
+        assert_eq!(lit_rows(&frame, 10)[..8], [true; 8]);
+        // 48 bytes are 16 rows with their line breaks: the cursor is in the seventeenth, which
+        // is the screen's last row and still empty, as on a terminal.
+        let frame = play.frame(SECOND / 5).unwrap();
+        assert_eq!(play.top(), 7);
+        let lit = lit_rows(&frame, 10);
+        assert_eq!((&lit[..9], lit[9]), (&[true; 9][..], false));
+        // At the end the last ten rows are there.
+        let frame = play.frame(SECOND * 60).unwrap();
+        assert!(frame.done);
+        assert_eq!(play.top(), 90);
+        assert_eq!(lit_rows(&frame, 10), [true; 10]);
+    }
+
+    /// Played again, it starts from an empty screen at the top.
+    #[test]
+    fn once_more_starts_from_an_empty_screen() {
+        let mut play = screening(100, (640, 160), 28_800);
+        assert!(play.frame(SECOND * 60).unwrap().done);
+        play.restart(SECOND * 70);
+        assert!(play.runs());
+        let frame = play.frame(SECOND * 70).unwrap();
+        assert_eq!((play.top(), frame.done), (0, false));
+        assert_eq!(lit_rows(&frame, 10), [false; 10]);
+        // 28.8 bytes in a hundredth of a second: ten rows.
+        let frame = play.frame(SECOND * 70 + SECOND / 100).unwrap();
+        assert_eq!(lit_rows(&frame, 10), [true; 10]);
+        // The same picture can be asked for again.
+        assert!(play.frame(SECOND * 70 + SECOND / 100).is_none());
+        play.again();
+        assert!(play.frame(SECOND * 70 + SECOND / 100).is_some());
+    }
+
+    /// One file in memory, by name. It counts how often all of it was read.
+    struct One(&'static str, Vec<u8>);
+
+    impl ItemSource for One {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            self.0
+        }
+        fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+            Ok(self.1.clone())
+        }
+    }
+
+    fn until<T>(mut what: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(got) = what() {
+                return got;
+            }
+            assert!(Instant::now() < deadline, "it never came");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The worker plays a piece to its end, draws it once more when asked, and starts over.
+    #[test]
+    fn the_worker_plays_a_piece_to_its_end() {
+        let source: Arc<dyn ItemSource> = Arc::new(One("a.ans", piece(25)));
+        let modem = Modem::start(source, 0, (640, 400), 28_800);
+        // 73 bytes take a fortieth of a second.
+        let last = until(|| modem.take().filter(|frame| frame.done));
+        assert_eq!((last.width, last.height), (640, 400));
+        assert_eq!(lit_rows(&last, 25), [true; 25]);
+        assert!(!modem.failed());
+        assert!(modem.take().is_none(), "one picture of the end");
+        modem.again();
+        assert!(until(|| modem.take()).done);
+        modem.restart();
+        let again = until(|| modem.take().filter(|frame| frame.done));
+        assert_eq!(lit_rows(&again, 25), [true; 25]);
+    }
+
+    /// Paused, nothing arrives, however long it takes. A screen's memory has no order in
+    /// time, and a file that isn't there can't be played.
+    #[test]
+    fn the_worker_pauses_and_says_what_it_cant_play() {
+        let source: Arc<dyn ItemSource> = Arc::new(One("a.ans", piece(25)));
+        let modem = Modem::start(source, 0, (640, 400), 2_400);
+        modem.set_paused(true);
+        let first = until(|| modem.take());
+        assert!(!first.done);
+        std::thread::sleep(Duration::from_millis(400));
+        // 73 bytes take 0.3 seconds at this speed, and it hasn't ended.
+        assert!(modem.take().is_none_or(|frame| !frame.done));
+        modem.set_baud(28_800);
+        modem.set_paused(false);
+        assert!(until(|| modem.take().filter(|frame| frame.done)).done);
+
+        let mut xbin = blaze_decode::blaze_ansi::xbin_header(2, 1, 16, 0);
+        xbin.extend(b"a\x07b\x07");
+        let memory: Arc<dyn ItemSource> = Arc::new(One("a.xb", xbin));
+        let modem = Modem::start(memory, 0, (640, 400), 2_400);
+        until(|| modem.failed().then_some(()));
+        assert!(modem.take().is_none());
+        let nowhere: Arc<dyn ItemSource> = Arc::new(One("a.ans", Vec::new()));
+        let modem = Modem::start(nowhere, 0, (640, 400), 2_400);
+        until(|| modem.failed().then_some(()));
+    }
+}

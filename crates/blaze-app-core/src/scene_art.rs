@@ -49,6 +49,11 @@ pub struct State {
     pub blink: Option<Blink>,
     /// Less motion was asked for in the system's settings: nothing blinks.
     pub reduce_motion: bool,
+    /// The piece that's being played at a modem's speed (`crate::scene_play`).
+    pub play: Option<crate::scene_play::Playing>,
+    /// The speed chosen in this sitting, as a place in `scene_play::BAUDS`. The usual one
+    /// until somebody chooses.
+    pub baud: Option<usize>,
 }
 
 /// One of blinking's two halves, as a picture at the size on screen.
@@ -390,6 +395,7 @@ mod tests {
             dos_aspect: true,
             ice: false,
             blinks: true,
+            plays: true,
             cut_short: false,
         }
     }
@@ -797,6 +803,7 @@ mod tests {
             dos_aspect: false,
             ice: true,
             blinks: false,
+            plays: false,
             cut_short: true,
             ..info()
         };

@@ -12,9 +12,12 @@ impl AppCore {
     /// [`crate::scene_art::long_room`]). Only with Fit, unturned, and until somebody asks to see
     /// the whole. Its size came with the picture, so nothing is read for this.
     pub(super) fn long_art_room(&self, item: usize) -> Option<blaze_render::Room> {
+        // While it's played, its screen is the picture, which is fitted whole.
+        let played = self.scene_art.play.as_ref().is_some_and(|p| p.showing);
         let fits = self.view.mode == ScaleMode::Fit
             && self.view.rotation == Rotation::default()
             && self.scene_art.whole != Some(item)
+            && !played
             && crate::scene_art::long_pieces_scroll();
         if !fits || !self.item_is_scene_art(item) {
             return None;
@@ -80,6 +83,11 @@ impl AppCore {
     /// A Page key with a long piece on screen moves it by a window, and is used up even at
     /// its end: a folder isn't left by reading on. `false` when there's no such piece.
     pub(super) fn page_long_art(&mut self, pages: f32) -> bool {
+        // A piece that's being played scrolls by itself. The keys are used up all the same:
+        // they were this piece's a moment ago, and a folder isn't left by them now.
+        if self.scene_art_playing() {
+            return true;
+        }
         if !self.long_art_on_screen() {
             return false;
         }
@@ -104,7 +112,9 @@ impl AppCore {
         let item = self.displayed_item?;
         let parked = self.target_item.is_none_or(|target| target == item);
         let at_fit = self.view.zoom == 1.0 && self.view.room.is_none();
-        if !parked || !at_fit || self.scene_art.reduce_motion || !self.item_is_scene_art(item) {
+        // While it's played, the screen's picture has the text.
+        let still = parked && at_fit && !self.scene_art_playing();
+        if !still || self.scene_art.reduce_motion || !self.item_is_scene_art(item) {
             return None;
         }
         let facts = self.meta_cache.get(&item)?.model.as_ref()?;
@@ -197,7 +207,7 @@ impl AppCore {
     }
 
     /// Ends the blinking, and puts the half with the text back if the other one is on screen.
-    fn stop_scene_blink(&mut self) {
+    pub(super) fn stop_scene_blink(&mut self) {
         let Some(blink) = self.scene_art.blink.take() else {
             return;
         };
