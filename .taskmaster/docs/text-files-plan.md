@@ -164,6 +164,18 @@ JD's idea, 1 January 2027. In a folder for training an image model, each `0001.p
 - Look at the panel for transcripts first, as it may be able to hold this too.
 - It's read-only, like the rest of the text work.
 
+### What Windows makes hard
+
+From Ember, 1 January 2027, hardest first.
+
+- **Shaping decides for `cosmic-text`.** egui doesn't shape: no ligatures, Hebrew and Arabic from left to right, no complex scripts. So the caret, the selection and where the mouse points are drawn and worked out by us over its layouts, with a cache of laid-out rows.
+- **Narrator reads only what's loaded** through AccessKit. The whole file would need a text provider of our own beside it. Start with the loaded rows and an announcement when they change, and say so.
+- **There's no system monospace.** Cascadia Mono where it's installed, or else Consolas. DirectWrite says which fonts have letters of equal width.
+- **The menu with a check and an eye** is a small window of its own beside its button. It closes on Esc, on a click outside and when it's no longer active, and that click isn't passed on, as with Windows' menus. For Narrator, each kind is a row with two checkboxes, up and down between rows, left and right between the two.
+- **Alt-click** may wake the menu bar. Try it early; Ctrl-click is the way out.
+- **Ctrl with + and -** already zooms photos, and + has its own key on German and French keyboards. In a text it's the size.
+- **A large copy** can be handed over only when somebody pastes it (`WM_RENDERFORMAT`).
+
 ## Phase 4: highlighting and two themes
 
 - Try `syntect` first. It's pure Rust with a regex backend to choose, reads Sublime grammars and `.tmTheme` files, and can pick a language from the extension or the first line. Measure binary size, cold start and worst time per chunk against tree-sitter and the OpenSCAD tokenizer from Quick Look.

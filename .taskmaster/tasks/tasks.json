@@ -3503,6 +3503,17 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 448,
+        "title": "RTF files as formatted text",
+        "description": "JD, 2027-01-01, for the backlog with low priority. In the text files plan under \"Later: RTF\", after Markdown (#173), as both need the same formatted page. Embedded objects are never opened, and Word files stay out of scope. No parser has been tried for it.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {
