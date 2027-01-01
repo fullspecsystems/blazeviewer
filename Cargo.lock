@@ -1043,7 +1043,9 @@ dependencies = [
  "cosmic-text",
  "epaint_default_fonts",
  "fontdue",
+ "proptest",
  "resvg",
+ "unicode-segmentation",
 ]
 
 [[package]]

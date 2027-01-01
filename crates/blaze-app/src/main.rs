@@ -114,6 +114,7 @@ mod speech;
 mod stall_watch;
 #[cfg(windows)]
 mod system_dialog;
+mod text_page;
 mod toolbar;
 #[cfg(windows)]
 mod toolbar_native;
@@ -745,6 +746,10 @@ struct App {
     /// shell sets the `native_*` panel flags so the core suppresses the CPU-HUD versions
     /// of these panels and drives this instead.
     egui_overlay: Option<egui_overlay::EguiOverlay>,
+    /// The page of a text file (task #173), from the first one on.
+    text_page: Option<text_page::TextPage>,
+    /// Wakes the event loop from another thread.
+    wake: text_page::Wake,
     /// What screen readers read of the panels (task #416): made with the main window before it's first shown, as AccessKit
     /// wants, and handed to the overlay when that's made.
     overlay_access: Option<access::Access>,
@@ -1557,6 +1562,8 @@ impl App {
             settings_at_quick_sort: false,
             requested_wake: None,
             egui_overlay: None,
+            text_page: None,
+            wake: std::sync::Arc::new(|| ()),
             overlay_access: None,
             last_toolbar_state: None,
             last_overlay_render: None,
@@ -2508,6 +2515,7 @@ impl App {
             // A song's waveform and card are its content (task #179).
             || self.core.song_card().is_some()
             || self.core.waveform_frame().is_some()
+            || self.text_said().is_some()
     }
 
     /// Whether the info line currently carries the interactive video playback bar
@@ -3102,6 +3110,7 @@ impl App {
         // (task #260): egui would push one that's too wide back over it.
         let scale = self.core.viewport.scale_factor.max(0.1);
         frame.left_inset = self.content_insets_px().left as f32 / scale;
+        frame.text_trouble = self.text_said();
         if let Some(welcome) = frame.welcome.as_mut() {
             welcome.drops = self.drops_arrive;
         }
@@ -3310,6 +3319,8 @@ impl App {
                 .as_ref()
                 .map(|o| egui_cursor_to_winit(o.desired_cursor()))
                 .unwrap_or(CursorIcon::Default)
+        } else if self.last_pointer.is_some_and(|at| self.text_is_under(at)) {
+            CursorIcon::Text
         } else {
             cursor_icon(self.core_cursor)
         };
@@ -3570,6 +3581,8 @@ impl App {
             height,
             scale: self.core.viewport.scale_factor,
         });
+        // A text is wrapped for its new room before the window shows that.
+        self.update_text_page(Instant::now());
         // Re-reserve the top chrome strip (Linux menu bar + toolbar, task #61; 0 in fullscreen)
         // for the new size/DPI/mode before the redraw below picks up the new geometry — keeps the
         // photo below the in-client chrome.
@@ -6594,6 +6607,24 @@ impl ApplicationHandler for App {
                 _ => {}
             }
         }
+        // While the mouse selects text or holds its scroll bar, it's the text's wherever it goes.
+        if self.text_page.as_ref().is_some_and(|p| p.is_held()) {
+            match &event {
+                WindowEvent::CursorMoved { position, .. } => {
+                    self.text_moved(position.x, position.y);
+                    self.drain_effects(event_loop);
+                    return;
+                }
+                WindowEvent::MouseInput {
+                    state: ElementState::Released,
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    self.text_button(false);
+                }
+                _ => {}
+            }
+        }
         // Touch deliberately never takes this early return. The recognizer in the
         // `WindowEvent::Touch` arm must observe *every* phase of *every* contact or its
         // contact list goes stale: a swallowed `Ended` leaves a phantom finger down, and
@@ -6994,6 +7025,7 @@ impl ApplicationHandler for App {
                 self.focus_search(false);
                 // Their releases go elsewhere: a key pressed next starts afresh.
                 self.pressed_keys.clear();
+                self.text_button(false);
                 // The core clears the held set + gesture accumulators + any stuck drag (the
                 // focus-loss release net) — same entry point the Swift host uses (NS0 Phase C2).
                 self.core.handle(contract::CoreEvent::FocusLost);
@@ -7002,6 +7034,7 @@ impl ApplicationHandler for App {
             // Track the pointer (anchor for pinch/wheel zoom) and, while the left
             // button is held, drag-to-pan: move the image by the cursor delta.
             WindowEvent::CursorMoved { position, .. } => {
+                self.text_moved(position.x, position.y);
                 self.core.handle(contract::CoreEvent::PointerMoved {
                     x: position.x as f32,
                     y: position.y as f32,
@@ -7011,6 +7044,9 @@ impl ApplicationHandler for App {
             // Pointer left the window: drop any folder-tree hover so it doesn't stay lit. (The
             // welcome/play-hint/scan-pill hovers are egui's now.)
             WindowEvent::CursorLeft { .. } => {
+                if let Some(page) = self.text_page.as_mut() {
+                    page.left();
+                }
                 self.core.last_cursor = None;
                 self.core.update_tree_hover();
             }
@@ -7069,6 +7105,9 @@ impl ApplicationHandler for App {
                                     // can feel.
                                     self.core.cancel_pan_inertia();
                                     self.core.cancel_zoom_inertia();
+                                    if let Some(page) = self.text_page.as_mut() {
+                                        page.stop();
+                                    }
                                     self.touch.samples.clear();
                                     self.touch.samples.push((now, loc));
                                     self.touch.started = Some(now);
@@ -7084,7 +7123,7 @@ impl ApplicationHandler for App {
                                     // row wins, otherwise the contact begins a drag-to-pan.
                                     let tree = self.core.folder_tree_click();
                                     self.touch.tree_hit = tree;
-                                    if !tree {
+                                    if !tree && !self.text_is_shown() {
                                         self.core.dragging = true;
                                         self.core.refresh_cursor();
                                     }
@@ -7123,7 +7162,9 @@ impl ApplicationHandler for App {
                         // Scoped so the `&mut self.touch.points` borrow ends before the
                         // `self.touch` writes below.
                         let mut slipped_now = false;
+                        let mut step = (0.0, 0.0);
                         if let Some(p) = self.touch.points.iter_mut().find(|p| p.id == touch.id) {
+                            step = (loc.0 - p.pos.0, loc.1 - p.pos.1);
                             p.pos = loc;
                             let dx = loc.0 - p.origin.0;
                             let dy = loc.1 - p.origin.1;
@@ -7164,13 +7205,17 @@ impl ApplicationHandler for App {
                                 let delta = spread / base - 1.0;
                                 if base > 1.0 && delta.abs() >= TOUCH_PINCH_MIN_DELTA {
                                     self.touch.pinch_base = Some(spread);
-                                    self.core.handle(contract::CoreEvent::PointerMoved {
-                                        x: mid.0 as f32,
-                                        y: mid.1 as f32,
-                                    });
-                                    self.core.handle(contract::CoreEvent::Pinch {
-                                        delta: delta as f32,
-                                    });
+                                    let text = self.text_page.as_mut();
+                                    let factor = 1.0 + delta as f32;
+                                    if !text.is_some_and(|p| p.pinched(&mut self.core, factor)) {
+                                        self.core.handle(contract::CoreEvent::PointerMoved {
+                                            x: mid.0 as f32,
+                                            y: mid.1 as f32,
+                                        });
+                                        self.core.handle(contract::CoreEvent::Pinch {
+                                            delta: delta as f32,
+                                        });
+                                    }
                                     touch_diag(&format!(
                                         "pinch spread={spread:.1} delta={delta:+.4}"
                                     ));
@@ -7179,10 +7224,17 @@ impl ApplicationHandler for App {
                         } else if self.touch.slipped
                             && self.touch.points.first().is_some_and(|p| p.id == touch.id)
                         {
-                            self.core.handle(contract::CoreEvent::PointerMoved {
-                                x: loc.0 as f32,
-                                y: loc.1 as f32,
-                            });
+                            let by = contract::ScrollDelta::Pixels {
+                                x: step.0 as f32,
+                                y: step.1 as f32,
+                            };
+                            let text = self.text_page.as_mut();
+                            if !text.is_some_and(|p| p.scrolled(&mut self.core, by)) {
+                                self.core.handle(contract::CoreEvent::PointerMoved {
+                                    x: loc.0 as f32,
+                                    y: loc.1 as f32,
+                                });
+                            }
                             touch_diag(&format!(
                                 "pan to ({:.0},{:.0}) dragging={}",
                                 loc.0, loc.1, self.core.dragging
@@ -7279,7 +7331,12 @@ impl ApplicationHandler for App {
                             self.touch.overlay_ids = keep;
                             self.core.dragging = false;
                             self.core.refresh_cursor();
-                            if two_finger_tap || double_tap {
+                            if let Some(page) = self.text_page.as_mut().filter(|p| p.is_shown()) {
+                                // A text goes on moving, and has nothing else for fingers.
+                                if fling {
+                                    page.throw(vx, vy, now);
+                                }
+                            } else if two_finger_tap || double_tap {
                                 self.core.handle(contract::CoreEvent::DoubleTap);
                             } else if fling {
                                 // After `dragging = false` above, so the glide isn't
@@ -7317,6 +7374,8 @@ impl ApplicationHandler for App {
                 // folder-tree click and drag-to-pan remain.
                 if pressed && self.core.folder_tree_click() {
                     // A folder-tree row opened a folder / a "… n more" marker paged.
+                } else if self.text_button(pressed) {
+                    // It selects in the text, or holds its scroll bar.
                 } else {
                     // Down grabs; up may throw a 3D model (the core decides).
                     self.core.set_dragging(pressed);
@@ -7394,7 +7453,10 @@ impl ApplicationHandler for App {
                     },
                     MouseScrollDelta::LineDelta(x, y) => contract::ScrollDelta::Lines { x, y },
                 };
-                self.core.handle(contract::CoreEvent::Scroll(scroll));
+                let page = self.text_page.as_mut();
+                if !page.is_some_and(|p| p.scrolled(&mut self.core, scroll)) {
+                    self.core.handle(contract::CoreEvent::Scroll(scroll));
+                }
             }
 
             _ => {}
@@ -7691,16 +7753,21 @@ impl ApplicationHandler for App {
         if let Some(tp) = self.touchpad.as_mut() {
             tp.set_accepting(!self.pointer_over_panel);
             let core = &mut self.core;
+            let mut text = self.text_page.as_mut().filter(|p| p.is_shown());
             tp.pump(now, |g| match g {
                 touchpad::Gesture::Pan { dx, dy } => {
-                    core.handle(contract::CoreEvent::Scroll(contract::ScrollDelta::Pixels {
-                        x: dx,
-                        y: dy,
-                    }))
+                    let by = contract::ScrollDelta::Pixels { x: dx, y: dy };
+                    if !text.as_mut().is_some_and(|p| p.scrolled(core, by)) {
+                        core.handle(contract::CoreEvent::Scroll(by));
+                    }
                 }
-                touchpad::Gesture::Pinch { factor } => core.handle(contract::CoreEvent::Pinch {
-                    delta: factor - 1.0,
-                }),
+                touchpad::Gesture::Pinch { factor } => {
+                    if !text.as_mut().is_some_and(|p| p.pinched(core, factor)) {
+                        core.handle(contract::CoreEvent::Pinch {
+                            delta: factor - 1.0,
+                        });
+                    }
+                }
                 touchpad::Gesture::Touch(touch) => core.handle(contract::CoreEvent::Touch(touch)),
             });
         }
@@ -7848,6 +7915,9 @@ impl ApplicationHandler for App {
         // requests its own redraw, which matters while paused.
         self.present_subtitles();
 
+        // A text file's page is the picture here, under all of the panels.
+        let text_wake = self.update_text_page(now);
+
         // Drive the egui rich-panel overlay: (re)render the panels into the offscreen
         // texture when they change (or an egui animation is due) and hand it to the
         // renderer, or clear it when nothing is open. Retained — a nav frame with a static
@@ -7883,6 +7953,7 @@ impl ApplicationHandler for App {
             self.requested_wake,
             dialog_wake,
             overlay_wake,
+            text_wake,
             self.play_hint_wake,
             // The delayed fullscreen hint's fire time (already-due ones fired above).
             self.pending_toast.as_ref().map(|(at, _)| *at),
@@ -8542,6 +8613,12 @@ fn main() {
     let proxy = event_loop.create_proxy();
     app.browse_watch = browse_watch::Watcher::start(move || {
         let _ = proxy.send_event(());
+    });
+    let proxy = std::sync::Mutex::new(event_loop.create_proxy());
+    app.wake = std::sync::Arc::new(move || {
+        if let Ok(proxy) = proxy.lock() {
+            let _ = proxy.send_event(());
+        }
     });
     // The drives' kinds and names are asked on a thread (task #403), which wakes the loop when it knows them.
     let proxy = std::sync::Mutex::new(event_loop.create_proxy());

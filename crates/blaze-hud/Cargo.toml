@@ -24,8 +24,13 @@ resvg = { version = "0.47", default-features = false }
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 blaze-fonts = { workspace = true }
 ab_glyph = "0.2"
+# Which letters somebody takes for one, such as an e and its accent. cosmic-text brings it already.
+unicode-segmentation = "1"
 
 # The last resort when a Linux has no usable font. egui already ships these bytes in the app, so
 # this adds nothing to the download.
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 epaint_default_fonts = "0.29"
+
+[dev-dependencies]
+proptest = "1"

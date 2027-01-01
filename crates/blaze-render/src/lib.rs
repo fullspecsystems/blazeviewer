@@ -487,6 +487,9 @@ pub trait Renderer {
     /// extra. `None` hides it. Unlike the CPU overlays this takes an already-uploaded
     /// GPU texture — no bitmap round-trip.
     fn set_egui_overlay(&mut self, texture: Option<&wgpu::Texture>);
+    /// Set or clear the page of a text file (task #173): a full-window texture as for [`set_egui_overlay`](Renderer::set_egui_overlay),
+    /// but at the bottom of all layers. The page stands for the picture, so messages and panels are drawn over it.
+    fn set_page_layer(&mut self, _texture: Option<&wgpu::Texture>) {}
 
     /// The currently displayed image's texture dimensions (for pan-clamp math).
     fn image_size(&self) -> (u32, u32);
