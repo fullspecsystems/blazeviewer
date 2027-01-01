@@ -172,9 +172,8 @@ impl AppCore {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => blink.making = None,
             }
         }
-        let Some(halves) = &blink.halves else {
-            return None; // it can't be drawn twice: it stands still
-        };
+        // Without them it can't be drawn twice, and stands still.
+        blink.halves.as_ref()?;
         // The still picture was put up again, as after a key: that's the half with the text.
         if blink.over != shown {
             blink.over = shown;
@@ -189,8 +188,28 @@ impl AppCore {
         while blink.change_at <= now {
             blink.change_at += half;
         }
-        let next = blink.change_at;
-        let picture = &halves[blink.dark as usize];
+        let (next, dark) = (blink.change_at, blink.dark);
+        // The half with the text is the still picture itself, which is in the ring: it's
+        // bound again, so that the renderer and the core agree about what's on screen for half
+        // the time and once the blinking ends. Only the half without it is a picture from
+        // outside the ring.
+        if dark || !self.rebind_still(item) {
+            self.show_blink_half(dark);
+        }
+        self.draw();
+        Some(next)
+    }
+
+    /// Puts one of blinking's halves on screen as a picture of its own.
+    fn show_blink_half(&mut self, dark: bool) {
+        let halves = self
+            .scene_art
+            .blink
+            .as_ref()
+            .and_then(|b| b.halves.as_ref());
+        let Some(picture) = halves.map(|halves| &halves[dark as usize]) else {
+            return;
+        };
         let srgb = render_color(&blaze_decode::ColorTransform::srgb());
         if let Some(r) = self.renderer.as_mut() {
             r.set_image(
@@ -202,8 +221,18 @@ impl AppCore {
                 1.0,
             );
         }
-        self.draw();
-        Some(next)
+    }
+
+    /// Binds the still picture of `item` again, from the slot of the ring it was presented
+    /// from. The view and everything the core knows stay as they are: only the renderer goes
+    /// back from a picture of its own to the ring's. `false` when the slot no longer holds it.
+    fn rebind_still(&mut self, item: usize) -> bool {
+        let Some(slot) = self.display_slot(item) else {
+            return false;
+        };
+        let expected = self.slot_identity(item, self.display_kind());
+        let renderer = self.renderer.as_mut();
+        renderer.is_some_and(|r| r.present_slot(slot, expected))
     }
 
     /// Ends the blinking, and puts the half with the text back if the other one is on screen.
@@ -215,13 +244,17 @@ impl AppCore {
         if !blink.dark || blink.over != self.last_present {
             return;
         }
-        if let Some([lit, _]) = &blink.halves {
-            let srgb = render_color(&blaze_decode::ColorTransform::srgb());
-            if let Some(r) = self.renderer.as_mut() {
-                r.set_image(&lit.rgba, lit.width, lit.height, srgb, false, 1.0);
+        // The still picture from the ring, as it was before anything blinked. Should its slot
+        // be gone, the half with the text is the same picture.
+        if !self.rebind_still(blink.key.item) {
+            if let Some([lit, _]) = &blink.halves {
+                let srgb = render_color(&blaze_decode::ColorTransform::srgb());
+                if let Some(r) = self.renderer.as_mut() {
+                    r.set_image(&lit.rgba, lit.width, lit.height, srgb, false, 1.0);
+                }
             }
-            self.draw();
         }
+        self.draw();
     }
 
     /// Whether `item` is a piece of scene art: a picture with one of its endings. A `.bin` is a
@@ -452,7 +485,14 @@ mod tests {
     /// What was put on screen outside the ring: the first pixel of each picture, which is in
     /// the blinking cell.
     #[derive(Default)]
-    struct Shown(std::sync::Mutex<Vec<[u8; 3]>>);
+    struct Shown(
+        std::sync::Mutex<Vec<[u8; 3]>>,
+        /// The slots of the ring that were bound, and for which item.
+        std::sync::Mutex<Vec<(usize, usize)>>,
+    );
+
+    /// Stands for the ring's own picture in what was put on screen.
+    const RING: [u8; 3] = [1, 2, 3];
 
     struct Screen(Arc<Shown>);
 
@@ -491,7 +531,10 @@ mod tests {
         ) -> bool {
             true
         }
-        fn present_slot(&mut self, _: usize, _: blaze_core::SlotIdentity) -> bool {
+        fn present_slot(&mut self, slot: usize, is: blaze_core::SlotIdentity) -> bool {
+            // The ring's picture is bound: noted as a picture of no colour, with its slot.
+            self.0 .1.lock().unwrap().push((slot, is.item));
+            self.0 .0.lock().unwrap().push(RING);
             true
         }
         fn surface_size(&self) -> (u32, u32) {
@@ -632,6 +675,42 @@ mod tests {
         assert_eq!(shown.0.lock().unwrap().len(), 2);
         core.view.zoom = 1.0;
         assert!(core.tick_scene_blink(t0 + half * 5).is_some());
+    }
+
+    /// The piece's still picture in the ring, as after it was presented from there.
+    fn in_the_ring(core: &mut AppCore) -> usize {
+        core.ring = blaze_core::ResidentRing::new(4);
+        let rep = core.display_rep();
+        let kept = core.ring.reserve(0, core.content_gen, rep, &[0]).unwrap();
+        assert!(core.ring.mark_resident(0, kept.slot, core.content_gen, rep));
+        core.ring.set_displayed(kept.slot);
+        kept.slot
+    }
+
+    /// The half with the text is the still picture from the ring, bound again, and so is what
+    /// stays when the blinking ends: the renderer and the core agree about what's on screen.
+    /// (On Windows a stash for the next size of the window was refused after blinking, as the
+    /// renderer had a picture of its own up. Armin, 2027-01-01.)
+    #[test]
+    fn the_text_comes_back_as_the_rings_own_picture() {
+        let half = blaze_decode::blaze_ansi::BLINK_HALF;
+        let (mut core, shown) = core_with_a_blinking_piece(0);
+        let slot = in_the_ring(&mut core);
+        let t0 = core.now;
+        until_made(&mut core, t0);
+        core.tick_scene_blink(t0 + half);
+        core.tick_scene_blink(t0 + half * 2);
+        core.tick_scene_blink(t0 + half * 3);
+        // Gone as a picture of its own, back from the ring, gone again.
+        assert_eq!(*shown.0.lock().unwrap(), [BLACK, RING, BLACK]);
+        assert_eq!(*shown.1.lock().unwrap(), [(slot, 0)]);
+        // Zoomed while the text is gone: the ring's picture is what stays.
+        core.view.zoom = 2.0;
+        assert_eq!(core.tick_scene_blink(t0 + half * 3 + half / 2), None);
+        assert_eq!(*shown.0.lock().unwrap(), [BLACK, RING, BLACK, RING]);
+        assert_eq!(*shown.1.lock().unwrap(), [(slot, 0), (slot, 0)]);
+        // Nothing the core knows about what's presented has changed.
+        assert_eq!(core.display_slot(0), Some(slot));
     }
 
     /// With less motion asked for in the system's settings, nothing blinks.
