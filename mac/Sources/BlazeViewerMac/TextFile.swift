@@ -669,7 +669,9 @@ final class TextTroubleView: NSView {
     }
 
     /// The page that's on the screen instead of the source. It looks for words by itself.
-    private var page: MarkdownView? { core.text_page_number() == 0 ? nil : model?.markdown }
+    /// The view for pages, which says so itself.
+    weak var markdown: MarkdownView?
+    private var page: MarkdownView? { core.text_page_number() == 0 ? nil : markdown }
 
     var search: Search? {
         if let page { return page.search }

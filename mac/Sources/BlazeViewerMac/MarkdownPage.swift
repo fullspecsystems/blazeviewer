@@ -64,6 +64,7 @@ struct MarkdownPage: NSViewRepresentable {
         text = MarkdownText(usingTextLayoutManager: false)
         super.init(frame: .zero)
         wantsLayer = true
+        source.markdown = self
         text.source = source
         text.isEditable = false
         text.isRichText = true

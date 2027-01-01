@@ -275,6 +275,20 @@ import XCTest
         XCTAssertFalse(page.text.acceptsFirstResponder, "Space is the next file")
     }
 
+    /// The field counts the whole word in a page, and not only its first letter.
+    func testTheFieldCountsInAPage() throws {
+        let page = try page("a.md", "Many more words\n\nmovie, and a movie\n")
+        let finder = TextFinder(text: source)
+        finder.open()
+        for words in ["m", "mo", "movie"] { finder.words = words }
+        XCTAssertEqual(finder.search, page.search)
+        XCTAssertEqual(finder.search, .init(at: 1, count: 2))
+        finder.next()
+        XCTAssertEqual(finder.search?.at, 2)
+        finder.words = ""
+        XCTAssertNil(finder.search)
+    }
+
     /// A page can have hundreds of pictures. The nearest ones come first, and the farthest ones go when there are too many.
     func testPicturesOfAPageStayWithinTheirRoom() {
         func picture(_ at: Int, _ state: MarkdownPicture.State) -> MarkdownPicture {
