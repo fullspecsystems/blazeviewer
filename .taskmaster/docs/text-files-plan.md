@@ -155,6 +155,15 @@ Don't write a text engine. The work is feeding a small window of a large file to
 
 **Done when** the gate in [Rafael's document](pre-1.0/text.md) passes on Mac, Windows and Linux: first screen, scroll p95 and p99, cancellation, peak memory and the next photo's latency.
 
+### Then: a picture's text beside it
+
+JD's idea, 1 January 2027. In a folder for training an image model, each `0001.png` has its caption in `0001.txt`. Next skips the caption, but whoever goes through such a folder wants to read it with its picture. So show a picture's `.txt` in a panel beside it, changing with each picture.
+
+- `quick_sort::companions_in` finds it. Only `.txt` at first. `.xmp`, `.json` and the others are for programs.
+- Read it only once the picture is up, within a small limit, so it never slows down Next.
+- Look at the panel for transcripts first, as it may be able to hold this too.
+- It's read-only, like the rest of the text work.
+
 ## Phase 4: highlighting and two themes
 
 - Try `syntect` first. It's pure Rust with a regex backend to choose, reads Sublime grammars and `.tmTheme` files, and can pick a language from the extension or the first line. Measure binary size, cold start and worst time per chunk against tree-sitter and the OpenSCAD tokenizer from Quick Look.
