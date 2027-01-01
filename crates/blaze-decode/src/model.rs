@@ -74,6 +74,11 @@ fn set_look(slot: &AtomicU32, rgb: [u8; 3]) {
     }
 }
 
+/// Another process-wide setting that changes decoded pixels was changed: scene art's look.
+pub(crate) fn look_changed() {
+    LOOK_GEN.fetch_add(1, Ordering::Release);
+}
+
 /// The generation of the process-wide settings that change decoded pixels (see
 /// [`set_model_color`]). Read it **before** decoding: a decode stamped with a generation older
 /// than the latest change may have been drawn under the old look, and one stamped with the
@@ -250,7 +255,7 @@ fn decode_thumbnail(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::{decode_named_bytes, is_model_extension, is_supported_extension, FitBox};
 
     /// A unit cube as binary STL.
@@ -331,7 +336,9 @@ mod tests {
     }
 
     /// The look is process-wide: tests that change it, and read its generation, take turns.
-    static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// Held by every test that changes a process-wide look or watches its generation, scene
+    /// art's included.
+    pub(crate) static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn the_model_colour_setting_reaches_the_still() {

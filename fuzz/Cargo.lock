@@ -210,6 +210,7 @@ name = "blaze-decode"
 version = "0.1.0"
 dependencies = [
  "acadrust",
+ "blaze-ansi",
  "blaze-color",
  "blaze-dvd",
  "blaze-encode",
