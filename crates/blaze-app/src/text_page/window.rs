@@ -184,11 +184,8 @@ impl App {
         self.focus_finder(true);
     }
 
-    /// What View > Text says now. `None`: no text is on the screen.
+    /// What View > Text says now. `None`: no text is on the screen, and no picture of one.
     pub(crate) fn text_menu_state(&self) -> Option<text_menu::State> {
-        if !self.text_is_shown() {
-            return None;
-        }
         text_menu::State::of(&self.core, self.text_find.finds())
     }
 
@@ -213,8 +210,8 @@ impl App {
     }
 
     pub(crate) fn run_text_command(&mut self, command: text_menu::Command) {
-        // The menu may have been opened over another file.
-        if !self.text_is_shown() {
+        // The menu may have been opened over another file. The picture of a text has Show Source, and the core knows about that one.
+        if !self.text_is_shown() && command != text_menu::Command::Source {
             return;
         }
         match command {

@@ -60,6 +60,8 @@ impl Command {
 /// What the text on the screen is like, as far as its menu says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct State {
+    /// The picture that a text with colour codes opens as, such as a group's `.nfo`. All there is to say is that it has a text.
+    pub picture: bool,
     /// Find has something to go to.
     pub finds: bool,
     /// A page of blocks, which has no lines.
@@ -92,9 +94,12 @@ pub enum Row {
 }
 
 impl State {
-    /// `None`: no text is on the screen.
+    /// `None`: no text is on the screen, and no picture of one.
     pub fn of(core: &AppCore, finds: bool) -> Option<State> {
-        core.text_presented().then(|| State {
+        let text = core.text_presented();
+        let picture = !text && core.text_shows_source() == Some(false);
+        (text || picture).then(|| State {
+            picture,
             finds,
             page: core.text_page().is_some(),
             wraps: core.text_wraps(),
@@ -115,6 +120,17 @@ impl State {
                 enabled,
             })
         };
+        let source = |on| {
+            let keys = match source_keys {
+                "" => String::new(),
+                keys => format!("\t{keys}"),
+            };
+            let words = format!("Show Source{keys}");
+            item(Command::Source, &words, Some(on), true)
+        };
+        if self.picture {
+            return vec![source(false)];
+        }
         let mut rows = Vec::new();
         if for_bar {
             rows.extend([
@@ -139,12 +155,7 @@ impl State {
         }
         rows.push(Row::Encodings(self.encodings()));
         if let Some(on) = self.source {
-            let keys = match source_keys {
-                "" => String::new(),
-                keys => format!("\t{keys}"),
-            };
-            let words = format!("Show Source{keys}");
-            rows.extend([Row::Line, item(Command::Source, &words, Some(on), true)]);
+            rows.extend([Row::Line, source(on)]);
         }
         if self.browser {
             let words = "Open in Web Browser";
@@ -230,6 +241,7 @@ mod tests {
     use super::*;
 
     const PLAIN: State = State {
+        picture: false,
         finds: false,
         page: false,
         wraps: true,
@@ -260,6 +272,20 @@ mod tests {
         let all = labels(&json.rows(true, "Ctrl+U"));
         assert_eq!(all[0], "Find\u{2026}\tCtrl+F");
         assert_eq!(all.last().unwrap(), "Show Source\tCtrl+U");
+    }
+
+    #[test]
+    fn the_picture_of_a_text_leads_to_its_text() {
+        let picture = State {
+            picture: true,
+            source: Some(false),
+            ..PLAIN
+        };
+        assert_eq!(
+            labels(&picture.rows(true, "Ctrl+U")),
+            ["Show Source\tCtrl+U"]
+        );
+        assert_eq!(labels(&picture.rows(false, "")), ["Show Source"]);
     }
 
     #[test]

@@ -2415,8 +2415,10 @@ pub fn menu_bar_spec(
                 text_menu::Row::Encodings(all) => encodings = all.iter().map(one).collect(),
             }
         }
-        items.push(sep());
-        items.extend(encodings);
+        if !encodings.is_empty() {
+            items.push(sep());
+            items.extend(encodings);
+        }
         let view = groups.iter().position(|g| g.title == "View");
         let text = MenuGroup {
             title: "Text",
@@ -2655,16 +2657,19 @@ pub fn build_context_menu(
     let sep = || PredefinedMenuItem::separator();
 
     // What belongs to a text leads, as on the Mac (task #173).
+    let photo = text.is_none_or(|t| t.picture);
     if let Some(text) = text {
-        if text_selected {
+        if text_selected && !photo {
             let _ = menu.append(&item(ids::COPY, "Copy\tCtrl+C"));
         }
-        let _ = menu.append_items(&[&item(Action::SelectAll.id(), "Select All\tCtrl+A"), &sep()]);
+        if !photo {
+            let all = item(Action::SelectAll.id(), "Select All\tCtrl+A");
+            let _ = menu.append_items(&[&all, &sep()]);
+        }
         let keys = text_source_keys(keymap);
         append_text(&text.rows(false, &keys), |row| _ = menu.append(row));
         let _ = menu.append(&sep());
     }
-    let photo = text.is_none();
     // A PDF text selection leads (task #182, Mac parity).
     if state.has_text_selection {
         let _ = menu.append_items(&[&item(ids::COPY_PDF_TEXT, "Copy Text\tCtrl+C"), &sep()]);
@@ -3242,6 +3247,45 @@ mod tests {
             Some(MenuAction::SortSelected(3))
         );
         assert_eq!(action_for("sort_selected:x"), None);
+    }
+
+    /// View > Show: every kind that's switched on has an item, whose id leads back to it. What Blaze can't show has none.
+    #[test]
+    fn view_show_has_every_kind() {
+        blaze_app_core::text_file::switch(true);
+        let built = build_menu(&Keymap::defaults());
+        let mut kinds = Vec::new();
+        for (kind, action) in shown_kinds() {
+            let id = match action {
+                MenuAction::ShowKind(_) => format!("{}{}", ids::SHOW_KIND_PREFIX, kind as usize),
+                _ => action.to_action().id().to_string(),
+            };
+            assert_eq!(action_for(&id), Some(action), "{id}");
+            let words = find_text(&built.menu.items(), &id).expect(&id);
+            let words = words.split('\t').next().unwrap();
+            assert_eq!(words.replace("&&", "&"), kind.words());
+            kinds.push(kind);
+        }
+        assert!(kinds.contains(&Media::Photo) && kinds.contains(&Media::Code));
+        assert!(!kinds.contains(&Media::Other));
+        let past_the_last = format!("{}{}", ids::SHOW_KIND_PREFIX, Media::ALL.len());
+        assert_eq!(action_for(&past_the_last), None);
+    }
+
+    /// The item has no mark for something between on and off, so its words say it.
+    #[test]
+    fn code_that_goes_by_the_folder_says_so() {
+        let mut s = crate::contract::MenuState {
+            viewed: blaze_app_core::media::Types::default().with(Media::Code, true),
+            ..Default::default()
+        };
+        let state = |s: &_, kind| kind_state(kind, s);
+        assert_eq!(state(&s, Media::Code), ("Code & Data".into(), true));
+        assert!(!state(&s, Media::Photo).1);
+        s.code_by_folder = true;
+        let words = "Code & Data (Automatic)";
+        assert_eq!(state(&s, Media::Code), (words.into(), false));
+        assert_eq!(state(&s, Media::Photo).0, "Photos");
     }
 
     /// Configure Slots… opens Settings on its Quick Sort tab, from either flyout. It used to
