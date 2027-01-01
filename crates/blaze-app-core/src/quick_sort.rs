@@ -1273,8 +1273,10 @@ impl Along {
     }
 }
 
-/// Windows and most Macs take other letters for the same file, and somebody can have typed a folder in those.
+/// Windows and most Macs take other letters for the same file, and somebody can have typed a folder in those. On Windows also `/` for `\`, so it goes by the parts
+/// of a path, as comparing two of them does.
 fn same(path: &Path) -> String {
+    let path: PathBuf = path.components().collect();
     let path = path.to_string_lossy();
     match cfg!(any(windows, target_os = "macos")) {
         true => path.to_lowercase(),
@@ -3821,6 +3823,33 @@ mod tests {
 
         assert!(out.is_err(), "a create_dir_all failure is reported");
         assert!(src.exists(), "and nothing was moved");
+    }
+
+    /// Two ways to write a path are one file here as well, as they are for [`Path`] (Armin, 2027-01-01: on Windows a `/` made them two).
+    #[test]
+    fn what_has_a_row_is_known_however_its_path_is_written() {
+        let root = std::env::temp_dir().join("photos");
+        let row = root.join("a.xmp");
+        let along = Along::beside(&[root.join("a.jpg")], [row.as_path()].into_iter());
+        let text = row.to_string_lossy();
+        let doubled = text.replace(
+            std::path::MAIN_SEPARATOR,
+            &std::path::MAIN_SEPARATOR_STR.repeat(2),
+        );
+        let other = text.replace(std::path::MAIN_SEPARATOR, "/");
+        let capitals = root.join("A.XMP");
+        for path in [
+            text.as_ref(),
+            &other,
+            &format!("{}{}", &text[..1], &doubled[2..]),
+        ] {
+            if Path::new(path) == row {
+                assert!(!along.takes(Path::new(path)), "{path}");
+            }
+        }
+        let one_file = cfg!(any(windows, target_os = "macos"));
+        assert_eq!(!along.takes(&capitals), one_file);
+        assert!(along.takes(&root.join("a.json")));
     }
 
     /// All Files lists a photo and its settings, both are selected, and one of the names is taken there. They keep one name: beside a stranger's `.xmp` the photo would get the
