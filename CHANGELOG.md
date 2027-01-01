@@ -33,6 +33,7 @@ with any pre-release suffix carried only by the tag.
   Option-Command-U or Ctrl+U shows its text.
 - On Windows, Narrator reads a text line by line, and the page moves along. In a Markdown page it also finds the links, and in
   Find it says how many there are.
+- On Windows, Blaze is listed for text files under Open With, Choose another app. What opens them today stays as it is.
 - **Choose which files show where.** A menu in the file browser lists every kind of file in the folder. Its check
   puts a kind in the browser, and its eye lets the viewer stop on it. Option-click a kind to list only that one, or
   Alt+click on Windows and Linux.
@@ -49,6 +50,8 @@ with any pre-release suffix carried only by the tag.
 
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
 - With All Files on in the file browser, Quick Sort takes only the file on screen along, as the other commands do.
+- Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
+  title in the menu bar could do nothing, or something else.
 
 ## [0.12.0] - 2027-01-01
 

@@ -76,7 +76,10 @@ mod win {
         RegDeleteKeyValueW, RegDeleteKeyW, RegDeleteTreeW, RegQueryInfoKeyW,
     };
 
+    use windows::Win32::UI::Shell::AssocIsDangerous;
+
     use blaze_app_core::{APP_IDENT, APP_NAME};
+    use std::collections::BTreeSet;
 
     /// Every ProgId we own: `(extensions, ProgId, Explorer label, multi_select_player)`.
     ///
@@ -181,6 +184,23 @@ mod win {
     /// 3 of 3, on 0.11.2 as well (Armin, 2026-12-31, task #426): Windows gives every account a
     /// default for .zip, but for these two Explorer is only the fallback.
     const SUPPORTED_ONLY_EXTS: &[&str] = &[".7z", ".iso"];
+
+    /// Everything that's offered only by the program's own list: [`SUPPORTED_ONLY_EXTS`], and each ending that the core knows a text by.
+    /// A text opens in the editor that somebody has for it, and Blaze is one click further away.
+    ///
+    /// Not what Windows runs, merges, installs or mounts when it's double-clicked (`.bat`, `.js`, `.reg`, `.inf`, `.vhd`): whoever
+    /// chose Blaze there for good would lose that. Windows says itself which these are.
+    fn supported_only() -> BTreeSet<String> {
+        let runs = |ext: &String| unsafe { AssocIsDangerous(PCWSTR(wide(ext).as_ptr())) }.as_bool();
+        let texts = blaze_app_core::text_file::names::endings().map(|e| format!(".{e}"));
+        let claimed = |ext: &String| {
+            let mut all = progids().into_iter();
+            all.any(|(exts, ..)| exts.contains(&ext.as_str()))
+        };
+        let mut all: BTreeSet<String> = texts.filter(|e| !claimed(e) && !runs(e)).collect();
+        all.extend(SUPPORTED_ONLY_EXTS.iter().map(|e| e.to_string()));
+        all
+    }
 
     /// The program's own key under `Applications`, by the name of its exe.
     fn application_key() -> String {
@@ -408,9 +428,11 @@ mod win {
             create_key_str(HKEY_CURRENT_USER, &format!("{app}\\shell\\open\\command"))?.0,
             &open_cmd,
         )?;
+        // What an older Blaze offered and this one doesn't goes.
+        delete_tree(HKEY_CURRENT_USER, &format!("{app}\\SupportedTypes"));
         let types = create_key_str(HKEY_CURRENT_USER, &format!("{app}\\SupportedTypes"))?;
-        for ext in SUPPORTED_ONLY_EXTS {
-            let name = wide(ext);
+        for ext in supported_only() {
+            let name = wide(&ext);
             set_string(types.0, PCWSTR(name.as_ptr()), "")?;
         }
 
@@ -642,8 +664,9 @@ mod win {
             assert_eq!(of(".mcg"), Some(format!("{APP_IDENT}.Audio")));
             assert_eq!(of(".iso"), None);
             assert_eq!(of(".7z"), None);
-            assert_eq!(SUPPORTED_ONLY_EXTS, [".7z", ".iso"]);
-            assert!(SUPPORTED_ONLY_EXTS.iter().all(|e| of(e).is_none()));
+            let listed = supported_only();
+            assert!(listed.contains(".7z") && listed.contains(".iso"));
+            assert!(listed.iter().all(|e| of(e).is_none()));
             assert_eq!(of(".bin"), None);
             // Every audio type the core knows by its name is offered (the tracker modules are
             // the usual ones only, task #294).
@@ -653,6 +676,28 @@ mod win {
                     "{ext} isn't audio in the core"
                 );
                 assert!(of(&format!(".{ext}")).is_some(), ".{ext} isn't offered");
+            }
+        }
+
+        /// JD, 2027-01-01: Blaze is among the programs for a text, and never the one that opens it.
+        #[test]
+        fn texts_are_offered_only_by_the_programs_list() {
+            let listed = supported_only();
+            for ext in [
+                ".txt", ".md", ".json", ".rs", ".log", ".html", ".py", ".nfo", ".diz",
+            ] {
+                assert!(listed.contains(ext), "{ext} isn't offered");
+                let claimed = progids().iter().any(|(exts, ..)| exts.contains(&ext));
+                assert!(!claimed, "{ext} is one of its type's programs");
+            }
+            // Windows does something else with these: it runs, merges, installs or mounts them.
+            for ext in [
+                ".bat", ".cmd", ".js", ".vbs", ".ps1", ".reg", ".inf", ".crt", ".vhd",
+            ] {
+                assert!(!listed.contains(ext), "{ext} is offered");
+            }
+            for ext in &listed {
+                assert!(ext.starts_with('.') && !ext.contains(['\\', ' ']), "{ext}");
             }
         }
 

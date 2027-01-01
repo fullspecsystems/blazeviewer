@@ -44,9 +44,14 @@ struct TextPane: View {
                 }
                 sample
             }
-            Section("Lines") {
+            Section {
                 fits("Line numbers", "Automatic leaves them out for documents of fewer than 100 lines.", $look.lineNumbers)
                 fits("Wrap lines", "Automatic wraps documents, and not code or data.", $look.wrap)
+            } header: {
+                Text("Lines")
+            } footer: {
+                // The owner asked how the two go together (2027-01-01).
+                Text("View > Text has both as well, and changes them only until you quit Blaze.")
             }
             Section("Folders") {
                 fits(
