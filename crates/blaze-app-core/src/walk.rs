@@ -25,6 +25,11 @@ pub(crate) fn place_texts<T>(all: &mut [T], entry: impl Fn(&mut T) -> &mut Entry
     if !crate::text_file::enabled() {
         return;
     }
+    // A file that somebody once looked into may be another one by now, and what it is decides what's beside it. Asked here, for the files of
+    // the folder that's being listed, and not for every remembered file before the first folder is read.
+    for file in all.iter_mut().map(entry).filter(|e| e.is_file()) {
+        crate::text_file::proven::look_again(file.path());
+    }
     // Most folders have none, and then nothing is set aside for it.
     let mut files = all.iter_mut().map(entry).filter(|e| e.is_file());
     let some = files.any(|e| {

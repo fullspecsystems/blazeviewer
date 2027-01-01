@@ -866,6 +866,30 @@ mod tests {
         }
     }
 
+    /// A name that says nothing is a picture to the deck until somebody knows better, and a file
+    /// with such a name can be anything, of any size. The window's decoder refuses it unread.
+    /// The thumbnail's and Copy Image's ways read all of it first (the second look at the
+    /// repairs, 2027-01-01). Nobody reads a file whose name doesn't say that it's a picture.
+    #[test]
+    fn a_name_that_says_nothing_is_never_read_whole() {
+        use crate::decode_pool::Purpose;
+        use crate::frame_capture::{copy_pixels, FrameSource};
+        let go = std::sync::atomic::AtomicBool::new(false);
+        for name in ["Journal", "notes.xyz", "archive.dat"] {
+            let file = Endless::named(name, None);
+            let thumb = crate::engine::decode_item_for(&file, 0, None, true, Purpose::Thumb, &go);
+            assert!(thumb.is_err(), "{name}");
+            assert_eq!(file.asked(), [], "{name}: for a thumbnail");
+            let copied = copy_pixels(&file, 0, &FrameSource::Still, blaze_render::Rotation::R0);
+            assert!(copied.is_err(), "{name}");
+            assert_eq!(file.asked(), [], "{name}: for Copy Image");
+        }
+        // A photo is read as ever.
+        let photo = Endless::named("photo.png", None);
+        let _ = crate::engine::decode_item_for(&photo, 0, None, true, Purpose::Thumb, &go);
+        assert_eq!(photo.asked(), [None]);
+    }
+
     /// The source crate has its own copy of the limit and of the endings, as it can't see
     /// this one's. They say the same: every ending that's a picture by its name has the
     /// limit, in an archive too, and nothing else has.

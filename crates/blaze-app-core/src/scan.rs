@@ -842,9 +842,6 @@ pub fn resolve_scan(
     shown: Shown,
     progress: Option<&ScanProgress>,
 ) -> Resolved {
-    if let Source::Scan { roots, recursive } = source {
-        (roots.iter()).for_each(|r| text_file::proven::look_again_in(r, *recursive));
-    }
     if let open::Cursor::At(p) = cursor {
         text_file::proven::look(p);
     }
@@ -955,7 +952,6 @@ pub fn stream_scan(
     progress: ScanProgress,
     tx: std::sync::mpsc::Sender<(u64, ScanUpdate)>,
 ) {
-    (roots.iter()).for_each(|r| text_file::proven::look_again_in(r, recursive));
     if let open::Cursor::At(p) = &cursor {
         text_file::proven::look(p);
     }

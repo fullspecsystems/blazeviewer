@@ -817,6 +817,14 @@ pub fn decode_first(
     crate::track_picture::at_once(song, container.name(), fit.map(song_fit), &never)
 }
 
+/// Whether this item's name says that it's a picture Blaze reads. Whoever is about to read all of a file as a picture asks first: the window's
+/// decoder, a thumbnail and Copy Image. What the deck takes for a picture for want of anything better isn't read to find out.
+pub(crate) fn name_says_picture(source: &dyn ItemSource, item: usize) -> bool {
+    let name = item_decode_name(source, item);
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    crate::scene_art::is_art_name(source.name(item)) || blaze_decode::is_supported_extension(ending)
+}
+
 pub fn decode_item_for(
     source: &dyn ItemSource,
     item: usize,
@@ -913,10 +921,15 @@ fn decode_for_purpose(
         // negatively (`!= Video`) any future kind would opt *into* the read by
         // default — which is how a non-image item ends up fully read just to draw a
         // thumbnail.
-        if matches!(
-            crate::video::item_kind(source, item),
-            crate::video::LibraryItemKind::Image
-        ) {
+        //
+        // And only one whose name says so: a name that says nothing is a picture to the deck until somebody knows better, and
+        // such a file can be anything, of any size.
+        if name_says_picture(source, item)
+            && matches!(
+                crate::video::item_kind(source, item),
+                crate::video::LibraryItemKind::Image
+            )
+        {
             // A JPEG has its small picture right at the beginning. Of a photo on a share that's a small part of what
             // reading all of it would take, and most photos from a camera or a phone have one.
             let mut whole = None;
@@ -1256,9 +1269,7 @@ pub fn decode_item_cancellable(
     }
     // A name that says nothing: nobody reads gigabytes to find out that it's no picture.
     let art = crate::scene_art::is_art_name(source.name(item));
-    let name = item_decode_name(source, item);
-    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
-    if !art && !blaze_decode::is_supported_extension(ending) {
+    if !name_says_picture(source, item) {
         return Err(DecodeError::Unsupported);
     }
     // PB_PERF (#106.2): split the two costs a decode actually pays — reading the encoded
