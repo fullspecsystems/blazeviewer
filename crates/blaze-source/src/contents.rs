@@ -26,6 +26,35 @@ fn why_no_list(path: &Path) -> OpenError {
     }
 }
 
+/// One small file at the top of a ZIP, found by its name without regard to case: its bytes, if
+/// it's there, isn't encrypted and has no more than `most`. For a `FILE_ID.DIZ`, the few lines
+/// that say what an archive is (task #173).
+///
+/// Reads the ZIP's table of contents and that one file, so only on a worker. Nothing else in
+/// the ZIP is unpacked, and of a file that turns out larger than its entry says, no more than
+/// `most` bytes are.
+pub fn zip_small_file(path: &Path, name: &str, most: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut file = BufReader::new(File::open(path).ok()?);
+    if crate::zip_directory(&mut file)?.entries > MOST {
+        return None;
+    }
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    let is_it = |index: &usize| {
+        let entry = archive.name_for_index(*index).and_then(Result::ok);
+        entry.is_some_and(|entry| crate::normalize_entry_name(&entry).eq_ignore_ascii_case(name))
+    };
+    let index = (0..archive.len()).find(is_it)?;
+    // An encrypted one isn't opened without its password, which nobody is asked for here.
+    let entry = archive.by_index(index).ok()?;
+    if entry.is_dir() || entry.size() > most {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    entry.take(most + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= most).then_some(bytes)
+}
+
 impl ArchiveKind {
     /// Whether what's in one can be said without unpacking it.
     pub fn has_contents(self) -> bool {
@@ -88,6 +117,70 @@ pub fn contents(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// A small file at the top of a ZIP is found whatever its case. One in a folder isn't
+    /// it, nor one that's too large or encrypted, and no other file is unpacked for it.
+    #[test]
+    fn a_small_file_at_the_top_of_a_zip_is_read_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_of = |name: &str, files: &[(&str, &[u8])], password: Option<&str>| {
+            let path = dir.path().join(name);
+            let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+            for (name, bytes) in files {
+                let how = zip::write::SimpleFileOptions::default();
+                let how = match password {
+                    Some(password) => how.with_aes_encryption(zip::AesMode::Aes256, password),
+                    None => how,
+                };
+                zip.start_file(*name, how).unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+            zip.finish().unwrap();
+            path
+        };
+        let big = vec![b'x'; 5000];
+        let pack = zip_of(
+            "pack.zip",
+            &[
+                ("sub/FILE_ID.DIZ", b"another"),
+                ("art.ans", &big),
+                ("File_Id.Diz", b"a pack of art"),
+            ],
+            None,
+        );
+        assert_eq!(
+            zip_small_file(&pack, "file_id.diz", 4096).unwrap(),
+            b"a pack of art"
+        );
+        assert_eq!(
+            zip_small_file(&pack, "FILE_ID.DIZ", 13).unwrap(),
+            b"a pack of art"
+        );
+        assert_eq!(
+            zip_small_file(&pack, "FILE_ID.DIZ", 12),
+            None,
+            "one byte too many"
+        );
+        assert_eq!(zip_small_file(&pack, "art.ans", 4096), None);
+        assert_eq!(zip_small_file(&pack, "nothing.diz", 4096), None);
+        // Written by an old Windows program, with a backslash before it.
+        let old = zip_of("old.zip", &[("\\FILE_ID.DIZ", b"from DOS")], None);
+        assert_eq!(
+            zip_small_file(&old, "file_id.diz", 4096).unwrap(),
+            b"from DOS"
+        );
+        let only_inside = zip_of("inside.zip", &[("sub/FILE_ID.DIZ", b"another")], None);
+        assert_eq!(zip_small_file(&only_inside, "file_id.diz", 4096), None);
+        let locked = zip_of("locked.zip", &[("FILE_ID.DIZ", b"a secret")], Some("pw"));
+        assert_eq!(zip_small_file(&locked, "file_id.diz", 4096), None);
+        assert_eq!(
+            zip_small_file(&dir.path().join("gone.zip"), "file_id.diz", 4096),
+            None
+        );
+        let no_zip = dir.path().join("not.zip");
+        std::fs::write(&no_zip, b"FILE_ID.DIZ is only mentioned here").unwrap();
+        assert_eq!(zip_small_file(&no_zip, "file_id.diz", 4096), None);
+    }
 
     /// The same three files in each kind of archive that can say so.
     #[test]

@@ -686,6 +686,60 @@ mod tests {
         assert_eq!(*shown.0.lock().unwrap(), [BLACK, BLACK]);
     }
 
+    /// A folder with one ZIP of these files, and the ZIP on screen as its card.
+    fn core_at_a_zip(files: &[(&str, &[u8])]) -> (tempfile::TempDir, AppCore) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.zip");
+        crate::app_core_impl::karaoke::tests::zip(&path, files);
+        let mut core = test_core();
+        core.playlist = blaze_core::Playlist::new(1, 1);
+        core.source = Arc::new(blaze_source::FsSource::new(vec![path]));
+        core.playlist.jump_to(0);
+        (core.displayed_item, core.target_item) = (Some(0), Some(0));
+        core.presented_epoch = Some(core.epoch);
+        (dir, core)
+    }
+
+    /// Ticks until the look into the archive on screen has ended, and gives what its card has.
+    fn looked_into(core: &mut AppCore) -> Arc<crate::archive_card::Inside> {
+        let end = Instant::now() + Duration::from_secs(10);
+        while core.tick_archive_look(core.now).is_some() {
+            assert!(Instant::now() < end, "it never ends");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        match core.door_card().unwrap().contents {
+            crate::app_core_impl::archive_look::Contents::Known(inside) => inside,
+            other => panic!("nothing is known: {other:?}"),
+        }
+    }
+
+    /// A ZIP's FILE_ID.DIZ comes with what its card knows, once somebody has stopped at it.
+    #[test]
+    fn a_zips_diz_is_on_its_card() {
+        let (_dir, mut core) = core_at_a_zip(&[
+            ("piece.ans", b"art"),
+            ("FILE_ID.DIZ", b"Blaze Art Pack #1\r\n12 pieces of mine"),
+        ]);
+        let inside = looked_into(&mut core);
+        let diz = inside.diz.as_ref().expect("its DIZ");
+        assert_eq!(diz.text, "Blaze Art Pack #1\n12 pieces of mine");
+        assert_eq!((diz.width, diz.height), (17 * 8, 32));
+        // The list of files is what it was: the DIZ is one of them, and a text.
+        assert_eq!(inside.count, 2);
+    }
+
+    /// Without one, or with one that's too large to be one, the card is as it was.
+    #[test]
+    fn a_card_without_a_diz_is_as_it_was() {
+        let (_dir, mut core) = core_at_a_zip(&[("piece.ans", b"art")]);
+        assert_eq!(looked_into(&mut core).diz, None);
+        let large = vec![b'x'; crate::scene_art::DIZ_BYTES as usize + 1];
+        let (_dir, mut core) = core_at_a_zip(&[("piece.ans", b"art"), ("FILE_ID.DIZ", &large)]);
+        assert_eq!(looked_into(&mut core).diz, None);
+        // (That it's only read with the switch is tested where it's read: the switch of a
+        // test is its thread's, and the look is on a worker.)
+    }
+
     /// A photo is never touched by any of this.
     #[test]
     fn a_photo_is_framed_as_always() {
