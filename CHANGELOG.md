@@ -146,7 +146,7 @@ with any pre-release suffix carried only by the tag.
 - On Windows, the toolbar, the file browser and the Open dialog are always drawn while that dialog is open. Blaze could stop drawing them and keep the processor busy until you closed it.
 - On Windows and Linux, clicks behind the Open dialog do nothing. They took effect once it was closed, and a click on the toolbar's Trash button moved the photo to the Trash.
 - On Linux, a very short tap on Next or Previous in the toolbar works.
-- On the Mac, full screen fills the display again after you plug in a monitor, unplug it or change its resolution. Blaze stayed as large as the display it was on before.
+- On the Mac and on Windows, full screen fills the display again after you plug in a monitor, unplug it or change its resolution. On the Mac, Blaze stayed as large as the display it was on before. On Windows, the edges of photos were cut off after such a change, and leaving full screen could put the window partly off the screen.
 - The card of an archive no longer dims for a moment after you resize the window.
 - When another program replaces the archive that's open in Blaze, a message says so. Open the archive again, or choose Refresh, to see what's in it now.
 - Save Rotation on a photo that's in the folder through a symbolic link rotates the photo itself. Before, the link was replaced with a rotated copy.

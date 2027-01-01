@@ -97,6 +97,8 @@ mod rename_dialog;
 mod render_monitor;
 mod reveal;
 mod save_dialog;
+#[cfg(any(windows, test))]
+mod screens;
 mod sdf_rect;
 mod shaped_text;
 // Windows single-instance: elect one primary process, forward later launches
@@ -878,6 +880,9 @@ struct App {
     pressed_keys: blaze_app_core::PressedKeys,
     /// The window is minimized: its last `Resized` was 0×0 (task #348).
     minimized: bool,
+    /// Whether full screen still fills its display ([`screens`]).
+    #[cfg(windows)]
+    looks: screens::Looks,
     /// The keyboard layout the core was last told about (task #353); 0 before the first time.
     #[cfg(windows)]
     keyboard_layout: isize,
@@ -1599,6 +1604,8 @@ impl App {
             search: Default::default(),
             pressed_keys: Default::default(),
             minimized: false,
+            #[cfg(windows)]
+            looks: Default::default(),
             #[cfg(windows)]
             keyboard_layout: 0,
             ime_allowed: false,
@@ -3724,6 +3731,11 @@ impl App {
                     }
                 }
             }
+            // Only after a change of the displays. Otherwise somebody has put it there, half off the screen or not.
+            #[cfg(windows)]
+            if self.looks.end() {
+                self.bring_onto_screen(&window);
+            }
         } else if let Some(mon) = window.current_monitor() {
             // Linux drove real fullscreen above; the compositor owns the surface size and
             // emits an async `Resized` the normal path handles — never hand-size it here (a
@@ -3779,6 +3791,58 @@ impl App {
         self.capture_windowed_geometry();
         if self.core.settings.window != before {
             self.core.geometry_save_at = Some(Instant::now() + Duration::from_millis(500));
+        }
+    }
+
+    /// A display came, went or has another size or scale: full screen fills it again ([`screens`]).
+    #[cfg(windows)]
+    fn fill_changed_screen(&mut self, now: Instant) {
+        if screens::have_changed() && !self.core.windowed {
+            self.looks.begin(now);
+        }
+        if !self.looks.is_due(now) || self.core.windowed || self.minimized {
+            return;
+        }
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let (Some(screen), Ok(at)) = (window.current_monitor(), window.outer_position()) else {
+            return;
+        };
+        if (at, window.outer_size()) == (screen.position(), screen.size()) {
+            return;
+        }
+        window.set_outer_position(screen.position());
+        if let Some(new) = window.request_inner_size(screen.size()) {
+            self.handle_resized(new.width, new.height);
+        }
+    }
+
+    /// Back in a window, and the display that it was on has become smaller or is gone.
+    #[cfg(windows)]
+    fn bring_onto_screen(&mut self, window: &Window) {
+        let (Some(handle), Ok(at)) = (hwnd_of(window), window.outer_position()) else {
+            return;
+        };
+        let (outer, inner) = (window.outer_size(), window.inner_size());
+        let Some(free) = screens::free_beside_taskbar(handle) else {
+            return;
+        };
+        // What Windows counts beside what's seen, on the left as on the right.
+        let frame = outer.width.saturating_sub(inner.width) / 2;
+        let now = (at.x, at.y, outer.width, outer.height);
+        let Some((x, y, w, h)) = screens::into_free(now, free, frame) else {
+            return;
+        };
+        let size = PhysicalSize::new(
+            inner.width.saturating_sub(outer.width - w).max(1),
+            inner.height.saturating_sub(outer.height - h).max(1),
+        );
+        window.set_outer_position(PhysicalPosition::new(x, y));
+        if size != inner {
+            if let Some(new) = window.request_inner_size(size) {
+                self.handle_resized(new.width, new.height);
+            }
         }
     }
 
@@ -6045,6 +6109,7 @@ impl ApplicationHandler for App {
                 menu_loop::watch(hwnd);
                 system_dialog::watch(hwnd);
                 system_dialog::viewer_is(hwnd);
+                screens::watch(hwnd);
             }
             // What the keyboard prints, for the shortcuts' names (task #353), before anything shows one.
             self.tell_keyboard();
@@ -6620,6 +6685,11 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let restored = std::mem::take(&mut self.minimized);
+                // The displays changed while it was minimized, when nothing could be done about it.
+                #[cfg(windows)]
+                if restored && !self.core.windowed && self.looks.changed {
+                    self.looks.begin(Instant::now());
+                }
                 // `handle_resized` resizes + re-lays-out the egui overlay first, *before* its
                 // synchronous redraw, so the frame it presents composites the overlay at the
                 // new size instead of stretching the previous (old-size) texture across the
@@ -7338,6 +7408,8 @@ impl ApplicationHandler for App {
         // instead of calling `Instant::now()`, so all timing this tick is consistent.
         self.core.now = Instant::now();
         let now = self.core.now;
+        #[cfg(windows)]
+        self.fill_changed_screen(now);
         self.tell_menus();
         // The file on screen written over in place, which its folder's own time doesn't show: the core reads it again once
         // the writing is over. Nothing is looked at while a film or song plays: the core names no file then.
@@ -7815,6 +7887,8 @@ impl ApplicationHandler for App {
             self.pending_toast.as_ref().map(|(at, _)| *at),
             // A resting finger's long-press deadline.
             self.touch.long_press_due(),
+            #[cfg(windows)]
+            self.looks.next(),
             // A running touchpad gesture: step it every frame.
             self.touchpad_wake(now),
         ]
