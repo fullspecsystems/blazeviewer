@@ -793,7 +793,7 @@ fn sibling_target(
     deadline: Instant,
 ) -> Option<DiskTarget> {
     let parent = anchor.parent().filter(|p| !p.as_os_str().is_empty())?;
-    let children = dir_children(parent, shown.archives);
+    let children = dir_children(parent, shown.has(crate::media::Media::Archive));
     // Match by file name (as the old subdirs walk did) — robust to path-normalization quirks,
     // and an archive's name (`foo.zip`) can't collide with a folder's (`foo`).
     let anchor_name = anchor.file_name()?;

@@ -19,6 +19,10 @@ use blaze_source::{
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::media::{Media, Types};
+use crate::settings::AsFits;
+use crate::text_file::{self, beside::Here};
+use crate::video::LibraryItemKind;
 use crate::walk::{Entry, Walk};
 
 /// A resolved playlist: the concrete [`ItemSource`] plus the framing the app needs (display
@@ -185,8 +189,10 @@ pub fn is_supported_library_file(p: &Path) -> bool {
 /// Show Audio Files (#179).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shown {
-    pub archives: bool,
-    pub audio: bool,
+    /// The kinds of files. Code and data are in `code`.
+    pub kinds: Types,
+    /// Automatic: where the folder is mostly text (`text_file::beside`).
+    pub code: AsFits,
     /// Every file, also those that Blaze can't show. **Only Browse lists them** ([`crate::browse_folder::read`]); the viewer never has one.
     pub others: bool,
 }
@@ -194,35 +200,69 @@ pub struct Shown {
 impl Shown {
     /// All that Blaze can show.
     pub const ALL: Shown = Shown {
-        archives: true,
-        audio: true,
+        kinds: Types::ALL,
+        code: AsFits::Always,
         others: false,
     };
 
+    pub fn has(self, media: Media) -> bool {
+        self.kinds.has(media)
+    }
+
     fn with_audio(self) -> Shown {
-        Shown {
-            audio: true,
-            ..self
+        self.with(Media::Audio)
+    }
+
+    fn with(self, media: Media) -> Shown {
+        match media {
+            Media::Code => Shown {
+                code: AsFits::Always,
+                ..self
+            },
+            _ => Shown {
+                kinds: self.kinds.with(media, true),
+                ..self
+            },
         }
     }
 
-    /// Whoever opens a song wants to hear it, and the ones beside it.
+    /// Whoever opens a song wants to hear it, and the ones beside it. It's the same with every kind that's off.
     fn opened_at(self, cursor: &open::Cursor) -> Shown {
         match cursor {
-            open::Cursor::At(p) if is_audio(p) => self.with_audio(),
-            _ => self,
+            open::Cursor::At(p) => media_of(p).map_or(self, |m| self.with(m)),
+            open::Cursor::First => self,
+        }
+    }
+
+    fn admits(self, p: &Path, kind: LibraryItemKind, here: Here) -> bool {
+        let of = |kind| Media::of_name(&p.file_name().unwrap_or_default().to_string_lossy(), kind);
+        match kind {
+            LibraryItemKind::Text(text) => {
+                text_file::beside::shows(text, here, self.has(Media::Document), self.code)
+            }
+            // A video file that identification found holds only sound is a song (audio plan §4).
+            LibraryItemKind::Video(c) => match crate::video::identified_audio_at(p, c) {
+                None => self.has(Media::Video),
+                Some(_) => self.has(Media::Audio),
+            },
+            kind => self.has(of(kind)),
         }
     }
 }
 
 #[cfg(test)]
 pub(crate) const NO_ARCHIVES: Shown = Shown {
-    archives: false,
-    audio: true,
-    others: false,
+    kinds: Types::ALL.with(Media::Archive, false),
+    ..Shown::ALL
 };
 
-fn is_audio(p: &Path) -> bool {
+/// What a person calls this file, if Blaze can show it.
+fn media_of(p: &Path) -> Option<Media> {
+    let name = p.file_name()?.to_string_lossy();
+    crate::video::classify_library_file(p).map(|kind| Media::of_name(&name, kind))
+}
+
+pub(crate) fn is_audio(p: &Path) -> bool {
     matches!(
         crate::video::classify_library_file(p),
         Some(crate::video::LibraryItemKind::Audio(_))
@@ -235,6 +275,12 @@ pub(crate) fn lets_in(p: &Path, shown: Shown) -> bool {
     admits_library_file(p, shown)
 }
 
+/// The same for one that was found in its folder, where a text file's neighbours count.
+pub(crate) fn lets_in_here(entry: &Entry, shown: Shown) -> bool {
+    crate::karaoke::look_into_bin(entry.path());
+    admits_here(entry.path(), shown, entry.here())
+}
+
 /// The scanner's admission test: images and videos always pass, an archive "door" or a song only
 /// when it's [`Shown`]. This is the one gate the
 /// deck builders + the folder-skip probe consult, so hiding them is uniform — the
@@ -244,20 +290,15 @@ pub(crate) fn lets_in(p: &Path, shown: Shown) -> bool {
 /// macOS writes a `._IMG_1.CR3` beside `IMG_1.CR3` on cards and shares that can't hold its extra
 /// data. It has the photo's extension but no photo in it.
 pub fn admits_library_file(p: &Path, shown: Shown) -> bool {
+    admits_here(p, shown, Here::default())
+}
+
+fn admits_here(p: &Path, shown: Shown, here: Here) -> bool {
     let name = p.file_name().unwrap_or_default().as_encoded_bytes();
     if name.starts_with(b"._") {
         return false;
     }
-    match crate::video::classify_library_file(p) {
-        None => false,
-        Some(crate::video::LibraryItemKind::Archive(_)) => shown.archives,
-        Some(crate::video::LibraryItemKind::Audio(_)) => shown.audio,
-        // A video file that identification found holds only sound is a song (audio plan §4).
-        Some(crate::video::LibraryItemKind::Video(c)) => {
-            shown.audio || crate::video::identified_audio_at(p, c).is_none()
-        }
-        Some(_) => true,
-    }
+    crate::video::classify_library_file(p).is_some_and(|kind| shown.admits(p, kind, here))
 }
 
 /// Hide Live-Photo companions from a gathered path list: a `.mov`/`.qt` whose
@@ -578,7 +619,7 @@ pub fn dir_has_image(
         // Honors Show Archives (task #104): with archives hidden, a folder of only
         // archives reads as empty here too, so ⌘←/→ skips it instead of dead-ending
         // on a deck that would show nothing.
-        if entry.is_item() && lets_in(entry.path(), shown) {
+        if entry.is_item() && lets_in_here(&entry, shown) {
             return Probe::Found;
         }
     }
@@ -624,7 +665,7 @@ pub fn collect_images(
             if let Some(p) = progress {
                 p.set_current(rel_display(entry.path(), dir));
             }
-        } else if entry.is_item() && lets_in(entry.path(), shown) {
+        } else if entry.is_item() && lets_in_here(&entry, shown) {
             if let Some(p) = progress {
                 p.incr_found();
             }
@@ -693,7 +734,7 @@ pub fn resolve_source(
                 paths
             };
             let mut paths = all(shown);
-            if paths.is_empty() && !shown.audio {
+            if paths.is_empty() && !shown.has(Media::Audio) {
                 // Nothing but songs, so they aren't in the way of anything.
                 paths = all(shown.with_audio());
             }
@@ -1006,7 +1047,11 @@ pub fn stream_scan(
                         last_emit = Instant::now();
                     }
                 }
-            } else if entry.is_item() && lets_in(entry.path(), shown) {
+            } else if entry.is_item()
+                && (lets_in_here(&entry, shown)
+                    // The file that somebody opened is there, also one that's only about the picture beside it.
+                    || target.as_deref() == Some(entry.path()) && lets_in(entry.path(), shown))
+            {
                 // Leave an explicitly requested stream accessible.
                 if (assets
                     || r.file_name()
@@ -1667,9 +1712,8 @@ pub(crate) mod archive_video_tests {
             std::fs::write(root.join(name), b"x").unwrap();
         }
         let hidden = Shown {
-            archives: true,
-            audio: false,
-            others: false,
+            kinds: Types::ALL.with(Media::Audio, false),
+            ..Shown::ALL
         };
         let album = root.join("Album");
         let at = |name: &str| open::Cursor::At(root.join(name));

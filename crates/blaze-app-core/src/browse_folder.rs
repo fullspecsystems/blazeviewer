@@ -16,7 +16,9 @@ use blaze_source::{FsSource, ItemSource};
 
 use crate::app_core_impl::compare::{has_id, has_path_id, item_id, path_id};
 use crate::browse_tiles::Facts;
+use crate::media::Media;
 use crate::scan::Shown;
+use crate::text_file::beside::Here;
 
 /// A folder in the folder that's listed. On a disk, or in the archive that's open: then its path is made up, and only the browser may use it ([`packed_folder`](crate::packed_folder)).
 /// That's why nobody gets a path without saying which one they mean.
@@ -421,6 +423,8 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
         false => crate::folder_list::list(folder, off)
             .map_err(|e| why(&e, cfg!(target_os = "windows")))?,
     };
+    let mut entries = entries;
+    crate::walk::place_texts(&mut entries, |(entry, _)| entry);
     let (mut folders, mut files, mut songs) = (Vec::new(), Vec::new(), Vec::new());
     let mut left_out = 0;
     for (entry, facts) in entries {
@@ -431,9 +435,11 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
                 folders.push((Folder::on_a_disk(path, name), facts));
             }
         } else if entry.is_item() {
-            if crate::scan::lets_in(entry.path(), shown) {
+            if crate::scan::lets_in_here(&entry, shown) {
                 files.push((entry.into_path(), facts));
-            } else if crate::scan::admits_library_file(entry.path(), Shown::ALL) {
+            } else if entry.here() != Here::Sidecar
+                && crate::scan::admits_library_file(entry.path(), Shown::ALL)
+            {
                 left_out += usize::from(!entry.is_hidden());
                 songs.push((entry.into_path(), facts));
             } else if entry.is_file() && !entry.is_hidden() {
@@ -444,17 +450,9 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
             }
         }
     }
-    if files.is_empty() && !shown.audio {
+    if files.is_empty() && !shown.has(Media::Audio) {
         // Songs are hidden, unless there's nothing else. An archive that's hidden stays hidden.
-        songs.retain(|(p, _)| {
-            crate::scan::admits_library_file(
-                p,
-                Shown {
-                    audio: true,
-                    ..shown
-                },
-            )
-        });
+        songs.retain(|(p, _)| crate::scan::is_audio(p));
         left_out = left_out.saturating_sub(songs.len());
         files = songs;
     }
