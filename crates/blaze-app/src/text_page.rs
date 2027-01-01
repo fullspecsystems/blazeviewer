@@ -6,12 +6,12 @@
 
 pub mod atlas;
 pub mod find;
+mod fonts;
 mod place;
 mod window;
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use blaze_app_core::action::Action;
@@ -25,6 +25,7 @@ use egui::{pos2, vec2, Color32, Rect, TextureId};
 use egui_wgpu::wgpu;
 
 use atlas::Atlas;
+use fonts::{Fonts, Opened};
 use place::{point, Cell, Place, Row, Set};
 
 /// The same as the panels' target: premultiplied, stored as sRGB.
@@ -50,53 +51,9 @@ struct Seen {
     dark: bool,
     sideways: f32,
     hot: bool,
-    font: u32,
+    /// Its number, and whether there's none.
+    font: (u32, bool),
     size: (u32, u32),
-}
-
-/// A font is looked for on a thread of its own.
-#[derive(Default)]
-struct Fonts {
-    now: Option<TextFont>,
-    /// The name that somebody chose, once it has been looked for.
-    of: Option<String>,
-    coming: Option<(String, Receiver<Option<TextFont>>)>,
-    /// Another number for each font.
-    times: u32,
-}
-
-impl Fonts {
-    /// Returns whether there's an answer for this name.
-    fn follow(&mut self, name: &str, wake: &Wake) -> bool {
-        if let Some((of, coming)) = &self.coming {
-            match coming.try_recv() {
-                Err(TryRecvError::Empty) => {}
-                got => {
-                    self.now = got.ok().flatten();
-                    self.times += 1;
-                    self.of = Some(of.clone());
-                    self.coming = None;
-                }
-            }
-        }
-        if self.of.as_deref() == Some(name) {
-            return true;
-        }
-        if self.coming.is_none() {
-            let (give, take) = std::sync::mpsc::channel();
-            let (family, wake) = (name.to_string(), wake.clone());
-            let started = std::thread::Builder::new()
-                .name("text-font".into())
-                .spawn(move || {
-                    let _ = give.send(TextFont::open(&family));
-                    wake();
-                });
-            if started.is_ok() {
-                self.coming = Some((name.to_string(), take));
-            }
-        }
-        false
-    }
 }
 
 pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
@@ -216,6 +173,7 @@ pub struct TextPage {
     /// How far two fingers have gone apart since the last change of size.
     spread: f32,
     said: Option<(&'static str, &'static str)>,
+    legible: bool,
 }
 
 /// What [`TextPage::follow`] has done.
@@ -225,6 +183,8 @@ pub struct Followed {
     pub shown: bool,
     /// It was drawn anew, or has come or gone.
     pub changed: bool,
+    /// There's something to read on it, or the reason why not.
+    pub legible: bool,
 }
 
 /// The window, as the page needs it.
@@ -256,6 +216,7 @@ impl TextPage {
             glides: None,
             spread: 1.0,
             said: None,
+            legible: false,
         }
     }
 
@@ -277,12 +238,13 @@ impl TextPage {
             (self.held, self.hot, self.sideways) = (None, false, 0.0);
             (self.glides, self.spread) = (None, 1.0);
             return Followed {
-                shown: false,
                 changed: was,
+                ..Followed::default()
             };
         }
         let name = core.settings.text_font.clone();
-        self.fonts.follow(&name, &self.wake);
+        let dos = core.text_is_dos();
+        self.fonts.follow(&name, dos, &self.wake);
         let page = Rect::from_min_max(
             pos2(window.insets.left as f32, window.insets.top as f32),
             pos2(
@@ -292,18 +254,17 @@ impl TextPage {
         );
         let px = core.settings.text_size * window.scale;
         let ligatures = core.settings.text_ligatures;
-        let of = (self.fonts.times, px.to_bits(), ligatures);
+        let of = (self.fonts.number(), px.to_bits(), ligatures);
         if self.lines.of != Some(of) {
             self.lines = Lines {
                 of: Some(of),
                 ..Lines::default()
             };
         }
-        let cell = self
-            .fonts
-            .now
-            .as_mut()
-            .map(|font| Cell::new(px, font.sizes(px)));
+        let cell = self.fonts.now().map(|o| match dos {
+            true => Cell::dos(px),
+            false => Cell::new(px, o.font.sizes(px)),
+        });
         if let Some(cell) = cell.filter(|_| page.is_positive()) {
             // Another size changes how much fits, and with more line numbers there's less room for columns.
             for _ in 0..3 {
@@ -322,21 +283,24 @@ impl TextPage {
             dark: core.hud_dark,
             sideways: self.sideways,
             hot: self.hot || matches!(self.held, Some(Held::Thumb(_))),
-            font: self.fonts.times,
+            font: (self.fonts.number(), self.fonts.is_missing()),
             size: window.size,
         };
         if self.drawn.as_ref().is_some_and(|d| d.0 == seen) {
             return Followed {
                 shown: true,
                 changed: false,
+                legible: self.legible,
             };
         }
         // Without a text there's nothing to scroll.
-        let frame = core.text_frame().unwrap_or(Frame {
+        let frame = core.text_frame();
+        let arrived = frame.is_some() && cell.is_some();
+        let frame = frame.unwrap_or(Frame {
             thumb: (0.0, 1.0),
             ..Frame::default()
         });
-        self.said = if self.fonts.of.is_some() && self.fonts.now.is_none() {
+        self.said = if self.fonts.is_missing() {
             Some((
                 "There's no font for this text",
                 "Install a font with letters of equal width, such as DejaVu Sans Mono.",
@@ -344,6 +308,7 @@ impl TextPage {
         } else {
             core.text_trouble().filter(|_| frame.lines.is_empty())
         };
+        self.legible = arrived || self.said.is_some();
         let set = Set {
             margin: core.text_margin(),
             measure: core.text_measure(),
@@ -355,6 +320,7 @@ impl TextPage {
             height: px * 1.5,
             baseline: px,
             underline: 1.0,
+            plain: false,
         });
         let place = Place::new(page, window.scale, cell, set, frame.off, self.sideways);
         self.sideways = place.sideways;
@@ -375,6 +341,7 @@ impl TextPage {
         Followed {
             shown: true,
             changed: true,
+            legible: self.legible,
         }
     }
 
@@ -455,7 +422,7 @@ impl TextPage {
             // Scrolled to the left, the text goes under the line numbers.
             clip.min.x = place.left - (4.0 * place.scale).round();
         }
-        if let Some(font) = self.fonts.now.as_mut() {
+        if let Some(font) = self.fonts.now() {
             let mut draws = Draws {
                 font,
                 atlas: &mut self.atlas,
@@ -542,7 +509,7 @@ impl TextPage {
         };
         let line = frame.lines[n].clone();
         let (begin, cell) = (place.begin(), place.cell);
-        let row = row(self.fonts.now.as_mut()?, &mut self.lines, &line, cell);
+        let row = row(&mut self.fonts.now()?.font, &mut self.lines, &line, cell);
         Some((line, row.place_at(x - begin)))
     }
 
@@ -733,7 +700,7 @@ fn larger(core: &mut AppCore, more: bool) {
 
 /// Draws the lines of a page.
 struct Draws<'a> {
-    font: &'a mut TextFont,
+    font: &'a mut Opened,
     atlas: &'a mut Atlas,
     lines: &'a mut Lines,
     place: &'a Place,
@@ -747,7 +714,9 @@ impl Draws<'_> {
         let Some(number) = line.number else { return };
         let text = blaze_hud::hud::format_thousands(number);
         let cell = self.place.cell;
-        let row = self.lines.get(self.font, &text, Vec::new(), cell.px);
+        let row = self
+            .lines
+            .get(&mut self.font.font, &text, Vec::new(), cell.px);
         let end = self.place.left - (2.0 * cell.width).round();
         let begin = (end - row.width).round();
         let colour = self.ink.numbers;
@@ -757,7 +726,7 @@ impl Draws<'_> {
     fn line(&mut self, mesh: &mut Mesh, n: usize, line: &Drawn) {
         let (place, ink) = (*self.place, self.ink);
         let (begin, top, cell) = (place.begin(), place.top(n), place.cell);
-        let row = row(self.font, self.lines, line, cell);
+        let row = row(&mut self.font.font, self.lines, line, cell);
         let area = |from: f32, to: f32| {
             let (from, to) = (begin + from, begin + to);
             Rect::from_min_max(pos2(from.round(), top), pos2(to.round(), top + cell.height))
@@ -805,8 +774,8 @@ impl Draws<'_> {
                     let from = n * PIECE;
                     let to = (from + PIECE).min(*bytes as usize);
                     let text = &line.text[from..to];
-                    let styles = styles(line, from as u32, to as u32);
-                    let letters = self.lines.get(self.font, text, styles, cell.px);
+                    let styles = styles(line, from as u32, to as u32, cell.plain);
+                    let letters = self.lines.get(&mut self.font.font, text, styles, cell.px);
                     let at = (begin + n as f32 * piece, top);
                     self.letters(mesh, &letters, at, &|b| colour(b + from as u32));
                 }
@@ -863,9 +832,9 @@ fn theme_page(ink: &Ink) -> u32 {
     u32::from_be_bytes([r, g, b, 255])
 }
 
-/// The bold and italic parts between two bytes of a line, counted from the first one.
-fn styles(line: &Drawn, from: u32, to: u32) -> Vec<Styled> {
-    let here = line.spans.iter().filter(|s| s.bold || s.italic);
+/// The bold and italic parts between two bytes of a line, counted from the first one. None in a `plain` font, which has no such letters.
+fn styles(line: &Drawn, from: u32, to: u32, plain: bool) -> Vec<Styled> {
+    let here = (line.spans.iter()).filter(|s| !plain && (s.bold || s.italic));
     here.filter(|s| s.from < to && s.to > from)
         .map(|s| Styled {
             from: s.from.max(from) - from,
@@ -884,7 +853,7 @@ fn row(font: &mut TextFont, lines: &mut Lines, line: &Drawn, cell: Cell) -> Row 
             wide: cell.width,
         };
     }
-    let styles = styles(line, 0, text.len() as u32);
+    let styles = styles(line, 0, text.len() as u32, cell.plain);
     Row::Whole(lines.get(font, text, styles, cell.px))
 }
 

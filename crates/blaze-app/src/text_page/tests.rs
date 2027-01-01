@@ -36,20 +36,28 @@ fn a_piece_of_a_line_has_its_own_styles() {
         italic,
     };
     assert_eq!(
-        styles(&line, 0, 20),
+        styles(&line, 0, 20, false),
         [style(4, 10, true, false), style(12, 20, false, true)]
     );
     assert_eq!(
-        styles(&line, 8, 16),
+        styles(&line, 8, 16, false),
         [style(0, 2, true, false), style(4, 8, false, true)]
     );
-    assert!(styles(&line, 0, 4).is_empty());
+    assert!(styles(&line, 0, 4, false).is_empty());
+    assert!(styles(&line, 0, 20, true).is_empty());
 }
 
 const SIZE: (u32, u32) = (1000, 400);
 
-/// The page's pixels, drawn without a window. `None` on a PC without a graphics card that can.
-fn drawn(frame: &Frame, set: Set, dark: bool) -> Option<Vec<[u8; 4]>> {
+/// A page without a window.
+struct Screen {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    page: TextPage,
+}
+
+/// `None` on a PC without a graphics card that can, or without a font.
+fn screen(font: &str) -> Option<Screen> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: blaze_render::gpu::backends(),
         ..Default::default()
@@ -58,12 +66,32 @@ fn drawn(frame: &Frame, set: Set, dark: bool) -> Option<Vec<[u8; 4]>> {
     let (device, queue) =
         pollster::block_on(adapter.request_device(&Default::default(), None)).ok()?;
     let mut page = TextPage::new(&device, std::sync::Arc::new(|| ()));
-    page.fonts.now = TextFont::open("");
-    let px = 26.0;
-    let cell = Cell::new(px, page.fonts.now.as_mut()?.sizes(px));
+    page.fonts.put(TextFont::open(font)?);
+    Some(Screen {
+        device,
+        queue,
+        page,
+    })
+}
+
+const PX: f32 = 26.0;
+
+/// The page's pixels in the system's font.
+fn drawn(frame: &Frame, set: Set, dark: bool) -> Option<Vec<[u8; 4]>> {
+    let mut screen = screen("")?;
+    let cell = Cell::new(PX, screen.page.fonts.now()?.font.sizes(PX));
+    Some(pixels(&mut screen, cell, frame, set, dark))
+}
+
+fn pixels(screen: &mut Screen, cell: Cell, frame: &Frame, set: Set, dark: bool) -> Vec<[u8; 4]> {
+    let Screen {
+        device,
+        queue,
+        page,
+    } = screen;
     let area = Rect::from_min_max(pos2(100.0, 50.0), pos2(1000.0, 400.0));
     let place = Place::new(area, 2.0, cell, set, frame.off, 0.0);
-    page.draw(&device, &queue, SIZE, dark, false, frame, &place);
+    page.draw(device, queue, SIZE, dark, false, frame, &place);
     let row = SIZE.0 * 4;
     let row = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -91,7 +119,7 @@ fn drawn(frame: &Frame, set: Set, dark: bool) -> Option<Vec<[u8; 4]>> {
     let bytes = buffer.slice(..).get_mapped_range();
     let lines = bytes.chunks(row as usize);
     let pixels = lines.flat_map(|l| l[..SIZE.0 as usize * 4].chunks(4));
-    Some(pixels.map(|p| p.try_into().unwrap()).collect())
+    pixels.map(|p| p.try_into().unwrap()).collect()
 }
 
 fn at(pixels: &[[u8; 4]], x: u32, y: u32) -> [u8; 4] {
@@ -178,4 +206,92 @@ fn letters_selections_and_the_bar_are_where_they_belong() {
     assert!(!ink(x(-1.9), x(-0.1)));
     let bar = (50..400).filter(|y| at(&pixels, 988, *y) != colour(page.background));
     assert!((80..100).contains(&bar.count()));
+}
+
+/// Letters are numbers in a font, and another font has others for the same ones. So pictures of the font before came up on the page.
+#[test]
+fn another_font_has_letters_of_its_own() {
+    let (Some(mut screen), Some(other)) = (screen(""), TextFont::open("Consolas")) else {
+        return eprintln!("no graphics or no font here: skipped");
+    };
+    if other.family() != "Consolas" {
+        return eprintln!("no Consolas here: skipped");
+    }
+    let line = Drawn {
+        text: (' '..='}').collect(),
+        ..Drawn::default()
+    };
+    let frame = Frame {
+        lines: vec![line],
+        thumb: (0.0, 1.0),
+        ..Frame::default()
+    };
+    // All signs, as some letter of the one has to have the number of another one in the other.
+    // The same cell for both, so that only the letters can differ.
+    let cell = Cell::new(PX, screen.page.fonts.now().unwrap().font.sizes(PX));
+    let draw = |screen: &mut Screen| pixels(screen, cell, &frame, Set::default(), true);
+    let before = draw(&mut screen);
+    screen.page.fonts.put(other);
+    screen.page.lines = Lines::default();
+    let after = draw(&mut screen);
+    screen.page.atlas = Atlas::new(true);
+    let fresh = draw(&mut screen);
+    assert!(before != fresh, "the fonts look different");
+    assert!(after == fresh, "nothing is left of the first one");
+}
+
+/// The pictures in old texts are made of blocks that touch. Nothing is between them, and no edge is soft.
+#[test]
+fn a_dos_screens_blocks_join() {
+    let Some(mut screen) = screen("") else {
+        return eprintln!("no graphics here: skipped");
+    };
+    let font = TextFont::from_bytes(blaze_app_core::text_file::dos_font()).unwrap();
+    screen.page.fonts.put(font);
+    let line = |text: &str| Drawn {
+        text: text.into(),
+        ..Drawn::default()
+    };
+    let frame = Frame {
+        lines: vec![
+            line("\u{2588}\u{2588} A\u{DF}"),
+            line("\u{2588}\u{2580}\u{2584}g"),
+        ],
+        thumb: (0.0, 1.0),
+        ..Frame::default()
+    };
+    // 13 points at twice the size: each of the font's pixels is two of these.
+    let cell = Cell::dos(PX);
+    assert_eq!((cell.width, cell.height, cell.underline), (16.0, 32.0, 2.0));
+    let pixels = pixels(&mut screen, cell, &frame, Set::default(), true);
+    let page = theme::page(true);
+    let (paper, ink) = [page.background, page.foreground]
+        .map(|c| over(page.background, c).to_array())
+        .into();
+    let is = |p: [u8; 4]| match p {
+        p if p == ink => true,
+        p if p == paper => false,
+        p => panic!("a soft edge: {p:?}"),
+    };
+    let (left, top) = (100 + 56, 50 + 36);
+    let mut all = Vec::new();
+    for y in 0..64 {
+        let row = (0..16 * 5).map(|x| is(at(&pixels, left + x, top + y)));
+        all.push(row.collect::<Vec<_>>());
+    }
+    assert!(all[..32].iter().all(|r| r[..32].iter().all(|p| *p)));
+    for (y, row) in all[32..].iter().enumerate() {
+        assert!(row[..16].iter().all(|p| *p), "under the first block: {y}");
+        // Where the upper half ends, the lower one begins.
+        let upper = row[16];
+        assert!(row[16..32].iter().all(|p| *p == upper), "{y}");
+        assert!(row[32..48].iter().all(|p| *p != upper), "{y}");
+        assert!(upper == (y < 14), "{y}");
+    }
+    // Two of these pixels are one of that screen's.
+    for pair in all.chunks(2) {
+        assert_eq!(pair[0], pair[1]);
+        assert!(pair[0].chunks(2).all(|p| p[0] == p[1]));
+    }
+    assert!(all[..32].iter().any(|r| r[48..64].contains(&true)), "an A");
 }

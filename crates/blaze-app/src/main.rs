@@ -8647,6 +8647,8 @@ fn main() {
     // This shell has the dialog for renaming many files (task #369), and its questions.
     app.core.rename_many.has_dialog = true;
     app.core.rename_many.has_window = true;
+    // And it draws text files as a layer over the photo (task #173).
+    app.core.lays_text_pages();
     // New files show up in Browse by themselves (task #362): the watch thread wakes the loop, which takes them.
     let proxy = event_loop.create_proxy();
     app.browse_watch = browse_watch::Watcher::start(move || {
