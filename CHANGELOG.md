@@ -11,29 +11,33 @@ with any pre-release suffix carried only by the tag.
 
 ### Highlights
 
-**Browse your files.** Press Command-B, or Ctrl+B on Windows and Linux, for
-a file browser beside the picture. It has your favorite folders, your drives
-and the size of every folder. Click a photo and it's on screen.
+**Browse your files beside the picture.** Press Command-B, or Ctrl+B on
+Windows and Linux, for a file browser with your favorite folders, your
+drives and folders you pin. Click a photo, and it's on screen.
 
-**Tidy up while you look.** Rename, move, copy and delete files and whole
-folders, or drag them to Finder or File Explorer. Undo takes back what you
-did in Blaze, step by step.
+**Sort it out right there.** Make folders, and rename, copy, move or delete
+files, with Undo for every step. Or drag them to Finder or File Explorer.
+Folders show their sizes as you look.
 
-**Rename hundreds at once.** Number them, replace text, or build names from
-a photo's date or a song's artist and title. You see every new name before
-anything changes.
+**Rename hundreds of files at once.** Number them, replace part of their
+names, or build names from a song's tags or a photo's date. You see every
+new name before anything changes, and Undo puts them all back.
 
-**Look inside archives.** Their folders open as on a disk, and disc images
-(.iso) do, too.
+**Bring checked photos together.** Press Shift-V to see every photo you've
+checked, from every folder. Then move or copy them all into one place.
 
-**Karaoke.** The words of songs with CD+G graphics move with the music.
+**See what's in an archive before you open it.** One click in the browser
+shows its folders and files. Disc images (.iso) open like archives, too.
 
-**Some keys have moved.** Quick Sort is Shift with a number now, so a number
-typed by mistake can't move a photo. Fit is 9, and Crop to Fill is 8. You can
-change them in Settings > Shortcuts.
+**Karaoke.** Songs with CD+G graphics play with their words on screen.
 
-**More careful with your files.** If a drive is unplugged or a server goes
-away while Blaze moves your photos, it says so, and they stay where they were.
+**Some keys have moved.** Quick Sort is Shift and a number now, so a number
+typed by mistake can't move your photos. Fit is 9, and Crop to Fill is 8.
+You can change them in Settings > Shortcuts.
+
+**On Windows,** the toolbar looks like Windows 11's own, and screen readers
+such as Narrator read the toolbar, Blaze's questions, Settings and the
+panels.
 
 ### Added
 
@@ -180,7 +184,7 @@ away while Blaze moves your photos, it says so, and they stay where they were.
 - On Linux, a very short tap on Next or Previous in the toolbar works.
 - On the Mac and on Windows, full screen fills the display again after you plug in a monitor, unplug it or change its resolution. On the Mac, Blaze stayed as large as the display it was on before. On Windows, the edges of photos were cut off after such a change, and leaving full screen could put the window partly off the screen.
 - The card of an archive no longer dims for a moment after you resize the window.
-- On the Mac, the card of an archive, and the one for a file that can't be shown, appear and go at once. They faded, which slowed down browsing and left the old card over the next photo for a moment.
+- On the Mac, the card of an archive, and the one for a file that can't be shown, appear and go at once. They faded, which slowed down browsing and left the old card over the next photo for a moment. On Windows and Linux, they started out empty.
 - When another program replaces the archive that's open in Blaze, a message says so. Open the archive again, or choose Refresh, to see what's in it now.
 - Save Rotation on a photo that's in the folder through a symbolic link rotates the photo itself. Before, the link was replaced with a rotated copy.
 - On Windows, a photo or folder that you move to another folder on the same drive gets that folder's permissions, as in File Explorer. Before, it kept the old ones, so others couldn't open it in a shared folder.
