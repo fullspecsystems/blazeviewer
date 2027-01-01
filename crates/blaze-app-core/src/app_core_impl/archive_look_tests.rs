@@ -208,6 +208,62 @@ fn a_zip_thats_another_one_by_now_gets_a_new_look() {
     assert_eq!(core.tick_archive_look(core.now), None);
 }
 
+/// A card from memory may be about a file that has gone, and says so until a worker has asked (see above). Until then no
+/// command takes the archive: Quick Sort and Move to Trash would move the one that's there now, under the old one's
+/// description (the second look at the repairs, 2027-01-01). All of them ask in one place.
+#[test]
+fn no_command_takes_an_archive_while_its_card_is_from_memory() {
+    let red: &[Packed] = &[("a.jpg", b"a"), ("FILE_ID.DIZ", b"RED")];
+    let (_dir, mut core) = archives(&[("pack.zip", red), ("other.zip", red)]);
+    // The first look: nothing is known yet, so nothing on the card can mislead. The file is the one on the disk.
+    assert_eq!(core.displayed_item_for_file_action(), Some(0));
+    settled(&mut core);
+    assert_eq!(core.displayed_item_for_file_action(), Some(0));
+    show(&mut core, 1);
+    settled(&mut core);
+    // Back at it, the card is there at once, from memory.
+    show(&mut core, 0);
+    assert!(matches!(
+        core.door_card().unwrap().contents,
+        Contents::Known(_)
+    ));
+    assert!(core.archive_card_is_unconfirmed());
+    assert_eq!(core.displayed_item_for_file_action(), None);
+    settled(&mut core);
+    assert_eq!(core.displayed_item_for_file_action(), Some(0));
+}
+
+/// An answer is about the stay it was asked for. One that was asked for before the deck was made anew says what's in
+/// the file, which is kept, but it doesn't confirm the card of the new deck: that one asks for itself.
+#[test]
+fn an_answer_from_before_the_deck_changed_confirms_nothing() {
+    let red: &[Packed] = &[("a.jpg", b"a"), ("FILE_ID.DIZ", b"RED")];
+    let (_dir, mut core) = archives(&[("pack.zip", red)]);
+    // A look is under way, and its answer is there when the deck is made anew with the same archive on screen.
+    assert!(core.tick_archive_look(core.now).is_some());
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while diz_reads(&core, 0) == 0 {
+        assert!(std::time::Instant::now() < end, "it never ends");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::sleep(Duration::from_millis(50)); // the DIZ is the last thing a look reads
+    core.content_gen += 1;
+    assert!(core.tick_archive_look(core.now).is_some());
+    assert!(
+        core.archive_look.confirmed.is_none(),
+        "what has come is from the deck before"
+    );
+    // Mostly the answer was there, and then the card has it already, from memory.
+    let known = matches!(core.door_card().unwrap().contents, Contents::Known(_));
+    assert_eq!(core.archive_card_is_unconfirmed(), known);
+    settled(&mut core);
+    assert!(!core.archive_card_is_unconfirmed());
+    assert!(matches!(
+        core.door_card().unwrap().contents,
+        Contents::Known(_)
+    ));
+}
+
 /// A pack as the scene made them: a few pieces and a `FILE_ID.DIZ` that says what it is.
 const PACK: &[Packed] = &[
     ("piece.ans", b"art"),
