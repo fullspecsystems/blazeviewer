@@ -102,6 +102,7 @@ mod subtitles;
 pub mod text_file;
 pub mod text_forms;
 mod text_layer;
+pub use text_layer::TextOf;
 mod thumbs;
 mod toast;
 mod tools;

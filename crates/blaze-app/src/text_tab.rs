@@ -2,7 +2,7 @@
 //!
 //! The list of fonts and the sample come from a thread of their own, as both look at font files.
 
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
 use blaze_app_core::app_core_impl::text_file::TextSettings;
@@ -99,12 +99,17 @@ enum Answer {
 pub struct TextTab {
     fonts: Option<Vec<String>>,
     worker: Option<(Sender<Sample>, Receiver<Answer>)>,
+    /// Its thread couldn't start or has ended, so there are no answers and no sample.
+    lost: bool,
     asked: Option<Sample>,
     drawn: Option<(Sample, egui::TextureHandle)>,
 }
 
 impl TextTab {
     fn ask(&mut self, ctx: &egui::Context, sample: Sample) {
+        if self.lost {
+            return;
+        }
         let (asks, answers) = self.worker.get_or_insert_with(|| {
             let (ask, asks) = std::sync::mpsc::channel();
             let (answer, answers) = std::sync::mpsc::channel();
@@ -112,12 +117,17 @@ impl TextTab {
             let _ = thread.spawn(move || work(asks, answer));
             (ask, answers)
         });
-        for answer in answers.try_iter() {
-            match answer {
-                Answer::Fonts(fonts) => self.fonts = Some(fonts),
-                Answer::Drawn(of, image) => {
+        loop {
+            match answers.try_recv() {
+                Ok(Answer::Fonts(fonts)) => self.fonts = Some(fonts),
+                Ok(Answer::Drawn(of, image)) => {
                     let options = egui::TextureOptions::NEAREST;
                     self.drawn = Some((of, ctx.load_texture("text-sample", image, options)));
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    (self.lost, self.drawn) = (true, None);
+                    return;
                 }
             }
         }
@@ -395,5 +405,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(look.text.font, "No Such Font");
+        // The thread ends. Nobody waits for it, or the window would draw itself again and again.
+        let (ask, _) = std::sync::mpsc::channel();
+        let (_, answers) = std::sync::mpsc::channel();
+        tab.worker = Some((ask, answers));
+        look.text.size += 1.0;
+        let mut waits = Duration::ZERO;
+        for _ in 0..5 {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |u| {
+                    ui(u, &pbui::Palette::new(true), &mut look, &mut tab)
+                });
+            });
+            waits = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert!(tab.lost && tab.drawn.is_none(), "no sample of another size");
+        assert!(waits > Duration::from_secs(1), "{waits:?}");
     }
 }

@@ -85,6 +85,25 @@ impl Line {
         }
         parts
     }
+
+    /// The same for many places at once, which don't overlap and go from the first to the last: which one it is, and from where to where.
+    /// One by one, a line with a thousand of them would be gone through a thousand times.
+    pub fn each_part(&self, places: &[(u32, u32)]) -> Vec<(usize, f32, f32)> {
+        let mut parts: Vec<(usize, f32, f32)> = Vec::new();
+        for cell in &self.cells {
+            let n = places.partition_point(|(_, to)| *to <= cell.from);
+            if places.get(n).is_none_or(|(from, _)| *from >= cell.to) {
+                continue;
+            }
+            match parts.last_mut() {
+                Some((of, _, end)) if *of == n && (*end - cell.x).abs() < 0.5 => {
+                    *end = cell.x + cell.w
+                }
+                _ => parts.push((n, cell.x, cell.x + cell.w)),
+            }
+        }
+        parts
+    }
 }
 
 /// How large a font's letters are, in pixels.
@@ -172,8 +191,8 @@ impl TextFont {
     fn with(files: Vec<Source>, family: Option<&str>) -> Option<Self> {
         let mut db = Database::new();
         let mut own = Vec::new();
-        for file in files {
-            own.extend(db.load_font_source(in_memory(file)));
+        for file in files.into_iter().filter_map(in_memory) {
+            own.extend(db.load_font_source(file));
         }
         // A collection can hold other families as well.
         let is = |id: &fontdb::ID| {
@@ -346,22 +365,29 @@ fn is_called(face: &fontdb::FaceInfo, family: &str) -> bool {
     names.any(|name| name.eq_ignore_ascii_case(family))
 }
 
-/// More than any font for texts needs, apart from some with all of China's letters. Those stay on the drive, and are read as they're used.
-const MAX_READ: usize = 64 << 20;
+/// More than fonts for texts need, apart from a few with all of China's letters.
+const MAX_READ: u64 = 64 << 20;
 
-/// The bytes of a font's own file. Otherwise the first bold word would open one while the window draws.
-fn in_memory(source: Source) -> Source {
-    let bytes = match &source {
+fn is_small(source: &Source) -> bool {
+    match source {
         Source::File(path) | Source::SharedFile(path, _) => {
-            let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_READ as u64);
-            small.then(|| std::fs::read(path).ok()).flatten()
+            std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_READ)
         }
-        Source::Binary(data) => {
-            let data = (**data).as_ref();
-            (data.len() <= MAX_READ).then(|| data.to_vec())
-        }
+        Source::Binary(data) => (**data).as_ref().len() as u64 <= MAX_READ,
+    }
+}
+
+/// The bytes of a font's own file. `None` for one that's too large or can't be read: as a file, its first bold word would have the window's
+/// thread read it from the drive.
+fn in_memory(source: Source) -> Option<Source> {
+    if !is_small(&source) {
+        return None;
+    }
+    let bytes = match source {
+        Source::File(path) | Source::SharedFile(path, _) => std::fs::read(path).ok()?,
+        Source::Binary(data) => (*data).as_ref().to_vec(),
     };
-    bytes.map_or(source, |bytes| Source::Binary(Arc::new(bytes)))
+    Some(Source::Binary(Arc::new(bytes)))
 }
 
 /// The engine stops the program when a text has paragraphs that run in two directions. A line of a file is one, so what would begin
@@ -425,7 +451,8 @@ pub fn even_families() -> Vec<String> {
         if name.starts_with(['.', '@']) || families.get(name) == Some(&true) {
             continue;
         }
-        let even = db.with_face_data(face.id, is_even).unwrap_or(false);
+        // One that's too large to be opened isn't offered either.
+        let even = is_small(&face.source) && db.with_face_data(face.id, is_even).unwrap_or(false);
         families.insert(name.clone(), even);
     }
     let even = families.into_iter().filter(|(_, even)| *even);
