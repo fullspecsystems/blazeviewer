@@ -59,6 +59,14 @@ pub fn interface() -> &'static [Face] {
     imp::interface()
 }
 
+/// The bold and slanted letters of the interface font, as far as it has them, for a page of words. [`interface`] has the others.
+pub fn interface_styles() -> &'static [Face] {
+    #[cfg(target_os = "macos")]
+    return &[];
+    #[cfg(not(target_os = "macos"))]
+    imp::interface_styles()
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 mod desktop;
 
@@ -96,6 +104,37 @@ mod imp {
                 (!faces.is_empty()).then_some(faces)
             };
             pairs.into_iter().find_map(open_pair).unwrap_or_default()
+        })
+    }
+
+    pub fn interface_styles() -> &'static [Face] {
+        static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+        FACES.get_or_init(|| {
+            #[cfg(windows)]
+            let families = [[
+                "segoeuib.ttf",
+                "segoeuii.ttf",
+                "segoeuiz.ttf",
+                "seguisbi.ttf",
+            ]
+            .map(|file| windows_fonts().join(file))];
+            // The first family that's here, as in `interface`. Its bold letters are there already.
+            #[cfg(not(windows))]
+            let families = [
+                ("truetype/dejavu/DejaVuSans", ["-Oblique", "-BoldOblique"]),
+                ("TTF/DejaVuSans", ["-Oblique", "-BoldOblique"]),
+                ("dejavu-sans-fonts/DejaVuSans", ["-Oblique", "-BoldOblique"]),
+                ("truetype/noto/NotoSans", ["-Italic", "-BoldItalic"]),
+            ]
+            .map(|(file, styles)| {
+                styles.map(|s| PathBuf::from(format!("/usr/share/fonts/{file}{s}.ttf")))
+            });
+            let open_all = |files: Vec<PathBuf>| {
+                let faces: Vec<Face> = files.into_iter().filter_map(|f| open(&(f, 0))).collect();
+                (!faces.is_empty()).then_some(faces)
+            };
+            let families = families.into_iter().map(Vec::from);
+            families.into_iter().find_map(open_all).unwrap_or_default()
         })
     }
 

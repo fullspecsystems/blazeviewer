@@ -3352,6 +3352,8 @@ impl App {
                 .as_ref()
                 .map(|o| egui_cursor_to_winit(o.desired_cursor()))
                 .unwrap_or(CursorIcon::Default)
+        } else if self.text_has_a_link_there() {
+            CursorIcon::Pointer
         } else if self.last_pointer.is_some_and(|at| self.text_is_under(at)) {
             CursorIcon::Text
         } else {
@@ -3437,9 +3439,9 @@ impl App {
                 self.find_in_transcript();
             }
             A::TranscriptSearchFocus(on) => self.focus_search(on),
-            A::TextFind(words) => self.text_find.typed(&mut self.core, words),
+            A::TextFind(words) => self.find_typed(words),
             A::TextFindFocus(on) => self.focus_finder(on),
-            A::TextFindNext { back } => self.core.text_find_next(back),
+            A::TextFindNext { back } => self.find_next(back),
             A::TextFindClose => self.close_finder(),
             A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),
@@ -7094,7 +7096,7 @@ impl ApplicationHandler for App {
                 self.focus_search(false);
                 // Their releases go elsewhere: a key pressed next starts afresh.
                 self.pressed_keys.clear();
-                self.text_button(false);
+                self.text_lets_go();
                 // The core clears the held set + gesture accumulators + any stuck drag (the
                 // focus-loss release net) — same entry point the Swift host uses (NS0 Phase C2).
                 self.core.handle(contract::CoreEvent::FocusLost);
@@ -8686,6 +8688,7 @@ fn main() {
     app.core.rename_many.has_window = true;
     // And it draws text files as a layer over the photo (task #173).
     app.core.lays_text_pages();
+    app.core.draws_text_pages();
     // New files show up in Browse by themselves (task #362): the watch thread wakes the loop, which takes them.
     let proxy = event_loop.create_proxy();
     app.browse_watch = browse_watch::Watcher::start(move || {

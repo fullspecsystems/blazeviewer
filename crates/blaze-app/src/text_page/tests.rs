@@ -47,17 +47,17 @@ fn a_piece_of_a_line_has_its_own_styles() {
     assert!(styles(&line, 0, 20, true).is_empty());
 }
 
-const SIZE: (u32, u32) = (1000, 400);
+pub(super) const SIZE: (u32, u32) = (1000, 400);
 
 /// A page without a window.
-struct Screen {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    page: TextPage,
+pub(super) struct Screen {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub page: TextPage,
 }
 
 /// `None` on a PC without a graphics card that can, or without a font.
-fn screen(font: &str) -> Option<Screen> {
+pub(super) fn screen(font: &str) -> Option<Screen> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: blaze_render::gpu::backends(),
         ..Default::default()
@@ -92,6 +92,16 @@ fn pixels(screen: &mut Screen, cell: Cell, frame: &Frame, set: Set, dark: bool) 
     let area = Rect::from_min_max(pos2(100.0, 50.0), pos2(1000.0, 400.0));
     let place = Place::new(area, 2.0, cell, set, frame.off, 0.0);
     page.draw(device, queue, SIZE, dark, false, frame, &place);
+    read(screen)
+}
+
+/// What's on the page.
+pub(super) fn read(screen: &Screen) -> Vec<[u8; 4]> {
+    let Screen {
+        device,
+        queue,
+        page,
+    } = screen;
     let row = SIZE.0 * 4;
     let row = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {

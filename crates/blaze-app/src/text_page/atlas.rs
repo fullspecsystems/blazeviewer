@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use super::fonts::Opened;
 use blaze_hud::text_lines::{GlyphKey, Ink, Picture};
+use blaze_ui::icon::{white_rgba, Icon};
 use egui::epaint::{ColorImage, ImageDelta};
 use egui::{pos2, Color32, Rect, TextureOptions};
 
@@ -30,6 +31,8 @@ enum Key {
     Letter(u32, GlyphKey),
     /// The round end of a scroll bar, so many pixels wide.
     Disc(u32),
+    /// One of our own signs, so many pixels wide and high.
+    Sign(Icon, u32),
 }
 
 pub struct Atlas {
@@ -101,6 +104,21 @@ impl Atlas {
             ink: Ink::Coverage((0..wide * wide).map(cover).collect()),
         };
         self.put(Key::Disc(wide), (wide > 0).then_some(picture))
+    }
+
+    pub fn sign(&mut self, icon: Icon, wide: u32) -> Option<Slot> {
+        if let Some(slot) = self.slots.get(&Key::Sign(icon, wide)) {
+            return *slot;
+        }
+        let rgba = white_rgba(icon, wide);
+        let picture = rgba.map(|rgba| Picture {
+            left: 0,
+            top: 0,
+            width: wide as usize,
+            height: wide as usize,
+            ink: Ink::Coverage(rgba.chunks_exact(4).map(|p| p[3]).collect()),
+        });
+        self.put(Key::Sign(icon, wide), picture)
     }
 
     fn put(&mut self, key: Key, picture: Option<Picture>) -> Option<Slot> {

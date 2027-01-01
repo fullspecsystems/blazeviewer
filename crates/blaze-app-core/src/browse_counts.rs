@@ -188,14 +188,14 @@ pub(crate) fn only_in_the_cloud(path: &Path) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn in_the_cloud(about: &std::fs::Metadata) -> bool {
+pub fn in_the_cloud(about: &std::fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
     const SF_DATALESS: u32 = 0x4000_0000;
     about.st_flags() & SF_DATALESS != 0
 }
 
 #[cfg(windows)]
-pub(crate) fn in_the_cloud(about: &std::fs::Metadata) -> bool {
+pub fn in_the_cloud(about: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
@@ -204,7 +204,7 @@ pub(crate) fn in_the_cloud(about: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub(crate) fn in_the_cloud(_: &std::fs::Metadata) -> bool {
+pub fn in_the_cloud(_: &std::fs::Metadata) -> bool {
     false
 }
 

@@ -178,9 +178,7 @@ impl State {
 /// What a command does, apart from those that need the window.
 pub fn run(core: &mut AppCore, command: Command) {
     match command {
-        Command::Find => {}
-        Command::FindNext => core.text_find_next(false),
-        Command::FindPrevious => core.text_find_next(true),
+        Command::Find | Command::FindNext | Command::FindPrevious => {}
         Command::Wrap => core.toggle_text_wrap(),
         Command::Numbers => core.toggle_text_numbers(),
         Command::Source => core.dispatch_action(Action::ShowSource),
@@ -195,7 +193,7 @@ pub fn run(core: &mut AppCore, command: Command) {
     }
 }
 
-/// `file:///C:/a%20b.html`. None for what isn't a whole path of this computer: a browser signs in to another one's share by itself.
+/// `file:///C:/a%20b.html`. `None` for what isn't a whole path.
 fn file_url(path: &std::path::Path) -> Option<String> {
     let text = path.to_str()?;
     let text = text.strip_prefix(r"\\?\").unwrap_or(text);

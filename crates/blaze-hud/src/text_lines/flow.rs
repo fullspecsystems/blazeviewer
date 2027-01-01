@@ -1,0 +1,356 @@
+//! Paragraphs that wrap, in letters of several kinds and sizes, as a Markdown page has them (task #173).
+
+use cosmic_text::{
+    Align, Attrs, Family, Hinting, Metrics, ShapeLine, Shaping, Style, Weight, Wrap,
+};
+
+use super::{all_of, cells, in_one_piece, place, Line, TextFont};
+
+/// Letters from one byte of the text to another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Kind {
+    pub from: u32,
+    pub to: u32,
+    /// 400 is regular, and 700 is bold.
+    pub weight: u16,
+    pub italic: bool,
+    /// The font for code.
+    pub even: bool,
+    /// Pixels to the em.
+    pub px: f32,
+}
+
+/// Room among the words for something that isn't a letter. What's written there takes no room of its own, and isn't drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    pub from: u32,
+    pub to: u32,
+    pub width: f32,
+    /// Above the line that letters stand on.
+    pub height: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Side {
+    /// Where the text's own writing begins.
+    #[default]
+    Begin,
+    Middle,
+    Right,
+}
+
+/// What a paragraph is like as a whole.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Manner {
+    pub weight: u16,
+    /// The font for code.
+    pub even: bool,
+    pub px: f32,
+    /// How high its lines are.
+    pub line: f32,
+    pub width: f32,
+    pub side: Side,
+}
+
+/// One line of it, as it's wrapped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    /// Its letters, whose bytes are those of the whole paragraph.
+    pub line: Line,
+    pub from: u32,
+    pub to: u32,
+    pub top: f32,
+    pub height: f32,
+    /// From its top to the line that the letters stand on.
+    pub baseline: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Flow {
+    pub rows: Vec<Row>,
+    pub height: f32,
+}
+
+impl Flow {
+    /// The row that has this letter.
+    pub fn row_of(&self, at: u32) -> usize {
+        let past = self.rows.partition_point(|r| r.from <= at);
+        past.saturating_sub(1)
+    }
+
+    /// The row at this height, or the nearest one.
+    pub fn row_at(&self, y: f32) -> usize {
+        let past = self.rows.partition_point(|r| r.top <= y);
+        past.saturating_sub(1)
+    }
+
+    /// Its text is a part of a longer one, which begins so many bytes before.
+    pub fn move_by(&mut self, bytes: u32) {
+        for row in &mut self.rows {
+            (row.from, row.to) = (row.from + bytes, row.to + bytes);
+            for glyph in &mut row.line.glyphs {
+                glyph.at += bytes;
+            }
+            for cell in &mut row.line.cells {
+                (cell.from, cell.to) = (cell.from + bytes, cell.to + bytes);
+            }
+        }
+    }
+
+    /// How wide its longest row is.
+    pub fn width(&self) -> f32 {
+        self.rows.iter().map(|r| r.line.width).fold(0.0, f32::max)
+    }
+}
+
+impl TextFont {
+    /// Place a paragraph's letters, and wrap its lines. A line break in it is one.
+    pub fn flow(&mut self, text: &str, kinds: &[Kind], rooms: &[Room], of: Manner) -> Flow {
+        let sizes = self.sizes_of(of.even, of.px);
+        let letters = sizes.ascent + sizes.descent;
+        let baseline = ((of.line - letters) / 2.0 + sizes.ascent).round();
+        let mut flow = Flow::default();
+        let mut from = 0;
+        for part in text.split('\n') {
+            let first = flow.rows.len();
+            self.wrap(part, from as u32, kinds, rooms, of, &mut flow.rows);
+            let end = (from + part.len()) as u32;
+            let rows = &mut flow.rows[first..];
+            for n in 0..rows.len() {
+                let next = rows.get(n + 1).map_or(end, |r| r.from);
+                let row = &mut rows[n];
+                row.to = next.max(row.from);
+                let inside = |r: &&Room| r.from >= row.from && r.from < next && r.width > 0.0;
+                let tall = rooms.iter().filter(inside).map(|r| r.height);
+                let up = tall.fold(baseline, f32::max).ceil();
+                row.top = flow.height;
+                row.height = up + (of.line - baseline).ceil();
+                row.baseline = up;
+                flow.height += row.height;
+            }
+            from += part.len() + 1;
+        }
+        flow
+    }
+
+    fn wrap(
+        &mut self,
+        text: &str,
+        base: u32,
+        kinds: &[Kind],
+        rooms: &[Room],
+        of: Manner,
+        rows: &mut Vec<Row>,
+    ) {
+        let end = base + text.len() as u32;
+        let row = |line, from| Row {
+            line,
+            from,
+            to: from,
+            top: 0.0,
+            height: 0.0,
+            baseline: 0.0,
+        };
+        if text.is_empty() {
+            return rows.push(row(Line::default(), base));
+        }
+        let (reading, code) = (self.reading.clone(), self.family.clone());
+        let attrs = |weight: u16, italic: bool, even: bool, px: f32| {
+            let family = Family::Name(if even { &code } else { &reading });
+            let style = if italic { Style::Italic } else { Style::Normal };
+            let attrs = Attrs::new().family(family).weight(Weight(weight));
+            attrs.style(style).metrics(Metrics::new(px, px))
+        };
+        let plain = attrs(of.weight, false, of.even, of.px);
+        let mut list = all_of(text, &plain);
+        for k in kinds.iter().filter(|k| k.from < end && k.to > base) {
+            let (from, to) = (k.from.max(base) - base, k.to.min(end) - base);
+            let own = attrs(k.weight, k.italic, k.even, k.px);
+            if from < to {
+                list.add_span(from as usize..to as usize, &own);
+            }
+        }
+        let shown = in_one_piece(text);
+        let mut shaped = ShapeLine::new(&mut self.fonts, &shown, &list, Shaping::Advanced, 4);
+        let room_at = |at: usize| {
+            let at = base + at as u32;
+            rooms.iter().find(|r| (r.from..r.to).contains(&at))
+        };
+        if rooms.iter().any(|r| r.from < end && r.to > base) {
+            let glyphs = shaped.spans.iter_mut().flat_map(|s| s.words.iter_mut());
+            for glyph in glyphs.flat_map(|w| w.glyphs.iter_mut()) {
+                if let Some(room) = room_at(glyph.start) {
+                    let first = base + glyph.start as u32 == room.from;
+                    let px = glyph.metrics_opt.map_or(of.px, |m| m.font_size);
+                    glyph.x_advance = if first { room.width / px } else { 0.0 };
+                }
+            }
+        }
+        let align = match of.side {
+            Side::Begin => None,
+            Side::Middle => Some(Align::Center),
+            Side::Right => Some(Align::Right),
+        };
+        let width = of.width.max(1.0);
+        let wrap = Wrap::WordOrGlyph;
+        let laid = shaped.layout(of.px, Some(width), wrap, align, None, Hinting::Disabled);
+        for laid in &laid {
+            let mut line = Line {
+                bytes: text.len() as u32,
+                ..Line::default()
+            };
+            let mut first = u32::MAX;
+            for glyph in &laid.glyphs {
+                first = first.min(glyph.start as u32);
+                if room_at(glyph.start).is_none() {
+                    let mut placed = place(glyph, 0.0);
+                    placed.at += base;
+                    line.glyphs.push(placed);
+                }
+            }
+            cells(text, &laid.glyphs, 0.0, &mut line.cells);
+            for cell in &mut line.cells {
+                (cell.from, cell.to) = (cell.from + base, cell.to + base);
+            }
+            // From the left edge of the paragraph on, whichever side it's on.
+            let ends = laid.glyphs.iter().map(|g| g.x + g.w);
+            line.width = ends.fold(0.0, f32::max);
+            let first = if first == u32::MAX { 0 } else { first };
+            let from = rows.last().map_or(0, |r| r.from).max(base + first);
+            rows.push(row(line, from));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLAIN: Manner = Manner {
+        weight: 400,
+        even: false,
+        px: 20.0,
+        line: 30.0,
+        width: 200.0,
+        side: Side::Begin,
+    };
+
+    fn font() -> TextFont {
+        TextFont::open_for_pages("").expect("this PC has fonts")
+    }
+
+    #[test]
+    fn it_wraps_between_words_and_loses_none() {
+        let text = "Some words that are far too long for one line of this page";
+        let flow = font().flow(text, &[], &[], PLAIN);
+        assert!(flow.rows.len() > 1, "{}", flow.rows.len());
+        assert!(flow.width() <= PLAIN.width);
+        assert_eq!(flow.rows[0].from, 0);
+        assert_eq!(flow.rows.last().unwrap().to, text.len() as u32);
+        for two in flow.rows.windows(2) {
+            assert_eq!(two[0].to, two[1].from);
+            assert_eq!(two[0].top + two[0].height, two[1].top);
+            let before = &text[..two[1].from as usize];
+            assert!(before.ends_with(' '), "{before:?}");
+        }
+        assert_eq!(flow.row_of(0), 0);
+        assert_eq!(flow.row_of(text.len() as u32), flow.rows.len() - 1);
+    }
+
+    /// The comma after `code` isn't in the font for code.
+    #[test]
+    fn a_comma_after_code_is_the_paragraph_s_own() {
+        let code = Kind {
+            from: 0,
+            to: 4,
+            weight: 400,
+            italic: false,
+            even: true,
+            px: 18.0,
+        };
+        let mut font = font();
+        let mut fonts = |kinds: &[Kind]| {
+            let flow = font.flow("code, then", kinds, &[], PLAIN);
+            let glyphs = &flow.rows[0].line.glyphs;
+            glyphs.iter().map(|g| g.key.font_id).collect::<Vec<_>>()
+        };
+        let (plain, mixed) = (fonts(&[]), fonts(&[code]));
+        assert_ne!(plain[0], mixed[0]);
+        assert_eq!(plain[4..], mixed[4..]);
+    }
+
+    #[test]
+    fn a_break_begins_a_line_and_an_empty_text_has_one() {
+        let mut font = font();
+        let flow = font.flow("one\n\ntwo", &[], &[], PLAIN);
+        let parts: Vec<_> = flow.rows.iter().map(|r| (r.from, r.to)).collect();
+        assert_eq!(parts, [(0, 3), (4, 4), (5, 8)]);
+        assert_eq!(font.flow("", &[], &[], PLAIN).height, 30.0);
+        let second = &flow.rows[2].line;
+        assert_eq!(second.place_at(0.0), 5, "bytes are the paragraph's");
+        assert_eq!(second.place_at(1000.0), 8);
+    }
+
+    #[test]
+    fn a_picture_has_its_room_and_its_words_none() {
+        let text = "a \u{FFFC} its name b";
+        let (from, to) = (2, 2 + "\u{FFFC} its name".len() as u32);
+        let room = Room {
+            from,
+            to,
+            width: 120.0,
+            height: 90.0,
+        };
+        let mut font = font();
+        let flow = font.flow(text, &[], &[room], PLAIN);
+        assert_eq!(flow.rows.len(), 1);
+        let row = &flow.rows[0];
+        assert!(row.baseline >= 90.0 && row.height > 90.0);
+        let at: Vec<_> = row.line.glyphs.iter().map(|g| g.at).collect();
+        assert!(at.iter().all(|a| !(from..to).contains(a)), "{at:?}");
+        let (left, right) = row.line.parts(from, to)[0];
+        assert!((right - left - 120.0).abs() < 1.0, "{left} to {right}");
+        // One that's wider than what's left of the line goes to the next.
+        let wide = Room {
+            width: 195.0,
+            ..room
+        };
+        let flow = font.flow(text, &[], &[wide], PLAIN);
+        assert!(flow.rows.len() > 1);
+        assert_eq!(flow.rows[0].height, 30.0);
+    }
+
+    #[test]
+    fn code_and_bold_words_have_their_own_letters() {
+        let text = "iii iii iii";
+        let mut font = font();
+        let width = |font: &mut TextFont, kind: Option<Kind>| {
+            let kinds: Vec<Kind> = kind.into_iter().collect();
+            font.flow(text, &kinds, &[], PLAIN).width()
+        };
+        let all = Kind {
+            from: 0,
+            to: text.len() as u32,
+            weight: 400,
+            italic: false,
+            even: false,
+            px: 20.0,
+        };
+        let plain = width(&mut font, None);
+        let code = width(&mut font, Some(Kind { even: true, ..all }));
+        let large = width(&mut font, Some(Kind { px: 30.0, ..all }));
+        assert!(code > plain * 1.2, "{code} and {plain}");
+        assert!(large > plain * 1.3, "{large} and {plain}");
+    }
+
+    #[test]
+    fn a_column_of_numbers_ends_on_the_right() {
+        let right = Manner {
+            side: Side::Right,
+            ..PLAIN
+        };
+        let flow = font().flow("12", &[], &[], right);
+        let (left, end) = flow.rows[0].line.parts(0, 2)[0];
+        assert!(left > 150.0 && (end - 200.0).abs() < 1.0, "{left} to {end}");
+    }
+}
