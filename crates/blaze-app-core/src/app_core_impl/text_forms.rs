@@ -3,6 +3,9 @@
 //! - **JSON** with a line for each value. That's a text of its own, in memory, so that it scrolls, wraps, selects and is searched like any
 //!   other. The source comes first, as the plan says.
 //! - **Markdown** as a page. The host draws it with its system's own letters, and the page comes first.
+//! - **Art** (task #173): an `.nfo`, `.diz` or `.asc` with colour codes, or with a record that says it's a picture for a text screen. Its other
+//!   form isn't made here: the file becomes a picture to the whole of Blaze, and a text again (`app_core_impl/scene_form.rs`). The picture
+//!   comes first.
 
 use super::text_file::{Open, Pages};
 use super::*;
@@ -22,6 +25,8 @@ pub(super) enum Form {
     /// One value after the other.
     JsonLines,
     Markdown,
+    /// A picture for a text screen that has a text's ending.
+    Art,
 }
 
 /// What somebody did with the last file of each kind. It isn't kept.
@@ -29,6 +34,7 @@ pub(super) enum Form {
 pub(super) struct Opens {
     json: bool,
     markdown: bool,
+    art: bool,
 }
 
 impl Default for Opens {
@@ -36,6 +42,7 @@ impl Default for Opens {
         Opens {
             json: false,
             markdown: true,
+            art: true,
         }
     }
 }
@@ -45,7 +52,13 @@ impl Opens {
         match form {
             Form::Json | Form::JsonLines => &mut self.json,
             Form::Markdown => &mut self.markdown,
+            Form::Art => &mut self.art,
         }
+    }
+
+    /// Whether a text that's art opens as its picture.
+    pub(super) fn art(&self) -> bool {
+        self.art
     }
 }
 
@@ -73,6 +86,7 @@ impl Form {
             "json" | "geojson" | "topojson" | "webmanifest" | "har" | "ipynb" => Form::Json,
             "jsonl" | "ndjson" => Form::JsonLines,
             "md" | "markdown" | "mdown" | "mkd" | "mkdn" => Form::Markdown,
+            "nfo" | "diz" | "asc" => Form::Art,
             _ => return None,
         })
     }
@@ -99,6 +113,9 @@ fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
     if form == Form::Markdown {
         return Ok(Made::Page(markdown::page(&text)));
     }
+    if form == Form::Art {
+        return Err(Not::Unread); // never asked for: its picture isn't made from the text
+    }
     let made = json::formatted(&text, form == Form::JsonLines);
     made.map(|t| Made::Text(t.into_bytes()))
         .map_err(|e| match e {
@@ -116,13 +133,22 @@ fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
 impl AppCore {
     /// Whether the source is on the screen. `None`: the file has nothing else to show here.
     pub fn text_shows_source(&self) -> Option<bool> {
+        // A picture that's a text with colour codes has its source too, and it isn't on the screen.
+        if self.art_picture_on_screen() {
+            return Some(false);
+        }
         let open = self.open_text()?;
         self.text_form().map(|_| !open.made)
     }
 
     fn text_form(&self) -> Option<Form> {
         let form = Form::of(self.source.name(self.open_text()?.item));
-        form.filter(|f| *f != Form::Markdown || self.text_view.draws_pages)
+        form.filter(|f| match f {
+            Form::Markdown => self.text_view.draws_pages,
+            // Only one that a look has found to be art. Most files with these endings are plain text.
+            Form::Art => self.text_on_screen_is_art(),
+            _ => true,
+        })
     }
 
     /// The page that's on the screen instead of the source. The same one again has the same address.
@@ -201,6 +227,11 @@ impl AppCore {
 
     /// View > Text > Show Source. The next file of this kind opens in the same way, until Blaze quits.
     pub(super) fn toggle_text_source(&mut self) {
+        // The picture of a text with colour codes goes back to its text, and the next one opens as text.
+        if self.art_picture_on_screen() {
+            *self.text_view.opens.of(Form::Art) = false;
+            return self.show_art_as(false);
+        }
         let Some(source) = self.text_shows_source() else {
             if self.text_presented() {
                 self.show_toast("This file only has its source");
@@ -209,6 +240,9 @@ impl AppCore {
         };
         if let Some(form) = self.text_form() {
             *self.text_view.opens.of(form) = source;
+        }
+        if self.text_form() == Some(Form::Art) {
+            return self.show_art_as(true);
         }
         if source {
             self.make_text(false);
@@ -227,7 +261,9 @@ impl AppCore {
         if let Some(open) = &mut self.text_view.open {
             open.asked_form = true;
         }
-        let form = self.text_form();
+        // Whether a text with one of scene art's endings is a picture, only a look into it says. Its answer turns it.
+        self.look_for_art();
+        let form = self.text_form().filter(|f| *f != Form::Art);
         if form.is_some_and(|f| *self.text_view.opens.of(f)) {
             self.make_text(true);
         }
@@ -241,7 +277,7 @@ impl AppCore {
         if open.other.is_some() || open.page.is_some() {
             return self.turn_text();
         }
-        let form = Form::of(self.source.name(open.item));
+        let form = Form::of(self.source.name(open.item)).filter(|f| *f != Form::Art);
         let (Some(window), Some(form)) = (open.view.window(), form) else {
             return;
         };
