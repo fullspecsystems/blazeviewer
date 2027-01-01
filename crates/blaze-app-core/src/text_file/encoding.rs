@@ -339,7 +339,7 @@ fn utf16_without_a_mark(sample: &[u8]) -> Option<Encoding> {
             .count()
     };
     let (even, odd) = (zeros(0), zeros(1));
-    let much = |n: usize| n * 10 >= pairs * 3;
+    let much = |n: usize| n * 10 >= pairs * 6;
     let none = |n: usize| n * 50 <= pairs;
     let encoding = match () {
         () if much(odd) && none(even) => Encoding::Utf16Le,

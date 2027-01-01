@@ -734,7 +734,9 @@ impl AppCore {
             // (resolved on the scan worker) precisely because this runs on the frame
             // path and may never touch the disk.
             let label = meta.model.as_ref().and_then(|m| m.label.as_ref());
-            if let Some(label) = label {
+            if self.displayed_item.is_some_and(|i| self.item_is_text(i)) {
+                parts.extend(self.text_size_in_line());
+            } else if let Some(label) = label {
                 parts.push(crate::meta::label_size(label, true));
             } else if let Some(model) = &meta.model {
                 parts.push(model.geometry.as_ref().map_or_else(

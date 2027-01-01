@@ -256,6 +256,10 @@ impl AppCore {
             rows.extend(self.track_rows(item));
             return rows;
         }
+        if self.item_is_text(item) {
+            rows.extend(self.text_rows(item));
+            return rows;
+        }
         if let Some(meta) = &self.current {
             if let Some(model) = &meta.model {
                 rows.extend(self.model_fields(item, meta, model).into_iter().map(

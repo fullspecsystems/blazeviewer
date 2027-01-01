@@ -1,0 +1,450 @@
+//! The text file on the screen (task #173): it's opened once its item is there, its rows are asked for as somebody scrolls, and the
+//! commands that mean its text go here. What's on the screen and what's selected is [`View`]'s business, and reading is [`Session`]'s.
+//!
+//! An item's picture is a single clear pixel, as an archive's is. The host draws [`AppCore::text_frame`] over all of the window.
+
+use std::collections::HashMap;
+
+use super::*;
+use crate::text_file::encoding::{Encoding, Known};
+use crate::text_file::names::TextKind;
+use crate::text_file::session::{Input, Session, Trouble};
+use crate::text_file::view::{Drawn, Frame, View};
+use crate::text_file::{size_near, SIZE};
+
+/// A document is set in lines of this length, at most. Longer ones are hard to read.
+pub const MEASURE: u32 = 84;
+/// A document with fewer lines has no line numbers by itself (the owner, 2027-01-01).
+const SHORT: u64 = 100;
+/// So many files' places are kept.
+const PLACES: usize = 10_000;
+
+#[derive(Default)]
+pub struct TextViewing {
+    open: Option<Open>,
+    readers: crate::readers::Readers,
+    /// The row on top of each file that somebody has left, for as long as the folder is open. Never written anywhere.
+    places: HashMap<usize, u64>,
+    places_of: u64,
+    /// Another number whenever there's something else to draw.
+    seq: u64,
+    /// Room in the window: lines, and columns without the one for line numbers.
+    room: (f32, u32),
+}
+
+struct Open {
+    item: usize,
+    of: u64,
+    session: Session,
+    view: View,
+    /// How many lines the file had when that was told last.
+    told: Option<u64>,
+}
+
+impl AppCore {
+    /// A text file's item is on the screen, so the host shows the text view.
+    pub fn text_presented(&self) -> bool {
+        self.presented_epoch
+            .is_some_and(|at| at >= self.content_epoch)
+            && self.displayed_item.is_some_and(|i| self.item_is_text(i))
+    }
+
+    fn text_kind(&self, item: usize) -> Option<TextKind> {
+        match crate::video::item_kind(self.source.as_ref(), item) {
+            crate::video::LibraryItemKind::Text(kind) => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// Another number whenever there's something else to draw.
+    pub fn text_seq(&self) -> u64 {
+        self.text_view.seq
+    }
+
+    fn text_changed(&mut self) {
+        self.text_view.seq += 1;
+    }
+
+    fn open_text(&self) -> Option<&Open> {
+        self.text_view.open.as_ref()
+    }
+
+    /// The window has room for so many lines, and for so many columns with the line numbers.
+    pub fn text_resize(&mut self, lines: f32, columns: u32) {
+        if self.text_view.room != (lines, columns) {
+            self.text_view.room = (lines, columns);
+            self.fit_text();
+            self.go_on_reading(false);
+        }
+    }
+
+    /// Wrap the text as its room, its kind and the settings want it.
+    fn fit_text(&mut self) {
+        let (lines, columns) = self.text_view.room;
+        let Some(item) = self.open_text().map(|o| o.item) else {
+            return;
+        };
+        let document = self.text_kind(item).is_some_and(TextKind::is_document);
+        let columns = match self.settings.text_wrap.or(document) {
+            true => {
+                let room = columns.saturating_sub(self.text_margin()).max(8);
+                if document {
+                    room.min(MEASURE)
+                } else {
+                    room
+                }
+            }
+            false => 0,
+        };
+        if let Some(open) = &mut self.text_view.open {
+            if open.view.resize(lines, columns) {
+                self.text_changed();
+            }
+        }
+    }
+
+    /// Columns that the line numbers take, with the space beside them. 0: there are none.
+    pub fn text_margin(&self) -> u32 {
+        let Some(open) = self.open_text() else {
+            return 0;
+        };
+        let document = self.text_kind(open.item).is_some_and(TextKind::is_document);
+        let short = open
+            .view
+            .window()
+            .and_then(|w| w.total)
+            .is_some_and(|n| n < SHORT);
+        match self.settings.text_line_numbers.or(!(document && short)) {
+            true => open.view.frame().digits + 3,
+            false => 0,
+        }
+    }
+
+    /// Whether the text is set in a column in the middle, as a document is, and not from the left edge on.
+    pub fn text_is_set(&self) -> bool {
+        let document = self.open_text().and_then(|o| self.text_kind(o.item));
+        let document = document.is_some_and(TextKind::is_document);
+        document && self.settings.text_wrap.or(true)
+    }
+
+    /// What to draw. Nothing until the first rows have come.
+    pub fn text_frame(&self) -> Option<Frame> {
+        let open = self.open_text()?;
+        open.view.window().is_some().then(|| open.view.frame())
+    }
+
+    /// Why there's no text, in the words of a card.
+    pub fn text_trouble(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self.open_text()?.view.trouble()? {
+            Trouble::Gone => (
+                "This file isn't there anymore",
+                "It was moved, renamed or deleted.",
+            ),
+            Trouble::Forbidden => ("Blaze can't read this file", "The system doesn't allow it."),
+            Trouble::Slow => (
+                "This file takes too long to read",
+                "The drive may be slow or disconnected.",
+            ),
+            Trouble::Changing => (
+                "This file keeps changing",
+                "Blaze tries again when you come back to it.",
+            ),
+            Trouble::NotText(Some(Known::Pdf)) => (
+                "This is a PDF",
+                "Give it a name that ends in .pdf to see it in Blaze.",
+            ),
+            Trouble::NotText(Some(Known::TransportStream)) => {
+                ("This is a video", "Its name says it's a text file.")
+            }
+            Trouble::NotText(None) => (
+                "This isn't a text file",
+                "Its name says it's one, but something else is in it.",
+            ),
+            Trouble::TooLarge => (
+                "This file is too large to show from an archive",
+                "Unpack it first.",
+            ),
+            Trouble::Failed => ("Blaze can't read this file", "The drive reported an error."),
+        })
+    }
+
+    pub(super) fn tick_text_file(&mut self, now: Instant) -> Option<Instant> {
+        let of = self.content_gen;
+        let item = self.displayed_item.filter(|_| self.text_presented());
+        if self.open_text().map(|o| (o.item, o.of)) != item.map(|i| (i, of)) {
+            self.close_text();
+            if let Some(item) = item {
+                self.open_text_file(item);
+            }
+            self.text_changed();
+        }
+        self.text_view.open.as_ref()?;
+        self.take_copied_text();
+        let open = self.text_view.open.as_mut()?;
+        if let Some(got) = open.session.poll() {
+            if open.view.take(got) {
+                self.fit_text();
+                self.text_changed();
+                self.emit_panels_changed();
+            }
+            self.go_on_reading(false);
+        }
+        let open = self.text_view.open.as_mut()?;
+        // The count is done, or has come past what's on the screen: its lines can have their numbers.
+        let (total, window) = (open.session.total(), open.view.window());
+        let missing = window.is_some_and(|w| {
+            let first = w.lines.iter().find(|l| l.row.begins);
+            first.is_some_and(|l| l.number.is_none() && open.session.knows_line_at(l.row.start))
+        });
+        if missing || total.is_some() && total != open.told {
+            open.told = total;
+            self.go_on_reading(true);
+            self.emit_panels_changed();
+        }
+        let open = self.text_view.open.as_ref()?;
+        if open.session.waits() {
+            return Some(now + Duration::from_millis(2));
+        }
+        // Somebody else counts, and nobody waits for it.
+        open.session
+            .counts()
+            .then(|| now + Duration::from_millis(100))
+    }
+
+    fn open_text_file(&mut self, item: usize) {
+        if self.text_view.places_of != self.content_gen {
+            self.text_view.places.clear();
+            self.text_view.places_of = self.content_gen;
+        }
+        let top = self.text_view.places.get(&item).copied().unwrap_or(0);
+        self.text_view.open = Some(Open {
+            item,
+            of: self.content_gen,
+            session: Session::new(
+                Input::of(&self.source, item),
+                self.text_view.readers.clone(),
+            ),
+            view: View::new(top),
+            told: None,
+        });
+        self.fit_text();
+        self.go_on_reading(false);
+    }
+
+    fn close_text(&mut self) {
+        let Some(open) = self.text_view.open.take() else {
+            return;
+        };
+        if open.of == self.text_view.places_of {
+            if self.text_view.places.len() >= PLACES {
+                self.text_view.places.clear();
+            }
+            self.text_view.places.insert(open.item, open.view.top());
+        }
+    }
+
+    /// Ask for the rows that are needed next.
+    fn go_on_reading(&mut self, force: bool) {
+        if let Some(open) = &mut self.text_view.open {
+            if let Some(look) = open.view.wants(force) {
+                open.session.look(look);
+                self.effects
+                    .push(contract::CoreEffect::SetWake(Some(self.now)));
+            }
+        }
+    }
+
+    fn move_text(&mut self, how: impl FnOnce(&mut View) -> bool) {
+        if let Some(open) = &mut self.text_view.open {
+            how(&mut open.view);
+            self.text_changed();
+            self.go_on_reading(false);
+        }
+    }
+
+    /// Down by so many lines, or up. Parts of a line, too.
+    pub fn text_scroll(&mut self, lines: f32) {
+        self.move_text(|v| v.scroll(lines));
+    }
+
+    /// The scroll bar was dragged to this part of it.
+    pub fn text_scroll_to(&mut self, part: f64) {
+        self.move_text(|v| v.go_to_part(part));
+    }
+
+    /// A click at byte `at` of a drawn line's text. `clicks`: 2 for the word, 3 for the line.
+    pub fn text_press(&mut self, line: &Drawn, at: usize, clicks: u32, extend: bool) {
+        self.move_text(|v| {
+            v.press(line, at, clicks, extend);
+            true
+        });
+    }
+
+    pub fn text_drag(&mut self, line: &Drawn, at: usize) {
+        self.move_text(|v| {
+            v.drag(line, at);
+            true
+        });
+    }
+
+    pub fn text_has_selection(&self) -> bool {
+        self.open_text()
+            .is_some_and(|o| o.view.selected().is_some())
+    }
+
+    /// The keys that move through a text. Up, Down and Page Up and Down would pan a photo or change the folder, and Home and End go to
+    /// the first and last photo.
+    pub(super) fn text_key(&mut self, key: BlazeKey, mods: contract::Modifiers) -> bool {
+        if mods != contract::Modifiers::NONE || !self.text_presented() || self.open_text().is_none()
+        {
+            return false;
+        }
+        match key {
+            BlazeKey::ArrowUp => self.text_scroll(-1.0),
+            BlazeKey::ArrowDown => self.text_scroll(1.0),
+            BlazeKey::PageUp => self.move_text(|v| v.page(false)),
+            BlazeKey::PageDown => self.move_text(|v| v.page(true)),
+            BlazeKey::Home => self.text_scroll_to(0.0),
+            BlazeKey::End => self.text_scroll_to(1.0),
+            _ => return false,
+        }
+        true
+    }
+
+    /// A command that means the text while there's one. Returns whether it was for the text.
+    pub(super) fn text_command(&mut self, action: Action) -> bool {
+        if !self.text_presented() || self.open_text().is_none() {
+            return false;
+        }
+        match action {
+            Action::Copy => return self.copy_selected_text(),
+            Action::SelectAll => self.move_text(|v| {
+                v.select_all();
+                true
+            }),
+            Action::DeselectAll => {
+                let had = self.text_has_selection();
+                self.move_text(View::deselect);
+                return had;
+            }
+            Action::ZoomIn => self.text_resized(1.0),
+            Action::ZoomOut => self.text_resized(-1.0),
+            Action::ScaleFit | Action::ScaleOriginal => {
+                self.text_resized(SIZE - self.settings.text_size);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Larger or smaller letters, by so many points. It's a setting, as the next file should have them, too.
+    fn text_resized(&mut self, points: f32) {
+        let size = size_near(self.settings.text_size + points);
+        if size != self.settings.text_size {
+            self.settings.text_size = size;
+            self.save_settings_soon();
+        }
+        self.text_changed();
+        self.show_toast(&format!("Text size {size}"));
+    }
+
+    /// The settings are others now.
+    pub fn text_settings_changed(&mut self) {
+        self.fit_text();
+        self.text_changed();
+        self.go_on_reading(false);
+    }
+
+    /// Returns whether there was something to copy. If not, Copy means the file, as it does for a photo.
+    fn copy_selected_text(&mut self) -> bool {
+        let Some(open) = &mut self.text_view.open else {
+            return false;
+        };
+        let (Some((from, to)), Some(encoding)) = (open.view.selected(), open.view.encoding())
+        else {
+            return false;
+        };
+        open.session.copy(from, to, encoding);
+        self.effects
+            .push(contract::CoreEffect::SetWake(Some(self.now)));
+        true
+    }
+
+    fn take_copied_text(&mut self) {
+        let got = self
+            .text_view
+            .open
+            .as_mut()
+            .and_then(|o| o.session.poll_copy());
+        match got {
+            None => {}
+            Some(Ok(text)) => {
+                self.effects.push(contract::CoreEffect::WriteClipboard(
+                    contract::ClipboardPayload::Text {
+                        text,
+                        toast: Some("Copied text".to_string()),
+                    },
+                ));
+            }
+            Some(Err(Trouble::TooLarge)) => {
+                self.show_toast("Too much to copy at once. 64 MB is the most.")
+            }
+            Some(Err(Trouble::Changing)) => {
+                self.show_toast("Nothing copied. The file has changed.")
+            }
+            Some(Err(_)) => self.show_toast("Nothing copied. The file can't be read now."),
+        }
+    }
+
+    /// The encoding that's used, and whether somebody has chosen it.
+    pub fn text_encoding(&self) -> Option<(Encoding, bool)> {
+        let open = self.open_text()?;
+        let chosen = open.session.chosen();
+        Some((chosen.or(open.view.encoding())?, chosen.is_some()))
+    }
+
+    /// Read the file in this encoding. `None`: as its beginning says.
+    pub fn choose_text_encoding(&mut self, encoding: Option<Encoding>) {
+        if let Some(open) = &mut self.text_view.open {
+            open.session.choose(encoding);
+            self.go_on_reading(true);
+        }
+    }
+
+    /// In Details: what the file is as a text. Its size comes from the disk, as every file's.
+    pub(super) fn text_rows(&self, item: usize) -> Vec<DetailRow> {
+        let pair = |label: &str, value: String| DetailRow::Pair {
+            label: label.to_string(),
+            value,
+        };
+        let mut rows = Vec::new();
+        let size = self.exif_cache.get(&item).and_then(|d| d.file_size());
+        let open = self.open_text().filter(|o| o.item == item);
+        let window = open.and_then(|o| o.view.window());
+        if let Some(size) = window.map(|w| w.len).or(size) {
+            rows.push(pair(
+                "File Size",
+                format!("{} bytes", hud::format_thousands(size)),
+            ));
+        }
+        if let Some(window) = window {
+            rows.push(pair("Encoding", window.encoding.name().to_string()));
+            if let Some(total) = window.total {
+                rows.push(pair("Lines", hud::format_thousands(total)));
+            }
+            if let Some(endings) = window.endings.words() {
+                rows.push(pair("Line Endings", endings));
+            }
+        }
+        rows
+    }
+
+    pub(super) fn text_size_in_line(&self) -> Option<String> {
+        let window = self.open_text()?.view.window()?;
+        Some(crate::meta::human_bytes(window.len))
+    }
+}
+
+#[cfg(test)]
+#[path = "text_file_tests.rs"]
+mod tests;

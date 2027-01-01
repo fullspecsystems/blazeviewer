@@ -83,6 +83,26 @@ pub enum AppearanceMode {
     Dark,
 }
 
+/// Something in a text file that Blaze decides by what the file is, until somebody has chosen (task #173).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AsFits {
+    #[default]
+    Automatic,
+    Always,
+    Never,
+}
+
+impl AsFits {
+    pub fn or(self, fits: bool) -> bool {
+        match self {
+            AsFits::Automatic => fits,
+            AsFits::Always => true,
+            AsFits::Never => false,
+        }
+    }
+}
+
 /// Where the chrome accent color comes from (task: brand-vs-system accent). `System` (the
 /// default) follows the OS accent — the user's Windows *Settings ▸ Colors* pick — falling back
 /// to the brand when the OS has none (Linux today) or the pick is illegible; `Custom` uses
@@ -508,6 +528,15 @@ pub struct Settings {
     /// Whether Browse was open when somebody last opened or closed it. Then it comes back with the first folder that's opened after a
     /// start, and never for a single photo (the owner, 2026-12-29).
     pub browse_open: bool,
+    /// How a text file looks (task #173): the font's name, or nothing for the system's own with letters of equal width, and its size in
+    /// points.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text_font: String,
+    pub text_size: f32,
+    pub text_line_numbers: AsFits,
+    pub text_wrap: AsFits,
+    /// Signs such as `->` drawn as one, if the font can.
+    pub text_ligatures: bool,
     /// Browse lists all files, and not only those that Blaze can show (the owner, 2026-12-30).
     pub browse_all_files: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -612,6 +641,11 @@ impl Default for Settings {
             browse_columns: None,
             browse_grid: false,
             browse_open: false,
+            text_font: String::new(),
+            text_size: crate::text_file::SIZE,
+            text_line_numbers: AsFits::Automatic,
+            text_wrap: AsFits::Automatic,
+            text_ligatures: true,
             browse_all_files: false,
             browse_sort: String::new(),
             browse_sort_reversed: false,
@@ -710,6 +744,7 @@ impl Settings {
         self.max_advance_rate = self.max_advance_rate.min(1000);
         self.hold_delay_ms = self.hold_delay_ms.min(2000);
         self.panel_opacity = self.panel_opacity.clamp(50, 100);
+        self.text_size = crate::text_file::size_near(self.text_size);
         self.model_spin_rpm = clamp_spin_rpm(self.model_spin_rpm);
         // Keep the response cap sane (a stray 0 would ask for an empty reply; a huge value
         // could stall the panel). Covers the presets 256/512/1024 with headroom.

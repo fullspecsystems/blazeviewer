@@ -158,6 +158,49 @@ pub struct Window {
     pub wanted: usize,
     /// How many lines the file has, if that's known by now.
     pub total: Option<u64>,
+    /// Which line breaks the file's beginning has.
+    pub endings: Endings,
+}
+
+/// Which systems' line breaks a text has. More than one is possible.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Endings {
+    /// LF, as on the Mac and on Linux.
+    pub lf: bool,
+    /// CR and LF, as on Windows.
+    pub crlf: bool,
+    /// CR alone, as on a Mac before 2001.
+    pub cr: bool,
+}
+
+impl Endings {
+    fn of(sample: &[u8]) -> Self {
+        // UTF-16 has zeros between them.
+        let letters: Vec<u8> = sample.iter().copied().filter(|b| *b != 0).collect();
+        let mut found = Endings::default();
+        for (i, b) in letters.iter().enumerate() {
+            let before = i.checked_sub(1).map(|i| letters[i]);
+            match b {
+                b'\n' if before == Some(b'\r') => found.crlf = true,
+                b'\n' => found.lf = true,
+                _ if before == Some(b'\r') => found.cr = true,
+                _ => {}
+            }
+        }
+        found.cr |= letters.len() > 1 && letters.ends_with(b"\r") && !found.crlf;
+        found
+    }
+
+    /// Nothing for a text of a single line.
+    pub fn words(self) -> Option<String> {
+        let all = [(self.lf, "LF"), (self.crlf, "CRLF"), (self.cr, "CR")];
+        let all: Vec<_> = all
+            .iter()
+            .filter(|(has, _)| *has)
+            .map(|(_, w)| *w)
+            .collect();
+        (!all.is_empty()).then(|| all.join(", "))
+    }
 }
 
 /// Why there are no rows.
@@ -273,6 +316,7 @@ struct Known {
     seen: Option<Arc<Seen>>,
     /// What the look into the file's beginning said, or what somebody chose.
     text: Option<(Encoding, u64)>,
+    endings: Endings,
     counts: Counts,
 }
 
@@ -283,6 +327,7 @@ impl Known {
             edition: 0,
             seen: None,
             text: None,
+            endings: Endings::default(),
             counts,
         }
     }
@@ -342,6 +387,7 @@ impl Known {
             (Some(encoding), _) => (encoding, 0),
         };
         self.text = Some(text);
+        self.endings = Endings::of(&sample);
         let mut counts = lock(&self.counts);
         counts.lines = Lines::new(text.0.unit(), text.1);
         counts.of += 1;
@@ -433,6 +479,7 @@ impl Known {
             lines,
             wanted,
             total: lock(&self.counts).lines.total(),
+            endings: self.endings,
         })
     }
 }
@@ -639,6 +686,12 @@ impl Session {
                 let _ = tell.send(());
             });
         self.counting = Some((of, Asking { off, answer }));
+    }
+
+    /// Whether somebody is still counting lines.
+    pub fn counts(&self) -> bool {
+        let counting = self.counting.as_ref().filter(|_| self.total().is_none());
+        counting.is_some_and(|(_, c)| matches!(c.answer.try_recv(), Err(TryRecvError::Empty)))
     }
 
     /// How many lines the file has, once that's known.

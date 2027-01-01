@@ -12,6 +12,19 @@ pub mod shown;
 pub mod view;
 pub mod wrap;
 
+/// A text's size at first, in points, and how small and large it can be.
+pub const SIZE: f32 = 13.0;
+const SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
+
+/// The nearest size there is: whole points.
+pub fn size_near(size: f32) -> f32 {
+    if size.is_finite() {
+        size.round().clamp(*SIZES.start(), *SIZES.end())
+    } else {
+        SIZE
+    }
+}
+
 /// Whether text files are part of the library. Until the text view is finished, only with `BLAZE_TEXT=1`. Read once per process. Tests
 /// set it per thread with [`force`].
 pub fn enabled() -> bool {
@@ -28,10 +41,20 @@ thread_local! {
     static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-/// Text files on or off, for the thread of this test.
+/// Text files on or off for the thread of this test, until the guard drops.
 #[cfg(test)]
-pub(crate) fn force(on: bool) {
-    FORCED.with(|f| f.set(Some(on)));
+pub(crate) fn force(on: bool) -> Forced {
+    Forced(FORCED.with(|f| f.replace(Some(on))))
+}
+
+#[cfg(test)]
+pub(crate) struct Forced(Option<bool>);
+
+#[cfg(test)]
+impl Drop for Forced {
+    fn drop(&mut self) {
+        FORCED.with(|f| f.set(self.0));
+    }
 }
 
 /// What a file called `name` holds, if text files are [`enabled`] and that's one.

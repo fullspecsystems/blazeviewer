@@ -2734,6 +2734,7 @@ mod tests {
     #[test]
     fn a_door_is_never_read_through_any_entry_point() {
         use crate::decode_pool::Purpose;
+        let _text = crate::text_file::force(true);
         let cancel = AtomicBool::new(false);
         for file in [
             "holiday.zip",
@@ -2742,6 +2743,9 @@ mod tests {
             "book.cbr",
             "backup.tar.gz",
             "backup.tar.zst",
+            // A text file is read in pieces, by the text view alone.
+            "notes.txt",
+            "server.log",
         ] {
             let src = ExplodingSource(PathBuf::from(r"C:\photos").join(file));
             for (entry, got) in [
