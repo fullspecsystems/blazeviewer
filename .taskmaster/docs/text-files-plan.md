@@ -52,7 +52,9 @@ Look at the first 8 KB, not the extension:
 
 - **Show the guess and let people change it.** The bytes may fit several encodings. At least UTF-8, UTF-16, Windows-1252, Mac Roman, CP437 and Shift-JIS.
 - **An invalid byte late in the file** shows a replacement mark. It must not blank the page or change the encoding of what's already on screen.
-- **When name and contents disagree, believe the contents.** `.ts` is TypeScript or MPEG video. Blaze doesn't list `.ts` as video today, so decide what happens when one is.
+- **When name and contents disagree, believe the contents.** `.ts` is TypeScript or MPEG video, and JD wants both to
+  open. An MPEG transport stream has the byte 0x47 at the start of every 188-byte packet, so check several packets in a row. Blu-ray's `.m2ts` puts 4 bytes before each packet, which makes 192.
+  Blaze plays `.m2ts` already but doesn't list `.ts` as video yet. Adding it is a small video task of its own. Test it with a real recording, as some start partway through a packet.
 - **Don't open files to list a folder.** The test is cheap but opening is not, above all over a network. Look when somebody lands on a file, and perhaps at the next one or two on a local drive.
 - **Never start a cloud download to look.** `browse_counts.rs` already recognizes files that aren't on this computer, on Mac and Windows.
 - A short extension list is still useful for icons in listings. Unknown files stay unknown until somebody lands on them.
