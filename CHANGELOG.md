@@ -51,16 +51,33 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
-- With All Files on in the file browser, Quick Sort takes only the file on screen along, as the other commands do.
-- With All Files on in the file browser, checked photos that were moved, deleted or renamed could lose what belongs to them: a
-  Live Photo's video or an `.xmp` file stayed behind, without a message, when the browser showed another folder or was hidden.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
+
+## [0.12.1] - 2027-01-01
+
+### Highlights
+
+**Live Photos stay whole.** With All Files on in the file browser, moving or
+deleting checked photos could leave a Live Photo's video behind, without
+telling you. Moving them could leave an .xmp file behind, too. Both are fixed.
+
+**Easier to install on Windows.** Setup no longer needs Microsoft's Visual C++
+runtime, or admin rights to install it.
+
+### Fixed
+
+- With All Files on in the file browser, photos that were moved, copied or renamed could lose what belongs to them: a Live Photo's
+  video or an `.xmp` file stayed behind, without a message, even when you couldn't see it. That happened with a filter, for
+  example, or when you moved checked photos to another folder. When photos were deleted, the video stayed. Nothing was lost: the
+  files are still in the photos' old folder. Now what you can't see goes along. Files that you see and haven't chosen stay, as
+  before.
 - Windows: Blaze no longer needs Microsoft's Visual C++ runtime on the PC. Where it was missing, Setup stopped to download it and
   asked for admin rights, and the portable version didn't start.
+- Windows: a click into the file browser's filter field works right after a click on the photo, too. What you typed there went
+  to the photo instead.
 - Windows: the toolbar's icons were faint at 125%, 150% and 175% display scaling, with some lines only half as dark as
   others. They're as dark as at 100% now.
-- Windows: a click into the file browser's filter field works right after a click on the photo, too. What you typed went nowhere.
 
 ## [0.12.0] - 2027-01-01
 
@@ -3095,7 +3112,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.2...v0.12.0
 [0.11.2]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.0...v0.11.1

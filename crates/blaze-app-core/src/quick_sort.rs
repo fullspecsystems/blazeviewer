@@ -640,8 +640,7 @@ impl WentAlong {
         let name = job.src.file_name().and_then(|n| n.to_str());
         let went = name.and_then(|n| self.alike.get(&begins(n)));
         if let Some(went) = went.filter(|_| job.mode == SortMode::Copy) {
-            let apart = job.along.apart.iter().chain(went).cloned();
-            job.along.apart = std::sync::Arc::new(apart.collect());
+            job.along = std::mem::take(&mut job.along).but(went);
         }
     }
 
@@ -1238,33 +1237,92 @@ fn move_file_with(
 
 // ── The worker ────────────────────────────────────────────────────────────────────────────
 
-/// What goes along with a file that a command is about, of all that belongs to it. **Nothing does that has a row of its own** (the owner, 2026-12-31):
-/// somebody who sees two files has given the command for one of them.
+/// What goes along with a file that a command is about, of all that belongs to it. **Nothing does that has a row of its own** (the owner, 2026-12-31): somebody
+/// who sees two files and chooses one of them means that one. What they don't see goes along, or a photo would lose its edits or its film without anybody noticing.
+/// It's decided when the command is given, and stays, whatever the list shows by the time the work begins.
 #[derive(Clone, Debug, Default)]
-pub struct Along {
-    /// Somebody sees every file there is, or has chosen them in another program: only what's `chosen` as well.
-    pub(crate) exactly: bool,
-    pub(crate) chosen: std::sync::Arc<std::collections::HashSet<PathBuf>>,
-    /// What the viewer lists beside it, and the command isn't about.
-    pub(crate) apart: std::sync::Arc<std::collections::HashSet<PathBuf>>,
+pub(crate) struct Along {
+    /// For files from another program, which shows them all: only what's among these.
+    only: Option<Files>,
+    /// These have rows of their own, and nobody has chosen them.
+    apart: Files,
+}
+
+/// By what [`same`] makes of each path.
+type Files = std::sync::Arc<std::collections::HashMap<String, PathBuf>>;
+
+fn files(all: impl IntoIterator<Item = PathBuf>) -> Files {
+    std::sync::Arc::new(all.into_iter().map(|f| (same(&f), f)).collect())
 }
 
 impl Along {
-    /// Files and folders have other names now.
-    pub(crate) fn follow(&mut self, new: impl Fn(&Path) -> Option<PathBuf>) {
-        for all in [&mut self.chosen, &mut self.apart] {
-            if all.iter().any(|p| new(p).is_some()) {
-                let renamed = all.iter().map(|p| new(p).unwrap_or_else(|| p.clone()));
-                *all = std::sync::Arc::new(renamed.collect());
-            }
+    /// Exactly these files, and nothing else that belongs to one of them.
+    pub(crate) fn only<'a>(these: impl IntoIterator<Item = &'a PathBuf>) -> Along {
+        Along {
+            only: Some(files(these.into_iter().cloned())),
+            ..Default::default()
         }
     }
 
-    pub(crate) fn takes(&self, one: &Path) -> bool {
-        match self.exactly {
-            true => self.chosen.contains(one) && !self.apart.contains(one),
-            false => !self.apart.contains(one),
+    /// Everything that belongs to `chosen` but what's in `rows`, which somebody sees as well.
+    pub(crate) fn beside<'a>(chosen: &[PathBuf], rows: impl Iterator<Item = &'a Path>) -> Along {
+        use std::collections::HashSet;
+        let name = |path: &Path| Some(begins(path.file_name()?.to_str()?));
+        let alike: HashSet<String> = chosen.iter().filter_map(|f| name(f)).collect();
+        let chosen: HashSet<String> = chosen.iter().map(|f| same(f)).collect();
+        // What belongs to a file begins like it. Whether one of these really does, only the worker says, by one rule ([`companions_in`]). There can be a hundred
+        // thousand rows, so nothing is set aside for each.
+        let mut small = String::new();
+        let mut is_alike = |path: &Path| {
+            let first = path.file_name().and_then(|n| n.to_str()?.split('.').next());
+            small.clear();
+            small.extend(
+                first
+                    .unwrap_or_default()
+                    .chars()
+                    .map(|c| c.to_ascii_lowercase()),
+            );
+            alike.contains(&small)
+        };
+        let apart = rows.filter(|p| is_alike(p) && !chosen.contains(&same(p)));
+        Along {
+            only: None,
+            apart: files(apart.map(PathBuf::from)),
         }
+    }
+
+    /// These stay as well.
+    pub(crate) fn but(mut self, more: &[PathBuf]) -> Along {
+        if !more.is_empty() {
+            let all: Vec<PathBuf> = self.apart.values().chain(more).cloned().collect();
+            self.apart = files(all);
+        }
+        self
+    }
+
+    pub(crate) fn takes(&self, one: &Path) -> bool {
+        let one = same(one);
+        let only = self.only.as_ref();
+        only.is_none_or(|only| only.contains_key(&one)) && !self.apart.contains_key(&one)
+    }
+
+    /// Files and folders have other names now.
+    pub(crate) fn follow(&mut self, new: impl Fn(&Path) -> Option<PathBuf>) {
+        for all in self.only.iter_mut().chain([&mut self.apart]) {
+            let renamed = all.values().map(|f| new(f).unwrap_or_else(|| f.clone()));
+            *all = files(renamed.collect::<Vec<_>>());
+        }
+    }
+}
+
+/// Windows and most Macs take other letters for the same file, and somebody can have typed a folder in those. On Windows also `/` for `\`, so it goes by the parts
+/// of a path, as comparing two of them does.
+fn same(path: &Path) -> String {
+    let path: PathBuf = path.components().collect();
+    let path = path.to_string_lossy();
+    match cfg!(any(windows, target_os = "macos")) {
+        true => path.to_lowercase(),
+        false => path.into_owned(),
     }
 }
 
@@ -1349,8 +1407,8 @@ pub(crate) struct TrashJob {
     /// Its Live Photo's movie. For good, it's the one from when the question was asked. Otherwise
     /// it's found on the way.
     pub movie: Option<(PathBuf, Option<FileStamp>)>,
-    /// Its Live Photo's movie stays: somebody sees that one as well, and hasn't selected it.
-    pub alone: bool,
+    /// Whether its Live Photo's movie goes along.
+    pub(crate) along: Along,
     /// What it was when somebody was asked about it.
     pub asked: Option<Asked>,
     pub batch: u64,
@@ -1809,10 +1867,8 @@ fn trash_photo(
     trash: impl Fn(&Path) -> Result<Binned, NotTrashed>,
 ) -> Result<Trashed, String> {
     not_in_a_photo_library(&job.path)?;
-    let movie = match job.alone {
-        true => None,
-        false => crate::live_pair::other_half(&job.path),
-    };
+    let movie = crate::live_pair::other_half(&job.path);
+    let movie = movie.filter(|(movie, _)| job.along.takes(movie));
     if job.permanent {
         // Only the one that was there when the question was asked, while it still belongs to it.
         let now = movie.map(|(path, _)| path);
@@ -3869,15 +3925,37 @@ mod tests {
         assert!(src.exists(), "and nothing was moved");
     }
 
+    /// Two ways to write a path are one file here as well, as they are for [`Path`] (Armin, 2027-01-01: on Windows a `/` made them two).
+    #[test]
+    fn what_has_a_row_is_known_however_its_path_is_written() {
+        let root = std::env::temp_dir().join("photos");
+        let row = root.join("a.xmp");
+        let along = Along::beside(&[root.join("a.jpg")], [row.as_path()].into_iter());
+        let text = row.to_string_lossy();
+        let doubled = text.replace(
+            std::path::MAIN_SEPARATOR,
+            &std::path::MAIN_SEPARATOR_STR.repeat(2),
+        );
+        let other = text.replace(std::path::MAIN_SEPARATOR, "/");
+        let capitals = root.join("A.XMP");
+        for path in [
+            text.as_ref(),
+            &other,
+            &format!("{}{}", &text[..1], &doubled[2..]),
+        ] {
+            if Path::new(path) == row {
+                assert!(!along.takes(Path::new(path)), "{path}");
+            }
+        }
+        let one_file = cfg!(any(windows, target_os = "macos"));
+        assert_eq!(!along.takes(&capitals), one_file);
+        assert!(along.takes(&root.join("a.json")));
+    }
+
     /// All Files lists a photo and its settings, both are selected, and one of the names is taken there. They keep one name: beside a stranger's `.xmp` the photo would get the
     /// stranger's edits.
     #[test]
     fn what_was_chosen_together_keeps_one_name() {
-        let only = |chosen: &std::collections::HashSet<PathBuf>| Along {
-            exactly: true,
-            chosen: std::sync::Arc::new(chosen.clone()),
-            ..Default::default()
-        };
         let t = tempfile::tempdir().unwrap();
         let (a, b) = (t.path().join("a"), t.path().join("b"));
         for folder in [&a, &b] {
@@ -3888,9 +3966,9 @@ mod tests {
         }
         std::fs::write(b.join("IMG_1.xmp"), "a stranger's").unwrap();
         let src = a.join("IMG_1.jpg");
-        let chosen = [src.clone(), a.join("IMG_1.xmp")].into_iter().collect();
+        let chosen = [src.clone(), a.join("IMG_1.xmp")];
         let seen = FileStamp::of(&src);
-        let out = file_photo(&src, &b, SortMode::Move, seen, None, &only(&chosen)).unwrap();
+        let out = file_photo(&src, &b, SortMode::Move, seen, None, &Along::only(&chosen)).unwrap();
         assert_eq!(out.dest, b.join("IMG_1-1.jpg"));
         let text = |p: PathBuf| std::fs::read_to_string(p).unwrap();
         assert_eq!(text(b.join("IMG_1-1.xmp")), "mine");
@@ -3900,9 +3978,8 @@ mod tests {
         std::fs::write(a.join("IMG_2.jpg"), "x").unwrap();
         std::fs::write(a.join("IMG_2.xmp"), "x").unwrap();
         let src = a.join("IMG_2.jpg");
-        let none = Default::default();
         let seen = FileStamp::of(&src);
-        file_photo(&src, &b, SortMode::Move, seen, None, &only(&none)).unwrap();
+        file_photo(&src, &b, SortMode::Move, seen, None, &Along::only(&[])).unwrap();
         assert!(a.join("IMG_2.xmp").is_file());
         for (name, is) in [
             ("a.xmp", true),
@@ -4014,7 +4091,7 @@ mod tests {
                 permanent: false,
                 held: false,
                 movie: None,
-                alone: false,
+                along: Along::default(),
                 asked: None,
                 batch: 1,
             };

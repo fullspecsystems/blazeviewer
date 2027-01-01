@@ -235,7 +235,7 @@ impl AppCore {
                     .is_some_and(Option::is_some),
             seen: None,
             movie: None,
-            alone: false,
+            along: Default::default(),
             asked,
             batch: id,
         };

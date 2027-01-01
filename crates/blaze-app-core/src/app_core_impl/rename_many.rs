@@ -7,6 +7,7 @@ use super::*;
 use crate::batch::What;
 use crate::file_stamp::Asked;
 use crate::folder_work::{outermost, Moved};
+use crate::quick_sort::Along;
 use crate::rename_batch::{Answer, Outcome, Question, Unit};
 use crate::rename_desk::{Desk, Plan};
 use crate::rename_list::Left;
@@ -26,8 +27,8 @@ pub struct RenameMany {
     desk: Option<Desk>,
     /// The files and folders it's about, and what was asked last, for when something has happened to them.
     of: (Vec<PathBuf>, Vec<PathBuf>),
-    /// Only those get new names, and nothing that belongs to them ([`AppCore::sees_all_files`] when the command was given).
-    along: crate::quick_sort::Along,
+    /// What gets a new name with them ([`AppCore::along`] when the command was given).
+    pub(super) along: Along,
     asked: Option<(Way, Extras)>,
     /// The last plan that the host was told about.
     seen: u64,
@@ -142,16 +143,12 @@ impl RenameMany {
 impl AppCore {
     /// The dialog for these files and folders. The host shows it as long as there's a [`rename_plan`](Self::rename_plan).
     pub fn rename_many(&mut self, files: Vec<PathBuf>, folders: Vec<PathBuf>) {
-        self.rename_these(files, folders, self.sees_all_files());
+        let along = self.along(&files);
+        self.rename_these(files, folders, along);
     }
 
-    /// `exactly`: nothing else gets such a name along with them. It's decided when the command is given, and stays.
-    pub(super) fn rename_these(
-        &mut self,
-        mut files: Vec<PathBuf>,
-        mut folders: Vec<PathBuf>,
-        exactly: bool,
-    ) {
+    /// `along`: what else gets such a name with them. It's decided when the command is given, and stays.
+    fn rename_these(&mut self, mut files: Vec<PathBuf>, mut folders: Vec<PathBuf>, along: Along) {
         outermost(&mut files, &mut folders);
         files.retain(|f| blaze_source::photo_library_of(f).is_none());
         let why = match folders.iter().find_map(|f| self.folder_stays(f)) {
@@ -167,8 +164,6 @@ impl AppCore {
         }
         let offset = std::sync::Arc::new(crate::dates::local_offset);
         let of = (files.clone(), folders.clone());
-        let these: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-        let along = self.along(exactly, &these);
         // In its window there may be other files, and now it's about these.
         let last = self.rename_many.desk.as_ref().map(|d| d.plan().0);
         let desk = match last {
@@ -219,6 +214,7 @@ impl AppCore {
     pub(super) fn rename_shown(&mut self) {
         if let Some(path) = self.shown_to_rename() {
             let asked = Asked::about(vec![path.clone()], false, self.listed());
+            let asked = asked.with(self.along_from_the_viewer(&path));
             self.rename_many.naming = Some((path, asked));
             self.dialog_open = true;
             let kind = contract::DialogKind::NameFile;
@@ -230,7 +226,8 @@ impl AppCore {
     pub(super) fn advanced_rename_shown(&mut self) {
         if let Some(path) = self.shown_to_rename() {
             // By the photo it's never about Browse's rows, so what belongs to it goes along, whatever the list shows meanwhile (#414).
-            self.rename_these(vec![path], Vec::new(), false);
+            let along = self.along_from_the_viewer(&path);
+            self.rename_these(vec![path], Vec::new(), along);
         }
     }
 

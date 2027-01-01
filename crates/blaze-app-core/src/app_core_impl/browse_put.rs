@@ -3,7 +3,7 @@
 //! ask for either with a key. Undo takes it back, like every command here.
 
 use super::*;
-use crate::quick_sort::SortMode;
+use crate::quick_sort::{Along, SortMode};
 use crate::readers::Place as Drive;
 
 /// What somebody wants done with the files.
@@ -59,9 +59,9 @@ impl AppCore {
         folder: &Path,
         how: Put,
     ) -> bool {
-        self.selection.exact = Some(true);
+        self.selection.along = Some(Along::only(&files));
         let begun = self.browse_put(files, folder, how);
-        self.selection.exact = None;
+        self.selection.along = None;
         begun
     }
 

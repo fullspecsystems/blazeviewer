@@ -177,9 +177,7 @@ impl AppCore {
         (self.browse.place != Place::Deck).then_some(self.settings.browse_all_files)
     }
 
-    /// Somebody sees every file there is, so a command takes exactly what's selected (the owner, 2026-12-31). Otherwise a photo takes along what belongs to it and isn't
-    /// in the list, such as its `.xmp` or a Live Photo's movie. **The rule: nothing goes along that has a row of its own.** So a type that Blaze learns to show has to
-    /// stop being a companion.
+    /// Whether every file of the folder has a row, unless a filter or a kind hides it.
     pub(super) fn sees_all_files(&self) -> bool {
         // Among the checked files only those are listed, and nothing that's beside them.
         self.browse_visible()
@@ -188,34 +186,40 @@ impl AppCore {
                 || self.all_files().is_some() && self.browse_lists().others)
     }
 
-    /// Whether the list shows every file beside this one. What Browse lists somewhere else, or behind Tab, says nothing about it.
-    pub(super) fn sees_all_beside(&self, file: &Path) -> bool {
-        let folder = file.parent();
-        let listed = matches!(&self.browse.place, Place::Folder(f) if Some(f.as_path()) == folder)
-            || self.browse.open.iter().any(|f| Some(f.as_path()) == folder);
-        listed && self.browse_on_screen() && self.sees_all_files()
+    /// What goes along with these files, for a command that's given now. **The rule: nothing does that has a row of its own** on the screen and isn't one of them (the
+    /// owner, 2026-12-31). So a type that Blaze learns to show has to stop being a companion. Whether all files are listed says too little: with a filter, for only one
+    /// kind, in the grid or for another folder nobody sees the `.xmp` or the Live Photo's movie that stayed behind (Codex, Giz and Fabio, 2027-01-01).
+    pub(super) fn along(&self, files: &[PathBuf]) -> crate::quick_sort::Along {
+        let rows = self.browse_rows().filter(|_| self.browse_on_screen());
+        let rows = rows.into_iter().flat_map(|rows| {
+            let listing = rows.listing();
+            let file = move |&entry: &usize| {
+                let listing = listing?;
+                listing.item(entry).and_then(|_| listing.path(entry))
+            };
+            rows.entries.iter().filter_map(file)
+        });
+        crate::quick_sort::Along::beside(files, rows).but(&self.texts_by_themselves(files))
     }
 
-    /// What goes along with these files, for a command that's given now. `exactly`: somebody sees every file there is.
-    pub(super) fn along(&self, exactly: bool, files: &[&Path]) -> crate::quick_sort::Along {
-        use crate::quick_sort::{begins, may_belong, Along};
-        let all: HashSet<&Path> = files.iter().copied().collect();
-        if exactly {
-            let chosen = Arc::new(files.iter().map(|f| f.to_path_buf()).collect());
-            return Along {
-                exactly,
-                chosen,
-                ..Default::default()
-            };
-        }
+    /// The same for the photo on screen. Browse's rows don't matter there: who sorts in the viewer means the photo with all of it (the owner, 2027-01-01).
+    pub(super) fn along_from_the_viewer(&self, file: &Path) -> crate::quick_sort::Along {
+        let file = [file.to_path_buf()];
+        crate::quick_sort::Along::default().but(&self.texts_by_themselves(&file))
+    }
+
+    /// The texts in the viewer that are called like one of these files, and aren't one of them.
+    fn texts_by_themselves(&self, files: &[PathBuf]) -> Vec<PathBuf> {
+        use crate::quick_sort::{begins, may_belong};
         // A photo and its notes can be in the viewer as two files: somebody has picked both. In a folder they're one, also when somebody has
         // opened the notes or a Live Photo's movie by themselves just now, which then has a place beside its photo for a while.
         // Files that were opened together with a folder have been picked as well.
         let picked = match self.can_read_again().is_empty() {
             true => None,
-            false if self.browse.together.is_empty() => return Along::default(),
+            false if self.browse.together.is_empty() => return Vec::new(),
             false => Some(&self.browse.together),
         };
+        let all: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
         let name = |path: &Path| Some(begins(path.file_name()?.to_str()?));
         let alike: HashSet<String> = files.iter().filter_map(|f| name(f)).collect();
         let all_of_it = (0..self.source.len()).filter(|_| picked.is_none());
@@ -244,10 +248,7 @@ impl AppCore {
             // Only a text is ever a file of its own. An `.xmp` or a Live Photo's movie isn't, whoever put it in.
             .filter(|p| is_a_text(p))
             .map(Path::to_path_buf);
-        Along {
-            apart: Arc::new(apart.collect()),
-            ..Default::default()
-        }
+        apart.collect()
     }
 
     /// What's said when there are no rows, and whether there are files to list that Blaze can't show.

@@ -133,12 +133,12 @@ impl AppCore {
 
     /// Before several are asked about: what they are, and on Windows which of them have a Recycle Bin. `first`: somebody has looked at them already.
     pub(super) fn about_to_trash(&self, files: &[PathBuf], first: Option<Asked>) -> Asked {
-        let exact = first.as_ref().map(Asked::is_exact);
+        let along = first.as_ref().map(|f| f.along().clone());
         let asked = match cfg!(any(windows, test)) {
             true => Asked::about_bins(files.to_vec(), first, self.listed()),
             false => first.unwrap_or_else(|| Asked::about(files.to_vec(), false, self.listed())),
         };
-        asked.exactly(exact.unwrap_or_else(|| files.iter().all(|f| self.is_meant_alone(f))))
+        asked.with(along.unwrap_or_else(|| self.along(files)))
     }
 
     /// "Move 3 photos to the Recycle Bin? Undo brings them back" is only true for those whose drive has one (Armin, 2026-12-31: a share has none). The others are asked
@@ -305,7 +305,8 @@ impl AppCore {
         let refused: Vec<PathBuf> = nobin.into_iter().map(|(_, path)| path).collect();
         let (many, name) = match &refused[..] {
             [one] => {
-                let movie = asked.was(one).movie.filter(|_| !asked.is_exact());
+                let movie = asked.was(one).movie;
+                let movie = movie.filter(|(movie, _)| asked.along().takes(movie));
                 (false, refused_name(one, movie.as_ref().map(|m| &*m.0)))
             }
             all => (true, count(all.len(), photos)),
@@ -321,15 +322,6 @@ impl AppCore {
             no_trash: true,
         };
         self.ask_once_known(asked, Then::Ask(question));
-    }
-
-    /// Whether exactly this file is meant, and nothing that belongs to it: somebody sees all of them beside it. Checked files can be in several folders, and
-    /// the list may show another one.
-    fn is_meant_alone(&self, path: &Path) -> bool {
-        match self.selection.for_rows {
-            true => self.sees_all_files(),
-            false => self.sees_all_beside(path),
-        }
     }
 
     /// Every checked file goes to the folder of Quick Sort slot `index` (from 0).
@@ -440,10 +432,13 @@ impl AppCore {
         let on_screen = self.playlist.current().and_then(|i| self.source.path(i));
         let on_screen = on_screen.filter(|p| files.iter().any(|f| f.1 == *p));
         // As it was when the command was given: the list can show something else by now.
-        let given = asked.as_ref().map(Asked::is_exact).or(self.selection.exact);
-        let alone = |path: &Path| given.unwrap_or_else(|| self.is_meant_alone(path));
-        let (alone, others): (HashSet<&Path>, HashSet<&Path>) =
-            (files.iter().map(|f| f.1.as_path())).partition(|path| alone(path));
+        let given = asked.as_ref().map(|a| a.along().clone());
+        let along = given
+            .or_else(|| self.selection.along.clone())
+            .unwrap_or_else(|| {
+                let files: Vec<PathBuf> = files.iter().map(|f| f.1.clone()).collect();
+                self.along(&files)
+            });
         let on_screen = on_screen.map(Path::to_path_buf);
         let show = match self.selection.for_rows {
             true => Show::OnScreen(on_screen.clone()),
@@ -452,28 +447,18 @@ impl AppCore {
         if let Some(b) = self.selection.batches.last_mut() {
             b.show = show;
             b.checked = checked;
-            b.exactly = others.is_empty();
+            b.takes = along.clone();
             // Nothing else starts while paths change that it would go by.
             b.names |= leaves && !folders.is_empty();
             if leaves {
                 b.taken = files.iter().filter_map(|&(i, _)| i).collect();
             }
         }
-        let chosen: Vec<&Path> = files.iter().map(|f| f.1.as_path()).collect();
-        let copied = self.selection.along.clone();
-        let along = |exactly: bool| match &copied {
-            Some(along) => along.clone(),
-            None => self.along(exactly, &chosen),
-        };
-        let exactly = (!alone.is_empty()).then(|| along(true));
-        let with_theirs = (!others.is_empty()).then(|| along(false));
         for (index, path) in &files {
             let (index, path) = (*index, path.clone());
-            let alone = alone.contains(path.as_path());
-            let along = if alone { &exactly } else { &with_theirs };
             let work = match (&what, &folder) {
                 (What::File { to, mode, .. }, Some(folder)) => SortWork::File(SortJob {
-                    along: along.clone().unwrap_or_default(),
+                    along: along.clone(),
                     index,
                     src: path,
                     dest_dir: folder.clone(),
@@ -492,7 +477,7 @@ impl AppCore {
                     held: held.is_some() && held == index,
                     seen: None,
                     movie: None,
-                    alone,
+                    along: along.clone(),
                     asked: asked.clone(),
                     path,
                     batch: id,
@@ -615,7 +600,7 @@ impl AppCore {
             companions_left: 0,
             kept: Vec::new(),
             undo_place: self.undo_stack.reserve(),
-            exactly: false,
+            takes: Default::default(),
             from_trash: false,
             elsewhere: false,
             since: self.now,
@@ -1085,7 +1070,7 @@ impl AppCore {
                 };
                 (r.path, was)
             });
-            self.selection.asked = Some(Asked::known(was).exactly(b.exactly));
+            self.selection.asked = Some(Asked::known(was).with(b.takes.clone()));
             self.dialog_open = true;
             self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
                 name,

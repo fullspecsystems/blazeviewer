@@ -299,7 +299,7 @@ impl AppCore {
         let all = files.iter().chain(&folders).cloned().collect();
         let asked = crate::file_stamp::Asked::about(all, false, self.listed());
         ToTrash {
-            asked: asked.exactly(self.sees_all_files()),
+            asked: asked.with(self.along(&files)),
             files,
             folders,
         }
@@ -428,7 +428,7 @@ impl AppCore {
         let asked = crate::file_stamp::Asked::about(vec![path.clone()], false, self.listed());
         Some(Named {
             folder: listing.folder(spot.entry).is_some(),
-            asked: asked.exactly(self.sees_all_files()),
+            asked: asked.with(self.along(std::slice::from_ref(&path))),
             path,
         })
     }

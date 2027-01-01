@@ -61,7 +61,10 @@ impl AppCore {
         let id = self.next_batch();
         self.open_batch(id, What::Rename, 1, is_picture(path));
         let job = SortJob {
-            along: self.along(asked.as_ref().is_some_and(Asked::is_exact), &[path]),
+            along: match &asked {
+                Some(asked) => asked.along().clone(),
+                None => self.along_from_the_viewer(path),
+            },
             index,
             src: path.to_path_buf(),
             dest_dir: folder,

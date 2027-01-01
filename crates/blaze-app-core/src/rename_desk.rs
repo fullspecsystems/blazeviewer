@@ -57,7 +57,7 @@ pub struct Desk {
 
 impl Desk {
     /// For these files and folders, in the order they're listed. Nothing in one of the folders is among the files.
-    pub fn open(
+    pub(crate) fn open(
         files: Vec<PathBuf>,
         folders: Vec<PathBuf>,
         along: Along,
@@ -68,7 +68,7 @@ impl Desk {
     }
 
     /// The same once more, after something has happened to them: what isn't there any more is left out. Its plans count on from this number.
-    pub fn again(
+    pub(crate) fn again(
         files: Vec<PathBuf>,
         folders: Vec<PathBuf>,
         along: Along,
@@ -280,10 +280,7 @@ impl Planner {
                 alike.entry(begins(name)).or_default().push(name.clone());
             }
             let mut goes: HashSet<String> = HashSet::new();
-            for &n in files
-                .iter()
-                .filter(|&&n| !along.exactly && !self.files[n].is_folder)
-            {
+            for &n in files.iter().filter(|&&n| !self.files[n].is_folder) {
                 let Some(name) = self.paths[n].file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };

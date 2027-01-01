@@ -1169,11 +1169,11 @@ fn what_was_opened_by_itself_still_belongs_to_its_photo() {
     let paths = ["live.heic", "live.mov", "live.xmp", "a.jpg"].map(|n| root.join("trip").join(n));
     core.scan_root = Some(root.join("trip"));
     core.source = Arc::new(FsSource::new(paths.to_vec()));
-    let along = core.along(false, &[&paths[0]]);
+    let along = core.along(&paths[..1]);
     assert!(along.takes(&paths[1]) && along.takes(&paths[2]));
     // Also among files that somebody has picked one by one.
     core.scan_root = None;
-    let along = core.along(false, &[&paths[0]]);
+    let along = core.along(&paths[..1]);
     assert!(along.takes(&paths[1]) && along.takes(&paths[2]));
 }
 
@@ -1215,10 +1215,8 @@ fn paste_means_what_was_copied_then() {
 /// The window for new names is open, and the folder gets another name meanwhile. The notes beside the photo are still not what somebody has asked about.
 #[test]
 fn the_rename_window_remembers_what_stays_when_the_folder_is_renamed() {
-    let mut along = crate::quick_sort::Along {
-        apart: Arc::new([PathBuf::from("/A/dog.txt")].into()),
-        ..Default::default()
-    };
+    let notes = [PathBuf::from("/A/dog.txt")];
+    let mut along = crate::quick_sort::Along::default().but(&notes);
     let new = |p: &Path| Some(Path::new("/B").join(p.strip_prefix("/A").ok()?));
     along.follow(new);
     assert!(!along.takes(Path::new("/B/dog.txt")) && along.takes(Path::new("/B/dog.xmp")));

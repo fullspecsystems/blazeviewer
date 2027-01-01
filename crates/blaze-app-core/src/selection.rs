@@ -121,10 +121,8 @@ pub struct Selection {
     pub(crate) for_rows: bool,
     /// It's a Paste, so a file that's copied into its own folder gets a second one beside it.
     pub(crate) twins: bool,
-    /// The files come from another program, so it's about exactly those. Nothing else goes along that nobody has chosen there, such as a Live Photo's movie: that
-    /// would be a surprise (the owner, 2026-12-30). `None`: it goes by what the list shows now.
-    pub(crate) exact: Option<bool>,
-    /// What goes along with the files of this command, if that was decided before.
+    /// What goes along, where that isn't decided by what the list shows now: for files from another program exactly those, and for a Paste it's what was in sight at
+    /// the Copy.
     pub(crate) along: Option<crate::quick_sort::Along>,
     /// Single files that a command or an Undo is about right now, and that were checked: they are again when they're where they were.
     pub(crate) check_again: HashSet<std::path::PathBuf>,

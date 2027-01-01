@@ -6,6 +6,7 @@
 //! somebody was asked.
 
 use crate::browse_folder::Listing;
+use crate::quick_sort::Along;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -254,9 +255,8 @@ pub struct Asked(
     Arc<AtomicUsize>,
     /// And how many there are to look at.
     usize,
-    /// The command is about exactly these, and nothing goes along that belongs to one of them. That's decided when it's given, and stays, whatever the list shows by the
-    /// time the work begins (task #414).
-    bool,
+    /// What goes along that belongs to one of them. That's decided when the command is given, and stays, whatever the list shows by the time the work begins (task #414).
+    Along,
 );
 
 /// Two outcomes or plans that are the same otherwise are the same, whenever somebody has looked at their files.
@@ -296,8 +296,8 @@ impl Asked {
         first: Option<Asked>,
         listed: Option<Listing>,
     ) -> Self {
-        let exact = first.as_ref().is_some_and(Self::is_exact);
-        let asked = Self(Default::default(), Default::default(), paths.len(), exact);
+        let along = first.as_ref().map(|f| f.3.clone()).unwrap_or_default();
+        let asked = Self(Default::default(), Default::default(), paths.len(), along);
         let (cell, looked) = (asked.0.clone(), asked.1.clone());
         let look = move || {
             // All files of a folder are on one drive, and asking thousands of times about that takes a while.
@@ -373,17 +373,17 @@ impl Asked {
             Arc::new(OnceLock::from(all)),
             Arc::new(AtomicUsize::new(count)),
             count,
-            false,
+            Along::default(),
         )
     }
 
     /// See the field.
-    pub(crate) fn exactly(self, exact: bool) -> Self {
-        Self(self.0, self.1, self.2, exact)
+    pub(crate) fn with(self, along: Along) -> Self {
+        Self(self.0, self.1, self.2, along)
     }
 
-    pub(crate) fn is_exact(&self) -> bool {
-        self.3
+    pub(crate) fn along(&self) -> &Along {
+        &self.3
     }
 
     /// Whether somebody has looked. No question comes up before that: a Yes to it would be about whatever is there by then.

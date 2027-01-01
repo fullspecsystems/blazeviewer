@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::browse::Place;
-use crate::quick_sort::SortMode;
+use crate::quick_sort::{Along, SortMode};
 
 impl AppCore {
     /// The selected files and folders, for Paste. `cut`: Explorer's Cut, so that Paste moves them. Until then nothing happens to them.
@@ -46,8 +46,7 @@ impl AppCore {
         let files: Vec<PathBuf> = files.into_iter().map(marked).collect();
         self.browse.copied = files.clone();
         // What belongs to them is decided now. The viewer and the list can show something else by the time they're pasted.
-        let these: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-        self.browse.copied_along = self.along(self.sees_all_files(), &these);
+        self.browse.copied_along = self.along(&files);
         self.forget_other_copies();
         let toast = format!("{} {what}", if cut { "Cut" } else { "Copied" });
         self.effects.push(contract::CoreEffect::WriteClipboard(
@@ -125,11 +124,12 @@ impl AppCore {
         };
         let before = self.selection.batches.len();
         self.selection.twins = true;
-        self.selection.exact = Some(!ours || self.browse.copied_along.exactly);
-        self.selection.along = ours.then(|| self.browse.copied_along.clone());
+        self.selection.along = Some(match ours {
+            true => self.browse.copied_along.clone(),
+            false => Along::only(&files),
+        });
         self.sort_all(files, folders, folder, mode);
-        (self.selection.twins, self.selection.exact) = (false, None);
-        self.selection.along = None;
+        (self.selection.twins, self.selection.along) = (false, None);
         self.selection.batches.len() > before
     }
 }
