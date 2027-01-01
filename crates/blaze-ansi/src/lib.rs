@@ -195,6 +195,10 @@ pub struct Art {
 
 /// Reads a scene file. `format` is what its name says.
 pub fn open(format: Format, bytes: &[u8], limits: &Limits) -> Result<Art, Error> {
+    // Limits that allow nothing allow no picture. (A width of none made a reader panic.)
+    if limits.max_columns == 0 || limits.max_cells == 0 {
+        return Err(Error::TooLarge);
+    }
     let (sauce, end) = sauce::find(bytes);
     let body = &bytes[..end];
     let told = sauce
@@ -692,6 +696,67 @@ mod tests {
         let art = open_as(Format::Tundra, &narrow);
         assert_eq!((art.grid.width(), art.grid.height()), (3, 2));
         assert_eq!(art.grid.text(), " ab\nc\n");
+    }
+
+    /// Limits that allow no column or no cell give no picture, of any kind of file, and an
+    /// Artworx file's 80 columns need 80 to be allowed. Nothing panics.
+    #[test]
+    fn limits_that_allow_nothing_give_nothing() {
+        use crate::editors::tests::{adf, idf, tundra};
+        let artworx = adf(&OWN, [0; 16], &[b'x', 7]);
+        let mut xbin = xbin::header(2, 1, 16, 0);
+        xbin.extend(b"a\x07b\x07");
+        let files = [
+            (Format::Ansi, b"art".to_vec()),
+            (Format::Text, b"text".to_vec()),
+            (Format::Bin, b"a\x07b\x07".to_vec()),
+            (Format::Xbin, xbin),
+            (Format::Adf, artworx.clone()),
+            (Format::Idf, idf(2, &[b'a', 7], [0; 16], &OWN)),
+            (Format::Tundra, tundra(b"abc")),
+        ];
+        for nothing in [(0, 100), (100, 0), (0, 0)] {
+            let limits = Limits {
+                max_columns: nothing.0,
+                max_cells: nothing.1,
+            };
+            for (format, file) in &files {
+                assert_eq!(
+                    open(*format, file, &limits).err(),
+                    Some(Error::TooLarge),
+                    "{format:?}"
+                );
+                assert!(Playback::new(*format, file, &limits).is_none());
+            }
+        }
+        // One column is a limit like any other.
+        let narrow = Limits {
+            max_columns: 1,
+            max_cells: 100,
+        };
+        assert_eq!(
+            open(Format::Tundra, &tundra(b"abc"), &narrow)
+                .unwrap()
+                .grid
+                .height(),
+            3
+        );
+        assert_eq!(
+            open(Format::Bin, b"a\x07b\x07", &narrow)
+                .unwrap()
+                .grid
+                .width(),
+            1
+        );
+        assert_eq!(
+            open(Format::Adf, &artworx, &narrow).err(),
+            Some(Error::TooLarge)
+        );
+        let just = Limits {
+            max_columns: 80,
+            max_cells: 80,
+        };
+        assert_eq!(open(Format::Adf, &artworx, &just).unwrap().grid.width(), 80);
     }
 
     /// A screen's window into a piece: the rows asked for, and blank ones past its end.

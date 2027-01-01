@@ -2,7 +2,7 @@
 //! modem's speed, the speed keys choose the modem, and the tick puts up the worker's pictures.
 
 use super::*;
-use crate::scene_play::{name, Modem, Playing, BAUDS, USUAL};
+use crate::scene_play::{name, Modem, Playing, Stage, BAUDS, USUAL};
 
 impl AppCore {
     /// The piece on screen, if it's one that can be played: scene art made of codes in the
@@ -26,6 +26,15 @@ impl AppCore {
     /// Whether a piece is being played, paused or at its end: its screen is what's shown.
     pub(crate) fn scene_art_playing(&self) -> bool {
         self.scene_art.play.is_some()
+    }
+
+    /// Whether the screen of a piece that's being played is what's on screen, in place of its
+    /// still picture. Whoever comes back to the same item has to put the still back.
+    pub(crate) fn scene_art_screen_is_up(&self) -> bool {
+        self.scene_art
+            .play
+            .as_ref()
+            .is_some_and(|play| play.showing)
     }
 
     /// Whether bytes are arriving right now: the toolbar shows Pause then.
@@ -69,14 +78,27 @@ impl AppCore {
         let Some(fit) = self.fit else {
             return false;
         };
-        let window = self.content_insets.content(fit.max_width, fit.max_height);
+        // The screen is drawn for the view the piece is in: a turned piece's screen is turned
+        // with it, so it's made for the window's other way round, and with Original it has the
+        // piece's own size.
+        let (width, height) = self.content_insets.content(fit.max_width, fit.max_height);
+        let stage = Stage {
+            window: match self.view.rotation.swaps_axes() {
+                true => (height, width),
+                false => (width, height),
+            },
+            own_size: self.view.mode == ScaleMode::Original,
+        };
         let baud = BAUDS[self.scene_baud()];
+        let source = Arc::clone(&self.source);
         self.scene_art.play = Some(Playing {
             item,
-            modem: Modem::start(Arc::clone(&self.source), item, window, baud),
+            modem: Modem::start(&self.scene_art.readers, source, item, stage, baud),
             paused: false,
             done: false,
             showing: false,
+            view: self.view,
+            before: self.view,
             key: self.scene_play_key(),
             over: self.last_present,
         });
@@ -115,17 +137,14 @@ impl AppCore {
     pub(super) fn tick_scene_play(&mut self, now: Instant) -> Option<Instant> {
         let play = self.scene_art.play.as_ref()?;
         let item = play.item;
-        let view = &self.view;
-        let untouched = view.mode == ScaleMode::Fit
-            && view.zoom == 1.0
-            && view.pan == [0.0, 0.0]
-            && view.room.is_none()
-            && view.rotation == Rotation::default();
+        // Once its screen is up, the view is the one that was set for it. Until then the still
+        // picture is there, and may be looked at as anybody likes.
+        let untouched = !play.showing || self.view == play.view;
         let as_started = self.displayed_item == Some(item)
             && self.target_item.is_none_or(|target| target == item)
             && play.key == self.scene_play_key()
             && play.over == self.last_present
-            && (untouched || !play.showing);
+            && untouched;
         if !as_started {
             self.stop_scene_play();
             return None;
@@ -139,11 +158,18 @@ impl AppCore {
             let first = !play.showing;
             (play.showing, play.done) = (true, frame.done);
             if first {
-                // The screen's picture has a shape of its own. It's fitted whole, in the
-                // middle, and a long piece's room and place no longer apply.
+                // The screen's picture has a shape of its own: nothing is zoomed or moved, and
+                // a long piece's room and place no longer apply. The scale and the turn stay
+                // as they were chosen, as the screen was made for them. What the view was
+                // comes back with the still picture.
                 self.stop_scene_blink();
+                let before = self.view;
                 self.view.room = None;
                 (self.view.zoom, self.view.pan) = (1.0, [0.0, 0.0]);
+                let view = self.view;
+                if let Some(play) = self.scene_art.play.as_mut() {
+                    (play.before, play.view) = (before, view);
+                }
                 self.push_view();
             }
             let srgb = render_color(&blaze_decode::ColorTransform::srgb());
@@ -166,8 +192,22 @@ impl AppCore {
             && self.target_item.is_none_or(|target| target == play.item)
             && play.over == self.last_present;
         if play.showing && stays {
-            self.reland_current_still();
+            self.put_the_still_back(&play);
         }
+    }
+
+    /// Puts the still picture of a piece back where its screen was, with the view it had
+    /// before. With another scale or turn by now, that view no longer fits, and the still is
+    /// framed afresh.
+    fn put_the_still_back(&mut self, play: &Playing) {
+        let same_frame =
+            self.view.mode == play.view.mode && self.view.rotation == play.view.rotation;
+        if same_frame {
+            self.compare_carry = Some((play.before.zoom, play.before.pan));
+        }
+        self.reland_current_still();
+        // If the still wasn't at hand, it's framed when it comes, and not by what's left here.
+        self.compare_carry = None;
     }
 }
 
@@ -199,9 +239,9 @@ mod tests {
     /// A picture's size, and whether its first and its last row have anything in them.
     type Picture = ((u32, u32), [bool; 2]);
 
-    /// What was put on screen outside the ring.
+    /// What was put on screen outside the ring, and how often the ring's own picture was bound.
     #[derive(Default)]
-    struct Shown(Mutex<Vec<Picture>>);
+    struct Shown(Mutex<Vec<Picture>>, Mutex<usize>);
 
     struct Screen(Arc<Shown>);
 
@@ -244,6 +284,7 @@ mod tests {
             true
         }
         fn present_slot(&mut self, _: usize, _: blaze_core::SlotIdentity) -> bool {
+            *self.0 .1.lock().unwrap() += 1;
             true
         }
         fn surface_size(&self) -> (u32, u32) {
@@ -495,6 +536,100 @@ mod tests {
         core.last_present = Some(core.now + Duration::from_secs(1));
         assert_eq!(core.tick_scene_play(core.now), None);
         assert!(!core.scene_art_playing());
+    }
+
+    /// The piece's still picture in the ring, as after it was presented from there, in a deck
+    /// of this one item.
+    fn alone_in_its_deck(core: &mut AppCore) {
+        core.playlist = blaze_core::Playlist::new(1, 0).with_cursor(0);
+        core.ring = blaze_core::ResidentRing::new(4);
+        let rep = core.display_rep();
+        let kept = core.ring.reserve(0, core.content_gen, rep, &[0]).unwrap();
+        assert!(core.ring.mark_resident(0, kept.slot, core.content_gen, rep));
+        core.ring.set_displayed(kept.slot);
+        core.target_item = Some(0);
+        core.presented_epoch = Some(core.epoch);
+        core.presented_kind = Some(core.display_kind());
+    }
+
+    /// In a deck of one piece, Next comes back to it. The half-played screen mustn't stay
+    /// there with nobody playing it: the still picture is put back. (Codex, 2027-01-01.)
+    #[test]
+    fn next_in_a_deck_of_one_puts_the_still_picture_back() {
+        let (mut core, shown) = core_showing("a.ans", piece(2000));
+        alone_in_its_deck(&mut core);
+        core.scene_art.baud = Some(0);
+        core.dispatch_action(Action::PlayPause);
+        until(&mut core, |core| {
+            core.scene_art.play.as_ref().is_some_and(|p| p.showing)
+        });
+        assert_eq!(*shown.1.lock().unwrap(), 0);
+        core.dispatch_action(Action::Next);
+        assert!(!core.scene_art_playing());
+        assert_eq!(
+            *shown.1.lock().unwrap(),
+            1,
+            "the ring's picture is bound again"
+        );
+    }
+
+    /// With Original or Fill chosen, or a piece that's turned, it plays as well: the view it
+    /// plays in is the one it compares with, not Fit. (Codex, 2027-01-01.)
+    #[test]
+    fn it_plays_with_any_scale_and_when_turned() {
+        for (mode, turned) in [
+            (ScaleMode::Original, false),
+            (ScaleMode::Fill, false),
+            (ScaleMode::Fit, true),
+        ] {
+            let (mut core, _) = core_showing("a.ans", piece(2000));
+            core.view.mode = mode;
+            if turned {
+                core.rotations.insert(0, Rotation::default().cw());
+                core.view_for(0);
+            }
+            core.scene_art.baud = Some(0);
+            core.dispatch_action(Action::PlayPause);
+            until(&mut core, |core| {
+                core.scene_art.play.as_ref().is_some_and(|p| p.showing)
+            });
+            for _ in 0..5 {
+                assert!(
+                    core.tick_scene_play(core.now).is_some(),
+                    "{mode:?}, turned {turned}: it goes on"
+                );
+            }
+            assert!(core.scene_art_playing());
+            assert_eq!(core.view.mode, mode, "the scale chosen is still chosen");
+            // And a change of the view ends it, whatever the view was.
+            core.view.zoom = 1.5;
+            assert_eq!(core.tick_scene_play(core.now), None);
+            assert!(!core.scene_art_playing());
+        }
+    }
+
+    /// The view from before comes back with the still picture: a piece that was read half way
+    /// down is there again after it was played.
+    #[test]
+    fn the_view_from_before_comes_back() {
+        let (mut core, _) = core_showing("a.ans", piece(200));
+        alone_in_its_deck(&mut core);
+        core.nav_tip.image = Some((80, 400));
+        core.pan_by_pixels(0.0, -300.0);
+        let before = core.view;
+        assert!(before.room.is_some() && before.pan[1] != 0.0);
+        core.scene_art.baud = Some(2);
+        core.dispatch_action(Action::PlayPause);
+        until(&mut core, played_out);
+        assert_ne!(core.view, before, "the screen has a view of its own");
+        // Anything that ends it: here, the look of the window's contents changes.
+        core.last_present = Some(core.now + Duration::from_secs(1));
+        core.scene_art.play.as_mut().unwrap().over = core.last_present;
+        core.epoch += 1;
+        assert_eq!(core.tick_scene_play(core.now), None);
+        assert!(!core.scene_art_playing());
+        assert_eq!((core.view.pan, core.view.zoom), (before.pan, before.zoom));
+        assert_eq!(core.view.room, before.room);
     }
 
     /// A screen's memory has no order in time: P isn't taken, and the speed keys neither.

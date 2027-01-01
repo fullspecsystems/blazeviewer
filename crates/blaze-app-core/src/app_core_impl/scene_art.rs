@@ -143,12 +143,20 @@ impl AppCore {
         }
         let shown = self.last_present;
         let blink = self.scene_art.blink.get_or_insert_with(|| {
-            // Made once, off the window's thread: the file is read and drawn twice.
+            // Made once, off the window's thread: the file is read and drawn twice. One of
+            // the readers does it, so that pieces on a drive that has stopped answering don't
+            // each leave a thread behind, and not at all if the piece is gone by then.
             let (tx, rx) = std::sync::mpsc::channel();
             let (source, fit) = (Arc::clone(&self.source), self.fit);
-            std::thread::spawn(move || {
-                let _ = tx.send(crate::scene_art::halves(source.as_ref(), item, fit));
-            });
+            let off = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let gone = Arc::clone(&off);
+            let place = crate::readers::Place::of_item(&source, item);
+            self.scene_art
+                .readers
+                .run(place, Arc::clone(&off), move || {
+                    let made = crate::scene_art::halves_unless(source.as_ref(), item, fit, &gone);
+                    let _ = tx.send(made);
+                });
             Blink {
                 key,
                 halves: None,
@@ -156,6 +164,7 @@ impl AppCore {
                 dark: false,
                 change_at: now + half,
                 over: shown,
+                off,
             }
         });
         if let Some(rx) = &blink.making {

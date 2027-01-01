@@ -287,7 +287,9 @@ pub(crate) fn scan_and_load<R: Read + Seek>(
     let items = entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| archive_item(e.name(), is_supported) && e.unpack() <= limits.ceiling)
+        .filter(|(_, e)| {
+            archive_item(e.name(), is_supported) && e.unpack() <= limits.ceiling_for(e.name())
+        })
         .map(|(i, _)| i)
         .collect();
     Ok((entries, items))
@@ -425,7 +427,9 @@ fn decode_solid_group<R: Read + Seek>(
             return Err(OpenError::Corrupt("RAR4 data run truncated".into()));
         }
 
-        let keep = m.indexable && archive_item(&m.name, is_supported) && m.unpack <= limits.ceiling;
+        let keep = m.indexable
+            && archive_item(&m.name, is_supported)
+            && m.unpack <= limits.ceiling_for(&m.name);
         let mut buf = Vec::new();
         if keep {
             let replaced = resident_under(latest, &m.name);

@@ -90,6 +90,12 @@ pub(crate) struct OpenLimits {
 }
 
 impl OpenLimits {
+    /// The ceiling for an entry with this name: [`Self::ceiling`], or less where the ending
+    /// says what it is and that can't be larger ([`crate::entry_ceiling`]).
+    pub(crate) fn ceiling_for(&self, name: &str) -> u64 {
+        self.ceiling.min(crate::entry_ceiling(name))
+    }
+
     /// A file preview's limits (task #172): a person is waiting on one page, so an archive
     /// that isn't plausibly a comic (10,000 entries, 1 MiB of names, 512 MiB of solid
     /// decompression, about 2 s) is refused rather than worked through. The per-entry ceiling
@@ -386,7 +392,9 @@ fn index_tar<R: Read + Seek>(
     let items = files
         .iter()
         .enumerate()
-        .filter(|(_, f)| archive_item(&f.name, is_supported) && f.size <= limits.ceiling)
+        .filter(|(_, f)| {
+            archive_item(&f.name, is_supported) && f.size <= limits.ceiling_for(&f.name)
+        })
         .map(|(i, _)| i)
         .collect();
     Ok((files, items))
@@ -444,7 +452,7 @@ fn stream_tarball<R: Read + 'static>(
             let keep = entry.header().entry_type().is_file()
                 && sane_name(&name)
                 && archive_item(&name, is_supported)
-                && size <= limits.ceiling;
+                && size <= limits.ceiling_for(&name);
             if !keep {
                 // Skip (never index) an unsupported or oversized entry — but
                 // drain it ourselves in cancellable chunks: the tar iterator
@@ -1163,6 +1171,59 @@ mod tests {
         let read = MultiFrameZstd::new(&bomb[..]).read_to_end(&mut out);
         assert!(read.is_err(), "it unpacked to {} bytes", out.len());
         assert!(out.len() <= 8);
+    }
+
+    /// A file with one of scene art's endings that's larger than any piece is something else.
+    /// An archive that's unpacked as a whole doesn't keep it: it's passed over like a file
+    /// Blaze can't show, and what it would take isn't counted against the memory there is.
+    /// A photo of that size is kept. (Codex's finding, 2027-01-01: 100 MB called `.idf` in a
+    /// 7z were unpacked before anybody asked how large a piece can be.)
+    #[test]
+    fn an_oversized_scene_file_is_passed_over() {
+        use crate::{entry_ceiling, MAX_SCENE_ENTRY_BYTES};
+        for name in ["a.ans", "b.ICE", "c.xb", "pack/d.idf", "e.Tnd"] {
+            assert_eq!(entry_ceiling(name), MAX_SCENE_ENTRY_BYTES, "{name}");
+        }
+        for name in [
+            "a.jpg",
+            "b.mkv",
+            "noending",
+            "dir.ans/photo.png",
+            "c.bin",
+            "d.adf",
+        ] {
+            assert_eq!(entry_ceiling(name), MAX_ENTRY_BYTES, "{name}");
+        }
+        let scene = |ext: &str| is_img(ext) || matches!(ext, "ans" | "idf");
+        let large = vec![0u8; MAX_SCENE_ENTRY_BYTES as usize + 1];
+        let just = &large[..MAX_SCENE_ENTRY_BYTES as usize];
+        let tar = tar_bytes(&[
+            ("large.idf", &large),
+            ("just.ans", just),
+            ("small.ans", b"art"),
+            ("large.jpg", &large),
+        ]);
+        let names = |src: &TarSource| {
+            (0..src.len())
+                .map(|i| src.name(i).to_string())
+                .collect::<Vec<_>>()
+        };
+        let kept = ["just.ans", "large.jpg", "small.ans"];
+        // A plain tar is read where its files are, and lists only what it would read.
+        let plain = write_file("scene-ceiling", "tar", &tar);
+        let src = TarSource::open_tar(&plain, scene, None).unwrap();
+        assert_eq!(names(&src), kept);
+        // A compressed one is unpacked into memory: all but the one that's too large, within a
+        // budget that has no room for it.
+        let packed = write_file("scene-ceiling", "tar.gz", &gz(&tar));
+        let budget = (just.len() + large.len() + 3) as u64;
+        let src =
+            TarSource::open_compressed(&packed, ArchiveKind::TarGz, scene, None, budget).unwrap();
+        assert_eq!(names(&src), kept);
+        assert_eq!(src.bytes(2).unwrap(), b"art");
+        for path in [plain, packed] {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// A plain tar (in memory) from (name, bytes) file entries.

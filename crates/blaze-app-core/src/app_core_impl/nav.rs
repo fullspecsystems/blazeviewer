@@ -392,8 +392,10 @@ impl AppCore {
         // Motion on screen (an animation or a Live Photo session) is replaced by the next
         // item's present; when the index doesn't change (a one-item deck) nothing would
         // replace it, so the still is put back below (task #216 plan §4.4).
+        // The screen of a piece of scene art that's being played is such motion too (task #173).
         let motion_shown = self.displayed_item.filter(|&i| {
             self.playback.is_some()
+                || self.scene_art_screen_is_up()
                 || self
                     .video
                     .as_ref()

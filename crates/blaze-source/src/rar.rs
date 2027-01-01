@@ -1023,7 +1023,9 @@ fn scan_and_load<R: Read + Seek>(
     let items = entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| archive_item(&e.name, is_supported) && e.unpack <= limits.ceiling)
+        .filter(|(_, e)| {
+            archive_item(&e.name, is_supported) && e.unpack <= limits.ceiling_for(&e.name)
+        })
         .map(|(i, _)| i)
         .collect();
     Ok((entries, items))
@@ -1210,7 +1212,9 @@ fn decode_solid_group<R: Read + Seek>(
     let mut give_up_at: Option<(usize, &'static str)> = None;
     let mut out_chunk = vec![0u8; CHUNK];
     'members: for (mi, m) in members.iter().enumerate() {
-        let keep = m.indexable && archive_item(&m.name, is_supported) && m.unpack <= limits.ceiling;
+        let keep = m.indexable
+            && archive_item(&m.name, is_supported)
+            && m.unpack <= limits.ceiling_for(&m.name);
         let mut buf = Vec::new();
         if keep {
             // A duplicate name replaces (and releases) the bytes already held

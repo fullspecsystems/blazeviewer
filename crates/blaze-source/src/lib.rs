@@ -967,7 +967,7 @@ impl ZipSource {
             // An entry that could never be read (over the per-entry RAM ceiling —
             // `bytes` would refuse it) is not indexed at all: an item that can
             // never render or play shouldn't occupy a playlist slot.
-            if entry.size() > MAX_ENTRY_BYTES {
+            if entry.size() > entry_ceiling(&name) {
                 continue;
             }
             entries.push(ZipEntry {
@@ -1279,7 +1279,7 @@ pub fn seven_z_projected_bytes(
             !f.is_directory()
                 && f.has_stream()
                 && archive_item(f.name(), &is_supported)
-                && f.size() <= MAX_ENTRY_BYTES
+                && f.size() <= entry_ceiling(f.name())
         })
         .map(|f| f.size())
         .sum();
@@ -1395,9 +1395,9 @@ impl SevenZSource {
                 // A block earns a decode only if it holds a supported entry that will
                 // actually be kept — an oversized one (over the per-entry ceiling) is
                 // drained, never indexed, so a block of nothing else stays skipped.
-                if streamed()
-                    .any(|e| archive_item(e.name(), &is_supported) && e.size() <= MAX_ENTRY_BYTES)
-                {
+                if streamed().any(|e| {
+                    archive_item(e.name(), &is_supported) && e.size() <= entry_ceiling(e.name())
+                }) {
                     *has = true;
                     total += streamed().map(|e| e.size()).sum::<u64>();
                 }
@@ -1486,7 +1486,7 @@ impl SevenZSource {
                                     // refusing the whole archive) keeps the rest viewable; the
                                     // projection (`seven_z_projected_bytes`) excludes these too.
                                     if !archive_item(entry.name(), &is_supported)
-                                        || size > MAX_ENTRY_BYTES
+                                        || size > entry_ceiling(entry.name())
                                     {
                                         if !read_cancellable(rd, size, &mut io::sink(), &cancel)? {
                                             cancel_hit.store(true, Ordering::Relaxed);
@@ -1822,6 +1822,23 @@ fn block_pack_size(archive: &SevenZArchive, bi: usize) -> u64 {
 /// resident). Oversized entries are never indexed — the item could never render —
 /// so a genuinely larger file must be extracted and opened directly.
 pub const MAX_ENTRY_BYTES: u64 = 1 << 30; // 1 GiB
+
+/// The most a piece of scene art has: 16 MB (`blaze_decode::MAX_SCENE_BYTES`, which this crate
+/// doesn't see. A test in `blaze-app-core` keeps the two, and the list of endings, in step).
+pub const MAX_SCENE_ENTRY_BYTES: u64 = 16 << 20;
+
+/// The most bytes an entry with this name may have to be kept: [`MAX_ENTRY_BYTES`], and far
+/// less where its ending says what it is and that can't be larger. A file of 100 MB called
+/// `.idf` is no picture for a text screen, and an archive that's unpacked as a whole (7z, RAR,
+/// tar, a disc) mustn't keep it in memory to find that out (task #173).
+pub fn entry_ceiling(name: &str) -> u64 {
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    let scene = ["ans", "ice", "xb", "idf", "tnd"];
+    match scene.iter().any(|e| e.eq_ignore_ascii_case(ending)) {
+        true => MAX_SCENE_ENTRY_BYTES,
+        false => MAX_ENTRY_BYTES,
+    }
+}
 
 /// Read up to `size` bytes from `rd` into `out` in chunks, checking `cancel` between
 /// chunks so a large entry aborts within one chunk's latency rather than only at the
@@ -2872,6 +2889,21 @@ mod tests {
         );
         let projected = seven_z_projected_bytes(&z, None, is_img).unwrap();
         assert_eq!(projected, 12, "sum of the three 4-byte images");
+        let _ = std::fs::remove_file(&z);
+    }
+
+    /// The 7z of Codex's finding (2027-01-01): a file of far more than any piece of scene art
+    /// has, called `.idf`. It isn't unpacked into memory, isn't listed, and doesn't count in
+    /// what opening the archive will take. The piece beside it is there.
+    #[test]
+    fn seven_z_passes_over_an_oversized_scene_file() {
+        let scene = |ext: &str| is_img(ext) || matches!(ext, "ans" | "idf");
+        let large = vec![0u8; MAX_SCENE_ENTRY_BYTES as usize + 1];
+        let z = write_7z("scene", &[("large.idf", &large), ("small.ans", b"art")]);
+        assert_eq!(seven_z_projected_bytes(&z, None, scene).unwrap(), 3);
+        let src = SevenZSource::open(&z, None, scene).unwrap();
+        assert_eq!((src.len(), src.name(0)), (1, "small.ans"));
+        assert_eq!(src.bytes(0).unwrap(), b"art");
         let _ = std::fs::remove_file(&z);
     }
 
