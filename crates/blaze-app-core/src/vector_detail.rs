@@ -30,6 +30,11 @@ pub const MIN_MAGNIFY: f32 = 1.15;
 /// Drawn beyond each screen edge, as a fraction of the screen, so a small pan stays sharp.
 pub const MARGIN: f32 = 0.1;
 
+/// The same above and below a long piece of scene art, which is read by scrolling (task #173):
+/// a Page key's step is still sharp when it lands. With the window itself that's two and a half
+/// of it, which fits [`MAX_SIDE`] on a 5K screen.
+pub const MARGIN_ALONG: f32 = 0.75;
+
 /// The longest side of a redraw: within every GPU's texture limit (8192 is the common floor),
 /// so the renderer never has to shrink it. A 7680-wide screen plus its margin needs a touch
 /// more, and gets a redraw a few percent short of screen resolution.
@@ -53,6 +58,17 @@ pub fn wanted(
     screen: (u32, u32),
     insets: Insets,
 ) -> Option<Region> {
+    wanted_with(view, base, screen, insets, [MARGIN; 2])
+}
+
+/// [`wanted`] with other margins beside and above the screen: `[sideways, up and down]`.
+pub fn wanted_with(
+    view: &ViewTransform,
+    base: (u32, u32),
+    screen: (u32, u32),
+    insets: Insets,
+    margin: [f32; 2],
+) -> Option<Region> {
     if base.0 == 0 || base.1 == 0 || screen.0 == 0 || screen.1 == 0 {
         return None;
     }
@@ -70,10 +86,10 @@ pub fn wanted(
     let sw = screen.0 as f32 + around[0] + around[2];
     let sh = screen.1 as f32 + around[1] + around[3];
     let rect = [
-        -around[0] - sw * MARGIN,
-        -around[1] - sh * MARGIN,
-        screen.0 as f32 + around[2] + sw * MARGIN,
-        screen.1 as f32 + around[3] + sh * MARGIN,
+        -around[0] - sw * margin[0],
+        -around[1] - sh * margin[1],
+        screen.0 as f32 + around[2] + sw * margin[0],
+        screen.1 as f32 + around[3] + sh * margin[1],
     ];
     let uv = view.uv_of_screen_rect(base.0, base.1, screen.0, screen.1, rect)?;
     let mut w = (uv[2] - uv[0]) * base.0 as f32 * magnify;
@@ -263,6 +279,34 @@ mod tests {
             None,
             "barely magnified"
         );
+    }
+
+    /// A long piece of scene art is read by scrolling, so its redraw reaches three quarters of
+    /// a window above and below what shows, and the usual tenth to the sides.
+    #[test]
+    fn a_long_piece_is_redrawn_well_past_the_window_up_and_down() {
+        // A strip of 50 by 1,000 that a long room makes as wide as the window of 400: eight
+        // times magnified and 8,000 tall, half way down.
+        let v = ViewTransform {
+            room: Some(blaze_render::Room {
+                width: 1.0,
+                height: f32::MAX,
+                lift: 0.0,
+            }),
+            ..Default::default()
+        };
+        let (base, screen) = ((50, 1000), (400, 400));
+        let usual = wanted(&v, base, screen, Insets::default()).unwrap();
+        let long =
+            wanted_with(&v, base, screen, Insets::default(), [MARGIN, MARGIN_ALONG]).unwrap();
+        // The window is a twentieth of the piece: 0.05 of its height, around the middle.
+        let tall = |r: &Region| r.uv[3] - r.uv[1];
+        assert!((tall(&usual) - 0.05 * 1.2).abs() < 1e-3, "{usual:?}");
+        assert!((tall(&long) - 0.05 * 2.5).abs() < 1e-3, "{long:?}");
+        assert!(((long.uv[1] + long.uv[3]) / 2.0 - 0.5).abs() < 1e-3);
+        // At the screen's resolution: two and a half windows of 400.
+        assert_eq!(long.out, (400, 1000));
+        assert_eq!((long.uv[0], long.uv[2]), (0.0, 1.0));
     }
 
     #[test]

@@ -37,6 +37,78 @@ pub fn is_art_name(name: &str) -> bool {
     enabled() && blaze_decode::is_scene_extension(ending)
 }
 
+/// What the core keeps about the piece on screen.
+#[derive(Debug, Default)]
+pub struct State {
+    /// The piece that's shown whole because somebody asked for the fit. A long one is as wide
+    /// as the window otherwise.
+    pub whole: Option<usize>,
+}
+
+/// A piece is long when, as wide as the window, it's at least this many windows tall. Up to
+/// that the whole of it is easier to take in than a part.
+pub const LONG: f32 = 2.0;
+
+/// The columns a screen had: a narrower piece gets cells of the size they'd have on one, and
+/// isn't blown up to the window's width.
+const SCREEN_COLUMNS: f32 = 80.0;
+
+/// Whether long pieces fit the window's width and scroll. `BLAZE_LONG_ART=0` shows them whole
+/// like every picture, which is how it was before and what to compare with.
+pub fn long_pieces_scroll() -> bool {
+    #[cfg(test)]
+    return LONG_OFF.with(|off| !off.get());
+    #[cfg(not(test))]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("BLAZE_LONG_ART").map_or(true, |v| v != "0"))
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LONG_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Long pieces shown whole for the thread of this test, as with `BLAZE_LONG_ART=0`, until the
+/// guard drops.
+#[cfg(test)]
+pub(crate) fn long_pieces_off() -> LongOff {
+    LongOff(LONG_OFF.with(|off| off.replace(true)))
+}
+
+#[cfg(test)]
+pub(crate) struct LongOff(bool);
+
+#[cfg(test)]
+impl Drop for LongOff {
+    fn drop(&mut self) {
+        LONG_OFF.with(|off| off.set(self.0));
+    }
+}
+
+/// The room a piece gets that's much longer than the window: all of the window's width, or the
+/// share an 80-column screen would give a narrower piece, and no end downwards. `None` for a
+/// piece that isn't long, which is fitted whole like any picture.
+///
+/// `size` is what the piece is to look at in pixels, `columns` its width in characters and
+/// `screen` the part of the window the picture has.
+pub fn long_room(size: (u32, u32), columns: u32, screen: (u32, u32)) -> Option<blaze_render::Room> {
+    let (width, height) = (size.0 as f32, size.1 as f32);
+    let (screen_width, screen_height) = (screen.0 as f32, screen.1 as f32);
+    if width < 1.0 || height < 1.0 || screen_width < 1.0 || screen_height < 1.0 || columns == 0 {
+        return None;
+    }
+    let share = (columns as f32 / SCREEN_COLUMNS).min(1.0);
+    let as_wide = screen_width * share / width;
+    (height * as_wide >= screen_height * LONG).then_some(blaze_render::Room {
+        width: share,
+        // Never what stops it: the width is.
+        height: f32::MAX,
+        lift: 0.0,
+    })
+}
+
 /// The largest file that's read whole to see whether it's a screen's memory: 4,000 rows of 160
 /// columns, which is as far as `blaze_ansi::looks_like_binary_text` goes.
 const WHOLE: u64 = 4000 * 320;
@@ -50,7 +122,7 @@ static LOOKED: Mutex<Option<HashMap<PathBuf, bool>>> = Mutex::new(None);
 
 /// Looks into a `.bin` that's neither a karaoke song nor a disc, whether it's scene art: its
 /// record says so, it begins as an XBIN, or it's a screen's memory. If so it's a picture from
-/// now on. Reads at most 1.3 MB, and of a larger file 133 bytes, so only on a worker.
+/// now on. Reads at most 1.3 MB, and of a larger file 136 bytes, so only on a worker.
 pub fn look_into_bin(path: &Path) {
     if !enabled() {
         return;
@@ -302,6 +374,55 @@ mod tests {
         std::fs::write(&path, [0xDB, 0x1F].repeat(320)).unwrap();
         look_into_bin(&path);
         assert!(crate::text_file::proven::known(&path).is_none());
+    }
+
+    /// A piece that's at least two windows tall at the window's width gets that width, and a
+    /// shorter one is fitted whole.
+    #[test]
+    fn a_long_piece_gets_the_windows_width() {
+        let screen = (2560, 1440);
+        // 80 columns of 8 pixels, square: a screen of 25 rows, one of 50, and 200 rows.
+        assert_eq!(long_room((640, 400), 80, screen), None);
+        // 50 rows at four times are 3,200 pixels: more than two windows of 1,440.
+        let room = long_room((640, 800), 80, screen).unwrap();
+        assert_eq!((room.width, room.lift), (1.0, 0.0));
+        assert!(long_room((640, 3200), 80, screen).is_some());
+        // 44 rows are 2,816: just under two windows.
+        assert_eq!(long_room((640, 704), 80, screen), None);
+        // In a tall window the same piece is shown whole.
+        assert_eq!(long_room((640, 800), 80, (1000, 2000)), None);
+        for nothing in [
+            ((0, 800), 80, screen),
+            ((640, 800), 0, screen),
+            ((640, 800), 80, (0, 0)),
+        ] {
+            assert_eq!(long_room(nothing.0, nothing.1, nothing.2), None);
+        }
+    }
+
+    /// A piece narrower than a screen's 80 columns keeps the size its cells would have on one:
+    /// 40 columns get half the window. A wider one gets all of it.
+    #[test]
+    fn a_narrow_piece_isnt_blown_up_to_the_window() {
+        let room = long_room((320, 3200), 40, (2560, 1440)).unwrap();
+        assert_eq!(room.width, 0.5);
+        // At half the window's width it has to be long, too: this one is 1.4 windows then.
+        assert_eq!(long_room((320, 500), 40, (2560, 1440)), None);
+        let wide = long_room((1280, 3200), 160, (2560, 1440)).unwrap();
+        assert_eq!(wide.width, 1.0);
+    }
+
+    /// The room does what it's for: the picture is as wide as the window, or its share of it.
+    #[test]
+    fn the_room_makes_the_picture_as_wide_as_the_window() {
+        for (size, columns, want) in [((640, 6400), 80, 2560.0), ((320, 6400), 40, 1280.0)] {
+            let view = blaze_render::ViewTransform {
+                room: long_room(size, columns, (2560, 1440)),
+                ..Default::default()
+            };
+            let placed = view.placement(size.0, size.1, 2560, 1440);
+            assert!((placed.w - want).abs() < 0.5, "{} for {size:?}", placed.w);
+        }
     }
 
     #[test]

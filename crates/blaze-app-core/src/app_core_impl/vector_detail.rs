@@ -8,7 +8,9 @@
 //! non-vector item on screen) frees it.
 
 use super::*;
-use crate::vector_detail::{wanted, PictureKey, Request, Shown, ViewKey, Worker, POLL, SETTLE};
+use crate::vector_detail::{
+    wanted_with, PictureKey, Request, Shown, ViewKey, Worker, MARGIN, MARGIN_ALONG, POLL, SETTLE,
+};
 
 impl AppCore {
     /// The vector picture on screen and how it is viewed, or `None` when nothing on screen
@@ -79,11 +81,16 @@ impl AppCore {
                 now
             }
         };
-        if now < since + SETTLE || self.vector_detail.asked == Some(key) {
+        // A long piece of scene art comes on screen many times magnified, so its first redraw
+        // is asked for at once, and reaches further up and down, where it's scrolled to.
+        let long = self.long_art_on_screen();
+        let at_once = long && self.vector_detail.shown.is_none();
+        if (now < since + SETTLE && !at_once) || self.vector_detail.asked == Some(key) {
             return;
         }
         self.vector_detail.asked = Some(key);
-        let Some(region) = wanted(&key.view, key.base, key.screen, key.insets) else {
+        let margin = [MARGIN, if long { MARGIN_ALONG } else { MARGIN }];
+        let Some(region) = wanted_with(&key.view, key.base, key.screen, key.insets, margin) else {
             self.drop_vector_detail(); // back at (or near) its fit: the picture is sharp
             return;
         };
@@ -206,6 +213,8 @@ mod tests {
     struct Seen {
         detail: Option<([f32; 4], (u32, u32))>,
         sets: usize,
+        /// The picture's size, when it isn't 400 by 215.
+        image: Option<(u32, u32)>,
     }
 
     /// A renderer double presenting a 400 x 215 picture, recording the detail layer.
@@ -264,7 +273,7 @@ mod tests {
         }
         fn set_egui_overlay(&mut self, _: Option<&blaze_render::wgpu::Texture>) {}
         fn image_size(&self) -> (u32, u32) {
-            (400, 215)
+            self.0.lock().unwrap().image.unwrap_or((400, 215))
         }
         fn set_edr_headroom(&mut self, _: f32) {}
         fn hdr_surface_wants_edr(&self) -> Option<bool> {
@@ -282,9 +291,9 @@ mod tests {
             uv: [f32; 4],
             base: (u32, u32),
         ) -> bool {
-            assert_eq!(base, (400, 215));
-            assert_eq!(rgba.len(), (w * h * 4) as usize);
             let mut s = self.0.lock().unwrap();
+            assert_eq!(base, s.image.unwrap_or((400, 215)));
+            assert_eq!(rgba.len(), (w * h * 4) as usize);
             s.detail = Some((uv, (w, h)));
             s.sets += 1;
             true
@@ -331,6 +340,15 @@ mod tests {
             .into_bytes()
     }
 
+    /// A piece of scene art of 200 rows: long in any window.
+    fn piece() -> Vec<u8> {
+        let mut file = b"\x1b[1;33;44m scene \x1b[0m\r\n\xdb\xb0\xb1\xb2\x1b[200;80Hx".to_vec();
+        file.push(0x1A);
+        let record = blaze_decode::blaze_ansi::sauce::record(1, 1, [80, 200], 0b10010, "");
+        file.extend(record);
+        file
+    }
+
     impl ItemSource for Mem {
         fn len(&self) -> usize {
             NAMES.len()
@@ -342,7 +360,7 @@ mod tests {
             match i {
                 0 => Ok(plate()),
                 1 => Ok(vec![0xFF, 0xD8]),
-                2 => Ok(b"\x1b[1;33;44m scene \x1b[0m\r\n\xdb\xb0\xb1\xb2".to_vec()),
+                2 => Ok(piece()),
                 _ => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "oob")),
             }
         }
@@ -397,6 +415,34 @@ mod tests {
         core.now += SETTLE;
         core.pump_vector_detail();
         assert!(core.vector_detail.in_flight.is_none());
+    }
+
+    /// A long piece comes on screen many times magnified, at the window's width. Its sharp
+    /// redraw is asked for at once, without waiting for the view to hold still, and reaches
+    /// well past the window up and down.
+    #[test]
+    fn a_long_piece_is_redrawn_sharp_at_once() {
+        let (mut core, seen) = core_on(2);
+        let img = blaze_decode::decode_named_bytes("piece.ans", &piece(), core.fit, false).unwrap();
+        // 640 by 3,200 fitted into 400 by 400: a strip of 80 by 400.
+        assert_eq!((img.width, img.height), (80, 400));
+        seen.lock().unwrap().image = Some((img.width, img.height));
+        let meta = crate::engine::meta_for(core.source.as_ref(), 2, Path::new(""), &img);
+        core.meta_cache.insert(2, meta);
+        core.view_for(2);
+        assert!(core.long_art_on_screen());
+        core.pump_vector_detail();
+        assert!(core.vector_detail.in_flight.is_some(), "asked at once");
+        until_shown(&mut core, &seen, 1);
+        let (uv, out) = seen.lock().unwrap().detail.expect("shown");
+        // From its top: the window is an eighth of it, and three quarters of one more below.
+        assert_eq!(uv[1], 0.0);
+        assert!((uv[3] - 1.75 / 5.0).abs() < 0.01, "{uv:?}");
+        assert_eq!(out.0, 400, "at the window's width: {out:?}");
+        // Scrolled, it waits for the view to hold still like any other.
+        core.view.pan[1] -= 200.0;
+        core.pump_vector_detail();
+        assert!(core.vector_detail.in_flight.is_none(), "settling");
     }
 
     #[test]

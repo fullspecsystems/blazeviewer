@@ -218,10 +218,14 @@ impl AppCore {
             // A prepared Live Photo was made for the old fit; the instant rebind below
             // returns before the invalidation that would drop it (task #216).
             self.drop_prepared_live();
+        } else if mode == ScaleMode::Fit {
+            // Fit once more: a long piece of scene art shows whole, or goes back to its width.
+            self.switch_long_art();
         }
         self.view.mode = mode;
         self.view.zoom = 1.0;
         self.view.pan = [0.0, 0.0];
+        self.frame_long_art();
         self.push_view();
         if !changed {
             self.draw();
@@ -255,7 +259,12 @@ impl AppCore {
     /// view to push to the renderer. (Scaling mode is global and left unchanged.)
     pub fn view_for(&mut self, item: usize) -> ViewTransform {
         self.view.rotation = self.rotations.get(&item).copied().unwrap_or_default();
-        if let Some((zoom, pan)) = self.compare_carry.take() {
+        // Seeing the whole of a long piece was asked for that piece only.
+        if self.scene_art.whole.is_some_and(|whole| whole != item) {
+            self.scene_art.whole = None;
+        }
+        let carried = self.compare_carry.take();
+        if let Some((zoom, pan)) = carried {
             self.view.zoom = zoom;
             self.view.pan = pan;
         } else {
@@ -264,6 +273,10 @@ impl AppCore {
         }
         self.view.logical = self.source.logical_size(item);
         self.view.room = self.room_for(item);
+        // A long piece of scene art starts at its top (task #173), like every fresh framing.
+        if carried.is_none() {
+            self.start_long_art_at_its_top(item);
+        }
         self.view
     }
 

@@ -1045,6 +1045,8 @@ pub struct AppCore {
     pub tree_readers: crate::readers::Readers,
     /// The text file on the screen (task #173).
     pub text_view: crate::app_core_impl::text_file::TextViewing,
+    /// The piece of scene art on the screen (task #173, phase 7).
+    pub scene_art: crate::scene_art::State,
     /// Whether what's in the viewer is still in its folder, asked when Blaze comes to the front.
     pub still_there: crate::app_core_impl::still_there::StillThere,
     /// The in-flight tree-io worker (the settled `read_dir` derivation, or a Go

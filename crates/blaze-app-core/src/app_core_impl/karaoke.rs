@@ -14,10 +14,12 @@ impl AppCore {
             .is_some_and(|m| m.karaoke)
     }
 
-    /// Where an item's picture goes. A song's cover leaves room for its waveform. Everything else has the whole window, and so has karaoke.
+    /// Where an item's picture goes. A song's cover leaves room for its waveform, and a long piece of scene art gets the window's width
+    /// (task #173). Everything else has the whole window, and so has karaoke.
     pub(super) fn room_for(&self, item: usize) -> Option<blaze_render::Room> {
         let song = self.item_is_audio(item) && !self.is_karaoke(item);
         song.then(|| self.song_room())
+            .or_else(|| self.long_art_room(item))
     }
 
     pub(super) fn open_karaoke(&self, item: usize) -> Karaoke {
