@@ -3,8 +3,12 @@
 //!
 //! The shell does the work: its own data object holds the list of files (`CF_HDROP`), its drag helper makes the picture
 //! under the pointer from the control's own drag image, and `SHDoDragDrop` supplies the drop source. Nothing here asks
-//! the disk about the files: the paths are the ones the core listed. Only Copy and Link are offered, never Move, so a
-//! drop can't take a file away from where it was.
+//! the disk about the files: the paths are the ones the core listed.
+//!
+//! Whoever takes files from the list decides what becomes of them, as with File Explorer's own: on the same drive it moves
+//! them, and to another one it copies. Ctrl asks for a copy and Shift for a move (the owner, 2026-12-31). **Blaze never
+//! deletes the originals**, whatever the drop answers: File Explorer moves them by itself, and a program that says Move
+//! without doing it leaves them where they were. A folder from the sidebar can only be copied or linked.
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -16,7 +20,7 @@ use windows::Win32::System::Com::{
     STGMEDIUM_0, TYMED_HGLOBAL,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK};
+use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
 use windows::Win32::UI::Shell::{
     CLSID_DragDropHelper, IDragSourceHelper, SHCreateDataObject, SHDoDragDrop, DROPFILES,
 };
@@ -48,9 +52,19 @@ pub(crate) fn drop_files(paths: &[PathBuf]) -> Vec<u8> {
     out
 }
 
+/// What whoever takes the files may do with them.
+fn offers(may_move: bool) -> DROPEFFECT {
+    let move_too = if may_move {
+        DROPEFFECT_MOVE
+    } else {
+        DROPEFFECT(0)
+    };
+    DROPEFFECT_COPY | DROPEFFECT_LINK | move_too
+}
+
 /// Drag these files from the control `from`, which provides the picture of what's dragged. Returns once they've been
 /// dropped somewhere or the drag was given up.
-pub fn files(from: HWND, at: POINT, paths: &[PathBuf]) {
+pub fn files(from: HWND, at: POINT, paths: &[PathBuf], may_move: bool) {
     if paths.is_empty() {
         return;
     }
@@ -97,13 +111,24 @@ pub fn files(from: HWND, at: POINT, paths: &[PathBuf]) {
             let _ = helper.InitializeFromWindow(Some(from), Some(&at), &data);
         }
         super::free_to_call("SHDoDragDrop");
-        let _ = SHDoDragDrop(Some(from), &data, None, DROPEFFECT_COPY | DROPEFFECT_LINK);
+        // What it answers changes nothing here (see above).
+        let _ = SHDoDragDrop(Some(from), &data, None, offers(may_move));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_may_be_moved_and_folders_of_the_sidebar_only_copied() {
+        let moves = |may_move| offers(may_move).0 & DROPEFFECT_MOVE.0 != 0;
+        assert!(moves(true) && !moves(false));
+        for may_move in [true, false] {
+            let both = DROPEFFECT_COPY | DROPEFFECT_LINK;
+            assert_eq!(offers(may_move).0 & both.0, both.0);
+        }
+    }
 
     #[test]
     fn a_list_of_files_ends_with_two_nuls() {
