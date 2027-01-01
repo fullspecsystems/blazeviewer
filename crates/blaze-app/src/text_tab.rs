@@ -6,8 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
 use blaze_app_core::app_core_impl::text_file::TextSettings;
-use blaze_app_core::settings::{AsFits, Settings};
-use blaze_app_core::AppCore;
+use blaze_app_core::settings::{AnsiArtLook, AsFits, Settings};
 use blaze_hud::text_lines::{even_families, Ink, TextFont};
 use blaze_ui as pbui;
 
@@ -24,6 +23,8 @@ pub struct Look {
     pub text: TextSettings,
     /// Code and data in folders: by what most of them is, always or never.
     pub code: AsFits,
+    /// How ANSI art is drawn.
+    pub art: AnsiArtLook,
 }
 
 impl Look {
@@ -37,26 +38,32 @@ impl Look {
                 ligatures: s.text_ligatures,
             },
             code: s.code_in_viewer,
+            art: s.ansi_art_look,
         }
     }
 
     pub fn fold(&self, s: &mut Settings) {
-        let TextSettings {
-            font,
-            size,
-            line_numbers,
-            wrap,
-            ligatures,
-        } = self.text.clone();
-        s.text_font = font;
-        s.text_size = size;
-        (s.text_line_numbers, s.text_wrap) = (line_numbers, wrap);
-        s.text_ligatures = ligatures;
+        fold_text(self.text.clone(), s);
+        s.ansi_art_look = self.art;
         // Somebody may have chosen differently for Browse, in its own menu. That stays until they choose here.
         if self.code != s.code_in_viewer {
             (s.code_in_viewer, s.code_in_browse) = (self.code, self.code);
         }
     }
+}
+
+fn fold_text(text: TextSettings, s: &mut Settings) {
+    let TextSettings {
+        font,
+        size,
+        line_numbers,
+        wrap,
+        ligatures,
+    } = text;
+    s.text_font = font;
+    s.text_size = size;
+    (s.text_line_numbers, s.text_wrap) = (line_numbers, wrap);
+    s.text_ligatures = ligatures;
 }
 
 /// Takes the choice for code out of `new` if it's another one than in `old`: the core looks through the folder again for it, and has to see
@@ -68,13 +75,13 @@ pub fn code_apart(new: &mut Settings, old: &Settings) -> Option<AsFits> {
     changed.then_some(chosen)
 }
 
-/// The settings have been taken over, and the texts follow if theirs were `old`. What somebody had chosen in the menu only for now is over
-/// then, as what they choose here would change nothing on the page.
-pub fn apply(core: &mut AppCore, old: &TextSettings) {
-    let text = Look::of(&core.settings).text;
-    if text != *old {
-        core.set_text_settings(text);
-    }
+/// The same for the texts' settings. What somebody had switched in the menu only for now is over when they choose it here, and the core
+/// knows that only when it can compare.
+pub fn text_apart(new: &mut Settings, old: &Settings) -> Option<TextSettings> {
+    let (chosen, was) = (Look::of(new).text, Look::of(old).text);
+    let changed = chosen != was;
+    fold_text(was, new);
+    changed.then_some(chosen)
 }
 
 /// The size of text, line numbers and so on can change in the viewer behind this window as well, and code in Browse's menu. Returns
@@ -284,6 +291,13 @@ pub fn ui(ui: &mut egui::Ui, p: &pbui::Palette, look: &mut Look, tab: &mut TextT
             &mut text.wrap,
         );
     });
+    let menu = match cfg!(windows) {
+        true => "View > Text",
+        false => "The Text menu",
+    };
+    let note = format!("{menu} has both as well, and changes them only until you quit Blaze.");
+    ui.add_space(pbui::SPACE_2);
+    ui.label(egui::RichText::new(note).size(12.5).color(p.text_secondary));
     ui.add_space(pbui::SECTION_GAP);
     pbui::group_card(ui, p, Some("Folders"), |ui| {
         fits(
@@ -294,23 +308,39 @@ pub fn ui(ui: &mut egui::Ui, p: &pbui::Palette, look: &mut Look, tab: &mut TextT
             &mut look.code,
         );
     });
+    ui.add_space(pbui::SECTION_GAP);
+    pbui::group_card(ui, p, Some("ANSI Art"), |ui| {
+        let note = "Automatic goes by what the file says, and by its year if it says nothing. A DOS screen has wider letters and taller pixels.";
+        choice(ui, p, ("Look", note), AnsiArtLook::ALL, &mut look.art);
+    });
 }
 
-fn fits(ui: &mut egui::Ui, p: &pbui::Palette, title: &str, note: &str, choice: &mut AsFits) {
+fn fits(ui: &mut egui::Ui, p: &pbui::Palette, title: &str, note: &str, chosen: &mut AsFits) {
     const ALL: [(AsFits, &str); 3] = [
         (AsFits::Automatic, "Automatic"),
         (AsFits::Always, "Always"),
         (AsFits::Never, "Never"),
     ];
+    choice(ui, p, (title, note), ALL, chosen);
+}
+
+/// A row with a list of three, the first of them the usual one.
+fn choice<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    p: &pbui::Palette,
+    (title, note): (&str, &str),
+    all: [(T, &'static str); 3],
+    chosen: &mut T,
+) {
     pbui::card_row(ui, p, None, title, Some(note), |ui| {
-        let named = ALL.iter().find(|(c, _)| c == choice);
+        let named = all.iter().find(|(c, _)| c == chosen);
         egui::ComboBox::from_id_salt(title)
             .width(150.0)
             .selected_text(named.map_or("", |(_, name)| name))
             .show_ui(ui, |ui| {
                 pbui::apply_to_ui(ui, p.dark);
-                for (value, name) in ALL {
-                    ui.selectable_value(choice, value, name);
+                for (value, name) in all {
+                    ui.selectable_value(chosen, value, name);
                 }
             });
     });
@@ -323,21 +353,33 @@ mod tests {
     /// Wrap Lines in the menu is only for now. It can't stay stronger than what somebody chooses here after that.
     #[test]
     fn what_is_chosen_here_counts_at_once() {
-        let mut core = AppCore::new_host(blaze_app_core::Viewport {
+        let mut core = blaze_app_core::AppCore::new_host(blaze_app_core::Viewport {
             width: 800,
             height: 600,
             scale_factor: 1.0,
         });
         core.persist_prefs = false;
         core.settings = Settings::default();
+        // As the window does it.
+        let edit = |core: &mut blaze_app_core::AppCore, change: &dyn Fn(&mut Settings)| {
+            let mut new = core.settings.clone();
+            change(&mut new);
+            let text = text_apart(&mut new, &core.settings);
+            core.settings = new;
+            if let Some(text) = text {
+                core.set_text_settings(text);
+            }
+        };
         core.toggle_text_wrap();
         let now = core.text_wraps();
-        let old = Look::of(&core.settings).text;
-        apply(&mut core, &old);
-        assert_eq!(core.text_wraps(), now, "something else was changed");
-        core.settings.text_wrap = if now { AsFits::Never } else { AsFits::Always };
-        apply(&mut core, &old);
+        edit(&mut core, &|s| s.start_speed = 7.0);
+        assert_eq!((core.settings.start_speed, core.text_wraps()), (7.0, now));
+        edit(&mut core, &|s| s.text_size = 20.0);
+        assert_eq!((core.settings.text_size, core.text_wraps()), (20.0, now));
+        let other = if now { AsFits::Never } else { AsFits::Always };
+        edit(&mut core, &|s| s.text_wrap = other);
         assert_ne!(core.text_wraps(), now);
+        assert_eq!(core.settings.text_wrap, other);
     }
 
     #[test]
@@ -350,6 +392,7 @@ mod tests {
         look.text.font = "Consolas".into();
         look.text.size = 20.0;
         look.text.wrap = AsFits::Never;
+        look.art = AnsiArtLook::Square;
         look.fold(&mut s);
         assert_eq!(Look::of(&s), look);
         assert_eq!(

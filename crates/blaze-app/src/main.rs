@@ -3456,6 +3456,7 @@ impl App {
             A::CopyDetails => self.core.dispatch_action(Action::CopyImageDetails),
             A::CopyText => self.core.dispatch_action(Action::CopyImageText),
             A::CopyPageText => self.core.copy_pdf_page_text(),
+            A::CopyCaption => self.core.copy_caption(),
             A::CopyDescribe => self.core.dispatch_action(Action::CopyDescription),
             A::CopyTranscript => self.core.copy_transcript(),
             A::TranscriptGo { paragraph, offset } => {
@@ -5117,10 +5118,9 @@ impl App {
         }
         // Apply + persist a live Settings edit (the auto-save path — window stays open).
         if let Some((mut settings, keymap)) = live_edit {
-            let text = text_tab::Look::of(&self.core.settings).text;
-            let code = settings
-                .as_mut()
-                .and_then(|new| text_tab::code_apart(new, &self.core.settings));
+            let now = &self.core.settings;
+            let text = (settings.as_mut()).and_then(|new| text_tab::text_apart(new, now));
+            let code = (settings.as_mut()).and_then(|new| text_tab::code_apart(new, now));
             let prev_shown = (
                 self.core.settings.show_archives,
                 self.core.settings.show_audio,
@@ -5140,7 +5140,9 @@ impl App {
             if shown != prev_shown {
                 self.core.rescan_current_folder();
             }
-            text_tab::apply(&mut self.core, &text);
+            if let Some(text) = text {
+                self.core.set_text_settings(text);
+            }
             if let Some(code) = code {
                 self.core.set_code_shown(code);
             }
