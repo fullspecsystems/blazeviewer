@@ -446,10 +446,24 @@ import XCTest
 
     /// A scroller by itself never shows its knob where bars lie over the text, as with a trackpad. Nobody with a mouse saw that.
     func testTheBarCanBeSeenWithATrackpad() throws {
+        // What's on the screen is the layer. `cacheDisplay` paints the view and its layer, one over the other.
+        let drawn = { (bar: TextBar) throws -> NSBitmapImageRep in
+            let layer = try XCTUnwrap(bar.layer)
+            layer.setNeedsDisplay()
+            layer.displayIfNeeded()
+            let size = (w: Int(bar.bounds.width), h: Int(bar.bounds.height))
+            let picture = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: size.w, pixelsHigh: size.h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: picture)).cgContext
+            context.translateBy(x: 0, y: bar.bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            layer.render(in: context)
+            return picture
+        }
         let dark = { (bar: TextBar) throws -> Int in
-            let picture = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
-            bar.cacheDisplay(in: bar.bounds, to: picture)
-            return (0..<picture.pixelsHigh).filter { (picture.colorAt(x: picture.pixelsWide - 12, y: $0)?.alphaComponent ?? 0) > 0.3 }.count * 400 / picture.pixelsHigh
+            let picture = try drawn(bar)
+            return (0..<picture.pixelsHigh).filter { (picture.colorAt(x: 11, y: $0)?.alphaComponent ?? 0) > 0.3 }.count
         }
         // A busy Mac takes its time for a fade.
         let goes = { (bar: TextBar) in
@@ -474,9 +488,8 @@ import XCTest
         XCTAssertGreaterThan(try dark(bar), 150)
         // It's drawn here, thin and without a track, and not as the system draws one that has room of its own.
         bar.knobStyle = .dark
-        let picture = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
-        bar.cacheDisplay(in: bar.bounds, to: picture)
-        let at = { (x: Int, y: Int) in picture.colorAt(x: x * picture.pixelsWide / 16, y: y * picture.pixelsHigh / 400)?.alphaComponent ?? 0 }
+        let picture = try drawn(bar)
+        let at = { (x: Int, y: Int) in picture.colorAt(x: x, y: y)?.alphaComponent ?? 0 }
         XCTAssertEqual(at(11, 100), 0.5, accuracy: 0.02)
         XCTAssertEqual(at(3, 100), 0, "the letters beside it")
         XCTAssertEqual(at(11, 300), 0, "no track")
@@ -486,9 +499,7 @@ import XCTest
                 let whole = NSImage(size: bar.bounds.size, flipped: false) { all in
                     over.setFill()
                     all.fill()
-                    guard let picture = bar.bitmapImageRepForCachingDisplay(in: bar.bounds) else { return false }
-                    bar.cacheDisplay(in: bar.bounds, to: picture)
-                    return picture.draw(in: all)
+                    return (try? drawn(bar))?.draw(in: all) ?? false
                 }
                 try whole.tiffRepresentation?.write(to: URL(fileURLWithPath: shots).appendingPathComponent("bar-\(name).tiff"))
             }
