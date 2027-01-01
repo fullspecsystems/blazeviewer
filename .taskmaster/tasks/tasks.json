@@ -3566,6 +3566,37 @@
           173
         ],
         "subtasks": []
+      },
+      {
+        "id": 451,
+        "title": "The thumbnail strip downloads nothing from the cloud",
+        "description": "Found by the third review of the text work (2027-01-01), and older than that. The file browser's small pictures leave out what's only in the cloud, the strip's don't: the decode pool only asks for what's far from the photo on screen. So opening the strip in a OneDrive or iCloud folder can download the neighbours. The strip should have the browser's rule: an icon for what isn't here, and the small picture once somebody has looked at the photo.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 452,
+        "title": "A card in the viewer for a selected file that Blaze can't show",
+        "description": "The owner, 2027-01-01: with All Files on, going to a file that Blaze can't show leaves the photo from before in the viewer, so the row says one file and the viewer shows another. Since then a message says so. A card with the file's name, its system's icon and perhaps a button for the other program would be clearer. Selecting never starts another program. It's new and visible, so a mock-up for the owner comes first.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 453,
+        "title": "Blinking ANSI art in Original 1:1",
+        "description": "The two halves are made for the fit, so the piece blinks only there and stands still in every other size (2027-01-01). 1:1 is the truest look for DOS art. Both halves would have to be made at the piece's full size, and a long piece is large: measure the memory first.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {
