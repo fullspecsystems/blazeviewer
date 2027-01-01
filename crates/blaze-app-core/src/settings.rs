@@ -225,7 +225,7 @@ impl SoundPicture {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnsiArtLook {
-    /// As the piece's record asks, and without one by its year.
+    /// As the piece's record asks, and without one by its year. The list calls it "Automatic", as the other rows of its tab do (the owner, 2027-01-01).
     #[default]
     AsFile,
     /// A DOS screen: letters 9 pixels wide, and pixels taller than wide.
@@ -237,7 +237,7 @@ pub enum AnsiArtLook {
 impl AnsiArtLook {
     /// In the order that a list shows them, with their names.
     pub const ALL: [(AnsiArtLook, &'static str); 3] = [
-        (AnsiArtLook::AsFile, "As the file says"),
+        (AnsiArtLook::AsFile, "Automatic"),
         (AnsiArtLook::Dos, "DOS screen"),
         (AnsiArtLook::Square, "Square pixels"),
     ];
@@ -1516,7 +1516,7 @@ mod tests {
             assert_eq!(again.ansi_art_look, look);
         }
         let names: Vec<&str> = AnsiArtLook::ALL.iter().map(|(_, name)| *name).collect();
-        assert_eq!(names, ["As the file says", "DOS screen", "Square pixels"]);
+        assert_eq!(names, ["Automatic", "DOS screen", "Square pixels"]);
     }
 
     #[test]
