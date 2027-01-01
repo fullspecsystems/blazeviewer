@@ -2432,6 +2432,8 @@ impl AppCoreHandle {
             recursive: s.recursive,
             show_archives: s.show_archives,
             show_audio: s.show_audio,
+            viewed: s.viewed.bits(),
+            code_by_folder: s.code_by_folder,
             has_audio: blaze_app_core::audio::enabled(),
             play_folder: s.play_folder,
             fullscreen: s.fullscreen,
@@ -4721,6 +4723,8 @@ impl AppCoreHandle {
         let next = contract::MenuState {
             show_archives: self.core.settings.show_archives,
             show_audio: self.core.settings.show_audio,
+            viewed: self.core.viewed_kinds().0,
+            code_by_folder: self.core.viewed_kinds().1,
             play_folder: self.core.settings.play_folder,
             go_to_page_enabled: self.core.pdf_page_count() > 1 || self.core.can_go_to_date(),
             // Live video owns the Next keys (task #94): shows Playback ▸ Skip to Next Item
@@ -6350,6 +6354,12 @@ fn playback_speeds() -> Vec<f32> {
     blaze_app_core::playback_speed::SPEEDS.to_vec()
 }
 
+/// What a menu calls a kind of file. Empty after the last one.
+fn media_name(media: u8) -> String {
+    let media = blaze_app_core::media::Media::ALL.get(usize::from(media));
+    media.map_or(String::new(), |m| m.words().into())
+}
+
 fn playback_speed_label(speed: f32) -> String {
     blaze_app_core::playback_speed::label(speed)
 }
@@ -7141,6 +7151,16 @@ mod ffi {
     }
 
     #[swift_bridge(swift_repr = "struct")]
+    struct BrowseKindFfi {
+        media: u8,
+        count: usize,
+        listed: bool,
+        // Whether the viewer can stop on it, and whether it does.
+        has_eye: bool,
+        viewed: bool,
+    }
+
+    #[swift_bridge(swift_repr = "struct")]
     struct BrowseTreeRowFfi {
         name: String,
         path: String,
@@ -7605,6 +7625,9 @@ mod ffi {
         recursive: bool,
         show_archives: bool,
         show_audio: bool,
+        // The kinds that the viewer stops on, as bits of `Media`.
+        viewed: u32,
+        code_by_folder: bool,
         // Whether there are audio files at all (task #179): they're still being built.
         has_audio: bool,
         play_folder: bool,
@@ -7825,6 +7848,7 @@ mod ffi {
         fn set_playback_speed(&mut self, speed: f32);
         fn playback_speeds() -> Vec<f32>;
         fn playback_speed_label(speed: f32) -> String;
+        fn media_name(media: u8) -> String;
         // The key a press counts as for the shortcuts (task #343), without a core: the Shortcuts editor.
         fn shortcut_key_name(position: &str, printed: &str, command: bool) -> String;
         fn video_controls_session_id(&self) -> u64;
@@ -8085,11 +8109,19 @@ mod ffi {
         fn browse_in_view(&mut self, version: u64, first: usize, last: usize, pixels: u32);
         fn browse_sizes_in_sight(&mut self, are: bool);
         fn browse_set_filter(&mut self, text: &str);
-        fn browse_type_count(&self) -> usize;
-        fn browse_type_name(&self, number: usize) -> String;
-        fn browse_type_files(&self, number: usize) -> usize;
-        fn browse_set_types(&mut self, bits: u32);
+        // Which kinds of files are listed, and which ones the viewer stops on (task #290).
+        fn browse_kind_count(&self) -> usize;
+        fn browse_kind(&self, number: usize) -> BrowseKindFfi;
+        fn browse_only(&self) -> i32;
+        fn browse_hides_some(&self) -> bool;
+        fn browse_list_kind(&mut self, media: u8, on: bool);
+        fn browse_list_only(&mut self, media: u8);
+        fn browse_list_all(&mut self, all: bool);
         fn browse_set_all_files(&mut self, all: bool);
+        fn view_kind(&mut self, media: u8, on: bool);
+        // 0 by the folder, 1 always, 2 never.
+        fn code_shown(&self) -> u8;
+        fn set_code_shown(&mut self, code: u8);
         fn browse_set_sort(&mut self, by: u8, reversed: bool);
         fn browse_set_grid(&mut self, grid: bool, columns: usize);
         fn browse_set_size(&mut self, size: f32);

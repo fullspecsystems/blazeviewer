@@ -158,3 +158,55 @@ fn what_goes_makes_room_for_its_neighbour() {
         .iter()
         .any(|e| matches!(e, contract::CoreEffect::BeginDirScan { .. })));
 }
+
+/// Option-click: this kind and nothing else, also when it isn't checked. Nothing of it is kept.
+#[test]
+fn one_kind_by_itself_for_now() {
+    let _on = force(true);
+    let (mut core, _dir) = folder(&["a.jpg", "a.txt", "lake.mp4", "data.json", "x.xyz"]);
+    let before = core.settings.clone();
+    core.list_only(Media::Code);
+    settle(&mut core);
+    assert_eq!(listed(&core), ["data.json"]);
+    assert_eq!(core.browse_only(), Some(Media::Code));
+    assert_eq!(kind(&core, Media::Photo), Some((1, false, Some(true))));
+    assert!(!core.browse_hides_some(), "the button says what's listed");
+    core.list_only(Media::Other);
+    settle(&mut core);
+    assert_eq!(
+        listed(&core),
+        ["a.txt", "x.xyz"],
+        "a caption is one of them"
+    );
+    assert!(core.sees_all_files(), "they have rows of their own");
+    // Any other click leads back first.
+    core.list_kind(Media::Photo, false);
+    settle(&mut core);
+    assert_eq!(
+        (listed(&core), core.browse_only()),
+        (vec!["a.jpg".into(), "lake.mp4".into()], None)
+    );
+    core.list_only(Media::Video);
+    core.list_only(Media::Video);
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a.jpg", "lake.mp4"]);
+    core.list_only(Media::Video);
+    core.list_all(true);
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a.jpg", "lake.mp4"]);
+    assert!(core.settings == before);
+}
+
+#[test]
+fn a_folder_says_when_its_files_arent_listed() {
+    let _on = force(true);
+    let (mut core, _dir) = folder(&["a.jpg", "b.jpg"]);
+    core.list_kind(Media::Photo, false);
+    settle(&mut core);
+    let view = core.browse_view();
+    assert_eq!(view.empty, "This folder has 2 files that aren’t listed.");
+    assert!(view.offers_all_files && core.browse_hides_some());
+    core.list_kind(Media::Photo, true);
+    settle(&mut core);
+    assert!(!core.browse_hides_some());
+}

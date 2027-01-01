@@ -10,7 +10,7 @@ final class ToolbarTests: XCTestCase {
     private func state(_ change: (inout MenuStateFfi) -> Void = { _ in }) -> MenuStateFfi {
         var s = MenuStateFfi(
             scale: 0, info_basic: false, info_full: false, panels_hidden: false, hide_panels_enabled: false,
-            recursive: false, show_archives: false, show_audio: false, has_audio: false, play_folder: false,
+            recursive: false, show_archives: false, show_audio: false, viewed: 0, code_by_folder: false, has_audio: false, play_folder: false,
             fullscreen: false, slideshow: false, mute_live_audio: false, subtitles: false,
             compare_pin_enabled: false, compare_pinned_here: false, compare_toggle_enabled: false,
             save_rotation_enabled: false, export_enabled: false, reveal_last_export_enabled: false,

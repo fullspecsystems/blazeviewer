@@ -217,6 +217,10 @@ pub struct MenuState {
     pub show_archives: bool,
     /// View ▸ Show Audio Files, the same way.
     pub show_audio: bool,
+    /// View ▸ Show: the kinds of files that the viewer stops on (task #290), the same way.
+    pub viewed: crate::media::Types,
+    /// Each folder decides about code and data by itself. Nobody has chosen.
+    pub code_by_folder: bool,
     /// Playback ▸ Play Folder (task #179), the same way.
     pub play_folder: bool,
     /// Playback ▸ Mute — checked when music, videos and Live Photos are silent (#38).

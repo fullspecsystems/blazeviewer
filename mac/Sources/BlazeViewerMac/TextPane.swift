@@ -11,6 +11,8 @@ struct TextLook: Equatable {
     var lineNumbers = 0
     var wrap = 0
     var ligatures = true
+    /// Code and data in folders: by what most of them is, always or never.
+    var code = 0
 }
 
 struct TextPane: View {
@@ -43,6 +45,11 @@ struct TextPane: View {
             Section("Lines") {
                 fits("Line numbers", "Automatic leaves them out for documents of fewer than 100 lines.", $look.lineNumbers)
                 fits("Wrap lines", "Automatic wraps documents, and not code or data.", $look.wrap)
+            }
+            Section("Folders") {
+                fits(
+                    "Show code and data", "Automatic shows them in folders that are mostly text, and not among photos.",
+                    $look.code)
             }
         }
         .formStyle(.grouped)

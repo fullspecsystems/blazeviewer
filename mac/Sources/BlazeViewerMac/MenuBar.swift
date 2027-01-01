@@ -137,6 +137,9 @@ final class MenuBar: NSObject {
         }
     }
 
+    /// View > Show. The tag is the kind.
+    private var shownKinds: [NSMenuItem] = []
+
     @objc private func fire(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         if TextFocus.isLeftover(id, event: NSApp.currentEvent) { return }
@@ -379,8 +382,7 @@ final class MenuBar: NSObject {
         check("toggle_panels", s.panels_hidden)
         items["toggle_panels"]?.isEnabled = s.hide_panels_enabled
         check("recursive", s.recursive)
-        check("show_archives", s.show_archives)
-        check("show_audio", s.show_audio)
+        for item in shownKinds { item.state = s.viewed >> UInt32(item.tag) & 1 == 1 ? .on : s.code_by_folder && item.tag == Self.code ? .mixed : .off }
         items["show_audio"]?.isHidden = !s.has_audio
         check("play_folder", s.play_folder)
         items["play_folder"]?.isHidden = !s.has_audio
@@ -561,6 +563,26 @@ final class MenuBar: NSObject {
         model?.browse.putChecked(into: to, moving: sender.tag == 1)
     }
     @objc private func makeNewFolder() { if !isHeldBack() { model?.browse.makeFolder() } }
+
+    /// Code and data among the kinds: each folder decides about them until somebody does.
+    private static let code = 4
+
+    private func showItems() -> [NSMenuItem] {
+        shownKinds = (UInt8(0)...).lazy.map { ($0, media_name($0).toString()) }.prefix { !$0.1.isEmpty }.dropLast().compactMap { kind, name in
+            if kind == Self.code, !text_enabled() { return nil }
+            // These two can have a shortcut.
+            let id = [2: "show_audio", 7: "show_archives"][kind]
+            let entry = id.map { item($0, name) } ?? NSMenuItem(title: name, action: #selector(showKind(_:)), keyEquivalent: "")
+            if id == nil { entry.target = self }
+            entry.tag = Int(kind)
+            return entry
+        }
+        return shownKinds
+    }
+
+    @objc private func showKind(_ sender: NSMenuItem) {
+        if !isHeldBack() { model?.viewKind(sender.tag, sender.state != .on) }
+    }
 
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {
         let menu = NSMenu(title: title)
@@ -885,11 +907,8 @@ final class MenuBar: NSObject {
                 return fs
             }(),
             item("recursive", "Recursive (This Folder)"),
-            // What a folder shows besides photos and videos. More kinds are to come (#290).
-            submenu("Show", [
-                item("show_archives", "Archives"),
-                item("show_audio", "Audio Files"),
-            ]),
+            // The kinds of files that the viewer stops on (#290): the eyes in Browse's menu of kinds.
+            submenu("Show", showItems()),
             item("refresh", "Refresh"),
             item("slideshow", "Slideshow"),
             item("slideshow_faster", "Slideshow Faster"),

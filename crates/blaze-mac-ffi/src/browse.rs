@@ -11,7 +11,7 @@ use blaze_app_core::app_core_impl::browse_put::Put;
 use blaze_app_core::browse::{At, Layout, Sort, SortBy};
 use blaze_app_core::browse_picks::Pick;
 use blaze_app_core::contract::Modifiers;
-use blaze_app_core::media::{Media, Types};
+use blaze_app_core::media::Media;
 use blaze_app_core::quick_sort::SortMode;
 use blaze_app_core::BlazeKey;
 
@@ -304,25 +304,64 @@ impl AppCoreHandle {
         self.core.browse_set_filter(text);
     }
 
-    /// How many types of files there are, whether or not the folder has any of them.
-    pub(crate) fn browse_type_count(&self) -> usize {
-        Media::ALL.len()
+    pub(crate) fn browse_kind_count(&self) -> usize {
+        self.core.browse_kinds().len()
     }
 
-    pub(crate) fn browse_type_name(&self, number: usize) -> String {
-        let media = Media::ALL.get(number);
-        media.map_or(String::new(), |m| m.words().into())
+    pub(crate) fn browse_kind(&self, number: usize) -> ffi::BrowseKindFfi {
+        let kinds = self.core.browse_kinds();
+        let kind = kinds.get(number);
+        ffi::BrowseKindFfi {
+            media: kind.map_or(0, |k| k.media as u8),
+            count: kind.map_or(0, |k| k.count),
+            listed: kind.is_some_and(|k| k.listed),
+            has_eye: kind.is_some_and(|k| k.viewed.is_some()),
+            viewed: kind.is_some_and(|k| k.viewed == Some(true)),
+        }
     }
 
-    /// How many files of that type are listed without a filter.
-    pub(crate) fn browse_type_files(&self, number: usize) -> usize {
-        let counts = self.core.browse_view().counts;
-        counts.get(number).copied().unwrap_or(0)
+    /// -1: what's checked is listed.
+    pub(crate) fn browse_only(&self) -> i32 {
+        self.core.browse_only().map_or(-1, |m| m as i32)
     }
 
-    pub(crate) fn browse_set_types(&mut self, bits: u32) {
+    pub(crate) fn browse_hides_some(&self) -> bool {
+        self.core.browse_hides_some()
+    }
+
+    pub(crate) fn browse_list_kind(&mut self, media: u8, on: bool) {
         self.core.now = Instant::now();
-        self.core.browse_set_types(Types::from_bits(bits));
+        if let Some(media) = Media::ALL.get(usize::from(media)) {
+            self.core.list_kind(*media, on);
+        }
+    }
+
+    pub(crate) fn browse_list_only(&mut self, media: u8) {
+        self.core.now = Instant::now();
+        if let Some(media) = Media::ALL.get(usize::from(media)) {
+            self.core.list_only(*media);
+        }
+    }
+
+    pub(crate) fn browse_list_all(&mut self, all: bool) {
+        self.core.now = Instant::now();
+        self.core.list_all(all);
+    }
+
+    pub(crate) fn view_kind(&mut self, media: u8, on: bool) {
+        self.core.now = Instant::now();
+        if let Some(media) = Media::ALL.get(usize::from(media)) {
+            self.core.view_kind(*media, on);
+        }
+    }
+
+    pub(crate) fn code_shown(&self) -> u8 {
+        crate::text_file::number(self.core.settings.code_in_viewer)
+    }
+
+    pub(crate) fn set_code_shown(&mut self, code: u8) {
+        self.core.now = Instant::now();
+        self.core.set_code_shown(crate::text_file::as_fits(code));
     }
 
     pub(crate) fn browse_set_all_files(&mut self, all: bool) {

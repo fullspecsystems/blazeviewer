@@ -32,12 +32,24 @@ struct BrowseRow: Equatable {
 }
 
 /// A type of file that can be filtered by, as the core tells them apart.
-struct BrowseType: Equatable, Identifiable {
+struct BrowseKind: Equatable, Identifiable {
     let id: Int
     let name: String
-    /// How many there are, whatever is filtered.
+    /// How many there are in the folder, whether or not they're listed.
     let count: Int
-    let on: Bool
+    let listed: Bool
+    /// Whether the viewer stops on them. `nil`: it can't.
+    let viewed: Bool?
+
+    init(id: Int, name: String, count: Int, listed: Bool, viewed: Bool?) {
+        (self.id, self.name, self.count, self.listed, self.viewed) = (id, name, count, listed, viewed)
+    }
+
+    init(_ it: BrowseKindFfi) {
+        self.init(
+            id: Int(it.media), name: media_name(it.media).toString(), count: Int(it.count), listed: it.listed,
+            viewed: it.has_eye ? it.viewed : nil)
+    }
 }
 
 /// One row of the tree beside it.
@@ -162,7 +174,11 @@ final class BrowseModel {
     private(set) var state = BrowseState()
     /// The pane is there. By itself, for those who only have to know that.
     private(set) var isShown = false
-    private(set) var types: [BrowseType] = []
+    private(set) var kinds: [BrowseKind] = []
+    /// Only this kind is listed for now.
+    private(set) var onlyKind: BrowseKind?
+    /// Files that are usually there aren't, because somebody has unchecked their kind.
+    private(set) var hidesSome = false
     /// The folders pinned in Blaze.
     private(set) var pins: [String] = []
     /// What other programs do in the folders that are listed (task #362).
@@ -331,12 +347,14 @@ final class BrowseModel {
         if new != state { state = new }
         followSidebar()
         if isShown != new.visible { isShown = new.visible }
-        let types = !new.visible ? [] : (0..<Int(core.browse_type_count())).map { i in
-            BrowseType(
-                id: i, name: core.browse_type_name(UInt(i)).toString(), count: Int(core.browse_type_files(UInt(i))),
-                on: v.types >> UInt32(i) & 1 == 1)
-        }
-        if types != self.types { self.types = types }
+        let kinds = !new.visible ? [] : (0..<core.browse_kind_count()).map { BrowseKind(core.browse_kind($0)) }
+        if kinds != self.kinds { self.kinds = kinds }
+        let only = Int(core.browse_only())
+        let one = only < 0 || !new.visible
+            ? nil : BrowseKind(id: only, name: media_name(UInt8(only)).toString(), count: 0, listed: true, viewed: nil)
+        if one != onlyKind { onlyKind = one }
+        let hides = new.visible && core.browse_hides_some()
+        if hides != hidesSome { hidesSome = hides }
         let pins = (0..<Int(core.browse_pin_count())).map { core.browse_pin_at(UInt($0)).toString() }
         if pins != self.pins { self.pins = pins }
         let w = core.browse_viewing()
@@ -483,10 +501,13 @@ final class BrowseModel {
     func row(_ at: BrowseAt) -> BrowseRow? { has(at) ? row(at.row) : nil }
     /// All files, or only those that Blaze can show.
     func setAllFiles(_ all: Bool) { atWork { core.browse_set_all_files(all) } }
-    /// Only these types, or everything for none.
-    func setTypes(_ types: [BrowseType]) {
-        atWork { core.browse_set_types(types.reduce(0) { $0 | 1 << UInt32($1.id) }) }
-    }
+    /// All Files in the menu of kinds.
+    func listAll(_ all: Bool) { atWork { core.browse_list_all(all) } }
+    func list(_ kind: BrowseKind, _ on: Bool) { atWork { core.browse_list_kind(UInt8(kind.id), on) } }
+    /// Only this kind for now, or what was listed before.
+    func listOnly(_ kind: BrowseKind) { atWork { core.browse_list_only(UInt8(kind.id)) } }
+    /// Let the viewer stop on this kind, or pass over it.
+    func view(_ kind: BrowseKind, _ on: Bool) { atWork { core.view_kind(UInt8(kind.id), on) } }
     func setFilter(_ text: String) { self.do { core.browse_set_filter(text) } }
     func setSort(_ by: Int, reversed: Bool) { atWork { core.browse_set_sort(UInt8(by), reversed) } }
 
