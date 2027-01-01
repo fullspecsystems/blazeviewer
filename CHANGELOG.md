@@ -148,6 +148,7 @@ with any pre-release suffix carried only by the tag.
 - On Linux, a very short tap on Next or Previous in the toolbar works.
 - On the Mac and on Windows, full screen fills the display again after you plug in a monitor, unplug it or change its resolution. On the Mac, Blaze stayed as large as the display it was on before. On Windows, the edges of photos were cut off after such a change, and leaving full screen could put the window partly off the screen.
 - The card of an archive no longer dims for a moment after you resize the window.
+- On the Mac, the card of an archive, and the one for a file that can't be shown, appear and go at once. They faded, which slowed down browsing and left the old card over the next photo for a moment.
 - When another program replaces the archive that's open in Blaze, a message says so. Open the archive again, or choose Refresh, to see what's in it now.
 - Save Rotation on a photo that's in the folder through a symbolic link rotates the photo itself. Before, the link was replaced with a rotated copy.
 - On Windows, a photo or folder that you move to another folder on the same drive gets that folder's permissions, as in File Explorer. Before, it kept the old ones, so others couldn't open it in a shared folder.

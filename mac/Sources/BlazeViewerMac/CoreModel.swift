@@ -3976,11 +3976,9 @@ final class CoreModel {
             let contents = DoorContents(core.door_contents().map { $0.as_str().toString() })
             if contents != doorContents { doorContents = contents }
         }
-        if door.visible != doorVisible {
-            // Fades in with the same chrome animation as the panels — but the card is
-            // content, so it must be up the moment the door is: no reveal delay, no timer.
-            withAnimation(Layout.chromeFade) { doorVisible = door.visible }
-        }
+        // There at once and gone at once, like the photo it stands in for. It faded as the panels do, 0.2 s each way: while blazing it was never quite there, and it lay over the
+        // next photo for a dozen frames (the owner, 2026-12-31).
+        if door.visible != doorVisible { doorVisible = door.visible }
         // The decode-failure placeholder (task #127): also content, pulled here for the same
         // reason as the door card — it tracks the item actually on screen (which lands from
         // the decode pool on no marker). Compare-then-assign so an unchanged state doesn't
@@ -3990,14 +3988,13 @@ final class CoreModel {
         let locked = !decodeErr.isEmpty && phKind == 3
         if decodeErr != decodeError || name != decodeErrorName || locked != pdfLocked {
             let info = !decodeErr.isEmpty && core.current_nothing_to_show()
-            withAnimation(Layout.chromeFade) {
-                decodeError = decodeErr
-                decodeErrorName = name
-                decodeIsInfo = info
-                decodeNoteTitle = info ? core.current_note_title().toString() : ""
-                pdfLocked = locked
-                photoLibraryHere = info && core.photo_library_presented()
-            }
+            // At once, as the archive's card.
+            decodeError = decodeErr
+            decodeErrorName = name
+            decodeIsInfo = info
+            decodeNoteTitle = info ? core.current_note_title().toString() : ""
+            pdfLocked = locked
+            photoLibraryHere = info && core.photo_library_presented()
         }
         // Keep the toolbar's Play-Animation button in step with motion state the discrete
         // input paths miss: a new item reached under hold-to-blaze, or playback finishing on

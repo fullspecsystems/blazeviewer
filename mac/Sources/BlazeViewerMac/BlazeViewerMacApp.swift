@@ -466,7 +466,8 @@ struct ContentView: View {
                 if model.doorVisible {
                     DoorCardView(model: model, available: doorCardArea)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                        .transition(.opacity)
+                        // Nor does it fade when something else comes with an animation at the same moment.
+                        .transition(.identity)
                 }
             }
             // A song's waveform and card are its content, so every panel goes over them.
