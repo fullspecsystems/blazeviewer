@@ -439,14 +439,13 @@ impl AppCore {
                 b.taken = files.iter().filter_map(|&(i, _)| i).collect();
             }
         }
-        let chosen = files.iter().filter(|_| alone).map(|f| f.1.clone());
-        let chosen = Arc::new(chosen.collect::<HashSet<PathBuf>>());
+        let given: Vec<&Path> = files.iter().map(|f| f.1.as_path()).collect();
+        let along = self.along(alone, &given);
         for (index, path) in &files {
             let (index, path) = (*index, path.clone());
             let work = match (&what, &folder) {
                 (What::File { to, mode, .. }, Some(folder)) => SortWork::File(SortJob {
-                    alone,
-                    chosen: chosen.clone(),
+                    along: along.clone(),
                     index,
                     src: path,
                     dest_dir: folder.clone(),

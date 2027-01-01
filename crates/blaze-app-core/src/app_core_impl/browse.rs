@@ -185,6 +185,34 @@ impl AppCore {
                 || self.all_files().is_some() && self.browse_lists().others)
     }
 
+    /// What goes along with these files, for a command that's given now. `exactly`: somebody sees every file there is.
+    pub(super) fn along(&self, exactly: bool, files: &[&Path]) -> crate::quick_sort::Along {
+        use crate::quick_sort::{begins, may_belong, Along};
+        let all: HashSet<&Path> = files.iter().copied().collect();
+        if exactly {
+            let chosen = Arc::new(files.iter().map(|f| f.to_path_buf()).collect());
+            return Along {
+                exactly,
+                chosen,
+                ..Default::default()
+            };
+        }
+        // A photo and its notes can be in the viewer as two files: somebody has opened both, or looks at a list of them.
+        let name = |path: &Path| Some(begins(path.file_name()?.to_str()?));
+        let alike: HashSet<String> = files.iter().filter_map(|f| name(f)).collect();
+        let deck = (0..self.source.len()).filter_map(|i| self.source.path(i));
+        let apart = deck
+            .filter(|p| may_belong(p) && !all.contains(p))
+            // An `.xmp` is never a file of its own there, whoever put it in.
+            .filter(|p| crate::video::classify_library_file(p).is_some())
+            .filter(|p| name(p).is_some_and(|n| alike.contains(&n)))
+            .map(Path::to_path_buf);
+        Along {
+            apart: Arc::new(apart.collect()),
+            ..Default::default()
+        }
+    }
+
     /// What's said when there are no rows, and whether there are files to list that Blaze can't show.
     fn browse_empty_words(&self, rows: usize) -> (String, bool) {
         let b = &self.browse;

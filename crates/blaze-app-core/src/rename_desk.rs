@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use blaze_pattern::{composed, Rules};
 
 use crate::file_stamp::Asked;
-use crate::quick_sort::{companions_at, SidecarCandidate};
+use crate::quick_sort::{begins, companions_at, Along, SidecarCandidate};
 use crate::rename_batch::{Move, Unit};
 use crate::rename_fields::{read, Reading, Wanted};
 use crate::rename_many::{new_names, stem_ids, together, Extras, File, Row, Taken, Unread, Way};
@@ -60,28 +60,28 @@ impl Desk {
     pub fn open(
         files: Vec<PathBuf>,
         folders: Vec<PathBuf>,
-        alone: bool,
+        along: Along,
         offset: Offset,
         wake: Wake,
     ) -> std::io::Result<Desk> {
-        Self::start(files, folders, alone, offset, wake, None)
+        Self::start(files, folders, along, offset, wake, None)
     }
 
     /// The same once more, after something has happened to them: what isn't there any more is left out. Its plans count on from this number.
     pub fn again(
         files: Vec<PathBuf>,
         folders: Vec<PathBuf>,
-        alone: bool,
+        along: Along,
         offset: Offset,
         after: u64,
     ) -> std::io::Result<Desk> {
-        Self::start(files, folders, alone, offset, Arc::new(|| {}), Some(after))
+        Self::start(files, folders, along, offset, Arc::new(|| {}), Some(after))
     }
 
     fn start(
         files: Vec<PathBuf>,
         folders: Vec<PathBuf>,
-        alone: bool,
+        along: Along,
         offset: Offset,
         wake: Wake,
         after: Option<u64>,
@@ -89,7 +89,7 @@ impl Desk {
         let (tell, hear) = channel();
         // Which files they are is known at once: the title, and what somebody can choose for them.
         let mut known = Known::new(files, folders);
-        known.alone = alone;
+        known.along = along;
         let plan = Arc::new(Mutex::new((after.unwrap_or(0) + 1, known.plan())));
         let shared = plan.clone();
         let work = move || {
@@ -148,7 +148,7 @@ struct Known {
     kinds: Kinds,
     folders: bool,
     /// Only these, and nothing that belongs to them: somebody sees that as well, and hasn't selected it.
-    alone: bool,
+    along: Along,
 }
 
 impl Known {
@@ -179,7 +179,7 @@ impl Known {
             paths,
             kinds,
             folders: has_folders,
-            alone: false,
+            along: Along::default(),
         }
     }
 
@@ -240,7 +240,7 @@ fn list(folder: &Path) -> Names {
 
 impl Planner {
     fn new(known: Known, offset: Offset) -> Planner {
-        let (plan, alone) = (known.plan(), known.alone);
+        let (plan, along) = (known.plan(), known.along.clone());
         let mut planner = Planner {
             along: vec![Vec::new(); known.paths.len()],
             paths: known.paths,
@@ -254,13 +254,13 @@ impl Planner {
             extras: Extras::default(),
             plan,
         };
-        planner.look_around(alone);
+        planner.look_around(&along);
         planner.compute(0);
         planner
     }
 
     /// What else is in their folders, and what of it belongs to them.
-    fn look_around(&mut self, alone: bool) {
+    fn look_around(&mut self, along: &Along) {
         let mut of_folder: HashMap<&Path, Vec<usize>> = HashMap::new();
         for (n, path) in self.paths.iter().enumerate() {
             of_folder
@@ -275,12 +275,6 @@ impl Planner {
                 .filter_map(|&n| self.paths[n].file_name()?.to_str())
                 .collect();
             // Only those that begin like it can belong to a file. Asking about each pair of ten thousand would take minutes.
-            let begins = |name: &str| {
-                name.split('.')
-                    .next()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-            };
             let mut alike: HashMap<String, Vec<String>> = HashMap::new();
             for (name, _) in names.iter().filter(|(_, is_folder)| !is_folder) {
                 alike.entry(begins(name)).or_default().push(name.clone());
@@ -288,7 +282,7 @@ impl Planner {
             let mut goes: HashSet<String> = HashSet::new();
             for &n in files
                 .iter()
-                .filter(|&&n| !alone && !self.files[n].is_folder)
+                .filter(|&&n| !along.exactly && !self.files[n].is_folder)
             {
                 let Some(name) = self.paths[n].file_name().and_then(|n| n.to_str()) else {
                     continue;
@@ -298,7 +292,10 @@ impl Planner {
                 };
                 let own = companions_at(Some(folder), name, near).into_iter();
                 let own = own
-                    .filter(|c| !selected.contains(c.name.as_str()) && goes.insert(c.name.clone()));
+                    .filter(|c| {
+                        !selected.contains(c.name.as_str()) && along.takes(&folder.join(&c.name))
+                    })
+                    .filter(|c| goes.insert(c.name.clone()));
                 self.along[n] = own.collect();
             }
             let text = folder.to_string_lossy().into_owned();

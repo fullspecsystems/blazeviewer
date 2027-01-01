@@ -3544,6 +3544,17 @@
           173
         ],
         "subtasks": []
+      },
+      {
+        "id": 449,
+        "title": "Markdown pages: a button that loads the pictures from the web",
+        "description": "The owner's idea, 2027-01-01: \"should we do the thing that mail clients do and put a button to elect to load web assets?\" For after the first version with text. A slim bar, only on a page with pictures from the web: how many, from which sites, and Load Pictures. Nothing loads by itself, and it's forgotten when the page closes. Pictures only, kept in memory, without cookies or a referrer, https only, and nothing at an address in the local network, also not by a redirect. Badges are often SVG: drawn without scripts and without loading anything further. The plan, the changelog and the website say that nothing is fetched, and need the new words then.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {

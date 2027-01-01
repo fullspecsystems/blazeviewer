@@ -417,7 +417,10 @@ final class TextFileView: NSView {
         let width = NSScroller.scrollerWidth(for: .regular, scrollerStyle: bar.scrollerStyle)
         bar.frame = CGRect(x: bounds.width - width, y: top, width: width, height: bounds.height - top)
         let all = page.thumb_size >= 1
-        bar.isHidden = all
+        if bar.isHidden != all {
+            bar.isHidden = all
+            window?.invalidateCursorRects(for: self)
+        }
         bar.isEnabled = !all
         bar.knobStyle = style.map { $0.background.brightnessComponent < 0.5 ? .light : .dark } ?? .default
         bar.knobProportion = max(CGFloat(page.thumb_size), 0.02)
@@ -467,7 +470,11 @@ final class TextFileView: NSView {
 
     // MARK: Selecting
 
-    override func resetCursorRects() { addCursorRect(paperFrame, cursor: .iBeam) }
+    override func resetCursorRects() {
+        let words = bar.isHidden ? paperFrame : paperFrame.divided(atDistance: bar.frame.width, from: .maxXEdge).remainder
+        addCursorRect(words, cursor: .iBeam)
+        if !bar.isHidden { addCursorRect(bar.frame, cursor: .arrow) }
+    }
 
     /// The line at this place, and the letter in it. Above the first line it's that one's beginning.
     private func place(of event: NSEvent) -> (line: Int, at: Int)? {
