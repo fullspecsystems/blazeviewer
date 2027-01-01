@@ -195,20 +195,41 @@ impl AppCore {
         let Some(r) = self.recognized_text.get(&item) else {
             return;
         };
-        if r.is_empty() {
+        // All of a piece of scene art, also one that says nothing: it's made of characters, and somebody may want them.
+        let Some(text) = r.text_to_copy() else {
             let msg = r
                 .ocr_error
                 .clone()
                 .unwrap_or_else(|| "No text found".to_string());
             self.show_toast(&msg);
             return;
-        }
+        };
+        let toast = Some(r.command_toast());
         self.effects.push(contract::CoreEffect::WriteClipboard(
-            contract::ClipboardPayload::Text {
-                text: r.clipboard_text(),
-                toast: Some(r.copy_toast()),
-            },
+            contract::ClipboardPayload::Text { text, toast },
         ));
+    }
+
+    /// The Text tab's own Copy: what the tab shows. For a piece of scene art that's what it says, where the command
+    /// [`Self::copy_image_text`] copies all of it. For anything else the two are the same.
+    pub fn copy_text_shown(&mut self) {
+        let read = self.displayed_item.and_then(|item| {
+            let read = self.recognized_text.get(&item)?;
+            (read.frame == self.frame_key(item)).then_some(read)
+        });
+        match read.filter(|read| read.whole.is_some() && !read.is_empty()) {
+            Some(read) => {
+                let (text, toast) = (read.clipboard_text(), Some(read.copy_toast()));
+                self.effects.push(contract::CoreEffect::WriteClipboard(
+                    contract::ClipboardPayload::Text { text, toast },
+                ));
+            }
+            // Nothing is read yet, or it isn't a piece, or the tab says that it has no text: as the command does it.
+            None => match read.is_some_and(|read| read.whole.is_some()) {
+                true => self.show_toast("No text found"),
+                false => self.copy_image_text(),
+            },
+        }
     }
 }
 
@@ -216,6 +237,51 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{clipboard_text_effects, test_core, text_result};
+
+    /// A piece of scene art has two texts: what it says, which the Text tab shows, and all of its characters. The tab's
+    /// button copies what the tab shows, and the command Copy Text all of it. A piece that says nothing has nothing in
+    /// its tab, and the command still copies it.
+    #[test]
+    fn the_tab_copies_what_it_shows_and_the_command_all_of_a_piece() {
+        let piece = |lines: &[&str], whole: &str| crate::image_text::ImageText {
+            whole: Some(whole.into()),
+            ..text_result(&[], lines)
+        };
+        let mut core = test_core();
+        core.displayed_item = Some(0);
+        let whole = "██ hello  there ██";
+        core.recognized_text
+            .insert(0, piece(&["hello there"], whole));
+        core.copy_text_shown();
+        core.copy_image_text();
+        let copied: Vec<String> = clipboard_text_effects(&core)
+            .into_iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(copied, ["hello there", whole]);
+        // Only drawn: the tab says that there's no text, and so does its button.
+        core.effects.clear();
+        core.recognized_text.insert(0, piece(&[], "████"));
+        core.copy_text_shown();
+        assert!(clipboard_text_effects(&core).is_empty());
+        core.copy_image_text();
+        let copied: Vec<String> = clipboard_text_effects(&core)
+            .into_iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(copied, ["████"]);
+        // A photo: both copy the same.
+        core.effects.clear();
+        core.recognized_text
+            .insert(0, text_result(&[], &["Pier 4"]));
+        core.copy_text_shown();
+        core.copy_image_text();
+        let copied: Vec<String> = clipboard_text_effects(&core)
+            .into_iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(copied, ["Pier 4", "Pier 4"]);
+    }
 
     /// Install an in-flight scan whose result is already sitting in the channel.
     fn feed_scan(core: &mut AppCore, item: usize, copy: bool, r: crate::image_text::ImageText) {

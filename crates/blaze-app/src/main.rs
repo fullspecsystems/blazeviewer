@@ -3430,7 +3430,8 @@ impl App {
             A::ThumbUserScrolled => self.core.thumbs.follow.user_scrolled(),
             A::ThumbScrollDone(gen) => self.core.thumbs.follow.programmatic_done(gen),
             A::CopyDetails => self.core.dispatch_action(Action::CopyImageDetails),
-            A::CopyText => self.core.dispatch_action(Action::CopyImageText),
+            // The tab's button copies what the tab shows. The menu's command takes all of a piece of scene art.
+            A::CopyText => self.core.copy_text_shown(),
             A::CopyPageText => self.core.copy_pdf_page_text(),
             A::CopyDescribe => self.core.dispatch_action(Action::CopyDescription),
             A::CopyTranscript => self.core.copy_transcript(),

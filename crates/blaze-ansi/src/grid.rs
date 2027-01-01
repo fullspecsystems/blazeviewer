@@ -91,6 +91,42 @@ impl Grid {
         out
     }
 
+    /// The words in the grid: what somebody wrote in it to be read, a line for each row that has any, and nothing of what it's
+    /// drawn with. [`Self::text`] gives every cell, and for most pieces that's a page of shades and blocks. Empty for a piece
+    /// without words.
+    ///
+    /// - What a piece is drawn with counts as a blank: shades, blocks, lines, the small pictures of the first 32 codes and the
+    ///   signs past the letters. A keyboard's own signs stay, as words are written with them too: `e-mail`, `12/31/96`.
+    /// - Blanks are closed up, and what frames a row with a keyboard's signs goes from its ends: `| News |` says `News`.
+    /// - A row stays if it says something ([`says_something`]). `$$$$`, `/\__/\` and `XXXX` don't.
+    ///
+    /// Letters that are drawn out of blocks aren't found: that would be reading the picture.
+    pub fn words(&self) -> String {
+        let written = |cell: &Cell| {
+            let c = cp437::to_char(cell.glyph as u8);
+            match c.is_ascii_graphic() || c.is_alphanumeric() {
+                true => c,
+                false => ' ',
+            }
+        };
+        let mut rows = Vec::new();
+        for row in 0..self.height() {
+            let line: String = self.row(row).iter().map(written).collect();
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let says = |part: &&str| part.chars().any(char::is_alphanumeric);
+            let ends = parts
+                .iter()
+                .position(says)
+                .zip(parts.iter().rposition(says));
+            let Some((first, last)) = ends else { continue };
+            let line = parts[first..=last].join(" ");
+            if says_something(&line) {
+                rows.push(line);
+            }
+        }
+        rows.join("\n")
+    }
+
     /// `rows` blank rows of `width` columns, at least one of each.
     pub(crate) fn blank(width: u32, rows: u32) -> Grid {
         let width = width.max(1);
@@ -258,6 +294,26 @@ impl Canvas {
     }
 }
 
+/// Whether a row of characters has something to read in it, and isn't only drawn with them:
+///
+/// - a word: three letters or digits side by side that aren't all the same one, whatever their case. `BBS`, `1996` and `Über`
+///   are words, and `XXX`, `oOo` and `a b c` aren't;
+/// - or a date, a time or a number written with signs between: four digits or more in one piece of the row, not all the same.
+///   `12/31/96` and `22:00`.
+fn says_something(row: &str) -> bool {
+    let differ = |run: &[char]| run.iter().any(|c| *c != run[0]);
+    let word = |part: &str| {
+        let lower: Vec<char> = part.chars().flat_map(char::to_lowercase).collect();
+        let mut runs = lower.split(|c| !c.is_alphanumeric());
+        runs.any(|run| run.len() >= 3 && differ(run))
+    };
+    let number = |part: &str| {
+        let digits: Vec<char> = part.chars().filter(|c| c.is_numeric()).collect();
+        digits.len() >= 4 && differ(&digits)
+    };
+    row.split(' ').any(|part| word(part) || number(part))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +323,64 @@ mod tests {
             glyph: glyph as u16,
             ..Cell::BLANK
         }
+    }
+
+    /// A grid of these rows, written in the DOS character set.
+    fn grid_of(rows: &[&str]) -> Grid {
+        let width = rows.iter().map(|r| r.chars().count()).max().unwrap_or(1);
+        let mut c = Canvas::new(width as u32, &Limits::default(), 0);
+        for (y, row) in rows.iter().enumerate() {
+            for (x, ch) in row.chars().enumerate() {
+                let code = cp437::from_char(ch).unwrap_or_else(|| panic!("{ch:?} isn't in it"));
+                c.set(x as u32, y as u32, cell(code));
+            }
+        }
+        c.finish()
+    }
+
+    /// What a piece says, without what it's drawn with: the owner opened the Text tab of one
+    /// and had a page of shades and blocks without a word in it (2027-01-01).
+    #[test]
+    fn the_words_of_a_piece_are_what_somebody_wrote_to_be_read() {
+        let words = |rows: &[&str]| grid_of(rows).words();
+        // What it's drawn with is no text: blocks, shades, lines, and the signs among them.
+        assert_eq!(
+            words(&["░▒▓█▄▀■", "┌──┬──┐", "│  │  │", "≡≈°·√", "☺♥♦♣♠"]),
+            ""
+        );
+        // Nor are rows that are drawn with a keyboard's own signs, or with one letter.
+        assert_eq!(
+            words(&["$$$$$$$$", "/\\__/\\", "+------+", "XXXXXXXX", "oOoOoOo", "-=[ ]=-"]),
+            ""
+        );
+        // A word is three letters or digits side by side, and not all the same one.
+        assert_eq!(words(&["Hi", "aaa", "it is", "a b c"]), "");
+        assert_eq!(words(&["abc"]), "abc");
+        assert_eq!(words(&["1996"]), "1996");
+        // The row with a word stays, its drawing goes, and the blanks are closed up.
+        assert_eq!(
+            words(&["│ ░▒▓█  SysOp:   Dr. Evil  █▓▒░ │"]),
+            "SysOp: Dr. Evil"
+        );
+        assert_eq!(
+            words(&[
+                "▄▄▄  Greetings to The Dream Team!  ▄▄▄",
+                "▀▀▀▀▀▀▀▀▀▀▀▀",
+                "   call 555-0199 after 22:00"
+            ]),
+            "Greetings to The Dream Team!\ncall 555-0199 after 22:00"
+        );
+        // What frames a row on a keyboard goes from its ends. Between words it's somebody's writing.
+        assert_eq!(words(&["|  Call THE BBS  !!!  |"]), "Call THE BBS");
+        assert_eq!(
+            words(&["*** Tom & Jerry - e-mail: tom@example.com ***"]),
+            "Tom & Jerry - e-mail: tom@example.com"
+        );
+        assert_eq!(words(&["-=[ News ]=-", "-=[News]=-"]), "News\n-=[News]=-");
+        // Letters with accents are letters, and the Greek ones of the character set, too.
+        assert_eq!(words(&["█ Über café █", "αδε", "ñññ"]), "Über café\nαδε");
+        // A row of nothing but a date or a number is text.
+        assert_eq!(words(&["▓▓ 12/31/96 ▓▓"]), "12/31/96");
     }
 
     #[test]

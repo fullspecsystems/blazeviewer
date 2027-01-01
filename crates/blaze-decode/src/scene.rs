@@ -330,6 +330,11 @@ impl ScenePicture {
         self.art.grid.text()
     }
 
+    /// What the piece says, without what it's drawn with (`blaze_ansi::Grid::words`). Empty for one without words.
+    pub fn words(&self) -> String {
+        self.art.grid.words()
+    }
+
     /// The whole picture: within `fit`, larger or smaller than its own size, or at its own size
     /// without one. Never more than [`crate::MAX_REGION_PIXELS`]: a larger piece comes out
     /// smaller, and its detail comes from [`ScenePicture::render_region`].
@@ -414,6 +419,13 @@ pub fn scene_info(name: &str, bytes: &[u8]) -> Result<SceneInfo, DecodeError> {
 /// A scene file's characters as text, a line for each row.
 pub fn scene_text(name: &str, bytes: &[u8]) -> Result<String, DecodeError> {
     Ok(ScenePicture::open(name, bytes)?.text())
+}
+
+/// A scene file's characters, and the words among them: all of it for whoever copies the piece as text, and what it says for whoever
+/// reads it. The second is empty for a piece that's only drawn.
+pub fn scene_text_and_words(name: &str, bytes: &[u8]) -> Result<(String, String), DecodeError> {
+    let piece = ScenePicture::open(name, bytes)?;
+    Ok((piece.text(), piece.words()))
 }
 
 pub(crate) fn decode(name: &str, req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {

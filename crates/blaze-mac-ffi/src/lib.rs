@@ -1700,6 +1700,9 @@ impl AppCoreHandle {
         // A button on the caption, and no command with a key of its own.
         if id == crate::tools::COPY_CAPTION {
             self.core.copy_caption();
+        } else if Action::from_id(id) == Some(Action::CopyImageText) {
+            // The Text tab's button copies what the tab shows. The menu's command takes all of a piece of scene art.
+            self.core.copy_text_shown();
         } else if let Some(action) = Action::from_id(id) {
             self.core.dispatch_action(action);
         }
