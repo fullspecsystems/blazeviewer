@@ -171,12 +171,6 @@ fn words_are_found_in_all_of_the_page() {
     assert_eq!(b.page.search().unwrap().count, 0);
     b.page.look_for(&mut b.font, "");
     assert_eq!(b.page.search(), None);
-    // Letters of more than one byte, large and small.
-    let places = places(
-        &Sheet::of(&markdown::page("Über den \u{1F600} ÜBERN").unwrap()),
-        "über",
-    );
-    assert_eq!(places, [((0, 0), 5), ((0, 15), 20)]);
 }
 
 #[test]

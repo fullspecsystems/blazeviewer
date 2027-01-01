@@ -66,6 +66,20 @@ pub struct Piece {
     pub goes_on: bool,
 }
 
+impl Piece {
+    /// The letters that have something between two places of its text. They're in its order, so the others aren't looked at: a row of a
+    /// table can have thousands, and each of its cells asks.
+    pub fn letters_in(&self, from: u32, to: u32) -> &[Letters] {
+        among(&self.letters, from, to)
+    }
+}
+
+fn among(letters: &[Letters], from: u32, to: u32) -> &[Letters] {
+    let first = letters.partition_point(|l| l.to <= from);
+    let rest = &letters[first..];
+    &rest[..rest.partition_point(|l| l.from < to)]
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
     pub sides: Vec<Side>,
@@ -336,7 +350,7 @@ impl Sheet {
 impl Words {
     fn part(&self, from: usize, to: usize) -> Words {
         let (a, b) = (from as u32, to as u32);
-        let here = self.letters.iter().filter(|l| l.from < b && l.to > a);
+        let here = among(&self.letters, a, b).iter();
         Words {
             text: self.text[from..to].to_string(),
             letters: here
@@ -390,9 +404,9 @@ impl Words {
             }
             let space = self.text[from..end].rfind(' ').filter(|n| *n > 0);
             let mut to = space.map_or(end, |n| from + n + 1);
-            let inside =
-                |l: &&Letters| l.picture.is_some() && (l.from as usize) < to && to < l.to as usize;
-            if let Some(picture) = self.letters.iter().find(inside) {
+            let there = among(&self.letters, to as u32, to as u32 + 1).first();
+            let inside = |l: &&Letters| l.picture.is_some() && (l.from as usize) < to;
+            if let Some(picture) = there.filter(inside) {
                 let before = picture.from as usize;
                 to = if before > from {
                     before
@@ -453,6 +467,26 @@ mod tests {
         assert_eq!(sheet.tables[0].sides, [Side::Middle, Side::Right]);
         assert_eq!(sheet.tables[0].rows, (0, 3));
         assert!(sheet.pieces[2].last && !row.last);
+    }
+
+    #[test]
+    fn each_cell_has_its_own_letters() {
+        let sheet = sheet("| a | b |\n|---|---|\n| one **two** | `x` three *four* |\n| | y |\n");
+        for piece in &sheet.pieces {
+            let end = piece.text.len() as u32;
+            for from in 0..=end {
+                for to in from + 1..=end + 1 {
+                    let slow = |l: &&Letters| l.from < to && l.to > from;
+                    let slow: Vec<_> = piece.letters.iter().filter(slow).copied().collect();
+                    assert_eq!(piece.letters_in(from, to), slow, "{from} to {to}");
+                }
+            }
+        }
+        let row = &sheet.pieces[1];
+        let (from, to) = row.cells[1];
+        let kinds = row.letters_in(from, to).iter().map(|l| (l.code, l.italic));
+        let kinds: Vec<_> = kinds.collect();
+        assert_eq!(kinds, [(true, false), (false, false), (false, true)]);
     }
 
     #[test]

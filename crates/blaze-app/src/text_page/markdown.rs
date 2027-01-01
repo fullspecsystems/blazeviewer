@@ -2,6 +2,7 @@
 //! places them, and has what's selected and looked for in them. Nothing is fetched: a picture on a server is its name, and a link leads
 //! somewhere only when somebody clicks it. The Mac's is `MarkdownPage.swift`, with the same sizes.
 
+mod find;
 mod lay;
 mod paint;
 mod pictures;
@@ -26,8 +27,6 @@ use pictures::{Made, Pictures};
 use roll::Roll;
 use sheet::{Sheet, PICTURE};
 
-/// The most places that are kept of what somebody looks for.
-const MOST_FOUND: usize = 10_000;
 /// The mouse has to stay on a link for so long before its address shows, as anywhere in Windows.
 const WAIT: Duration = Duration::from_millis(500);
 
@@ -47,7 +46,7 @@ struct Hover {
 struct Find {
     words: String,
     /// From and to, in the order of the page.
-    found: Vec<(Spot, u32)>,
+    found: Vec<(Spot, Spot)>,
     at: Option<usize>,
 }
 
@@ -467,7 +466,7 @@ impl Markdown {
         }
         self.find = Find {
             words: words.to_string(),
-            found: places(&self.sheet, words),
+            found: find::places(&self.sheet, words),
             at: None,
         };
         self.dirty = true;
@@ -488,8 +487,7 @@ impl Markdown {
 
     /// The one that was found last.
     fn is_at(&self) -> Option<(Spot, Spot)> {
-        let (from, to) = *self.find.found.get(self.find.at?)?;
-        Some((from, (from.0, to)))
+        self.find.found.get(self.find.at?).copied()
     }
 
     fn find_at(&mut self, font: &mut Opened, n: usize) {
@@ -501,41 +499,11 @@ impl Markdown {
         (!self.find.words.is_empty()).then(|| TextSearch {
             at: self.find.at.map_or(0, |n| n + 1),
             count: self.find.found.len(),
-            more: self.find.found.len() == MOST_FOUND,
+            more: self.find.found.len() == find::MOST,
             done: true,
             covered: 1.0,
         })
     }
-}
-
-/// Where these words are in the page. Large and small letters are the same.
-fn places(sheet: &Sheet, words: &str) -> Vec<(Spot, u32)> {
-    let small = |c: char| c.to_lowercase().next().unwrap_or(c);
-    let words: Vec<char> = words.chars().map(small).collect();
-    let mut found = Vec::new();
-    let Some((first, rest)) = words.split_first() else {
-        return found;
-    };
-    for (n, piece) in sheet.pieces.iter().enumerate() {
-        let mut from = 0;
-        while let Some(begin) = piece.text[from..].find(|c| small(c) == *first) {
-            let begin = from + begin;
-            let mut after = piece.text[begin..].char_indices().skip(1);
-            let same = rest
-                .iter()
-                .all(|w| after.next().is_some_and(|(_, c)| small(c) == *w));
-            let end = after.next().map_or(piece.text.len(), |(n, _)| begin + n);
-            let next = piece.text[begin..].chars().next().map_or(1, char::len_utf8);
-            if same {
-                found.push(((n, begin as u32), end as u32));
-                if found.len() == MOST_FOUND {
-                    return found;
-                }
-            }
-            from = if same { end } else { begin + next };
-        }
-    }
-    found
 }
 
 #[cfg(test)]

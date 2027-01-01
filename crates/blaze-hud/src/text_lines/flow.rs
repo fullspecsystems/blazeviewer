@@ -6,6 +6,11 @@ use cosmic_text::{
 
 use super::{all_of, cells, in_one_piece, place, Line, TextFont};
 
+/// The engine compares each word with every kind of letters there is. So what's longer than this, or has more kinds, is wrapped in parts,
+/// of which each begins a line.
+const LONGEST: usize = 8 << 10;
+const KINDS: usize = 400;
+
 /// Letters from one byte of the text to another.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Kind {
@@ -103,8 +108,38 @@ impl Flow {
     }
 }
 
+/// Of parts that are in the order of the text and don't overlap: those that have something between two places.
+fn between<T>(all: &[T], ends: impl Fn(&T) -> (u32, u32), from: u32, to: u32) -> &[T] {
+    let first = all.partition_point(|t| ends(t).1 <= from);
+    let rest = &all[first..];
+    &rest[..rest.partition_point(|t| ends(t).0 < to)]
+}
+
+/// How much of `text` is wrapped at once. It ends between two words, and not in a room.
+fn part_of(text: &str, base: u32, kinds: &[Kind], rooms: &[Room]) -> usize {
+    let here = between(kinds, |k| (k.from, k.to), base, base + text.len() as u32);
+    let many = here.get(KINDS).map(|k| (k.from - base) as usize);
+    let most = many.unwrap_or(text.len()).min(LONGEST);
+    if most >= text.len() {
+        return text.len();
+    }
+    let mut end = most;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let space = text[..end].rfind(' ').map(|n| n + 1);
+    let end = space.unwrap_or(end);
+    let at = base + end as u32;
+    match between(rooms, |r| (r.from, r.to), at, at + 1).first() {
+        Some(r) if r.from > base => (r.from.min(at) - base) as usize,
+        Some(r) if r.from == base => ((r.to - base) as usize).min(text.len()),
+        _ => end,
+    }
+}
+
 impl TextFont {
-    /// Place a paragraph's letters, and wrap its lines. A line break in it is one.
+    /// Place a paragraph's letters, and wrap its lines. A line break in it is one. The kinds are in the order of the text and don't
+    /// overlap, and so are the rooms.
     pub fn flow(&mut self, text: &str, kinds: &[Kind], rooms: &[Room], of: Manner) -> Flow {
         let sizes = self.sizes_of(of.even, of.px);
         let letters = sizes.ascent + sizes.descent;
@@ -113,15 +148,24 @@ impl TextFont {
         let mut from = 0;
         for part in text.split('\n') {
             let first = flow.rows.len();
-            self.wrap(part, from as u32, kinds, rooms, of, &mut flow.rows);
             let end = (from + part.len()) as u32;
+            let (mut rest, mut at) = (part, from as u32);
+            loop {
+                let (now, more) = rest.split_at(part_of(rest, at, kinds, rooms));
+                self.wrap(now, at, kinds, rooms, of, &mut flow.rows);
+                if more.is_empty() {
+                    break;
+                }
+                (rest, at) = (more, at + now.len() as u32);
+            }
             let rows = &mut flow.rows[first..];
             for n in 0..rows.len() {
                 let next = rows.get(n + 1).map_or(end, |r| r.from);
                 let row = &mut rows[n];
                 row.to = next.max(row.from);
-                let inside = |r: &&Room| r.from >= row.from && r.from < next && r.width > 0.0;
-                let tall = rooms.iter().filter(inside).map(|r| r.height);
+                let begin = rooms.partition_point(|r| r.from < row.from);
+                let begun = rooms[begin..].iter().take_while(|r| r.from < next);
+                let tall = begun.filter(|r| r.width > 0.0).map(|r| r.height);
                 let up = tall.fold(baseline, f32::max).ceil();
                 row.top = flow.height;
                 row.height = up + (of.line - baseline).ceil();
@@ -163,7 +207,7 @@ impl TextFont {
         };
         let plain = attrs(of.weight, false, of.even, of.px);
         let mut list = all_of(text, &plain);
-        for k in kinds.iter().filter(|k| k.from < end && k.to > base) {
+        for k in between(kinds, |k| (k.from, k.to), base, end) {
             let (from, to) = (k.from.max(base) - base, k.to.min(end) - base);
             let own = attrs(k.weight, k.italic, k.even, k.px);
             if from < to {
@@ -172,11 +216,12 @@ impl TextFont {
         }
         let shown = in_one_piece(text);
         let mut shaped = ShapeLine::new(&mut self.fonts, &shown, &list, Shaping::Advanced, 4);
+        let rooms = between(rooms, |r| (r.from, r.to), base, end);
         let room_at = |at: usize| {
             let at = base + at as u32;
-            rooms.iter().find(|r| (r.from..r.to).contains(&at))
+            between(rooms, |r| (r.from, r.to), at, at + 1).first()
         };
-        if rooms.iter().any(|r| r.from < end && r.to > base) {
+        if !rooms.is_empty() {
             let glyphs = shaped.spans.iter_mut().flat_map(|s| s.words.iter_mut());
             for glyph in glyphs.flat_map(|w| w.glyphs.iter_mut()) {
                 if let Some(room) = room_at(glyph.start) {
@@ -318,6 +363,80 @@ mod tests {
         let flow = font.flow(text, &[], &[wide], PLAIN);
         assert!(flow.rows.len() > 1);
         assert_eq!(flow.rows[0].height, 30.0);
+    }
+
+    /// A cell of a table can hold any number of pictures. Twice as many take twice as long, and not four times.
+    #[test]
+    fn thousands_of_pictures_in_a_paragraph_take_no_time() {
+        let many = 6000;
+        let text = "\u{FFFC} x ".repeat(many);
+        let each = "\u{FFFC} x ".len() as u32;
+        let room = |n: u32| Room {
+            from: n * each,
+            to: (n + 1) * each - 1,
+            width: 20.0,
+            height: 20.0 + (n % 3) as f32 * 20.0,
+        };
+        let rooms: Vec<Room> = (0..many as u32).map(room).collect();
+        let bold = |r: &Room| Kind {
+            from: r.from,
+            to: r.to,
+            weight: 700,
+            italic: false,
+            even: false,
+            px: 20.0,
+        };
+        let kinds: Vec<Kind> = rooms.iter().map(bold).collect();
+        let mut font = font();
+        let plain = std::time::Instant::now();
+        font.flow(&text, &[], &[], PLAIN);
+        let plain = plain.elapsed();
+        let started = std::time::Instant::now();
+        let flow = font.flow(&text, &kinds, &rooms, PLAIN);
+        let took = started.elapsed();
+        assert!(
+            flow.rows.iter().all(|r| r.height > 60.0),
+            "each has its room"
+        );
+        assert!(took < 12 * plain, "{took:?}, and {plain:?} without them");
+    }
+
+    #[test]
+    fn a_long_cell_is_wrapped_in_parts_and_loses_nothing() {
+        let word = "\u{FFFC} a b \u{E9} ";
+        let text = word.repeat(3000);
+        let each = word.len() as u32;
+        let room = |n: u32| Room {
+            from: n * each,
+            to: n * each + 6,
+            width: 20.0,
+            height: 10.0,
+        };
+        let rooms: Vec<Room> = (0..3000).map(room).collect();
+        let mut font = font();
+        for rooms in [&rooms[..], &[]] {
+            let flow = font.flow(&text, &[], rooms, PLAIN);
+            assert_eq!(flow.rows[0].from, 0);
+            assert_eq!(flow.rows.last().unwrap().to, text.len() as u32);
+            for two in flow.rows.windows(2) {
+                assert_eq!(two[0].to, two[1].from);
+                let cut = two[1].from % each;
+                assert!(rooms.is_empty() || cut == 0 || cut >= 6, "{cut}");
+            }
+            let letters: usize = flow.rows.iter().map(|r| r.line.glyphs.len()).sum();
+            assert!(letters >= 3000 * 3, "{letters}");
+        }
+        // Nowhere to cut, and a room that's longer than any part.
+        let long = "\u{E9}".repeat(20_000);
+        let all = Room {
+            from: 0,
+            to: long.len() as u32,
+            width: 20.0,
+            height: 10.0,
+        };
+        assert_eq!(font.flow(&long, &[], &[all], PLAIN).rows.len(), 1);
+        let flow = font.flow(&long, &[], &[], PLAIN);
+        assert_eq!(flow.rows.last().unwrap().to, long.len() as u32);
     }
 
     #[test]
