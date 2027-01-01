@@ -89,6 +89,7 @@ mod rename;
 pub mod rename_many;
 mod save_rotation;
 mod scad_watch;
+mod scene_art;
 mod secret;
 mod selection;
 mod slide_motion;
@@ -4312,6 +4313,9 @@ impl AppCore {
             .is_some_and(blaze_decode::is_vector_extension)
             || ext.as_deref().is_some_and(blaze_decode::is_model_extension)
             || self.is_raw_item(item)
+            // Scene art is drawn from its cells at whatever size is on screen, like a vector
+            // picture (task #173): there's no original to hold.
+            || self.item_is_scene_art(item)
         {
             return false;
         }

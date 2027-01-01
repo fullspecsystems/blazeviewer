@@ -32,7 +32,9 @@ impl AppCore {
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(blaze_decode::is_vector_extension);
-        if !vector {
+        // Scene art has no vectors, but it's drawn from its cells at any size, so a zoomed
+        // view of it is redrawn sharp the same way (task #173).
+        if !vector && !self.item_is_scene_art(item) {
             return None;
         }
         let fit = self.fit?;
@@ -298,7 +300,7 @@ mod tests {
     /// An in-memory folder: a DXF plate (40 x 20, a hole) and a photo.
     struct Mem;
 
-    const NAMES: [&str; 2] = ["plate.dxf", "photo.jpg"];
+    const NAMES: [&str; 3] = ["plate.dxf", "photo.jpg", "piece.ans"];
 
     fn plate() -> Vec<u8> {
         let pairs = [
@@ -340,6 +342,7 @@ mod tests {
             match i {
                 0 => Ok(plate()),
                 1 => Ok(vec![0xFF, 0xD8]),
+                2 => Ok(b"\x1b[1;33;44m scene \x1b[0m\r\n\xdb\xb0\xb1\xb2".to_vec()),
                 _ => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "oob")),
             }
         }
@@ -366,6 +369,34 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
             core.pump_vector_detail();
         }
+    }
+
+    /// Scene art has no vectors, but it's drawn from its cells at any size, so a zoomed piece is
+    /// redrawn sharp the same way (task #173).
+    #[test]
+    fn a_zoomed_piece_of_scene_art_is_redrawn_sharp_too() {
+        let (mut core, seen) = core_on(2);
+        let t0 = core.now;
+        core.pump_vector_detail();
+        assert!(core.vector_detail.in_flight.is_none(), "at its fit");
+        core.view.zoom = 4.0;
+        core.now = t0 + Duration::from_millis(10);
+        core.pump_vector_detail();
+        core.now += SETTLE;
+        core.pump_vector_detail();
+        assert!(core.vector_detail.in_flight.is_some(), "settled: asked");
+        until_shown(&mut core, &seen, 1);
+        let (uv, out) = seen.lock().unwrap().detail.expect("shown");
+        assert!(uv[2] - uv[0] < 0.4, "{uv:?}");
+        assert!(out.0 >= 400, "screen resolution: {out:?}");
+        // Without the switch it's no piece of scene art, and nothing is asked for.
+        let _off = crate::text_file::force(false);
+        let (mut core, _seen) = core_on(2);
+        core.view.zoom = 4.0;
+        core.pump_vector_detail();
+        core.now += SETTLE;
+        core.pump_vector_detail();
+        assert!(core.vector_detail.in_flight.is_none());
     }
 
     #[test]

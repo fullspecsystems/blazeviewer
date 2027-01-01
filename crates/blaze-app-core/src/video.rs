@@ -225,6 +225,12 @@ fn by_its_ending(path: &Path) -> Option<LibraryItemKind> {
     if blaze_decode::is_supported_extension(ext) {
         return Some(LibraryItemKind::Image);
     }
+    // Scene art is a picture (task #173): `.ans`, `.ice` and `.xb` by their names. A `.bin` is
+    // one only after a look into it, which `text_file::proven` remembers and which was asked
+    // before this.
+    if crate::scene_art::is_picture_ending(ext) {
+        return Some(LibraryItemKind::Image);
+    }
     if let Some(c) = VideoContainer::from_extension(ext) {
         return Some(LibraryItemKind::Video(c));
     }

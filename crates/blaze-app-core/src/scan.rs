@@ -206,6 +206,7 @@ pub fn is_supported_image(p: &Path) -> bool {
 /// recognition ≠ playability, same as the filesystem scanner's rule.
 pub fn is_supported_archive_entry(ext: &str) -> bool {
     is_supported_extension(ext)
+        || crate::scene_art::is_picture_ending(ext)
         || crate::video::VideoContainer::from_extension(ext).is_some()
         || crate::audio::container(ext).is_some()
         || text_file::kind_of(&format!("a.{ext}")).is_some()
@@ -1615,6 +1616,38 @@ pub(crate) mod archive_video_tests {
         for ext in ["docx", "exe", ""] {
             assert!(!is_supported_archive_entry(ext), "{ext} must be excluded");
         }
+    }
+
+    /// The packs that scene art came in are ZIPs of `.ans` files. A `.bin` in one isn't listed:
+    /// what it is, only a look into it could say.
+    #[test]
+    fn scene_art_in_an_archive_is_listed_by_its_ending() {
+        for ext in ["ans", "ANS", "ice", "xb"] {
+            assert!(is_supported_archive_entry(ext), "{ext}");
+        }
+        assert!(!is_supported_archive_entry("bin"));
+        let _off = text_file::force(false);
+        for ext in ["ans", "ice", "xb"] {
+            assert!(!is_supported_archive_entry(ext), "{ext} without the switch");
+        }
+    }
+
+    /// Listing a folder looks into its `.bin` files: a screen's memory is let in as a picture,
+    /// and a file of something else stays out.
+    #[test]
+    fn a_folders_bin_is_let_in_when_its_scene_art() {
+        let dir = tempfile::tempdir().unwrap();
+        let screen = dir.path().join("screen.bin");
+        std::fs::write(&screen, [0xDB, 0x1F, b' ', 0x07].repeat(160)).unwrap();
+        let other = dir.path().join("firmware.bin");
+        let noise: Vec<u8> = (0..6400u32).map(|i| (i * 7 % 251) as u8).collect();
+        std::fs::write(&other, noise).unwrap();
+        assert!(lets_in(&screen, Shown::ALL));
+        assert!(!lets_in(&other, Shown::ALL));
+        assert_eq!(
+            crate::video::classify_library_file(&screen),
+            Some(crate::video::LibraryItemKind::Image)
+        );
     }
 
     /// Show Archives (task #104): the `show_archives` flag gates only the archive

@@ -144,6 +144,8 @@ pub struct SceneInfo {
     pub kind: &'static str,
     pub columns: u32,
     pub rows: u32,
+    /// The size it's meant to be seen at, in pixels: taller than its own on a DOS screen.
+    pub size: (u32, u32),
     /// From the record at the file's end. Empty where it has none or says nothing.
     pub title: String,
     pub artist: String,
@@ -173,6 +175,8 @@ pub struct SceneInfo {
 /// redraws saves playing the file again.
 pub struct ScenePicture {
     art: Art,
+    /// How long the file is.
+    source_bytes: u64,
 }
 
 impl ScenePicture {
@@ -190,7 +194,10 @@ impl ScenePicture {
             }
         });
         match blaze_ansi::open(format, bytes, &Limits::default()) {
-            Ok(art) => Ok(ScenePicture { art }),
+            Ok(art) => Ok(ScenePicture {
+                art,
+                source_bytes: bytes.len() as u64,
+            }),
             Err(blaze_ansi::Error::Empty) => Err(DecodeError::NothingToShow(
                 "Nothing is drawn in this file".into(),
             )),
@@ -225,6 +232,7 @@ impl ScenePicture {
             kind: self.codec(),
             columns: art.grid.width(),
             rows: art.grid.height(),
+            size: art.size(look),
             title: record.title,
             artist: record.author,
             group: record.group,
@@ -283,7 +291,17 @@ impl ScenePicture {
             width = ((width as f64 * smaller).floor() as u32).max(1);
             height = ((height as f64 * smaller).floor() as u32).max(1);
         }
-        self.drawn(look, [0.0, 0.0, 1.0, 1.0], (width, height))
+        let mut img = self.drawn(look, [0.0, 0.0, 1.0, 1.0], (width, height))?;
+        // What Details shows comes along with the picture, as a label's does, so that nobody
+        // reads the file a second time for it.
+        img.model = Some(std::sync::Arc::new(crate::ModelInfo {
+            source_bytes: self.source_bytes,
+            geometry: None,
+            metadata: Vec::new(),
+            label: None,
+            scene: Some(self.info()),
+        }));
+        Ok(img)
     }
 
     /// The part `uv` (`[u0, v0, u1, v1]`, 0 to 1) of the picture, drawn at `out` pixels.
@@ -509,6 +527,13 @@ mod tests {
             file.extend(record);
             let info = scene_info("a.ans", &file).unwrap();
             assert_eq!((info.kind, info.columns, info.rows), ("ANSI", 44, 1));
+            // 44 cells of 9 pixels, and one row of 16 made 35% taller.
+            assert_eq!(info.size, (396, 22));
+            // The same comes along with the picture.
+            let img = decode_named_bytes("a.ans", &file, fit(200, 200), false).unwrap();
+            let facts = img.model.unwrap();
+            assert_eq!(facts.scene.as_ref(), Some(&info));
+            assert_eq!(facts.source_bytes, file.len() as u64);
             assert_eq!(
                 (info.title.as_str(), info.artist.as_str()),
                 ("Title", "Artist")

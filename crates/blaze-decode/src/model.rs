@@ -26,6 +26,8 @@ pub struct ModelInfo {
     pub metadata: Vec<(String, String)>,
     /// Set for a label, which has none of the rest but `source_bytes`.
     pub label: Option<crate::LabelInfo>,
+    /// Set for scene art, which has none of the rest but `source_bytes` either (task #173).
+    pub scene: Option<crate::SceneInfo>,
 }
 
 #[derive(Debug)]
@@ -182,6 +184,7 @@ pub(crate) fn render_still(
         }),
         metadata: model.facts.metadata,
         label: None,
+        scene: None,
     }));
     Ok(image)
 }
@@ -249,6 +252,7 @@ fn decode_thumbnail(
         geometry: None,
         metadata,
         label: None,
+        scene: None,
     }));
     img.codec = codec;
     Ok(img)
