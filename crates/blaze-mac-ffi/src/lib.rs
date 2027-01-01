@@ -5329,6 +5329,11 @@ fn padlock_art_rgba() -> Vec<u8> {
         .unwrap_or_default()
 }
 
+/// Whether Finder may move these files, dragged out of Browse: nothing out of a photo library. No drive is asked.
+fn files_may_be_moved_away(files: Vec<String>) -> bool {
+    AppCore::may_be_moved_away(&files)
+}
+
 // ---- The Video tab's subtitle form conversions (task #90.4) -------------------------
 //
 // Pure and total in both directions, so they are unit-testable on their own.
@@ -8437,6 +8442,7 @@ mod ffi {
         fn padlock_art_width() -> u32;
         fn padlock_art_height() -> u32;
         fn padlock_art_rgba() -> Vec<u8>;
+        fn files_may_be_moved_away(files: Vec<String>) -> bool;
         fn describe_instruction(max_tokens: u32) -> String;
         fn settings_form(&self) -> SettingsFormFfi;
         fn settings_edited(&mut self, form: SettingsFormFfi);

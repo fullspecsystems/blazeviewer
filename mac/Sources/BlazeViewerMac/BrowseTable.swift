@@ -113,6 +113,14 @@ final class BrowseNSTable: NSTableView {
         }
     }
 
+    /// What a drag of this table's rows offers, where that goes by what's dragged (`BrowseDrop.offers`). `nil`: what the table was told once, as the sidebar's.
+    var offers: ((NSDraggingSession) -> NSDragOperation)?
+
+    override func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        let told = super.draggingSession(session, sourceOperationMaskFor: context)
+        return offers.map { told.intersection($0(session)) } ?? told
+    }
+
     /// A press on an empty place begins a box. Anywhere else it's the table's own: a click, or a drag of files.
     override func mouseDown(with event: NSEvent) {
         let from = convert(event.locationInWindow, from: nil)
@@ -999,7 +1007,8 @@ struct BrowseList: NSViewRepresentable {
                     showSelection()
                 },
                 clicked: { [weak self] in self?.click(row: -1) })
-            for local in [true, false] { table.setDraggingSourceOperationMask(BrowseDrop.offers, forLocal: local) }
+            for local in [true, false] { table.setDraggingSourceOperationMask(BrowseDrop.most, forLocal: local) }
+            table.offers = { BrowseDrop.offers($0) }
             table.registerForDraggedTypes([.fileURL])
             table.dragLeft = { [unowned table] in table.ringed = false }
             table.setAccessibilityLabel("Files and folders")

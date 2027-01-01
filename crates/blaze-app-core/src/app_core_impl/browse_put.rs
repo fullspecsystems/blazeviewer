@@ -44,6 +44,14 @@ impl AppCore {
         })
     }
 
+    /// Whether whoever takes these files out of Blaze may move them: Finder or File Explorer after a drag, or after Cut and a paste there. Not when one of them
+    /// is in a photo library, whose app would lose track of it. Then they're only copied, as Blaze itself moves nothing out of one (task #256). It goes by the
+    /// paths alone, as a drag asks when it begins: no drive is asked, so a link into a library isn't seen here.
+    pub fn may_be_moved_away<P: AsRef<Path>>(files: &[P]) -> bool {
+        let library = |f: &P| blaze_source::photo_library_of(f.as_ref()).is_some();
+        !files.iter().any(library)
+    }
+
     /// The same with files from another program, such as Finder or Explorer: exactly those.
     pub fn browse_put_from_outside(
         &mut self,

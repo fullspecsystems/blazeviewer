@@ -872,7 +872,7 @@ pub(super) fn maybe_drag(h: HWND, x: i32, y: i32, buttons: usize) {
         true => tree::place_of(h, at).into_iter().collect(),
         false => drag::rows_near(h, at, p.paths.len() > 1),
     };
-    drag::files(h, at, &rows, &p.paths, !from_tree);
+    drag::files(h, at, &rows, &p.paths, drag::may_move(from_tree, &p.paths));
     SHARED.with(|s| s.borrow_mut().own_drag = None);
 }
 
