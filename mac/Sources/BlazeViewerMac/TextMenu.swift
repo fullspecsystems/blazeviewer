@@ -39,11 +39,14 @@ import BlazeMacFfi
             for next in all.dropFirst() { next.isEnabled = (model.textFinder.search?.count ?? 0) > 0 }
             all.append(.separator())
         }
-        all += [
-            item("Wrap Lines", #selector(wrap), on: core.text_wraps()),
-            item("Line Numbers", #selector(numbers), on: core.text_has_numbers()),
-            encodings(core),
+        // A page has no lines. Where commands have their place, they're dimmed then, and a right-click leaves them out.
+        let isPage = core.text_page_number() != 0
+        let lines = [
+            item("Wrap Lines", #selector(wrap), on: core.text_wraps() && !isPage),
+            item("Line Numbers", #selector(numbers), on: core.text_has_numbers() && !isPage),
         ]
+        for line in lines { line.isEnabled = !isPage }
+        all += (isPage && !forBar ? [] : lines) + [encodings(core)]
         let source = core.text_shows_source()
         if source != 0 {
             let item = item("Show Source", #selector(source(_:)), key: "u", on: source == 1)

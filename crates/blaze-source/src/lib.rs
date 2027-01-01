@@ -287,6 +287,11 @@ pub trait ItemSource: Send + Sync {
         None
     }
 
+    /// The same files with those that were only left aside for now, such as an archive's data among photos. `None`: nothing was.
+    fn with_those_aside(&self) -> Option<Arc<dyn ItemSource>> {
+        None
+    }
+
     /// Names of the files sitting **beside** item `i` — including the ones that are not
     /// library items (task #90.1).
     ///
@@ -1615,6 +1620,8 @@ pub struct ScopedSource {
     index: Vec<usize>,
     /// Items that are left out because they belong to others. They're found beside those, also in an archive that has no way of its own to say what's beside a file.
     beside: Vec<usize>,
+    /// Those that were left out can be asked for.
+    aside: bool,
 }
 
 impl ScopedSource {
@@ -1624,6 +1631,7 @@ impl ScopedSource {
             inner,
             index,
             beside: Vec::new(),
+            aside: false,
         }
     }
 
@@ -1634,6 +1642,15 @@ impl ScopedSource {
             inner,
             index,
             beside,
+            aside: false,
+        }
+    }
+
+    /// The same for items that somebody may still ask for ([`ItemSource::with_those_aside`]).
+    pub fn without_for_now(inner: Arc<dyn ItemSource>, aside: impl Fn(usize) -> bool) -> Self {
+        ScopedSource {
+            aside: true,
+            ..Self::without(inner, aside)
         }
     }
 
@@ -1657,11 +1674,16 @@ impl ScopedSource {
             inner,
             index,
             beside: Vec::new(),
+            aside: false,
         }
     }
 }
 
 impl ItemSource for ScopedSource {
+    fn with_those_aside(&self) -> Option<Arc<dyn ItemSource>> {
+        self.aside.then(|| Arc::clone(&self.inner))
+    }
+
     fn song_inside(&self, i: usize) -> Option<&dyn ItemSource> {
         self.inner.song_inside(*self.index.get(i)?)
     }

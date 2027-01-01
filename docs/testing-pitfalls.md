@@ -196,7 +196,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   same lock. `ls -f target/debug/deps | wc -l` tells. Run `scripts/clean-caches.sh --delete`. The app isn't affected, since it has a
   bundle. Take a `sample` of the hanging test, and look for `CFBundleGetMainBundle`. (Hit 2026-12-27.)
 - **AVPlayer doesn't get ready in a test:** it needs the main run loop to turn. Waiting on a semaphore there blocks it.
-
+- **Nothing from a `Task` arrives in a Swift test, and it times out after a loop with `usleep`.** What a main-actor task does after its
+  `await` needs the main run loop. Wait with `RunLoop.main.run(until:)`; a loop that only ticks the core and sleeps never gets there.
+  A test that ends a second later with `RunLoop` says that the code was right.
 - **A crash on the first start that never comes back:** wiping the preferences, the settings and the graphics cache wasn't enough to
   see it again. It took a snapshot of a new Mac. With the Mac on for two minutes, a normal `open` crashed in three of three tries, and
   right after its startup in none of six, so three good tries there said nothing. The timing of a cold start decides.
@@ -406,6 +408,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   (`std::fs::symlink_metadata(path)`). (Hit 2026-12-29: a copy looked as if it hadn't kept its dates.)
 - **A path loses the slash at its end on Windows:** a temporary folder's canonical path begins with `\\?\`, and joining `"trip/in/"` to such a
   one takes the text apart and drops the last slash. Join the name, and then an empty one: `root.join("in").join("")`. (Hit 2026-12-29.)
+
+- **The test program ends with an access violation in `ucrtbase.dll` about once in four runs, after every other test has passed, and never with
+  `--test-threads=1`:** two tests made a graphics device at the same moment with `wgpu::Instance::default()`. That asks for every interface, OpenGL
+  too, and the OpenGL driver of a Parallels VM can't bear it. The app never asks for OpenGL. Make the instance with `blaze_render::gpu::backends()`, as
+  the app does. To tell it from a fault in the code, let the two run at once 40 times with each choice. (Hit 2027-01-01: 6 of 20 before, 0 of 40 after.)
 
 - **Tests that have nothing to do with each other time out together, and each passes alone:** several whole test runs at once. All of them make
   and remove their files in the same temporary folder, and with some 60,000 leftovers in there (`ls -f "$TMPDIR" | wc -l`) a listing that takes

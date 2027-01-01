@@ -18,6 +18,20 @@ pub struct Page {
     pub blocks: Vec<Block>,
 }
 
+/// Whether a picture of a page is really in the page's folder. A link in between could lead to another computer, and that one would learn that
+/// somebody reads this page. Asks the disk, so only on a worker.
+pub fn is_inside(folder: &Path, picture: &Path) -> bool {
+    let Ok(below) = picture.strip_prefix(folder) else {
+        return false;
+    };
+    let mut at = folder.to_path_buf();
+    below.components().all(|part| {
+        at.push(part);
+        matches!(part, Component::Normal(_))
+            && std::fs::symlink_metadata(&at).is_ok_and(|m| !m.file_type().is_symlink())
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -159,7 +173,12 @@ struct Maker {
     code: Option<(String, String)>,
     cell: Option<Words>,
     anchors: HashMap<String, usize>,
+    /// How long all links are that the runs have got so far.
+    linked: usize,
 }
+
+/// A link's words can be thousands of runs, and each has the whole link. So a small file could fill the memory. Past this, words are only words.
+const MOST_LINKED: usize = 8 << 20;
 
 impl Page {
     /// For a host that isn't written in Rust.
@@ -233,10 +252,17 @@ impl Maker {
             italic: self.italic > 0,
             struck: self.struck > 0,
             code,
-            link: self.links.last().cloned().unwrap_or_default(),
+            link: self.link().unwrap_or_default(),
             ..Run::default()
         };
         self.add(run);
+    }
+
+    /// Where the words lead that come now.
+    fn link(&mut self) -> Option<String> {
+        let link = self.links.last()?;
+        self.linked += link.len();
+        (self.linked <= MOST_LINKED).then(|| link.clone())
     }
 
     fn add(&mut self, run: Run) {
@@ -409,7 +435,7 @@ impl Maker {
                     Leads::Out(link) => link,
                     _ => String::new(),
                 };
-                let to = self.links.last().cloned().unwrap_or(own);
+                let to = self.link().unwrap_or(own);
                 self.add(Run {
                     text,
                     picture: link,

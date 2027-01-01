@@ -4069,7 +4069,12 @@ final class CoreModel {
         // There at once and gone at once, like the photo it stands in for. It faded as the panels do, 0.2 s each way: while blazing it was never quite there, and it lay over the
         // next photo for a dozen frames (the owner, 2026-12-31).
         if door.visible != doorVisible { doorVisible = door.visible }
-        if core.text_presented() != textVisible { textVisible.toggle() }
+        if core.text_presented() != textVisible {
+            textVisible.toggle()
+            // A text can't be rotated, and that shows in both.
+            menuBar?.sync(core.menu_state())
+            syncToolbar()
+        }
         let page = core.text_page_number()
         if page != textPageNumber { textPageNumber = page }
         // The decode-failure placeholder (task #127): also content, pulled here for the same

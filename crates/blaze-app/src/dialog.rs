@@ -122,6 +122,8 @@ enum SettingsTab {
     #[default]
     General,
     Display,
+    /// How text files look (task #173), if they're part of the library.
+    Text,
     Video,
     Ai,
     /// Quick Sort's sixteen destination-folder slots (task #136). Its own tab, matching
@@ -233,6 +235,8 @@ struct SettingsDraft {
     /// them.
     shadow_on: bool,
     shadow: blaze_app_core::subtitle::Shadow,
+    /// Text files (task #173).
+    text: crate::text_tab::Look,
 }
 
 impl SettingsDraft {
@@ -329,6 +333,7 @@ impl SettingsDraft {
             // With no shadow saved, offer the owner-tuned "on" preset — a shadow that
             // switches on invisible reads as a broken toggle.
             shadow: s.subtitle_style.shadow.unwrap_or_default(),
+            text: crate::text_tab::Look::of(s),
         }
     }
 
@@ -428,6 +433,7 @@ impl SettingsDraft {
         s.whisper_only_speech = self.whisper_only_speech;
         // The toggle owns the `Option`; the params ride along in the draft either way.
         s.subtitle_style.shadow = self.shadow_on.then_some(self.shadow);
+        self.text.fold(&mut s);
         s.clamp();
         s
     }
@@ -542,7 +548,7 @@ pub struct DialogWindow {
     /// General ▸ Reset is asking whether to go ahead. Dialog-local and transient, like
     /// `qs_confirm_clear`: reopening Settings starts unasked.
     reset_confirm: bool,
-    /// Which Settings tab (General / Appearance / Video / AI / Quick Sort / Shortcuts) is showing.
+    /// Which Settings tab (General / Appearance / Text / Video / AI / Quick Sort / Shortcuts) is showing.
     settings_tab: SettingsTab,
     /// The AI tab's Test-connection state (probe runs off the UI thread).
     conn_test: ConnTest,
@@ -551,6 +557,8 @@ pub struct DialogWindow {
     /// The speech models' list (task #305), as the core sees it now; refreshed by the shell before each frame.
     /// Empty: this build has no engines, and the list and the switch aren't shown.
     pub speech_rows: Vec<blaze_app_core::app_core_impl::model_list::ModelRow>,
+    /// The Text tab's fonts and its sample.
+    text_tab: crate::text_tab::TextTab,
     /// Clicks on that list this frame, for the shell to hand to the core.
     speech_actions: Vec<SpeechAction>,
     /// The Video tab's live subtitle swatch: its uploaded texture plus what it was drawn for,
@@ -1114,6 +1122,7 @@ impl DialogWindow {
             conn_test: ConnTest::default(),
             describe_models: Vec::new(),
             speech_rows: Vec::new(),
+            text_tab: Default::default(),
             speech_actions: Vec::new(),
             subtitle_preview: None,
             pending_keymap_edit: None,
@@ -1262,6 +1271,13 @@ impl DialogWindow {
     /// Take this frame's clicks on the speech models' list (task #305), for the shell to hand to the core.
     pub fn take_speech_actions(&mut self) -> Vec<SpeechAction> {
         std::mem::take(&mut self.speech_actions)
+    }
+
+    /// How texts look may have been changed in the viewer behind this window, such as with Ctrl and the wheel.
+    pub fn follow_text(&mut self, now: &settings::Settings) {
+        if self.pending_settings_edit.is_none() {
+            crate::text_tab::follow(&mut self.draft.text, &mut self.settings_base, now);
+        }
     }
 
     pub fn take_settings_edit(
@@ -1501,6 +1517,7 @@ impl DialogWindow {
         let conn_test = &mut self.conn_test;
         let describe_models = &mut self.describe_models;
         let speech_rows = &self.speech_rows;
+        let text_tab = &mut self.text_tab;
         let speech_actions = &mut self.speech_actions;
         let mut preview = PreviewCtx {
             raster,
@@ -1539,6 +1556,7 @@ impl DialogWindow {
                                 rows: speech_rows,
                                 actions: &mut *speech_actions,
                             },
+                            text_tab,
                             &mut preview,
                             qs_confirm_clear,
                             reset_confirm,
@@ -2953,6 +2971,7 @@ fn settings_ui(
     conn_test: &mut ConnTest,
     models: &mut Vec<String>,
     speech: Speech,
+    text: &mut crate::text_tab::TextTab,
     preview: &mut PreviewCtx,
     qs_confirm_clear: &mut bool,
     reset_confirm: &mut bool,
@@ -2983,6 +3002,7 @@ fn settings_ui(
                     match *tab {
                         SettingsTab::General => general_tab(ui, &p, d, reset_confirm),
                         SettingsTab::Display => display_tab(ui, &p, d),
+                        SettingsTab::Text => crate::text_tab::ui(ui, &p, &mut d.text, text),
                         SettingsTab::Video => video_tab(ui, &p, d, preview, speech),
                         SettingsTab::Ai => ai_tab(ui, &p, d, conn_test, models),
                         SettingsTab::QuickSort => {
@@ -3010,6 +3030,7 @@ pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) 
     let mut draft = SettingsDraft::from_settings(&settings::Settings::default(), 120);
     let mut tab = match tab_name {
         "appearance" => SettingsTab::Display,
+        "text" => SettingsTab::Text,
         "shortcuts" => SettingsTab::Shortcuts,
         "video" | "subtitles" | "transcription" => SettingsTab::Video,
         "quicksort" => SettingsTab::QuickSort,
@@ -3027,6 +3048,9 @@ pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) 
             ui.spacing_mut().item_spacing.y = 0.0;
             match tab {
                 SettingsTab::Display => display_tab(ui, &p, &mut draft),
+                SettingsTab::Text => {
+                    crate::text_tab::ui(ui, &p, &mut draft.text, &mut Default::default());
+                }
                 SettingsTab::Video => {
                     // Render the real subtitle preview in the developer screenshot.
                     let mut raster = blaze_hud::subtitle::SubtitleRasterizer::new();
@@ -3101,35 +3125,40 @@ pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) 
 /// (and the active tab's accent underline) span the full width.
 fn settings_tab_bar(ui: &mut egui::Ui, current: &mut SettingsTab) {
     ui.add_space(pbui::SPACE_3);
+    let mut tabs = vec![
+        (
+            SettingsTab::General,
+            "General",
+            Some(pbui::icon::Icon::Sliders),
+        ),
+        (
+            SettingsTab::Display,
+            "Appearance",
+            Some(pbui::icon::Icon::Brush),
+        ),
+        (SettingsTab::Text, "Text", Some(pbui::icon::Icon::FileLines)),
+        (SettingsTab::Video, "Playback", Some(pbui::icon::Icon::Film)),
+        (SettingsTab::Ai, "AI", Some(pbui::icon::Icon::Sparkles)),
+        (
+            SettingsTab::QuickSort,
+            "Quick Sort",
+            Some(pbui::icon::Icon::FolderArrowDown),
+        ),
+        (
+            SettingsTab::Shortcuts,
+            "Shortcuts",
+            Some(pbui::icon::Icon::Keyboard),
+        ),
+    ];
+    if !blaze_app_core::text_file::enabled() {
+        tabs.retain(|(tab, ..)| *tab != SettingsTab::Text);
+    }
     pbui::tab_bar(
         ui,
         &pbui::Palette::new(ui.visuals().dark_mode),
         current,
         pbui::PAGE_MARGIN,
-        &[
-            (
-                SettingsTab::General,
-                "General",
-                Some(pbui::icon::Icon::Sliders),
-            ),
-            (
-                SettingsTab::Display,
-                "Appearance",
-                Some(pbui::icon::Icon::Brush),
-            ),
-            (SettingsTab::Video, "Playback", Some(pbui::icon::Icon::Film)),
-            (SettingsTab::Ai, "AI", Some(pbui::icon::Icon::Sparkles)),
-            (
-                SettingsTab::QuickSort,
-                "Quick Sort",
-                Some(pbui::icon::Icon::FolderArrowDown),
-            ),
-            (
-                SettingsTab::Shortcuts,
-                "Shortcuts",
-                Some(pbui::icon::Icon::Keyboard),
-            ),
-        ],
+        &tabs,
     );
 }
 
@@ -5844,9 +5873,10 @@ mod access_tests {
     #[test]
     fn every_settings_page_may_follow_every_other() {
         use super::*;
-        const TABS: [SettingsTab; 6] = [
+        const TABS: [SettingsTab; 7] = [
             SettingsTab::General,
             SettingsTab::Display,
+            SettingsTab::Text,
             SettingsTab::Video,
             SettingsTab::Ai,
             SettingsTab::QuickSort,
@@ -5860,6 +5890,7 @@ mod access_tests {
         let mut keymap = Keymap::defaults();
         let (mut capturing, mut dirty, mut note) = (None, false, None);
         let mut raster = blaze_hud::subtitle::SubtitleRasterizer::new();
+        let mut text = Default::default();
         let mut parents = pbui::access::Parents::default();
         let mut tree: Option<accesskit_consumer::Tree> = None;
         let mut went = 0;
@@ -5892,6 +5923,7 @@ mod access_tests {
                                         rows: &sample_speech_rows(true),
                                         actions: &mut Vec::new(),
                                     },
+                                    &mut text,
                                     &mut PreviewCtx {
                                         raster: Some(&mut raster),
                                         cache: &mut None,
@@ -5912,7 +5944,7 @@ mod access_tests {
                 }
             }
         }
-        assert_eq!(went, 6 * 6 * 6);
+        assert_eq!(went, 7 * 7 * 6);
     }
 
     /// Without a screen reader, egui builds no tree: it costs nothing.

@@ -11,3 +11,9 @@ description = "Finds the fonts a PC already has for scripts its interface font l
 ab_glyph = "0.2"
 memmap2 = "0.9"
 sys-locale = "0.3"
+
+# Which font the desktop has for texts, without starting a program for it. Both are in the app already: zbus through accesskit, and
+# fontconfig's reader through fontdb.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+fontconfig-parser = "0.5"
+zbus = "4.4"

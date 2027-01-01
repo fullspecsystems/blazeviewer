@@ -78,7 +78,8 @@ impl AppCore {
         }
 
         let job = SortJob {
-            alone: false,
+            // Whoever sees every file there is means exactly this one (the owner, 2026-12-31).
+            alone: self.sees_all_files(),
             chosen: Default::default(),
             batch: None,
             undo_place: self.undo_stack.reserve(),

@@ -37,6 +37,8 @@ const LOOK: Budget = Budget {
 };
 /// The most lines on the screen that somebody can ask for above and below.
 const MOST_LINES: usize = 1000;
+/// So many bytes above the place somebody looks at, and twice as many below it.
+const AROUND: u64 = 1 << 20;
 /// As much of the file's beginning and of its end says whether it's still the same.
 const SAMPLE: u64 = 4096;
 /// A file up to this size has its lines counted with the first look. As far from a mark, or from the beginning, a look counts itself.
@@ -77,6 +79,10 @@ impl Input {
     }
 
     fn open<'a>(&self, budget: Budget, off: &'a AtomicBool) -> io::Result<Open<'a>> {
+        // Nobody wants it any more, and opening can take long on a slow drive.
+        if off.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         Ok(match self {
             Input::File(path) => {
                 let file = File::open(path)?;
@@ -154,6 +160,8 @@ pub struct Window {
     pub look: Look,
     /// Another number means another file: places from before mean nothing in it.
     pub edition: u64,
+    /// Which choice of an encoding it was read with ([`Session::is_of_now`]).
+    pub reading: u64,
     /// How large the file is.
     pub len: u64,
     /// Where its text begins, after a byte order mark.
@@ -292,9 +300,11 @@ impl Seen {
         if self.revision.holds(now) {
             return Ok(Still::Same);
         }
-        // It may only have grown, as a log does, or not be changed at all.
+        // It may only have grown, as a log does, or not be changed at all. One that's as long as before and was written to has another
+        // word somewhere, and the samples may not show it.
         let (before, len) = (self.sample.len, file.len());
-        if len < before || Sample::of(file, before)? != self.sample {
+        let written = len == before && self.revision.differs(now);
+        if len < before || written || Sample::of(file, before)? != self.sample {
             return Ok(Still::Another);
         }
         Ok(if len > before {
@@ -356,7 +366,11 @@ impl Known {
                 Still::Same => {}
                 Still::Grown => {
                     self.blocks.grew_from(seen.sample.len);
-                    lock(&self.counts).lines.goes_on();
+                    let mut counts = lock(&self.counts);
+                    counts.lines.goes_on();
+                    // Whoever counts up to the old end would say that it's the end.
+                    counts.of += 1;
+                    drop(counts);
                     if seen.sample.len == 0 {
                         self.text = None;
                     }
@@ -457,31 +471,40 @@ impl Known {
                 })
             };
             lines.push(line(&mut rows, middle)?);
-            let (mut row, mut have) = (middle, 0);
-            while have < look.above.min(MOST_LINES) {
+            // Rows of a long line have kilobytes each. What's on the screen is enough then, and not as much around it as usual.
+            let (mut row, mut have, mut bytes) = (middle, 0, 0);
+            while have < look.above.min(MOST_LINES) && bytes < AROUND {
                 let Some(before) = rows.before(row)? else {
                     break;
                 };
                 lines.push(line(&mut rows, before)?);
                 have += lines[lines.len() - 1].tall();
+                bytes += before.end - before.start;
                 row = before;
             }
             wanted = lines.len() - 1;
             lines.reverse();
-            (row, have) = (middle, 0);
-            while have < look.below.min(MOST_LINES) {
+            (row, have, bytes) = (middle, 0, 0);
+            while have < look.below.min(MOST_LINES) && bytes < 2 * AROUND {
                 let Some(next) = rows.next(row)? else {
                     break;
                 };
                 lines.push(line(&mut rows, next)?);
                 have += lines[lines.len() - 1].tall();
+                bytes += next.end - next.start;
                 row = next;
             }
             let top = lines[0].row;
             let mut number = self::number_of(&mut rows, &self.counts, unit, first, top)?;
+            let mut asked = false;
             for (i, line) in lines.iter_mut().enumerate() {
                 if i > 0 && line.row.begins {
                     number = number.map(|n| n + 1);
+                    // The first row was too deep in a long line to count from its beginning. The next line can be known all the same.
+                    if number.is_none() && !asked {
+                        number = self::number_of(&mut rows, &self.counts, unit, first, line.row)?;
+                        asked = true;
+                    }
                 }
                 line.number = number.filter(|_| line.row.begins);
             }
@@ -489,6 +512,7 @@ impl Known {
         Ok(Window {
             look,
             edition: self.edition,
+            reading: 0,
             len,
             first,
             encoding,
@@ -604,6 +628,17 @@ pub struct Session {
     copying: Option<Asking<Result<String, Trouble>>>,
     painter: Painting,
     finding: Option<(Finding, Asking<Result<(), Trouble>>)>,
+    /// Another number for each encoding that was chosen.
+    reading: u64,
+    /// Set when nobody has this file open any more. What still waits for a thread then is dropped. Not when only a newer look is wanted:
+    /// what's known of the file goes along with each job, and has to come back.
+    gone: Arc<AtomicBool>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.gone.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Who knows the file's colours. It's for one edition of the file in one encoding.
@@ -612,8 +647,10 @@ enum Painting {
     #[default]
     NotYet,
     Here(Painter, (u64, Encoding)),
+    /// For a dark page, or a light one.
     Away(
         (u64, Encoding),
+        bool,
         Asking<(Option<Painter>, Option<Vec<Painted>>)>,
     ),
     /// This file has no colours.
@@ -640,6 +677,8 @@ impl Session {
             copying: None,
             painter: Painting::NotYet,
             finding: None,
+            reading: 0,
+            gone: Arc::default(),
         }
     }
 
@@ -653,6 +692,13 @@ impl Session {
     pub fn choose(&mut self, encoding: Option<Encoding>) {
         self.chosen = encoding;
         self.chosen_anew = true;
+        self.reading += 1;
+        self.finding = None;
+    }
+
+    /// Whether this was read in the encoding that's chosen now. Places and words from before mean nothing any more.
+    pub fn is_of_now(&self, window: &Window) -> bool {
+        window.reading == self.reading
     }
 
     pub fn chosen(&self) -> Option<Encoding> {
@@ -672,13 +718,16 @@ impl Session {
         let (tell, answer) = mpsc::channel();
         let off = Arc::<AtomicBool>::default();
         let (input, chosen, stop) = (self.input.clone(), self.chosen, Arc::clone(&off));
-        // It isn't dropped with `off` before it has begun: what's known would be gone.
+        let reading = self.reading;
         self.readers
-            .run(self.input.place(), Default::default(), move || {
+            .run(self.input.place(), Arc::clone(&self.gone), move || {
                 let mut window = known.look(&input, look, chosen, &stop);
                 // Changed right while it was read: once more with the file as it is now.
                 if matches!(window, Err(Trouble::Changing)) {
                     window = known.look(&input, look, chosen, &stop);
+                }
+                if let Ok(window) = &mut window {
+                    window.reading = reading;
                 }
                 let _ = tell.send((known, window));
             });
@@ -753,7 +802,8 @@ impl Session {
 
     /// Whether a look at this place would give its lines numbers by now.
     pub fn knows_line_at(&self, at: u64) -> bool {
-        lock(&self.counts).lines.mark(at).is_some()
+        let mark = lock(&self.counts).lines.mark(at);
+        mark.is_some_and(|m| at - m.at <= COUNTED_AT_ONCE)
     }
 
     /// Where a line that somebody wants to go to begins, or a place shortly before it and how many lines are between. Counts from 0.
@@ -770,9 +820,9 @@ impl Session {
             Painting::Here(painter, was) => (was == of).then_some(painter),
             Painting::NotYet => None,
             // It has to come back first, with all it knows.
-            Painting::Away(was, asking) => {
+            Painting::Away(was, was_dark, asking) => {
                 asking.off.store(true, Ordering::Relaxed);
-                return self.painter = Painting::Away(was, asking);
+                return self.painter = Painting::Away(was, was_dark, asking);
             }
         };
         let (tell, answer) = mpsc::channel();
@@ -780,7 +830,7 @@ impl Session {
         let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
         let (name, text) = (name.to_string(), (window.encoding, window.first));
         self.readers
-            .run(self.input.place(), Default::default(), move || {
+            .run(self.input.place(), Arc::clone(&self.gone), move || {
                 let got = painted(
                     &input,
                     seen.as_deref(),
@@ -798,17 +848,17 @@ impl Session {
                     Err(_) => (None, None),
                 });
             });
-        self.painter = Painting::Away(of, Asking { off, answer });
+        self.painter = Painting::Away(of, dark, Asking { off, answer });
     }
 
     /// The colours that have come, or `None` if nothing has.
-    pub fn poll_paint(&mut self) -> Option<Vec<Painted>> {
-        let Painting::Away(of, asking) = &self.painter else {
+    pub fn poll_paint(&mut self, window: &Window, dark: bool) -> Option<Vec<Painted>> {
+        let Painting::Away(of, was_dark, asking) = &self.painter else {
             return None;
         };
-        let (of, got) = match asking.answer.try_recv() {
+        let (of, dark_as_now, got) = match asking.answer.try_recv() {
             Err(TryRecvError::Empty) => return None,
-            got => (*of, got.unwrap_or((None, None))),
+            got => (*of, *was_dark == dark, got.unwrap_or((None, None))),
         };
         let (painter, painted) = got;
         self.painter = match (painter, &painted) {
@@ -816,7 +866,8 @@ impl Session {
             (Some(painter), _) => Painting::Here(painter, of),
             (None, _) => Painting::NotYet,
         };
-        painted
+        // Colours of the text as it was in another encoding would be in the middle of letters.
+        painted.filter(|_| of == (window.edition, window.encoding) && dark_as_now)
     }
 
     /// Whether asking for colours now would bring some.
@@ -897,6 +948,11 @@ impl Session {
                 let _ = tell.send(make(text));
             });
         Asking { off, answer }
+    }
+
+    /// Somebody has copied something else meanwhile.
+    pub fn forget_copy(&mut self) {
+        self.copying = None;
     }
 
     pub fn poll_copy(&mut self) -> Option<Result<String, Trouble>> {
@@ -1010,6 +1066,13 @@ fn copied(
         }
     }
     let bytes = read(&mut file, from, to).map_err(trouble)?;
+    // Somebody can have written to it while it was read.
+    if let (Input::File(path), Some(seen)) = (input, seen) {
+        let now = Revision::at(path).map_err(trouble)?;
+        if seen.still(&mut file, &now).map_err(trouble)? == Still::Another {
+            return Err(Trouble::Changing);
+        }
+    }
     Ok(plain(encoding, &bytes))
 }
 

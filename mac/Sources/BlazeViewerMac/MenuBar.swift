@@ -413,6 +413,7 @@ final class MenuBar: NSObject {
         items["compare_pin"]?.isEnabled = s.compare_pin_enabled
         items["compare_toggle"]?.isEnabled = s.compare_toggle_enabled
         items["save_rotation"]?.isEnabled = s.save_rotation_enabled
+        for id in ["rotate_cw", "rotate_ccw"] { items[id]?.isEnabled = model?.textVisible != true }
         items["export"]?.isEnabled = s.export_enabled
         items["reveal_last_export"]?.isEnabled = s.reveal_last_export_enabled
         items["reveal"]?.isEnabled = s.reveal_enabled

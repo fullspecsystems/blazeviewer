@@ -427,16 +427,30 @@ const MOTION_EXTS: &[&str] = &["mov", "qt"];
 /// **by rule**, not by whatever the host filesystem happens to do, so a corpus behaves the
 /// same on APFS and on a case-sensitive volume.
 pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandidate> {
+    companions_at(None, image_name, siblings)
+}
+
+/// Texts that are about a picture, film or song with their name.
+pub(crate) const TEXTS: &[&str] = &["txt", "json", "yaml", "yml"];
+
+/// The same for a file in `folder`. What it is can have come out by a look into it, and then that's known by its place.
+pub fn companions_at(
+    folder: Option<&Path>,
+    image_name: &str,
+    siblings: &[String],
+) -> Vec<SidecarCandidate> {
+    let at = folder.map_or(PathBuf::from(image_name), |f| f.join(image_name));
+    let at = at.to_str().unwrap_or(image_name);
     let (stem, _) = split_name(image_name);
     let lower_name = image_name.to_ascii_lowercase();
     let lower_stem = stem.to_ascii_lowercase();
     // Only a still can own a `.mov`: `movie.mkv` + `movie.mov` are two films, and `trip.zip` has
     // nothing to do with `trip.mov`.
-    let is_photo = is_photo_name(image_name);
-    let is_song = is_song_name(image_name);
+    let is_photo = is_photo_name(at);
+    let is_song = is_song_name(at);
     // `report.docx` and `report.txt` are two documents, and moving one of them must never move the other.
-    let shares_its_stem = is_photo || is_song || is_film_name(image_name);
-    if !shares_its_stem && !is_drawn_name(image_name) {
+    let shares_its_stem = is_photo || is_song || is_film_name(at);
+    if !shares_its_stem && !is_drawn_name(at) {
         return Vec::new();
     }
     // Other files with this stem, such as the RAW beside a JPEG, may have the better claim to a
@@ -506,7 +520,9 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
             continue;
         }
         let ext = tail.rsplit('.').next().unwrap_or("");
-        let is_sidecar = SIDECAR_EXTS.contains(&ext) && tail.matches('.').count() == 1;
+        // `module.mts` can be TypeScript, and `module.json` a file of its own.
+        let own = TEXTS.contains(&ext) && crate::text_file::proven::is_unsure(Path::new(at));
+        let is_sidecar = SIDECAR_EXTS.contains(&ext) && tail.matches('.').count() == 1 && !own;
         let is_motion = is_photo && MOTION_EXTS.contains(&ext) && tail.matches('.').count() == 1;
         // The other half of a WavPack hybrid file is nothing without this one.
         let is_songs = tail.matches('.').count() == 1
@@ -872,7 +888,7 @@ pub(crate) fn file_photo(
                 .collect()
         })
         .unwrap_or_default();
-    let mut present = companions_in(src_name, &siblings);
+    let mut present = companions_at(Some(src_dir), src_name, &siblings);
     if let Some(chosen) = alone {
         present.retain(|one| chosen.contains(&src_dir.join(&one.name)));
     }
@@ -3387,7 +3403,7 @@ mod tests {
             };
             let name = format!("a.{ending}");
             let beside =
-                crate::text_file::beside::Beside::of([owner, &name].iter().map(OsStr::new));
+                crate::text_file::beside::Beside::of(None, [owner, &name].iter().map(OsStr::new));
             if beside
                 .is_some_and(|b| b.is(OsStr::new(&name)) == crate::text_file::beside::Here::Sidecar)
             {

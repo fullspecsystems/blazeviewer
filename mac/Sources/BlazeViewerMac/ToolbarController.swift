@@ -197,6 +197,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                     running: s.slideshow, title: "  \(slideshowInterval)", fill: slideFill)
                 // The two keys in it are called by what they print, and somebody may have given them others.
                 if let tip = model?.slideshowTip, item.toolTip != tip { item.toolTip = tip }
+            case .rotate:
+                item.isEnabled = model?.textVisible != true
             case .saveRotation:
                 item.isEnabled = s.save_rotation_enabled
             case .compare:

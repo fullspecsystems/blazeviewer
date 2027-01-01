@@ -117,6 +117,49 @@ fn bold_and_italic_words_have_letters_of_their_own() {
     assert!(ink(&styled, 0) > ink(&plain, 0) * 11 / 10, "a bold o");
 }
 
+/// Opening a font is work for a thread of its own. Drawing is the window's, and a bold word mustn't send it to the drive: that may have
+/// gone to sleep, and a file can be gone.
+#[test]
+fn a_bold_word_doesnt_wait_for_a_file() {
+    let windows = std::env::var_os("WINDIR").unwrap_or_default();
+    let consolas = ["consola.ttf", "consolab.ttf"].map(|f| {
+        std::fs::read(std::path::Path::new(&windows).join("Fonts").join(f)).unwrap_or_default()
+    });
+    let bytes: Vec<Vec<u8>> = match cfg!(windows) {
+        true => consolas.into(),
+        false => blaze_fonts::monospace()
+            .iter()
+            .map(|f| f.data.to_vec())
+            .collect(),
+    };
+    if bytes.len() < 2 {
+        return eprintln!("no bold monospace font here: skipped");
+    }
+    let dir = std::env::temp_dir().join(format!("blaze_bold_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = |n: usize| dir.join(format!("{n}.ttf"));
+    for (n, bytes) in bytes.iter().enumerate() {
+        std::fs::write(path(n), bytes).unwrap();
+    }
+    let files = (0..bytes.len()).map(|n| Source::File(path(n))).collect();
+    let mut font = TextFont::of(files).unwrap();
+    std::fs::remove_dir_all(&dir).expect("no file is open any longer");
+    let bold = Styled {
+        from: 0,
+        to: 4,
+        bold: true,
+        italic: false,
+    };
+    let [plain, bold] = [&[][..], &[bold]].map(|styles| {
+        let line = font.line("oooo", styles, 60.0, true);
+        match font.picture(line.glyphs[0].key).unwrap().ink {
+            Ink::Coverage(c) => c.iter().map(|c| u32::from(*c)).sum::<u32>(),
+            Ink::Own(_) => panic!("letters have no colour of their own"),
+        }
+    });
+    assert!(bold > plain * 11 / 10, "{bold} {plain}");
+}
+
 #[test]
 fn a_space_has_no_picture_and_an_emoji_has_its_own_colours() {
     let Some(line) = line("a \u{1F600}") else {

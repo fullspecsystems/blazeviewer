@@ -29,7 +29,11 @@ pub(crate) fn place_texts<T>(all: &mut [T], entry: impl Fn(&mut T) -> &mut Entry
         .filter(|e| e.is_file())
         .map(|e| e.file_name().to_owned())
         .collect();
-    let Some(beside) = Beside::of(names.iter().map(OsString::as_os_str)) else {
+    // They're all from one folder.
+    let folder = (all.iter_mut().map(entry)).find(|e| e.is_file());
+    let folder = folder.and_then(|e| e.path().parent().map(Path::to_path_buf));
+    let names = names.iter().map(OsString::as_os_str);
+    let Some(beside) = Beside::of(folder.as_deref(), names) else {
         return;
     };
     for entry in all.iter_mut().map(entry).filter(|e| e.is_file()) {

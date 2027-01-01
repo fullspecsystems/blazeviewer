@@ -278,7 +278,7 @@ JD said yes to a mock-up on 1 January 2027.
 
 1 January 2027, Rowan: Phase 1, on the branch `text-support`. The order is loose files first, then the thin slice on the Mac, then the other encodings. Scene art can be built beside them.
 
-**State at 1 January 2027, Rowan, later the same day.** On `next`, behind `BLAZE_TEXT=1`. Tests always run with text on. `docs/where-code-goes.md` says where everything is.
+**State at 1 January 2027, Rowan, later the same day.** On `next`. On the Mac text is on by itself, and `BLAZE_TEXT=0` switches it off. On Windows and Linux it's behind `BLAZE_TEXT=1` until the shells are done. Tests always run with text on. `docs/where-code-goes.md` says where everything is.
 
 Done in the core, for every system:
 
@@ -295,12 +295,12 @@ Done on the Mac: the text view, its Text tab, the field for finding, View > Text
 
 Still to do:
 
-- **On Windows and Linux:** the Text tab, finding, the menu of kinds, View > Text, Markdown's page, what Narrator reads, Reduce Motion for blinking text.
-- **From an archive,** data that's left aside there can't be opened even when All Files lists it. The archive's source would have to bring it back.
+- **On Windows and Linux:** the menu of kinds, View > Text, Markdown's page, what Narrator reads, and Reduce Motion on Linux. The text view, its Text tab, finding, the DOS font and Reduce Motion on Windows are there.
 - **VoiceOver** reads the lines on the screen, and not past them.
 - **A picture's text beside it.** It needs a mock-up first.
 - **View Source** for `.svg` and `.scad`. Where it goes is JD's to say.
-- **The gate:** p95 and p99 of scrolling and the next photo's latency in a mixed folder were not measured yet.
+- **Codex's review of the code** (same day) had 25 findings, all of them real. They're fixed, each with a test where one could show it.
+- **The gate:** in an optimized build on a Mac Studio, a text that nobody has opened has its first lines in the core 0.38 ms after the key (p99 of 299), and a step of scrolling takes 0.03 ms (p99 of 20,000). Not measured: what the view adds to that, and the next photo's latency in a mixed folder.
 - **Before a release:** whether Blaze offers itself for text files in Finder and Explorer.
 
 **Scene art, state at 1 January 2027, Fabio.** Phase 7, on the branch `scene-art`, behind `BLAZE_TEXT=1` like the rest.

@@ -16,6 +16,8 @@ pub const MOST: u64 = 2 * CUT + REACH;
 /// In encodings where a byte can be the first or the second half of a letter, a line is cut before the next sign that's always a whole
 /// one, within this many bytes. If there's none, a letter may be torn there, and is shown as unreadable.
 const REACH: u64 = 256;
+/// How far back a letter's beginning is looked for, where nothing but letters of two bytes is around.
+const FAR: u64 = 256 * 1024;
 /// What's read at once.
 pub const BLOCK: u64 = 64 * 1024;
 /// As many blocks are kept: a megabyte.
@@ -29,22 +31,75 @@ pub enum Unit {
     Byte,
     /// Shift-JIS, GB 18030, Big5 and the like: one byte or two, and which one a byte is, only what's before it can say. Line breaks
     /// are single bytes that are never a part of a letter, and so is everything else below `0`.
-    Mixed,
+    Mixed(Pairs),
     Utf16Le,
     Utf16Be,
+}
+
+/// How letters of two bytes and more look in an older encoding for Chinese, Japanese or Korean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pairs {
+    Jis,
+    /// With some letters of three bytes.
+    EucJp,
+    /// GB 18030, with some of four, whose second and fourth are digits.
+    Gb,
+    Two,
+}
+
+impl Pairs {
+    /// This byte can be the first of a letter with more.
+    fn begins(self, byte: u8) -> bool {
+        match self {
+            Pairs::Jis => matches!(byte, 0x81..=0x9F | 0xE0..=0xFC),
+            _ => matches!(byte, 0x81..=0xFE),
+        }
+    }
+
+    /// A letter ends with this byte for certain, whatever is before it.
+    pub fn ends(self, byte: u8) -> bool {
+        !self.begins(byte) && !(self == Pairs::Gb && byte.is_ascii_digit())
+    }
+
+    /// How many bytes the letter has that begins here.
+    pub fn letter(self, bytes: &[u8]) -> usize {
+        let (Some(&first), Some(&second)) = (bytes.first(), bytes.get(1)) else {
+            return 1;
+        };
+        match self {
+            _ if !self.begins(first) => 1,
+            Pairs::Gb if second.is_ascii_digit() => 4,
+            // No second byte of a letter. The decoder shows that the first one is broken, and goes on with this one.
+            _ if second < 0x40 => 1,
+            Pairs::EucJp if first == 0x8F => 3,
+            _ => 2,
+        }
+    }
+
+    /// The first place at `at` or after it where a letter begins, among these bytes.
+    pub fn next_letter(self, bytes: &[u8], at: usize) -> usize {
+        let at = at.min(bytes.len());
+        let sure = (0..at).rev().find(|&i| self.ends(bytes[i]));
+        // Thousands of bytes that could all be first ones are in no real text. Then it's a guess.
+        let mut place = sure.map_or(0, |i| i + 1);
+        while place < at {
+            place += self.letter(&bytes[place..]);
+        }
+        place
+    }
 }
 
 impl Unit {
     fn width(self) -> u64 {
         match self {
-            Unit::Byte | Unit::Mixed => 1,
+            Unit::Byte | Unit::Mixed(_) => 1,
             Unit::Utf16Le | Unit::Utf16Be => 2,
         }
     }
 
     fn at(self, bytes: &[u8]) -> Option<u16> {
         Some(match self {
-            Unit::Byte | Unit::Mixed => u16::from(*bytes.first()?),
+            Unit::Byte | Unit::Mixed(_) => u16::from(*bytes.first()?),
             Unit::Utf16Le => u16::from_le_bytes([*bytes.first()?, *bytes.get(1)?]),
             Unit::Utf16Be => u16::from_be_bytes([*bytes.first()?, *bytes.get(1)?]),
         })
@@ -300,14 +355,27 @@ impl<'b, R: ReadAt> Rows<'b, R> {
         let width = self.unit.width();
         // Never before the place itself: the next row would begin where this one does.
         let mut at = self.whole(place.max(self.first) + width - 1);
-        if self.unit == Unit::Mixed {
+        if let Unit::Mixed(pairs) = self.unit {
             let whole = |letter: Option<u16>| letter.is_none_or(|l| l < u16::from(b'0'));
             for next in at..at + self.reach {
                 if whole(self.unit_at(next)?) {
                     return Ok(next + u64::from(self.splits_a_break(next)?));
                 }
             }
-            return Ok(at);
+            // Nothing but letters of two bytes: from the last place before that's certain, letter by letter. In EUC that can be far.
+            let mut back = 2 * self.cut;
+            loop {
+                let from = at.saturating_sub(back).max(self.first);
+                let bytes = self.read(from, at + 4)?;
+                let here = (at - from) as usize;
+                let sure = bytes[..here.min(bytes.len())]
+                    .iter()
+                    .any(|b| pairs.ends(*b));
+                if sure || from == self.first || back >= FAR {
+                    return Ok(from + pairs.next_letter(&bytes, here) as u64);
+                }
+                back *= 4;
+            }
         }
         // UTF-8 has up to three bytes after a letter's first, and UTF-16 one more pair.
         for _ in 0..if width == 1 { 3 } else { 1 } {

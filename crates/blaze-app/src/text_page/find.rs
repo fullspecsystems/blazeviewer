@@ -1,0 +1,183 @@
+//! Looking for words in a text file (task #173): what the field in the corner knows. The core does the looking, and `text_over.rs` draws
+//! the field. What's typed here is kept nowhere. The Mac's is `TextFinder.swift`.
+
+use blaze_app_core::app_core_impl::text_file::TextSearch;
+use blaze_app_core::contract::Modifiers;
+use blaze_app_core::AppCore;
+use winit::keyboard::KeyCode;
+
+use crate::search_keys::{self, SearchKey};
+
+#[derive(Default)]
+pub struct Finder {
+    pub shown: bool,
+    /// It has the keys.
+    pub focused: bool,
+    /// What somebody looks for. It stays for the next file, but nothing is looked for until the field is there again.
+    pub words: String,
+    pub search: Option<TextSearch>,
+    /// Ctrl+F again: all that's typed is selected, so that something else can be typed over it.
+    pub anew: bool,
+}
+
+/// What a key does while the field is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    Next,
+    Previous,
+    Close,
+    /// It's typed.
+    Field,
+    /// It's the app's.
+    App,
+}
+
+impl Finder {
+    pub fn open(&mut self, core: &mut AppCore) {
+        (self.shown, self.focused, self.anew) = (true, true, true);
+        if !self.words.is_empty() {
+            core.text_find(&self.words);
+        }
+    }
+
+    pub fn close(&mut self, core: &mut AppCore) {
+        (self.shown, self.focused, self.search) = (false, false, None);
+        core.text_find("");
+    }
+
+    pub fn typed(&mut self, core: &mut AppCore, words: String) {
+        self.words = words;
+        core.text_find(&self.words);
+    }
+
+    /// The text has changed: the search may have come further, or this is another file. Returns whether the field looks different now.
+    pub fn follow(&mut self, core: &mut AppCore) -> bool {
+        if !self.shown {
+            return false;
+        }
+        if core.text_search().is_none() && !self.words.is_empty() {
+            core.text_find(&self.words);
+        }
+        let now = core.text_search();
+        std::mem::replace(&mut self.search, now) != now
+    }
+
+    /// There's something to go to.
+    pub fn finds(&self) -> bool {
+        self.search.is_some_and(|s| s.count > 0)
+    }
+
+    /// "3 of 41", or how far it has come in a large file.
+    pub fn said(&self) -> String {
+        let Some(search) = self.search.filter(|_| !self.words.is_empty()) else {
+            return String::new();
+        };
+        let words = blaze_app_core::words::number;
+        let more = if search.more || !search.done { "+" } else { "" };
+        match (search.count, search.at) {
+            (0, _) if search.done => "Not found".into(),
+            (0, _) => format!("{}%", (search.covered * 100.0) as u32),
+            (count, 0) => format!("{}{more}", words(count)),
+            (count, at) => format!("{} of {}{more}", words(at), words(count)),
+        }
+    }
+
+    /// `alt_gr`: the key has typed a letter with AltGr.
+    pub fn press(&self, code: KeyCode, mods: Modifiers, alt_gr: bool) -> Press {
+        let on = if mods.shift {
+            Press::Previous
+        } else {
+            Press::Next
+        };
+        // As in every program here, also while the keys are the text's.
+        if self.shown && code == KeyCode::F3 && !mods.ctrl && !mods.alt {
+            return on;
+        }
+        if !self.focused {
+            return Press::App;
+        }
+        let mods = search_keys::chord_mods(mods, alt_gr);
+        match search_keys::route(true, code, mods.ctrl, mods.alt, true) {
+            SearchKey::App => Press::App,
+            SearchKey::Field => Press::Field,
+            SearchKey::Clear | SearchKey::Leave => Press::Close,
+            SearchKey::Go => on,
+            SearchKey::Next => Press::Next,
+            SearchKey::Previous => Press::Previous,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NONE: Modifiers = Modifiers::NONE;
+    const SHIFT: Modifiers = Modifiers {
+        shift: true,
+        ..Modifiers::NONE
+    };
+    const CTRL: Modifiers = Modifiers {
+        ctrl: true,
+        ..Modifiers::NONE
+    };
+
+    #[test]
+    fn it_says_how_many_there_are() {
+        let said = |at, count, more, done, covered| {
+            Finder {
+                words: "x".into(),
+                search: Some(TextSearch {
+                    at,
+                    count,
+                    more,
+                    done,
+                    covered,
+                }),
+                ..Finder::default()
+            }
+            .said()
+        };
+        assert_eq!(said(3, 41, false, true, 1.0), "3 of 41");
+        assert_eq!(said(0, 41, false, true, 1.0), "41");
+        assert_eq!(said(2, 41, false, false, 0.5), "2 of 41+");
+        assert_eq!(said(1, 10_000, true, true, 0.5), "1 of 10,000+");
+        assert_eq!(said(0, 0, false, false, 0.419), "41%");
+        assert_eq!(said(0, 0, false, true, 1.0), "Not found");
+        assert_eq!(Finder::default().said(), "");
+    }
+
+    #[test]
+    fn keys_go_on_back_or_close_and_the_rest_is_typed() {
+        let typing = Finder {
+            shown: true,
+            focused: true,
+            ..Finder::default()
+        };
+        for (code, mods, press) in [
+            (KeyCode::Enter, NONE, Press::Next),
+            (KeyCode::Enter, SHIFT, Press::Previous),
+            (KeyCode::ArrowDown, NONE, Press::Next),
+            (KeyCode::ArrowUp, NONE, Press::Previous),
+            (KeyCode::F3, NONE, Press::Next),
+            (KeyCode::F3, SHIFT, Press::Previous),
+            (KeyCode::Escape, NONE, Press::Close),
+            (KeyCode::KeyR, NONE, Press::Field),
+            (KeyCode::KeyV, CTRL, Press::Field),
+            (KeyCode::KeyE, CTRL, Press::App),
+        ] {
+            assert_eq!(typing.press(code, mods, false), press, "{code:?}");
+        }
+        // The keys are the text's again: only F3 is still the field's.
+        let beside = Finder {
+            focused: false,
+            ..typing
+        };
+        assert_eq!(beside.press(KeyCode::Escape, NONE, false), Press::App);
+        assert_eq!(beside.press(KeyCode::F3, SHIFT, false), Press::Previous);
+        assert_eq!(
+            Finder::default().press(KeyCode::F3, NONE, false),
+            Press::App
+        );
+    }
+}

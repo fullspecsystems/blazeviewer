@@ -152,7 +152,7 @@ fn without_asides(source: Arc<dyn ItemSource>) -> Arc<dyn ItemSource> {
     if aside.is_empty() {
         return source;
     }
-    Arc::new(blaze_source::ScopedSource::without(source, |i| {
+    Arc::new(blaze_source::ScopedSource::without_for_now(source, |i| {
         aside.contains(&i)
     }))
 }
@@ -1138,7 +1138,8 @@ pub fn stream_scan(
                 }
             } else if paths.is_empty()
                 && entry.is_item()
-                && lets_in(entry.path(), shown.with_audio())
+                // By its kind: a hidden text was left out a moment ago, and stays out.
+                && is_audio(entry.path())
             {
                 songs.push(entry.into_path());
             }
@@ -1608,6 +1609,50 @@ pub(crate) mod archive_video_tests {
         for ext in ["docx", "exe", ""] {
             assert!(!is_supported_archive_entry(ext), "{ext} must be excluded");
         }
+    }
+
+    /// Nothing but songs are shown even when songs are off. That's no way in for anything else, such as a hidden file with passwords.
+    #[test]
+    fn only_songs_come_back_when_theres_nothing_else() {
+        let _songs = crate::audio::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        for name in [".env", ".private.txt", "data.json"] {
+            std::fs::write(dir.path().join(name), "secret").unwrap();
+        }
+        let shown = Shown {
+            kinds: Types::ALL
+                .with(Media::Audio, false)
+                .with(Media::Code, false),
+            code: AsFits::Never,
+            ..Shown::ALL
+        };
+        let scan = || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let root = dir.path().to_path_buf();
+            let (cursor, progress) = (open::Cursor::First, ScanProgress::new());
+            stream_scan(
+                vec![root.clone()],
+                false,
+                shown,
+                cursor,
+                root.clone(),
+                Some(root),
+                1,
+                progress,
+                tx,
+            );
+            let last = rx.into_iter().filter_map(|(_, u)| match u {
+                ScanUpdate::Batch(r) => Some(r.source),
+                _ => None,
+            });
+            let last = last.last();
+            last.map_or(Vec::new(), |s| {
+                (0..s.len()).map(|i| s.name(i).to_string()).collect()
+            })
+        };
+        assert!(scan().is_empty(), "{:?}", scan());
+        std::fs::write(dir.path().join("a.mp3"), "x").unwrap();
+        assert_eq!(scan(), ["a.mp3"]);
     }
 
     /// The packs that scene art came in are ZIPs of `.ans` files. A `.bin` or an `.adf` in one

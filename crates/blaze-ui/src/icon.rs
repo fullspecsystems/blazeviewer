@@ -83,6 +83,8 @@ pub enum Icon {
     Check,
     /// Open-file action (the welcome screen's Open File button — matches SF `doc`).
     File,
+    /// Settings ▸ Text tab (matches SF `doc.plaintext`).
+    FileLines,
     /// Play action (the play hint on an animated item — matches SF `play.fill`).
     Play,
     /// Pause action (the playback bar's play/pause button while a video plays —
@@ -207,6 +209,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Xmark => glyph!("xmark"),
         Icon::Check => glyph!("check"),
         Icon::File => glyph!("file"),
+        Icon::FileLines => glyph!("file-lines"),
         Icon::Play => glyph!("play"),
         Icon::Pause => glyph!("pause"),
         Icon::MoviePrevious => glyph!("backward-fast"),
@@ -509,6 +512,7 @@ mod tests {
             Icon::Brush,
             Icon::Keyboard,
             Icon::File,
+            Icon::FileLines,
             Icon::Play,
             Icon::Pause,
             Icon::MoviePrevious,

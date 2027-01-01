@@ -20,6 +20,8 @@ const GAP: f32 = 6.0;
 const REACH: f32 = 6.0;
 
 const COUNT_H: f32 = 26.0;
+/// What the corner takes.
+pub(super) const HEIGHT: f32 = COUNT_H;
 /// The room of its X.
 const COUNT_X: f32 = 28.0;
 
