@@ -71,9 +71,20 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         // The Folder buttons are a group that doesn't say where it is.
         guard let view = next.view, view.window === window else { return .none }
         let (ends, begins) = (button.convert(button.bounds, to: nil).maxX, view.convert(view.bounds, to: nil).minX)
+        return Self.gap(from: ends, to: begins, in: window.frame.width, afterTitle: shown[..<at].allSatisfy { [.space, .flexibleSpace].contains($0.itemIdentifier) })
+    }
+
+    /// Between a button that ends here and one that begins there.
+    ///
+    /// `afterTitle`: it's the first button, so the title takes all the room before it. If the next one is far away all the same, macOS has laid the toolbar out without the title.
+    /// It does that for a few frames while a window or the divider is dragged, and back again. Taken for a toolbar without a gap, it gave Browse its usual width for just that
+    /// long: the divider jumped by a hundred points and the thumbnails went from one column to two and back, many times a second (the owner's recording of 2026-12-31). So that
+    /// says nothing, and what was measured before holds.
+    static func gap(from ends: CGFloat, to begins: CGFloat, in width: CGFloat, afterTitle: Bool) -> Gap {
         // Some have a little room of their own around what's drawn, and two of those overlap.
-        guard ends > 0, begins - ends > -10, begins - ends < 60 else { return .none }
-        return .at(window.frame.width - (ends + begins) / 2)
+        guard ends > 0, begins - ends > -10 else { return .none }
+        guard begins - ends < 60 else { return afterTitle ? .unknown : .none }
+        return .at(width - (ends + begins) / 2)
     }
 
     /// `none`: the buttons are arranged so that there isn't one to go by. `unknown`: it can't be measured now, as with a hidden toolbar, or with the button behind the »

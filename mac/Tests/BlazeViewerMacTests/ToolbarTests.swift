@@ -54,6 +54,17 @@ final class ToolbarTests: XCTestCase {
         XCTAssertEqual(gaps[0], gaps[1], accuracy: 1, "\(gaps)")
     }
 
+    /// While something is dragged, macOS lays the toolbar out without the title now and then. The gap isn't where it was for those few frames, and it isn't gone either.
+    func testAToolbarWithoutItsTitleSaysNothingAboutTheGap() {
+        typealias T = ToolbarController
+        // In points, from the owner's recording: with the title, and a frame later without it.
+        XCTAssertEqual(T.gap(from: 317, to: 326, in: 955, afterTitle: true), .at(633.5))
+        XCTAssertEqual(T.gap(from: 135, to: 235, in: 955, afterTitle: true), .unknown)
+        XCTAssertEqual(T.gap(from: 517, to: 700, in: 955, afterTitle: false), .none, "somebody has put a space there, among the buttons")
+        XCTAssertEqual(T.gap(from: 326, to: 317, in: 955, afterTitle: true), .at(633.5), "a little over each other")
+        XCTAssertEqual(T.gap(from: 400, to: 300, in: 955, afterTitle: true), .none)
+    }
+
     /// Somebody takes Browse's button out of the toolbar, or puts it at the end: there's no gap to go by any more, and Browse hears of it.
     func testACustomizedToolbarMayHaveNoGap() throws {
         let controller = ToolbarController(model: nil)
