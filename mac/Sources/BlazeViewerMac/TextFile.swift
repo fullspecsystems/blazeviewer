@@ -82,18 +82,17 @@ struct TextStyle: Equatable {
     /// The width of a letter and the height of a line.
     var cell: CGSize
     var baseline: CGFloat
-    var ligatures: Bool
     var background, foreground, selection, numbers, standIn, found, onFound: NSColor
 
     init(page: TextPageFfi, family: String, scale: CGFloat) {
         // Each pixel of the DOS screen is a whole number of this one's, or its edges would be soft.
         let pixel = max((CGFloat(page.font_size) * 1.25 * scale / 16).rounded(), 1) / scale
-        font = page.dos ? Self.dos(size: 16 * pixel) : Self.font(family, size: CGFloat(page.font_size))
-        let manager = NSFontManager.shared
-        bold = page.dos ? font : manager.convert(font, toHaveTrait: .boldFontMask)
-        italic = page.dos ? font : manager.convert(font, toHaveTrait: .italicFontMask)
-        both = page.dos ? font : manager.convert(bold, toHaveTrait: .italicFontMask)
-        ligatures = page.ligatures
+        let words = Self.named(family, size: CGFloat(page.font_size))
+        let with = { (traits: [NSFontTraitMask]) in
+            page.dos ? Self.dos(size: 16 * pixel)
+                : Self.joining(page.ligatures, traits.reduce(words) { NSFontManager.shared.convert($0, toHaveTrait: $1) })
+        }
+        (font, bold, italic, both) = (with([]), with([.boldFontMask]), with([.italicFontMask]), with([.boldFontMask, .italicFontMask]))
         let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
         let (up, down) = (font.ascender, -font.descender)
         // Whole pixels, so that every line looks the same.
@@ -122,7 +121,20 @@ struct TextStyle: Equatable {
     }
 
     /// The one with this name if it's installed, or the system's own.
-    static func font(_ family: String, size: CGFloat) -> NSFont {
+    static func font(_ family: String, size: CGFloat, ligatures: Bool) -> NSFont {
+        joining(ligatures, named(family, size: size))
+    }
+
+    /// Fonts for code join their signs in different ways, and most do it by `calt`, which the attribute for ligatures leaves on. So it's the font itself
+    /// that does without, as in editors. Everything that's drawn with it follows then, SwiftUI's words as well.
+    private static func joining(_ ligatures: Bool, _ font: NSFont) -> NSFont {
+        guard !ligatures else { return font }
+        let off = ["liga", "clig", "calt"].map { [kCTFontOpenTypeFeatureTag: $0, kCTFontOpenTypeFeatureValue: 0] as [CFString: Any] }
+        let without = CTFontDescriptorCreateWithAttributes([kCTFontFeatureSettingsAttribute: off] as CFDictionary)
+        return CTFontCreateCopyWithAttributes(font, font.pointSize, nil, without) as NSFont
+    }
+
+    private static func named(_ family: String, size: CGFloat) -> NSFont {
         let own = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         guard !family.isEmpty else { return own }
         return NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size) ?? NSFont(name: family, size: size) ?? own
@@ -135,7 +147,7 @@ struct TextStyle: Equatable {
     }
 
     func attributes(_ color: NSColor) -> [NSAttributedString.Key: Any] {
-        [.font: font, .foregroundColor: color, .ligature: ligatures ? 1 : 0]
+        [.font: font, .foregroundColor: color]
     }
 }
 

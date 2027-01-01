@@ -690,3 +690,22 @@ fn a_screen_reader_gets_the_lines_around() {
     let (all, _) = b.core.text_lines_around(100_000).unwrap();
     assert!(all.len() < 900, "{}", all.len());
 }
+
+/// Somebody chooses another background for photos while a text is open. The text gets it at once.
+#[test]
+fn a_text_follows_the_background_of_photos() {
+    let mut b = files(&[("a.txt", "one")]);
+    let paper = || crate::text_file::theme::page(true).background;
+    b.core.refresh_theme();
+    let (before, seq) = (paper(), b.core.text_seq());
+    b.core.refresh_theme();
+    assert_eq!(
+        (paper(), b.core.text_seq()),
+        (before, seq),
+        "nothing changed"
+    );
+    b.core.settings.letterbox = [0, 0, 40];
+    b.core.refresh_theme();
+    assert_eq!(paper(), 0x0000_28FF);
+    assert!(b.core.text_seq() > seq);
+}

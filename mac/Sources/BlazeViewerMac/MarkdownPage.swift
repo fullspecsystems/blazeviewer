@@ -480,7 +480,7 @@ struct MarkdownLook: Equatable {
         faint = NSColor(rgba: page.foreground).withAlphaComponent(0.6)
         found = NSColor(rgba: page.found)
         onFound = NSColor(rgba: page.on_found)
-        mono = TextStyle.font(family, size: (size * 0.9).rounded())
+        mono = TextStyle.font(family, size: (size * 0.9).rounded(), ligatures: page.ligatures)
         dark = background.brightnessComponent < 0.5
     }
 }
