@@ -850,6 +850,22 @@ mod tests {
         }
     }
 
+    /// Copy Image is one more reader. Before it draws the picture it tries to keep the
+    /// photo's colour profile, and for that it read the whole file, whatever it was: all of a
+    /// `large.ans` of gigabytes that the window had refused (the review of 2027-01-01). A
+    /// piece has no profile, and goes the way the window's picture goes.
+    #[test]
+    fn copy_image_never_reads_a_huge_piece_whole() {
+        use crate::frame_capture::{copy_pixels, FrameSource};
+        for name in ["large.ans", "large.XB", "large.tnd"] {
+            let file = Endless::named(name, None);
+            let copied = copy_pixels(&file, 0, &FrameSource::Still, blaze_render::Rotation::R0);
+            let why = copied.err().unwrap_or_default();
+            assert!(why.ends_with(blaze_decode::SCENE_TOO_LARGE), "{why}");
+            assert_eq!(file.asked(), [Some(MOST_BYTES + 1)], "{name}");
+        }
+    }
+
     /// The source crate has its own copy of the limit and of the endings, as it can't see
     /// this one's. They say the same: every ending that's a picture by its name has the
     /// limit, in an archive too, and nothing else has.
