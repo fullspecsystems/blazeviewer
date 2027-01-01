@@ -33,7 +33,7 @@ pub enum Here {
 /// The names in a folder that a text file could be about, and what most of them are.
 #[derive(Default)]
 pub struct Beside {
-    /// Of every picture, film and song, in small letters: its whole name, and its name without the ending.
+    /// In small letters: the whole name of each picture, film, song, PDF and model, and the name without the ending of the first three.
     owners: HashSet<String>,
     texts: usize,
     others: usize,
@@ -58,13 +58,12 @@ impl Beside {
                 Some(LibraryItemKind::Archive(_) | LibraryItemKind::PhotoLibrary) | None => {}
                 Some(kind) => {
                     here.others += 1;
-                    if owns_sidecars(name, kind) {
-                        let name = name.to_ascii_lowercase();
-                        if let Some((stem, _)) = name.rsplit_once('.') {
-                            here.owners.insert(stem.to_string());
-                        }
-                        here.owners.insert(name);
+                    let shares_its_stem = shares_its_stem(name, kind);
+                    let name = name.to_ascii_lowercase();
+                    if let Some((stem, _)) = name.rsplit_once('.').filter(|_| shares_its_stem) {
+                        here.owners.insert(stem.to_string());
                     }
+                    here.owners.insert(name);
                 }
             }
         }
@@ -106,8 +105,8 @@ fn may_be_one(name: &str) -> bool {
     ABOUT.iter().any(|a| a.eq_ignore_ascii_case(ending))
 }
 
-/// A PDF and a 3D model have no files about them. `report.pdf` and `report.txt` are two documents.
-fn owns_sidecars(name: &str, kind: LibraryItemKind) -> bool {
+/// `report.pdf` and `report.txt` are two documents. Only `report.pdf.txt` is about the PDF.
+fn shares_its_stem(name: &str, kind: LibraryItemKind) -> bool {
     matches!(
         Media::of_name(name, kind),
         Media::Photo | Media::Video | Media::Audio
