@@ -1,0 +1,53 @@
+From cb287e947ecb40e1fb6626212143fdb35743c5a7 (dav1d 1.6.0, BSD-2-Clause), for the pinned 1.5.5.
+On x86, emu_edge wrote one row too many for a block that lies exactly above the picture. With a scaled
+10-bit reference that row can lie past the scratch memory, so a crafted AV1 or AVIF file could overwrite
+what comes after it. ARM has its own code without this fault. Goes when the pin moves to 1.6.0 or later.
+
+diff --git a/src/x86/mc16_avx2.asm b/src/x86/mc16_avx2.asm
+--- a/src/x86/mc16_avx2.asm
++++ b/src/x86/mc16_avx2.asm
+@@ -6524,7 +6524,7 @@ cglobal emu_edge_16bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstr
+     cmp          bottomextq, bhq
+     cmovns       bottomextq, r3
+     cmp             topextq, bhq
+-    cmovg           topextq, r3
++    cmovns          topextq, r3
+ 
+     ; right_ext = iclip(x + bw - iw, 0, bw - 1)
+     lea           rightextq, [xq+bwq]
+diff --git a/src/x86/mc16_sse.asm b/src/x86/mc16_sse.asm
+--- a/src/x86/mc16_sse.asm
++++ b/src/x86/mc16_sse.asm
+@@ -9595,7 +9595,7 @@ cglobal emu_edge_16bpc, 10, 13, 1, bw, bh, iw, ih, x, \
+     cmp       reg_bottomext, bhq
+     cmovns    reg_bottomext, r3
+     cmp             topextq, bhq
+-    cmovg           topextq, r3
++    cmovns          topextq, r3
+  %if ARCH_X86_32
+     mov                 r4m, reg_bottomext
+     ;
+diff --git a/src/x86/mc_avx2.asm b/src/x86/mc_avx2.asm
+--- a/src/x86/mc_avx2.asm
++++ b/src/x86/mc_avx2.asm
+@@ -5768,7 +5768,7 @@ cglobal emu_edge_8bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstri
+     cmp          bottomextq, bhq
+     cmovns       bottomextq, r3
+     cmp             topextq, bhq
+-    cmovg           topextq, r3
++    cmovns          topextq, r3
+ 
+     ; right_ext = iclip(x + bw - iw, 0, bw - 1)
+     lea           rightextq, [xq+bwq]
+diff --git a/src/x86/mc_sse.asm b/src/x86/mc_sse.asm
+--- a/src/x86/mc_sse.asm
++++ b/src/x86/mc_sse.asm
+@@ -9651,7 +9651,7 @@ cglobal emu_edge_8bpc, 10, 13, 2, bw, bh, iw, ih, x, \
+     cmp       reg_bottomext, bhq
+     cmovns    reg_bottomext, r3
+     cmp             topextq, bhq
+-    cmovg           topextq, r3
++    cmovns          topextq, r3
+  %if ARCH_X86_32
+     mov                 r4m, reg_bottomext
+     ;

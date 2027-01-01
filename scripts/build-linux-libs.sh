@@ -39,6 +39,8 @@ export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" LD_LIBRARY_PATH="$PREFIX/lib"
 
 echo ">> dav1d $DAV1D"
 fetch "https://github.com/videolan/dav1d/archive/$DAV1D.tar.gz" sha512sum "$(pin dav1d Sha512)" dav1d
+DAV1D_PATCH="$(pin dav1d Patch)"
+[[ -z "$DAV1D_PATCH" ]] || quiet patch -d "$WORK/dav1d" -p1 --fuzz=0 -i "$HERE/patches/$DAV1D_PATCH"
 quiet meson setup "$WORK/dav1d/build" "$WORK/dav1d" --prefix "$PREFIX" --libdir lib --buildtype release \
 	-Denable_tools=false -Denable_tests=false
 quiet ninja -C "$WORK/dav1d/build" install
@@ -84,5 +86,5 @@ fi
 quiet make -j"$JOBS"
 quiet make install
 
-printf 'ffmpeg %s\nlibheif %s\nlibde265 %s\ndav1d %s\n' "$FF_VERSION" "$HEIF" "$DE265" "$DAV1D" | tee "$PREFIX/VERSIONS"
+printf 'ffmpeg %s\nlibheif %s\nlibde265 %s\ndav1d %s\n' "$FF_VERSION" "$HEIF" "$DE265" "$DAV1D${DAV1D_PATCH:+ with $DAV1D_PATCH}" | tee "$PREFIX/VERSIONS"
 rm -rf "$WORK"

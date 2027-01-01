@@ -95,7 +95,7 @@ $decodePins = Import-PowerShellDataFile "$PSScriptRoot\decode-libs-windows.psd1"
 foreach ($name in 'libde265', 'libheif', 'dav1d') {
     [void](Set-VcpkgPortPin $VcpkgRoot $name $decodePins[$name])
     $got = Get-VcpkgInstalledVersion $VcpkgRoot $name $Triplet
-    if ($got -and $got -ne $decodePins[$name].Version) {
+    if ($got -and -not (Test-VcpkgPin $VcpkgRoot $name $Triplet $decodePins[$name])) {
         Write-Host "Removing installed ${name}:$Triplet ($got) so the pinned $($decodePins[$name].Version) replaces it ..." -ForegroundColor Cyan
         & "$VcpkgRoot\vcpkg.exe" remove "${name}:$Triplet" --recurse --disable-metrics
     }

@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # FFmpeg, libheif, libde265 and dav1d. The pins come from the files the other platforms use.
 COPY scripts/build-linux-libs.sh scripts/decode-libs-windows.psd1 scripts/build-ffmpeg-macos.sh /opt/blaze-build/
+COPY scripts/patches /opt/blaze-build/patches
 RUN /opt/blaze-build/build-linux-libs.sh /opt/blaze-libs \
     && echo /opt/blaze-libs/lib > /etc/ld.so.conf.d/blaze-libs.conf && ldconfig
 ENV PKG_CONFIG_PATH=/opt/blaze-libs/lib/pkgconfig

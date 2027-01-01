@@ -140,6 +140,7 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - Blaze no longer offers to delete a photo for good only because another program has it open.
+- On Windows and Linux PCs with an Intel or AMD processor, a specially made AV1 video or AVIF picture can't overwrite part of Blaze's memory any more.
 - When you undo a Quick Sort, Blaze says so if a file that belongs with the photo, such as an .xmp, stayed there because it was changed since.
 - Moving photos with Quick Sort from a card that can only be read says that they were copied. Before, it said that they couldn't be moved, and trying again made second copies.
 - When you undo a delete and there's a new file with that name, Blaze says so, and you can undo again once that file is gone.

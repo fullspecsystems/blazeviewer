@@ -4,7 +4,8 @@
 # The version vcpkg recorded for an installed package, or $null when it is not installed.
 # Reads installed\vcpkg\status, the file `vcpkg list` reads; a package's own paragraph has no
 # Feature line (feature paragraphs repeat the package name).
-function Get-VcpkgInstalledVersion([string]$VcpkgRoot, [string]$Package, [string]$Triplet) {
+# With -PortVersion it's that instead, "0" where vcpkg records none.
+function Get-VcpkgInstalledVersion([string]$VcpkgRoot, [string]$Package, [string]$Triplet, [switch]$PortVersion) {
     $status = Join-Path $VcpkgRoot "installed\vcpkg\status"
     if (-not (Test-Path $status)) { return $null }
     $found = $null
@@ -13,7 +14,8 @@ function Get-VcpkgInstalledVersion([string]$VcpkgRoot, [string]$Package, [string
         if ($para -notmatch "(?m)^Architecture: $([regex]::Escape($Triplet))\s*$") { continue }
         if ($para -match "(?m)^Feature:") { continue }
         if ($para -notmatch "(?m)^Status: install ok installed\s*$") { continue }
-        if ($para -match "(?m)^Version: (\S+)") { $found = $Matches[1] }
+        if ($PortVersion) { $found = if ($para -match "(?m)^Port-Version: (\S+)") { $Matches[1] } else { '0' } }
+        elseif ($para -match "(?m)^Version: (\S+)") { $found = $Matches[1] }
     }
     return $found
 }
@@ -46,7 +48,39 @@ function Set-VcpkgPortPin([string]$VcpkgRoot, [string]$Port, [hashtable]$Pin) {
         Write-Host "Pinned $Port source SHA512 for $($Pin.Version)" -ForegroundColor Green
         $changed = $true
     }
+    if (Set-VcpkgPortPatch $manifest $portfile $Pin) {
+        Write-Host "Pinned $Port patch: $(if ($Pin.Patch) { $Pin.Patch } else { 'none' })" -ForegroundColor Green
+        $changed = $true
+    }
     return $changed
+}
+
+# Our own patch for a port (scripts\patches\blaze-*.patch), and the port-version that tells a patched copy apart. A pin
+# without a Patch takes out the one of an earlier pin. Returns $true when it changed a file.
+function Set-VcpkgPortPatch([string]$Manifest, [string]$Portfile, [hashtable]$Pin) {
+    $ours = '(?m)^    PATCHES blaze-\S+\.patch\r?\n'
+    $cmake = Get-Content $Portfile -Raw
+    $json = Get-Content $Manifest -Raw
+    $newCmake = $cmake -replace $ours, ''
+    $newJson = $json
+    if ($newCmake -ne $cmake) { $newJson = $json -replace '(?m)^\s*"port-version": \d+,\r?\n', '' }
+    if ($Pin.Patch) {
+        Copy-Item "$PSScriptRoot\patches\$($Pin.Patch)" (Split-Path $Portfile) -Force
+        $newCmake = $newCmake -replace '(?m)^(    SHA512 [0-9a-f]{128})(\r?\n)', "`$1`$2    PATCHES $($Pin.Patch)`$2"
+        $newJson = $newJson -replace '(?m)^(\s*"version": "[^"]+",)(\r?\n)', "`$1`$2  `"port-version`": $($Pin.PortVersion),`$2"
+        if ($newCmake -notmatch $ours) { throw "Could not add $($Pin.Patch) to $Portfile; upstream layout changed." }
+        if ($newJson -notmatch '"port-version"') { throw "Could not add a port-version to $Manifest; upstream layout changed." }
+    }
+    if ($newCmake -ne $cmake) { Set-Content -Path $Portfile -Value $newCmake -NoNewline }
+    if ($newJson -ne $json) { Set-Content -Path $Manifest -Value $newJson -NoNewline }
+    return ($newCmake -ne $cmake) -or ($newJson -ne $json)
+}
+
+# Whether the installed copy of a library is the pinned one, its patch included.
+function Test-VcpkgPin([string]$VcpkgRoot, [string]$Package, [string]$Triplet, [hashtable]$Pin) {
+    if ((Get-VcpkgInstalledVersion $VcpkgRoot $Package $Triplet) -ne $Pin.Version) { return $false }
+    if (-not $Pin.PortVersion) { return $true }
+    return (Get-VcpkgInstalledVersion $VcpkgRoot $Package $Triplet -PortVersion) -eq $Pin.PortVersion
 }
 
 # Every pinned decode library that is installed for $Triplet at another version, as
@@ -55,8 +89,9 @@ function Set-VcpkgPortPin([string]$VcpkgRoot, [string]$Port, [hashtable]$Pin) {
 function Get-DecodeLibPinMismatches([string]$VcpkgRoot, [string]$Triplet, [hashtable]$Pins) {
     foreach ($name in $Pins.Keys | Sort-Object) {
         $got = Get-VcpkgInstalledVersion $VcpkgRoot $name $Triplet
-        if ($got -ne $Pins[$name].Version) {
-            "$name $(if ($got) { $got } else { 'missing' }) (pins $($Pins[$name].Version))"
+        if (-not (Test-VcpkgPin $VcpkgRoot $name $Triplet $Pins[$name])) {
+            $patch = if ($Pins[$name].Patch) { " with $($Pins[$name].Patch)" }
+            "$name $(if ($got) { $got } else { 'missing' }) (pins $($Pins[$name].Version)$patch)"
         }
     }
 }

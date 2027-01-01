@@ -13,6 +13,10 @@
 # read on AVX-512). libheif and libde265 describe each of these releases as ABI- and
 # API-compatible.
 #
+# 2027-01-01: dav1d 1.5.5 gets one fix from 1.6.0 (scripts/patches/blaze-dav1d-emu-edge.patch), a write past
+# its memory on x86 that a crafted file can cause. 1.6.0 itself rebuilt the threading and was ten days old.
+# A pin with a Patch has a PortVersion, which vcpkg records, so that an unpatched copy is told apart.
+#
 # Re-pin checklist (all three were done for these versions on 2026-12-21):
 #   1. The tag exists where vcpkg downloads it (GitHub). dav1d's home is VideoLAN's GitLab, so
 #      the GitHub mirror's tag must name the same commit:
@@ -36,5 +40,7 @@
     dav1d    = @{
         Version = '1.5.5'
         Sha512  = '1bd117c17b6cb0a40278d87c068e76bffef80baa196662b08711b9fa4b10b8ac37fecb2ba00c77cfac9c3d1d94eb3e942663f7bf0fa3e4168723e4d08d937152'
+        Patch   = 'blaze-dav1d-emu-edge.patch'
+        PortVersion = '1'
     }
 }

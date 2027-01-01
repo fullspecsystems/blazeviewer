@@ -3458,6 +3458,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 443,
+        "title": "Windows: a screen reader's press during the Open dialog is carried out once it closes",
+        "description": "While the viewer's own Open or Export dialog is up, a press that Narrator makes on one of the viewer's buttons is kept and carried out when the dialog closes, as mouse clicks were before. Mouse and keyboard are right. Ember's idea: drop it in Actions::do_action while system_dialog::is_up(), and count such a dialog in any_open(). The Settings window has the same case. Found by reading on 2027-01-01, not tried.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
