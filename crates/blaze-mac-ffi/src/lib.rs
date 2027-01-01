@@ -5332,16 +5332,12 @@ impl AppCoreHandle {
 // invalidate, and no reason for it to ride the frame path.
 
 /// A number for the `FILE_ID.DIZ` on an archive's card that's another for another picture,
-/// and `0` without one: where its pixels are, which a look into the archive shares with
-/// everybody who asks. So the card says it every pump for nothing, and the host fetches the
-/// pixels only when it changes.
+/// and `0` without one: the core counts them as it draws them. So the card says it every pump
+/// for nothing, and the host fetches the pixels only when it changes.
 fn diz_id(contents: &blaze_app_core::app_core_impl::archive_look::Contents) -> u64 {
     use blaze_app_core::app_core_impl::archive_look::Contents;
     match contents {
-        Contents::Known(inside) => inside
-            .diz
-            .as_ref()
-            .map_or(0, |diz| std::sync::Arc::as_ptr(&diz.rgba) as usize as u64),
+        Contents::Known(inside) => inside.diz.as_ref().map_or(0, |diz| diz.id),
         _ => 0,
     }
 }

@@ -10,7 +10,7 @@
 //!   --fit WxH             the largest size within a box
 //!   --part L,T,R,B        a part only, each from 0 to 1
 //!   --font16 TABLE        another 8 by 16 font: 4,096 bytes
-//!   --narrow LIST         the text mode's narrow letters: entries of a code and 16 rows
+//!   --narrow LIST         other letters for cells 8 pixels wide: entries of a code and 16 rows
 //! ```
 //!
 //! Without options it's drawn as the file asks, at the size it's meant to be seen at.

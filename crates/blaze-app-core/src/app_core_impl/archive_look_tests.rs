@@ -238,10 +238,10 @@ fn the_diz_comes_with_the_names_in_one_step() {
         !inside.rows.is_empty() && inside.diz.is_some(),
         "with both in it"
     );
-    // The same picture for as long as it's the same look: a host that compares the two
+    // The same picture for as long as it's the same look: a host that asks by its number
     // doesn't fetch its pixels again.
     let (first, again) = (core.door_diz().unwrap(), core.door_diz().unwrap());
-    assert!(Arc::ptr_eq(&first.rgba, &again.rgba));
+    assert!(first.id == again.id && Arc::ptr_eq(&first.rgba, &again.rgba));
     // A ZIP without one has the card it always had, in one step as well.
     show(&mut core, 1);
     core.effects.clear();
