@@ -286,3 +286,15 @@ JD said yes to a mock-up on 1 January 2027.
 - Measured on a Mac Studio: the first screen of the corpus's 250 MB log in 6 ms and a jump anywhere in 0.3 ms, with 16 MB for the process. In the 40 MB line a jump takes 14 ms, as each byte is looked at by itself.
 
 Still to do in Phase 1: an entry of an archive, the capability that says what a source can do, the count beside a session, and the table of who does what with text. JD has a mock-up of the text view to look at.
+
+**Scene art, state at 1 January 2027, Fabio.** Phase 7, on the branch `scene-art`, behind `BLAZE_TEXT=1` like the rest.
+
+- `crates/blaze-ansi`: bytes in, cells out, and any part of the picture drawn at any size from the cells. ANSI with SAUCE, BinaryText and XBIN. No I/O, no unsafe code, no dependencies, and every size is checked before anything is allocated. Three fuzz targets (`ansi_play`, `sauce`, `xbin`), run by hand so far, without a crash.
+- `blaze-decode/src/scene.rs` gives Blaze the picture. `.ans`, `.ice` and `.xb` are pictures by name. A `.bin` is one when it has a record, XBIN's magic or looks like a screen's memory, and is asked after the karaoke song and the disc image. `.nfo`, `.diz` and `.asc` are text, and a picture only with colour codes or a record that says so.
+- In the viewer: Details from the record, Copy Text from the cells, a sharp redraw when zoomed. A piece at least two windows tall starts as wide as the window, from its top: Up, Down, the wheel and the Page keys move through it, Left and Right change files, Fit shows the whole and Fit again the width. `BLAZE_LONG_ART=0` switches that off. Blinking text blinks while the whole piece is on screen, and stands still when zoomed or with Reduce Motion (Mac only so far).
+- Fonts: VGA 8x16, 8x14 and 8x8 from the public-domain tables in the VGA BIOS of Bochs, with the source beside them in `crates/blaze-ansi/src/fonts/README.md`. Left out, as nobody states a licence: the 42 letters that differ in VGA's text mode (JD decides), and every Amiga font. A piece that names one is drawn with VGA and Details says so.
+- Compared with the corpus's 15 reference renders: six match pixel for pixel when the other font table is loaded from outside the repo, five stretched ones agree in every cell's colour, four Amiga ones in size and colours.
+- Measured on a Mac Studio: the corpus's 2,500-column piece fitted to 2,560 by 1,440 in 121 ms with 25 MB for the process. In the macOS 27 test Mac a long piece is sharp 35 to 45 ms after it lands.
+- Seen in the macOS 27 test Mac with pieces of my own: landing, Page Down and Up, Fit both ways, blinking, Details, a `.bin`. Not tried there: the wheel, and the message Fit shows.
+
+Still to do: `.adf`, `.idf` and `.tnd`, modem speed (`blaze_ansi::Playback` is there for it), a ZIP's `FILE_ID.DIZ` as its card, and Reduce Motion on Windows and Linux. A `.bin` inside an archive isn't listed. Nothing of this has run on Windows or Linux beyond the type check.
