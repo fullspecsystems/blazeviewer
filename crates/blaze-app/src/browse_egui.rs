@@ -2783,7 +2783,9 @@ mod tests {
             b.press(at.center());
             b.is_open("pic 05.jpg", "Half.jpg");
         }
-        assert_eq!(b.state.handles.len(), 4, "with the scroll bar");
+        // On a PC with many drives the sidebar has a scroll bar as well.
+        let handles = b.state.handles.len();
+        assert!([4, 5].contains(&handles), "with the scroll bar: {handles}");
         // A frame without the pane: egui takes the keyboard from a field that isn't there.
         let _ = b.ctx.run(egui::RawInput::default(), |_| {});
         b.is_open("pic 05.jpg", "Half.jpg");

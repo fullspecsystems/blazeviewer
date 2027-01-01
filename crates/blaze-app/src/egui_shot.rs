@@ -465,6 +465,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         disc_notice: None,
         welcome: None,
         failure: None,
+        text_trouble: None,
         selected: false,
         selected_count: None,
         play_hint: None,
@@ -702,6 +703,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 browse: std::env::var_os("PB_SHOT_BROWSE").is_some(),
             }),
             failure: None,
+            text_trouble: None,
             selected: false,
             selected_count: None,
             play_hint: None,
@@ -991,6 +993,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             disc_notice: None,
             welcome: None,
             failure: None,
+            text_trouble: None,
             selected: false,
             selected_count: None,
             play_hint: None,
@@ -1068,6 +1071,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         welcome: None,
         // The play hint (bottom-center) — previews its spacing above the info line.
         failure: None,
+        text_trouble: None,
         selected: false,
         selected_count: None,
         play_hint: (!tree_only).then(|| panels_ui::PlayHintFrame {

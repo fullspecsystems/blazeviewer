@@ -1,0 +1,400 @@
+//! The lines of a text file (task #173), for Windows and Linux: where each letter goes, and its picture. The Mac has AppKit for this.
+//!
+//! A line is shaped as a whole, with the same engine as subtitles, so ligatures, Hebrew, Arabic and India's scripts come out right. The
+//! text and what's selected in it are the core's (`blaze_app_core::text_file::view`). This only answers two questions about a drawn
+//! line: which letter is at a place, and where some letters are.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use cosmic_text::fontdb::{self, Database, Source};
+use cosmic_text::{
+    Attrs, AttrsList, Family, FeatureTag, FontFeatures, FontSystem, Hinting, ShapeLine, Shaping,
+    Style, SwashCache, SwashContent, Weight, Wrap,
+};
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Which picture of a letter: the font, the letter, its size and how far it is between two pixels.
+pub type GlyphKey = cosmic_text::CacheKey;
+
+/// Part of a line that isn't upright and regular, as bytes of its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Styled {
+    pub from: u32,
+    pub to: u32,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// A letter to draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glyph {
+    pub key: GlyphKey,
+    /// Whole pixels from where the line starts on its baseline.
+    pub x: i32,
+    pub y: i32,
+    /// The byte of the text that it's for. That says its colour.
+    pub at: u32,
+}
+
+/// What somebody takes for one letter, and the room it has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cell {
+    from: u32,
+    to: u32,
+    x: f32,
+    w: f32,
+    /// It's in a word that runs from right to left.
+    rtl: bool,
+}
+
+/// A line with its letters placed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Line {
+    pub glyphs: Vec<Glyph>,
+    /// From left to right.
+    cells: Vec<Cell>,
+    pub width: f32,
+    bytes: u32,
+}
+
+impl Line {
+    /// The place between two letters that's nearest to `x`, as a byte of the text.
+    pub fn place_at(&self, x: f32) -> usize {
+        let Some(last) = self.cells.last() else {
+            return 0;
+        };
+        // Beyond either end it's that end, whichever way its letters run.
+        let cell = self.cells.iter().find(|c| x < c.x + c.w).unwrap_or(last);
+        let left_half = x < cell.x + cell.w / 2.0;
+        (if left_half != cell.rtl {
+            cell.from
+        } else {
+            cell.to
+        }) as usize
+    }
+
+    /// Where these letters are, from left to right. In a line with Hebrew and English that can be more than one place.
+    pub fn parts(&self, from: u32, to: u32) -> Vec<(f32, f32)> {
+        let mut parts: Vec<(f32, f32)> = Vec::new();
+        for cell in self.cells.iter().filter(|c| c.from < to && c.to > from) {
+            match parts.last_mut() {
+                Some((_, end)) if (*end - cell.x).abs() < 0.5 => *end = cell.x + cell.w,
+                _ => parts.push((cell.x, cell.x + cell.w)),
+            }
+        }
+        parts
+    }
+}
+
+/// How large a font's letters are, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sizes {
+    /// All letters of it are this wide.
+    pub advance: f32,
+    pub ascent: f32,
+    pub descent: f32,
+    pub underline: f32,
+}
+
+/// The picture of a letter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    /// From the letter's own place on the baseline to the left edge, and up to the top one.
+    pub left: i32,
+    pub top: i32,
+    pub width: usize,
+    pub height: usize,
+    pub ink: Ink,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ink {
+    /// How much of each pixel the letter covers. Its colour is the text's.
+    Coverage(Vec<u8>),
+    /// RGBA, such as an emoji's.
+    Own(Vec<u8>),
+}
+
+/// A font for texts, with the PC's others for the letters that it lacks.
+pub struct TextFont {
+    fonts: FontSystem,
+    swash: SwashCache,
+    family: String,
+    regular: fontdb::ID,
+}
+
+impl TextFont {
+    /// The font called `family`, or the system's own if that's empty or isn't here. `None`: this PC has none at all.
+    ///
+    /// Looks at files, and with a name at every font there is. Not for the thread of a window.
+    pub fn open(family: &str) -> Option<Self> {
+        let named = (!family.is_empty()).then(|| Self::named(family)).flatten();
+        named.or_else(|| Self::of(blaze_fonts::monospace().iter().map(source).collect()))
+    }
+
+    fn named(family: &str) -> Option<Self> {
+        let mut all = Database::new();
+        all.load_system_fonts();
+        let own = |f: &&fontdb::FaceInfo| f.families.iter().any(|(name, _)| name == family);
+        let mut files: Vec<Source> = Vec::new();
+        for face in all.faces().filter(own) {
+            let same = |a: &Source| match (a, &face.source) {
+                (Source::File(a), Source::File(b) | Source::SharedFile(b, _)) => a == b,
+                _ => false,
+            };
+            if !files.iter().any(same) {
+                files.push(match &face.source {
+                    Source::SharedFile(path, _) => Source::File(path.clone()),
+                    other => other.clone(),
+                });
+            }
+        }
+        Self::with(files, Some(family))
+    }
+
+    fn of(files: Vec<Source>) -> Option<Self> {
+        Self::with(files, None)
+    }
+
+    fn with(files: Vec<Source>, family: Option<&str>) -> Option<Self> {
+        let mut db = Database::new();
+        let mut own = Vec::new();
+        for file in files {
+            own.extend(db.load_font_source(file));
+        }
+        // A collection can hold other families as well.
+        let is = |id: &fontdb::ID| {
+            let Some(face) = db.face(*id) else {
+                return false;
+            };
+            family.is_none_or(|f| face.families.iter().any(|(name, _)| name == f))
+        };
+        own.retain(is);
+        let plain = |id: &&fontdb::ID| {
+            db.face(**id)
+                .is_some_and(|f| f.style == Style::Normal && f.weight <= Weight::MEDIUM)
+        };
+        let regular = *own.iter().find(plain).or(own.first())?;
+        let family = match family {
+            Some(family) => family.to_string(),
+            None => db.face(regular)?.families.first()?.0.clone(),
+        };
+        for face in blaze_fonts::interface()
+            .iter()
+            .chain(blaze_fonts::fallbacks())
+            .chain(blaze_fonts::emoji())
+        {
+            db.load_font_source(source(face));
+        }
+        db.set_monospace_family(&family);
+        let mut font = TextFont {
+            fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
+            swash: SwashCache::new(),
+            family,
+            regular,
+        };
+        // A file that isn't a font after all.
+        font.fonts.get_font(regular, Weight::NORMAL)?;
+        Some(font)
+    }
+
+    /// What the font calls itself.
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+
+    pub fn sizes(&mut self, px: f32) -> Sizes {
+        let Some(font) = self.fonts.get_font(self.regular, Weight::NORMAL) else {
+            return Sizes {
+                advance: px * 0.6,
+                ascent: px * 0.8,
+                descent: px * 0.2,
+                underline: (px / 14.0).max(1.0),
+            };
+        };
+        let font = font.as_swash();
+        let all = font.metrics(&[]).scale(px);
+        let zero = font.charmap().map('0');
+        Sizes {
+            advance: font.glyph_metrics(&[]).scale(px).advance_width(zero),
+            ascent: all.ascent,
+            descent: all.descent,
+            underline: all.stroke_size.max(1.0),
+        }
+    }
+
+    /// Place the letters of `text`, at `px` pixels to the em. Without `ligatures` a font draws each sign by itself.
+    pub fn line(&mut self, text: &str, styles: &[Styled], px: f32, ligatures: bool) -> Line {
+        if text.is_empty() {
+            return Line::default();
+        }
+        let family = self.family.clone();
+        let mut plain = Attrs::new().family(Family::Name(&family));
+        if !ligatures {
+            let mut off = FontFeatures::new();
+            off.disable(FeatureTag::STANDARD_LIGATURES)
+                .disable(FeatureTag::CONTEXTUAL_LIGATURES)
+                .disable(FeatureTag::CONTEXTUAL_ALTERNATES);
+            plain = plain.font_features(off);
+        }
+        let mut attrs = AttrsList::new(&plain);
+        for s in styles.iter().filter(|s| s.from < s.to) {
+            let mut own = plain.clone();
+            if s.bold {
+                own = own.weight(Weight::BOLD);
+            }
+            if s.italic {
+                own = own.style(Style::Italic);
+            }
+            attrs.add_span(s.from as usize..s.to as usize, &own);
+        }
+        let shown = in_one_piece(text);
+        let shaped = ShapeLine::new(&mut self.fonts, &shown, &attrs, Shaping::Advanced, 4);
+        let laid = shaped.layout(px, None, Wrap::None, None, None, Hinting::Disabled);
+        let mut line = Line {
+            bytes: text.len() as u32,
+            ..Line::default()
+        };
+        // Large letters don't need four pictures for the places between two pixels.
+        let whole = px > 48.0;
+        for laid in &laid {
+            let begin = line.width;
+            for glyph in &laid.glyphs {
+                let mut at = glyph.physical((begin, 0.0), 1.0);
+                if whole {
+                    at = cosmic_text::PhysicalGlyph {
+                        x: (begin + glyph.x + glyph.font_size * glyph.x_offset).round() as i32,
+                        ..at
+                    };
+                    at.cache_key.x_bin = cosmic_text::SubpixelBin::Zero;
+                }
+                line.glyphs.push(Glyph {
+                    key: at.cache_key,
+                    x: at.x,
+                    y: at.y,
+                    at: glyph.start as u32,
+                });
+            }
+            cells(text, &laid.glyphs, begin, &mut line.cells);
+            line.width += laid.w;
+        }
+        line
+    }
+
+    /// `None`: there's nothing to see, as of a space.
+    pub fn picture(&mut self, key: GlyphKey) -> Option<Picture> {
+        let image = self.swash.get_image_uncached(&mut self.fonts, key)?;
+        let (width, height) = (
+            image.placement.width as usize,
+            image.placement.height as usize,
+        );
+        let ink = match image.content {
+            SwashContent::Mask if image.data.len() == width * height => Ink::Coverage(image.data),
+            SwashContent::Color if image.data.len() == width * height * 4 => Ink::Own(image.data),
+            _ => return None,
+        };
+        (width > 0 && height > 0).then_some(Picture {
+            left: image.placement.left,
+            top: image.placement.top,
+            width,
+            height,
+            ink,
+        })
+    }
+}
+
+fn source(face: &blaze_fonts::Face) -> Source {
+    Source::Binary(Arc::new(face.data))
+}
+
+/// The engine stops the program when a text has paragraphs that run in two directions. A line of a file is one, so what would begin
+/// another becomes something else of the same length. The places in the text stay the same.
+fn in_one_piece(text: &str) -> std::borrow::Cow<'_, str> {
+    let begins = |c: char| matches!(c, '\n' | '\r' | '\u{1C}'..='\u{1E}' | '\u{85}' | '\u{2029}');
+    if !text.contains(begins) {
+        return text.into();
+    }
+    let other = |c: char| match c {
+        '\u{85}' => '\u{A0}',
+        '\u{2029}' => '\u{FFFD}',
+        c if begins(c) => ' ',
+        c => c,
+    };
+    text.chars().map(other).collect()
+}
+
+/// The room of each letter. A ligature is one picture for two or more of them, and each gets its part.
+fn cells(text: &str, glyphs: &[cosmic_text::LayoutGlyph], begin: f32, cells: &mut Vec<Cell>) {
+    let first = cells.len();
+    for same in glyphs.chunk_by(|a, b| (a.start, a.end) == (b.start, b.end)) {
+        let (from, to) = (same[0].start, same[0].end);
+        let x = same.iter().map(|g| g.x).fold(f32::INFINITY, f32::min) + begin;
+        let end = same
+            .iter()
+            .map(|g| g.x + g.w)
+            .fold(f32::NEG_INFINITY, f32::max)
+            + begin;
+        let rtl = same[0].level.is_rtl();
+        let letters: Vec<&str> = text
+            .get(from..to)
+            .map(|t| t.graphemes(true).collect())
+            .unwrap_or_default();
+        let w = (end - x) / letters.len().max(1) as f32;
+        let mut at = from as u32;
+        for (n, letter) in letters.iter().enumerate() {
+            let place = if rtl { letters.len() - 1 - n } else { n };
+            cells.push(Cell {
+                from: at,
+                to: at + letter.len() as u32,
+                x: x + place as f32 * w,
+                w,
+                rtl,
+            });
+            at += letter.len() as u32;
+        }
+    }
+    cells[first..].sort_by(|a, b| a.x.total_cmp(&b.x));
+}
+
+/// The installed fonts whose letters are all equally wide, by name. Looks at every font, so not on the thread of a window.
+pub fn even_families() -> Vec<String> {
+    let mut db = Database::new();
+    db.load_system_fonts();
+    let mut families: HashMap<String, bool> = HashMap::new();
+    for face in db.faces() {
+        let Some((name, _)) = face.families.first() else {
+            continue;
+        };
+        if name.starts_with(['.', '@']) || families.get(name) == Some(&true) {
+            continue;
+        }
+        let even = db.with_face_data(face.id, is_even).unwrap_or(false);
+        families.insert(name.clone(), even);
+    }
+    let even = families.into_iter().filter(|(_, even)| *even);
+    let mut names: Vec<String> = even.map(|(name, _)| name).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
+/// Not every font says so about itself. A narrow letter and a wide one, with a sign, tell.
+fn is_even(data: &[u8], index: u32) -> bool {
+    use ab_glyph::Font;
+    let Ok(font) = ab_glyph::FontRef::try_from_slice_and_index(data, index) else {
+        return false;
+    };
+    let widths = ['i', 'W', 'm', '.', '0'].map(|c| {
+        let id = font.glyph_id(c);
+        (id.0 != 0).then(|| font.h_advance_unscaled(id))
+    });
+    let first = widths[0].unwrap_or(0.0);
+    first > 0.0
+        && widths
+            .iter()
+            .all(|w| w.is_some_and(|w| (w - first).abs() < 0.5))
+}
+
+#[cfg(test)]
+#[path = "text_lines_tests.rs"]
+mod tests;
