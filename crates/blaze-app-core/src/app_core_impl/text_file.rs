@@ -513,6 +513,16 @@ impl AppCore {
         self.move_text(|v| v.scroll(lines));
     }
 
+    /// The same for a host whose texts spring at their ends: how many of the lines were too many.
+    pub fn text_scroll_and_rest(&mut self, lines: f32) -> f32 {
+        let mut rest = 0.0;
+        self.move_text(|v| {
+            rest = v.scroll_and_rest(lines);
+            true
+        });
+        rest
+    }
+
     /// The scroll bar was dragged to this part of it.
     pub fn text_scroll_to(&mut self, part: f64) {
         self.move_text(|v| v.go_to_part(part));

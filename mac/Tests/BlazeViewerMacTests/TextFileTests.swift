@@ -544,4 +544,70 @@ import XCTest
         bar.mouseExited(with: event)
         goes(bar)
     }
+
+    /// A turn of a trackpad's fingers, or of what's left of their speed.
+    private func wheel(_ y: Int64, phase: Int64 = 0, glide: Int64 = 0) throws -> NSEvent {
+        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(y), wheel2: 0, wheel3: 0))
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: glide)
+        return try XCTUnwrap(NSEvent(cgEvent: event))
+    }
+
+    /// As a Markdown page does in its scroll view: two fingers pull it past its end, less and less, and it comes back when they let go.
+    func testATextSpringsAtItsEnds() throws {
+        try open("a.txt", String(repeating: "line\n", count: 400))
+        for (end, way) in [(0.0, Int64(1)), (1, -1)] {
+            source.textScroll(to: end)
+            try settle()
+            view.scrollWheel(with: try wheel(10 * way, phase: 1))
+            view.scrollWheel(with: try wheel(100 * way, phase: 2))
+            let first = view.spring.over * CGFloat(way)
+            XCTAssertGreaterThan(first, 30)
+            view.scrollWheel(with: try wheel(100 * way, phase: 2))
+            let second = view.spring.over * CGFloat(way) - first
+            XCTAssertGreaterThan(second, 5)
+            XCTAssertLessThan(second, first)
+            view.scrollWheel(with: try wheel(0, phase: 4))
+            XCTAssertTrue(view.spring.isSpringing)
+            // Nothing of what's left of the speed shakes it.
+            view.scrollWheel(with: try wheel(40 * way, glide: 1))
+            XCTAssertEqual(view.spring.pulled, 0)
+            settleSpring()
+            // The momentum comes to the end by itself.
+            source.textScroll(to: end)
+            try settle()
+            view.scrollWheel(with: try wheel(1 * -way, phase: 1))
+            view.scrollWheel(with: try wheel(0, phase: 4))
+            view.scrollWheel(with: try wheel(60 * way, glide: 1))
+            XCTAssertTrue(view.spring.isSpringing)
+            settleSpring()
+            // A wheel stops dead.
+            view.scrollWheel(with: try wheel(60 * way))
+            XCTAssertEqual(view.spring.over, 0)
+        }
+        // Back the way they came, it's the text's again.
+        source.textScroll(to: 0)
+        view.scrollWheel(with: try wheel(50, phase: 1))
+        view.scrollWheel(with: try wheel(-250, phase: 2))
+        XCTAssertEqual(view.spring.over, 0)
+        XCTAssertGreaterThan(source.textPage().thumb_at, 0)
+    }
+
+    private func settleSpring() {
+        let end = Date() + 20
+        while view.spring.isSpringing, Date() < end {
+            view.perform(NSSelectorFromString("springBack"))
+            RunLoop.main.run(until: Date() + 0.01)
+        }
+        XCTAssertEqual(view.spring.over, 0)
+    }
+
+    /// One that's wholly on the screen has nowhere to go.
+    func testAShortTextStaysWhereItIs() throws {
+        try open("a.txt", "one\ntwo\n")
+        view.scrollWheel(with: try wheel(10, phase: 1))
+        view.scrollWheel(with: try wheel(100, phase: 2))
+        XCTAssertEqual(view.spring.over, 0)
+    }
 }

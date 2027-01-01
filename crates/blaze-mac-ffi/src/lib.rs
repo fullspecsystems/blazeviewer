@@ -8669,7 +8669,7 @@ mod ffi {
         fn text_font(&self) -> String;
         // A title and a line more, or nothing.
         fn text_trouble(&self) -> Vec<String>;
-        fn text_scroll(&mut self, lines: f32);
+        fn text_scroll(&mut self, lines: f32) -> f32;
         fn text_scroll_to(&mut self, part: f64);
         fn text_press(&mut self, line: usize, at: usize, clicks: u32, extend: bool);
         fn text_drag(&mut self, line: usize, at: usize);

@@ -367,9 +367,10 @@ impl AppCoreHandle {
         trouble.map_or_else(Vec::new, |(a, b)| vec![a.into(), b.into()])
     }
 
-    pub(crate) fn text_scroll(&mut self, lines: f32) {
+    /// How many of the lines were too many: there the text springs.
+    pub(crate) fn text_scroll(&mut self, lines: f32) -> f32 {
         self.core.now = Instant::now();
-        self.core.text_scroll(lines);
+        self.core.text_scroll_and_rest(lines)
     }
 
     pub(crate) fn text_scroll_to(&mut self, part: f64) {
