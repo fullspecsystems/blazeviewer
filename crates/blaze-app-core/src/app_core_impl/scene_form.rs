@@ -45,6 +45,16 @@ impl AppCore {
         path.is_some() && known.is_some_and(|(of, art)| *art && Some(of.as_path()) == path)
     }
 
+    /// The text on screen counts as a picture by now, and that picture hasn't been shown yet.
+    pub(super) fn art_is_on_its_way(&self) -> bool {
+        let path = self.displayed_item.and_then(|item| self.source.path(item));
+        let turning = self.scene_art.art_turning.as_ref();
+        let shown = self
+            .presented_epoch
+            .is_some_and(|at| at >= self.content_epoch);
+        turning.is_some_and(|(of, _)| Some(of.as_path()) == path) && !shown
+    }
+
     /// Whether the text on screen isn't drawn yet: it's being looked into, or the look has
     /// just said it's art and its picture is on the way. Only while such files open as
     /// pictures, and never for long.
@@ -309,6 +319,8 @@ mod tests {
             let wake = b.core.tick_text_file(now);
             opened |= b.core.open_text().is_some();
             assert!(b.core.text_frame().is_none(), "its letters are drawn");
+            let filed = b.core.displayed_item_for_file_action();
+            assert_eq!(filed, None, "nobody has seen it yet");
             if wake.is_none() {
                 break;
             }
@@ -316,6 +328,9 @@ mod tests {
             std::thread::sleep(Duration::from_micros(200));
         }
         assert!(opened, "it was a text on the way");
+        // Its picture is there: from now on it can be moved and deleted.
+        land(&mut b, 1);
+        assert_eq!(b.core.displayed_item_for_file_action(), Some(1));
         let coloured = path_of(&b.core, 1);
         assert_eq!(
             classify_library_file(&coloured),

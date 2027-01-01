@@ -127,6 +127,9 @@ impl AppCore {
 
     /// The item on the screen is a text that nobody can have read yet.
     pub(super) fn text_is_unseen(&self) -> bool {
+        if self.art_is_on_its_way() {
+            return true;
+        }
         if self.text_on_the_screen().is_none() {
             return false;
         }
@@ -134,10 +137,17 @@ impl AppCore {
             true => !(self.text_page_lies() && self.text_view.layer.seen),
             // A host with a view of its own shows it as soon as there's something to read, or the reason why not. Until the next tick, the
             // text before this one is still the open one.
-            false => self.open_text().is_none_or(|open| {
-                let here = Some(open.item) == self.displayed_item && open.of == self.content_gen;
-                !here || open.view.window().is_none() && open.view.trouble().is_none()
-            }),
+            false => {
+                let here = |open: &&text_file::Open| {
+                    Some(open.item) == self.displayed_item && open.of == self.content_gen
+                };
+                let legible = |open: &text_file::Open| {
+                    open.view.window().is_some() || open.view.trouble().is_some()
+                };
+                // Held back for its page or its picture, it isn't on the screen either.
+                !self.open_text().filter(here).is_some_and(legible)
+                    || self.text_waits_for_its_form()
+            }
         }
     }
 }
