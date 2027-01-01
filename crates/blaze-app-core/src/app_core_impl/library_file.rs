@@ -330,6 +330,7 @@ impl AppCore {
             scan.copy_when_done = false;
         }
         self.details_desk.copy = None;
+        self.forget_text_copy();
     }
 
     /// Do `errand` for the photo `item`, now if its file is here. Returns false outside a library.

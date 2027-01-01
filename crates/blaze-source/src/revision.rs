@@ -26,6 +26,11 @@ pub struct Revision {
 const COARSEST: Duration = Duration::from_secs(2);
 
 impl Revision {
+    /// It was changed for certain, or something about it was. `false` doesn't mean that it's the same: see [`holds`](Self::holds).
+    pub fn differs(&self, now: &Revision) -> bool {
+        (self.len, self.modified, self.touched) != (now.len, now.modified, now.touched)
+    }
+
     /// Of a file that's open. Take it before reading.
     pub fn of(file: &File) -> io::Result<Self> {
         let seen = file.metadata()?;

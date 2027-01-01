@@ -42,6 +42,7 @@ struct BrowseKindsPlace: Equatable {
     /// `eyes`: whether each of the rows has an eye.
     mutating func go(_ key: Key, _ eyes: [Bool]) {
         guard !eyes.isEmpty else { return }
+        row = min(row, eyes.count - 1)
         switch key {
         // As in a menu, around the end.
         case .up: row = (row + eyes.count - 1) % eyes.count
@@ -53,6 +54,13 @@ struct BrowseKindsPlace: Equatable {
         }
         // Somebody who goes down the eyes and comes to a row without one is at its check.
         if !eyes[row] { eye = false }
+    }
+
+    /// At the same kind after other ones have come or gone. `nil` if it's gone itself.
+    func after(_ before: [Int], _ now: [Int], _ first: Int) -> BrowseKindsPlace? {
+        guard row >= first else { return self }
+        guard before.indices.contains(row - first), let new = now.firstIndex(of: before[row - first]) else { return nil }
+        return BrowseKindsPlace(row: new + first, eye: eye)
     }
 
     /// The row whose name begins with what's typed.
@@ -108,6 +116,8 @@ struct BrowseKindsList: View {
         }
         .padding(8)
         .frame(width: 272)
+        // A folder can change while the list is open. The keys stay with the kind they were at.
+        .onChange(of: kinds.map(\.id)) { before, now in at = at?.after(before, now, first) }
         .onAppear { browse.menuKeys = press }
         .onDisappear { browse.menuKeys = nil }
     }

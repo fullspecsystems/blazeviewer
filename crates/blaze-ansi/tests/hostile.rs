@@ -4,13 +4,16 @@
 use blaze_ansi::{open, sauce, xbin_header, Format, Limits, Look, Playback};
 use proptest::prelude::*;
 
-const FORMATS: [Format; 6] = [
+const FORMATS: [Format; 9] = [
     Format::Ansi,
     Format::Ice,
     Format::Text,
     Format::Diz,
     Format::Bin,
     Format::Xbin,
+    Format::Adf,
+    Format::Idf,
+    Format::Tundra,
 ];
 
 /// Small limits, so that the ways out at a limit are taken often.
@@ -43,6 +46,29 @@ fn piece() -> impl Strategy<Value = Vec<u8>> {
         // The start of an XBIN, with any size, font height and flags.
         (any::<u16>(), any::<u16>(), any::<u8>(), any::<u8>())
             .prop_map(|(w, h, font, flags)| xbin_header(w % 400, h % 400, font, flags)),
+        // The start of an iCE Draw file with any width, and a run of any length.
+        (any::<u16>(), any::<u16>(), any::<[u8; 2]>()).prop_map(|(last, count, cell)| {
+            let mut head = b"\x041.4\0\0\0\0".to_vec();
+            head.extend((last % 400).to_le_bytes());
+            head.extend([0, 0, 1, 0]);
+            head.extend(count.to_le_bytes());
+            head.extend(cell);
+            head
+        }),
+        // The start of a TundraDraw file, and each of its commands with any numbers.
+        Just(b"\x18TUNDRA24".to_vec()),
+        (
+            prop::sample::select(vec![1u8, 2, 4, 6]),
+            any::<[u8; 9]>(),
+            0usize..10
+        )
+            .prop_map(|(code, numbers, length)| {
+                let mut command = vec![code];
+                command.extend(&numbers[..length]);
+                command
+            }),
+        // A jump to a place that's often inside the grid.
+        (0u8..80, 0u8..100).prop_map(|(row, column)| vec![1, 0, 0, 0, row, 0, 0, 0, column]),
         // A record, with any kind, numbers and flags, and sometimes a comment block before it.
         (
             any::<u8>(),
@@ -64,6 +90,33 @@ fn piece() -> impl Strategy<Value = Vec<u8>> {
 
 fn file() -> impl Strategy<Value = Vec<u8>> {
     proptest::collection::vec(piece(), 0..12).prop_map(|pieces| pieces.concat())
+}
+
+/// A whole file of one of the drawing programs: its fixed parts are where they belong, and
+/// between them is whatever [`file`] makes. Four kilobytes of each are a font, which is why
+/// the other tests don't carry them.
+fn drawn_file() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        // Artworx: a version, 64 colours (now and then one too bright), a font, cells.
+        (any::<u8>(), any::<u8>(), file()).prop_map(|(level, row, cells)| {
+            let mut artworx = vec![1u8];
+            artworx.extend([level % 66; 192]);
+            artworx.extend(vec![row; 4096]);
+            artworx.extend(cells);
+            artworx
+        }),
+        // iCE Draw: a width, cells and runs, then a font and sixteen colours.
+        (any::<u16>(), file(), any::<u8>()).prop_map(|(last, cells, byte)| {
+            let mut ice_draw = b"\x041.4\0\0\0\0".to_vec();
+            ice_draw.extend((last % 400).to_le_bytes());
+            ice_draw.extend([0, 0]);
+            ice_draw.extend(cells);
+            ice_draw.extend(vec![byte; 4096 + 48]);
+            ice_draw
+        }),
+        // TundraDraw: its name, then commands and characters.
+        file().prop_map(|commands| [b"\x18TUNDRA24".as_slice(), &commands].concat()),
+    ]
 }
 
 fn check(bytes: &[u8], limits: &Limits) {
@@ -117,6 +170,11 @@ proptest! {
     fn files_made_of_real_pieces_stay_within_the_limits(bytes in file()) {
         check(&bytes, &SMALL);
         check(&bytes, &Limits::default());
+    }
+
+    #[test]
+    fn a_drawing_programs_file_stays_within_the_limits(bytes in drawn_file()) {
+        check(&bytes, &SMALL);
     }
 
     /// Whatever the file and however many bytes at a time, playing ends in the picture that

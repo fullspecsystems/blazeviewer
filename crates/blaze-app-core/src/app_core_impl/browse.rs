@@ -48,6 +48,7 @@ impl AppCore {
             self.share_tile_memory();
         } else {
             self.browse.has_keys = false;
+            self.browse.looking = None;
             self.share_tile_memory();
             self.browse.rest();
         }
@@ -1701,6 +1702,7 @@ impl AppCore {
     /// double-click.
     pub(super) fn browse_look(&mut self) {
         self.browse.looks_soon = false;
+        self.browse.looking = None; // they've gone on from that file, also when this one is on the screen already
         let view = self.browse_view();
         let Some(row) = view.focus.filter(|_| !self.space_toggles_video()) else {
             return;
@@ -1752,7 +1754,12 @@ impl AppCore {
                 // Return may still be held down while another program is asked about.
                 Some(_) if self.dialog_open => {}
                 Some(path) if crate::text_file::enabled() => {
-                    let looking = Looking::at(path, &self.tree_readers, self.now);
+                    let now = (
+                        self.content_gen,
+                        self.displayed_item,
+                        self.browse.place.clone(),
+                    );
+                    let looking = Looking::at(path, &self.tree_readers, self.now, now);
                     self.browse.looking = Some(looking);
                 }
                 Some(path) => self.open_elsewhere(path),
@@ -1773,6 +1780,16 @@ impl AppCore {
 
     /// A file whose name says nothing has been looked into. A text is opened here, and anything else is for another program.
     fn open_whats_looked_into(&mut self) {
+        // Somebody has gone on to another file or folder, or has closed Browse.
+        let now = (
+            self.content_gen,
+            self.displayed_item,
+            self.browse.place.clone(),
+        );
+        let left = |l: &mut Looking| !self.browse.visible || l.before != now;
+        if self.browse.looking.take_if(left).is_some() {
+            return;
+        }
         let Some(looking) = &self.browse.looking else {
             return;
         };
@@ -1815,6 +1832,7 @@ impl AppCore {
     /// Show a file in the viewer.
     fn show_row(&mut self, at: At) -> bool {
         self.browse.plays = None;
+        self.browse.looking = None; // somebody wants to see this one
         let Some(spot) = self.browse_spot(at) else {
             return false;
         };
@@ -1839,6 +1857,7 @@ impl AppCore {
             (None, Some(file)) if self.browse.is_nested() => self.look_among_the_others(file),
             // Only a part of the archive is in the viewer, and this is in another one.
             (None, None) => {
+                self.bring_back_whats_aside(&spot.id);
                 let folder = crate::folder_tree::folder_of(&spot.id).to_string();
                 self.rescope_archive_on(folder, Some(&spot.id));
             }
@@ -1848,6 +1867,18 @@ impl AppCore {
             (None, file) => self.open_to_look(file.into_iter().collect()),
         }
         true
+    }
+
+    /// Data that was left aside among an archive's photos comes back with the others when somebody asks for one of them, as in a folder on a disk.
+    fn bring_back_whats_aside(&mut self, name: &str) {
+        let Some(scope) = &mut self.archive_scope else {
+            return;
+        };
+        let has = |s: &Arc<dyn ItemSource>| (0..s.len()).any(|i| s.name(i) == name);
+        let all = scope.full.with_those_aside();
+        if let Some(all) = all.filter(|all| !has(&scope.full) && has(all)) {
+            scope.full = all;
+        }
     }
 
     /// An archive that the viewer doesn't have, because it has only just come or been renamed, or it's in another folder. A click shows its card, as with one that the viewer has, and

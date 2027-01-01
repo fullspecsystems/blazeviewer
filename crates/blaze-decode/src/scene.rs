@@ -26,9 +26,19 @@ pub fn is_scene_extension(ext: &str) -> bool {
     Format::from_extension(ext).is_some()
 }
 
+/// The largest file that's read as scene art: 16 MB. Two million cells of a screen's memory
+/// are four, and the largest piece in the test corpus is 145 KB. Whoever reads a file for
+/// this asks its size first where that's known, and otherwise reads this much and one byte
+/// more: a film that's called `large.ans` is never read whole.
+pub const MAX_SCENE_BYTES: usize = 16 << 20;
+
+/// What's said of a file over [`MAX_SCENE_BYTES`].
+pub const SCENE_TOO_LARGE: &str = "This file is too large to be ANSI art.";
+
 /// Whether a file named `name` with these bytes is a picture of scene art.
 ///
-/// - `.ans`, `.ice` and `.xb` always are.
+/// - `.ans`, `.ice`, `.xb`, `.idf` and `.tnd` always are.
+/// - An `.adf` must begin as an Artworx file does: the ending is an Amiga disk as well.
 /// - A `.bin` must say so in its record, begin as an XBIN, or look like a screen's memory: the
 ///   ending alone is a disc image as often.
 /// - `.nfo`, `.diz` and `.asc` are text, and belong to the text view. They're pictures only
@@ -43,6 +53,8 @@ pub fn is_scene_file(name: &str, bytes: &[u8]) -> bool {
                 || blaze_ansi::looks_like_binary_text(bytes)
         }
         Some(Format::Text | Format::Diz) => text_is_art(bytes, bytes),
+        // An Amiga disk has this ending too. The first 193 bytes are enough to say.
+        Some(Format::Adf) => blaze_ansi::is_adf(bytes),
         Some(_) => true,
         None => record_says_art(bytes),
     }
@@ -182,6 +194,11 @@ pub struct ScenePicture {
 impl ScenePicture {
     /// Reads `bytes`, as what `name`'s ending says they are.
     pub fn open(name: &str, bytes: &[u8]) -> Result<ScenePicture, DecodeError> {
+        // Whoever reads for this stops at the limit. Should more arrive all the same, it isn't
+        // played.
+        if bytes.len() > MAX_SCENE_BYTES {
+            return Err(DecodeError::NothingToShow(SCENE_TOO_LARGE.into()));
+        }
         // A piece saved under another ending is known by its record, which also says whether
         // it's plain text (lines, as wide as its longest) or codes to play.
         let format = Format::from_extension(&crate::ext_of(name)).unwrap_or_else(|| {
@@ -219,6 +236,9 @@ impl ScenePicture {
         match (self.art.kind, self.art.format) {
             (Kind::Xbin, _) => "XBIN",
             (Kind::BinaryText, _) => "BinaryText",
+            (Kind::Artworx, _) => "Artworx",
+            (Kind::IceDraw, _) => "iCE Draw",
+            (Kind::Tundra, _) => "TundraDraw",
             (Kind::Ansi, Format::Text | Format::Diz) => "DOS Text",
             (Kind::Ansi, _) => "ANSI",
         }
@@ -395,6 +415,24 @@ mod tests {
         file
     }
 
+    /// More than a piece ever has isn't played, whoever read it.
+    #[test]
+    fn a_file_over_the_limit_isnt_played() {
+        let mut large = vec![b' '; MAX_SCENE_BYTES + 1];
+        let got = decode_named_bytes("large.ans", &large, fit(64, 64), false);
+        match got {
+            Err(DecodeError::NothingToShow(why)) => assert_eq!(why, SCENE_TOO_LARGE),
+            other => panic!("{:?}", other.map(|img| img.width)),
+        }
+        assert!(scene_text("large.ans", &large).is_err());
+        assert!(VectorPicture::open("large.xb", &large).is_err());
+        // At the limit it's a piece: blanks, cut short at the most rows there may be.
+        large.pop();
+        let img = decode_named_bytes("large.ans", &large, fit(64, 64), false).unwrap();
+        let facts = img.model.as_ref().unwrap().scene.as_ref().unwrap();
+        assert!(facts.cut_short);
+    }
+
     #[test]
     fn an_ansi_file_decodes_by_its_name_at_its_own_size() {
         as_file(|| {
@@ -460,6 +498,16 @@ mod tests {
         assert!(is_scene_extension("ANS") && is_scene_extension("bin"));
         assert!(!is_scene_extension("txt") && !is_scene_extension(""));
         assert!(is_scene_file("a.ans", b"") && is_scene_file("a.xb", b""));
+        assert!(is_scene_file("a.idf", b"") && is_scene_file("a.TND", b""));
+        // An .adf is an Amiga disk as often: only one that begins as Artworx does.
+        let mut artworx = vec![1u8];
+        artworx.extend([63u8; 192]);
+        assert!(is_scene_file("a.adf", &artworx));
+        assert!(!is_scene_file("disk.adf", b"DOS\0"));
+        assert!(!is_scene_file(
+            "disk.adf",
+            &[b"DOS\0".as_slice(), &[0u8; 300]].concat()
+        ));
         assert!(!is_scene_file("a.txt", b"plain"));
         // Text with one of scene art's endings: only with codes or a record. A PGP signature
         // is called .asc too, and stays text.

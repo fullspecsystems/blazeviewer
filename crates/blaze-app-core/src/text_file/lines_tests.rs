@@ -17,7 +17,7 @@ proptest! {
         let unit = [Unit::Byte, Unit::Utf16Le, Unit::Utf16Be][wide];
         let text = text.concat();
         let bytes: Vec<u8> = match unit {
-            Unit::Byte | Unit::Mixed => text.into_bytes(),
+            Unit::Byte | Unit::Mixed(_) => text.into_bytes(),
             Unit::Utf16Le => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
             Unit::Utf16Be => text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
         };

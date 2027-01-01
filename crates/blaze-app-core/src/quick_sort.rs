@@ -427,16 +427,30 @@ const MOTION_EXTS: &[&str] = &["mov", "qt"];
 /// **by rule**, not by whatever the host filesystem happens to do, so a corpus behaves the
 /// same on APFS and on a case-sensitive volume.
 pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandidate> {
+    companions_at(None, image_name, siblings)
+}
+
+/// Texts that are about a picture, film or song with their name.
+pub(crate) const TEXTS: &[&str] = &["txt", "json", "yaml", "yml"];
+
+/// The same for a file in `folder`. What it is can have come out by a look into it, and then that's known by its place.
+pub fn companions_at(
+    folder: Option<&Path>,
+    image_name: &str,
+    siblings: &[String],
+) -> Vec<SidecarCandidate> {
+    let at = folder.map_or(PathBuf::from(image_name), |f| f.join(image_name));
+    let at = at.to_str().unwrap_or(image_name);
     let (stem, _) = split_name(image_name);
     let lower_name = image_name.to_ascii_lowercase();
     let lower_stem = stem.to_ascii_lowercase();
     // Only a still can own a `.mov`: `movie.mkv` + `movie.mov` are two films, and `trip.zip` has
     // nothing to do with `trip.mov`.
-    let is_photo = is_photo_name(image_name);
-    let is_song = is_song_name(image_name);
+    let is_photo = is_photo_name(at);
+    let is_song = is_song_name(at);
     // `report.docx` and `report.txt` are two documents, and moving one of them must never move the other.
-    let shares_its_stem = is_photo || is_song || is_film_name(image_name);
-    if !shares_its_stem && !is_drawn_name(image_name) {
+    let shares_its_stem = is_photo || is_song || is_film_name(at);
+    if !shares_its_stem && !is_drawn_name(at) {
         return Vec::new();
     }
     // Other files with this stem, such as the RAW beside a JPEG, may have the better claim to a
@@ -506,7 +520,9 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
             continue;
         }
         let ext = tail.rsplit('.').next().unwrap_or("");
-        let is_sidecar = SIDECAR_EXTS.contains(&ext) && tail.matches('.').count() == 1;
+        // `module.mts` can be TypeScript, and `module.json` a file of its own.
+        let own = TEXTS.contains(&ext) && crate::text_file::proven::is_unsure(Path::new(at));
+        let is_sidecar = SIDECAR_EXTS.contains(&ext) && tail.matches('.').count() == 1 && !own;
         let is_motion = is_photo && MOTION_EXTS.contains(&ext) && tail.matches('.').count() == 1;
         // The other half of a WavPack hybrid file is nothing without this one.
         let is_songs = tail.matches('.').count() == 1
@@ -558,15 +574,10 @@ fn claim(picture: &str, companion_ext: &str) -> u8 {
     }
 }
 
-/// Whether a name is a photo's, which can have a film of its own as a Live Photo. Uses the same
-/// classifier the deck types items with, and to that one PDFs, drawings and 3D models are images as well.
+/// Whether a name is a photo's, which can have a film of its own as a Live Photo. The scan asks the same ([`crate::video::is_photo`]), so a film
+/// that's listed by itself is never taken along, and the other way round.
 fn is_photo_name(name: &str) -> bool {
-    use crate::video::{classify_library_file, LibraryItemKind};
-    matches!(
-        classify_library_file(Path::new(name)),
-        Some(LibraryItemKind::Image)
-    ) && !blaze_decode::pdf::is_pdf(name)
-        && !blaze_decode::is_drawn_to_fit(split_name(name).1.trim_start_matches('.'))
+    crate::video::is_photo(Path::new(name))
 }
 
 fn is_film_name(name: &str) -> bool {
@@ -575,8 +586,8 @@ fn is_film_name(name: &str) -> bool {
     matches!(kind, Some(LibraryItemKind::Video(_)))
 }
 
-/// A PDF, a drawing or a 3D model. Blaze shows it like a picture, and it's a document all the same: only a file that has the whole name in its own, such as
-/// `plan.pdf.xmp`, belongs to it.
+/// A PDF, a drawing, a 3D model or a piece of scene art. Blaze shows it like a picture, and it's a document all the same: only a file that has the whole
+/// name in its own, such as `plan.pdf.xmp`, belongs to it.
 fn is_drawn_name(name: &str) -> bool {
     use crate::video::{classify_library_file, LibraryItemKind};
     let kind = classify_library_file(Path::new(name));
@@ -877,7 +888,7 @@ pub(crate) fn file_photo(
                 .collect()
         })
         .unwrap_or_default();
-    let mut present = companions_in(src_name, &siblings);
+    let mut present = companions_at(Some(src_dir), src_name, &siblings);
     if let Some(chosen) = alone {
         present.retain(|one| chosen.contains(&src_dir.join(&one.name)));
     }
@@ -2491,9 +2502,40 @@ mod tests {
         ] {
             assert!(found(name, &[name, "trip.mov"]).is_empty(), "{name}");
         }
+        // A piece of scene art is a picture in the deck and no photo: `intro.ans` beside
+        // `intro.mov` is a piece and a film (task #173).
+        for name in [
+            "intro.ans",
+            "intro.ICE",
+            "intro.xb",
+            "intro.idf",
+            "intro.tnd",
+        ] {
+            assert!(
+                found(name, &[name, "intro.mov", "intro.QT"]).is_empty(),
+                "{name}"
+            );
+        }
         for name in ["trip.CR3", "trip.png", "trip.avif"] {
             assert_eq!(found(name, &[name, "trip.mov"]), ["trip.mov"], "{name}");
         }
+    }
+
+    /// Filing a piece of scene art leaves the film of the same name where it is, and takes
+    /// what's named after the whole file.
+    #[test]
+    fn filing_scene_art_leaves_a_film_of_its_name_behind() {
+        let t = TempTree::new("scene-art-film");
+        let piece = t.write("src/intro.ans", "piece");
+        t.write("src/intro.mov", "a film");
+        t.write("src/intro.ans.xmp", "about the piece");
+        let dest = t.path("out");
+        let outcome = perform(&piece, &dest, SortMode::Move).expect("file the piece");
+        assert!(dest.join("intro.ans").exists() && !piece.exists());
+        assert!(t.path("src/intro.mov").exists(), "the film stays");
+        assert!(!dest.join("intro.mov").exists());
+        assert!(dest.join("intro.ans.xmp").exists(), "its own label follows");
+        assert_eq!(outcome.sidecars.len(), 1);
     }
 
     /// Where `A` and `a` are two files, each picture takes its own labels, and never two that
@@ -3361,7 +3403,7 @@ mod tests {
             };
             let name = format!("a.{ending}");
             let beside =
-                crate::text_file::beside::Beside::of([owner, &name].iter().map(OsStr::new));
+                crate::text_file::beside::Beside::of(None, [owner, &name].iter().map(OsStr::new));
             if beside
                 .is_some_and(|b| b.is(OsStr::new(&name)) == crate::text_file::beside::Here::Sidecar)
             {

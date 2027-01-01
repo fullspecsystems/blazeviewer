@@ -43,8 +43,7 @@ pub fn size_near(size: f32) -> f32 {
     }
 }
 
-/// Whether text files are part of the library. Until the text view is finished, only with `BLAZE_TEXT=1`. Read once per process. Tests
-/// set it per thread with [`force`].
+/// Whether text files and scene art are part of the library (task #173). `BLAZE_TEXT=1` and `BLAZE_TEXT=0` say so for a try.
 pub fn enabled() -> bool {
     // Every test runs with text files, as people will.
     #[cfg(test)]
@@ -52,7 +51,12 @@ pub fn enabled() -> bool {
     #[cfg(not(test))]
     match SWITCHED.load(Ordering::Relaxed) {
         0 => {
-            let on = std::env::var("BLAZE_TEXT").is_ok_and(|v| v == "1");
+            // On Windows and Linux, once they have all of it.
+            let on = match std::env::var("BLAZE_TEXT").as_deref() {
+                Ok("1") => true,
+                Ok("0") => false,
+                _ => cfg!(target_os = "macos"),
+            };
             switch(on);
             on
         }

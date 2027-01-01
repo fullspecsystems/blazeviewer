@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use blaze_pattern::{composed, Rules};
 
 use crate::file_stamp::Asked;
-use crate::quick_sort::{companions_in, SidecarCandidate};
+use crate::quick_sort::{companions_at, SidecarCandidate};
 use crate::rename_batch::{Move, Unit};
 use crate::rename_fields::{read, Reading, Wanted};
 use crate::rename_many::{new_names, stem_ids, together, Extras, File, Row, Taken, Unread, Way};
@@ -296,7 +296,7 @@ impl Planner {
                 let Some(near) = alike.get(&begins(name)).filter(|near| near.len() > 1) else {
                     continue;
                 };
-                let own = companions_in(name, near).into_iter();
+                let own = companions_at(Some(folder), name, near).into_iter();
                 let own = own
                     .filter(|c| !selected.contains(c.name.as_str()) && goes.insert(c.name.clone()));
                 self.along[n] = own.collect();

@@ -710,3 +710,41 @@ fn the_viewer_notices_an_archive_that_was_replaced() {
     let there: Vec<String> = (0..o.core.source.len()).map(name).collect();
     assert_eq!(there, ["cover.jpg", "r.jpg"]);
 }
+
+/// An archive's data among its photos isn't listed. With all files it is, and then it opens like any text and brings the others with it.
+#[test]
+fn data_thats_left_aside_opens_from_an_archive() {
+    let names = [
+        "a.jpg",
+        "b.jpg",
+        "c.jpg",
+        "data.json",
+        "log.csv",
+        "note.txt",
+        "plan.docx",
+    ];
+    let mut o = open(&names);
+    assert_eq!(rows(&o.core), ["a.jpg", "b.jpg", "c.jpg", "note.txt"]);
+    o.core.settings.browse_all_files = true;
+    o.core.browse.names = None;
+    o.core.browse_refresh();
+    settle(&mut o.core);
+    while rows(&o.core).len() < names.len() {
+        o.core.now = std::time::Instant::now();
+        o.core.tick_browse(o.core.now);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let other = |o: &Open, name| o.core.browse_row(o.row(name).row).unwrap().is_other;
+    assert!(!other(&o, "data.json") && other(&o, "plan.docx"));
+    let at = o.row("data.json");
+    assert!(o.core.browse_click(at));
+    shown(&mut o.core);
+    settle(&mut o.core);
+    assert_eq!(o.on_screen(), "data.json");
+    assert_eq!(
+        o.core.source.len(),
+        6,
+        "the other data comes along, and the document doesn't"
+    );
+    assert_eq!(o.core.source.bytes(3).unwrap(), b"no picture");
+}

@@ -162,3 +162,44 @@ proptest! {
         prop_assert!(begins);
     }
 }
+
+/// One link with thousands of words in other letters. Each has the link, and a small file would be gigabytes.
+#[test]
+fn a_long_link_isnt_kept_for_each_word() {
+    let to = format!("https://example.com/{}", "x".repeat(64 << 10));
+    let words = "a `b` ".repeat(10_000);
+    let page = page(&format!("[{words}]({to}) [c](https://example.com/c)"));
+    let runs = || page.blocks.iter().flat_map(|b| &b.words);
+    assert!(runs().count() > 15_000);
+    assert!(runs().map(|r| r.link.len()).sum::<usize>() <= MOST_LINKED);
+    let all: String = runs().map(|r| r.text.as_str()).collect();
+    assert!(all.ends_with(" c"), "the words are all there");
+}
+
+#[cfg(unix)]
+#[test]
+fn no_link_leads_out_of_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (docs, away) = (dir.path().join("docs"), dir.path().join("away"));
+    std::fs::create_dir_all(docs.join("img")).unwrap();
+    std::fs::create_dir(&away).unwrap();
+    for file in [docs.join("img/a.png"), away.join("a.png")] {
+        std::fs::write(file, "x").unwrap();
+    }
+    std::os::unix::fs::symlink(&away, docs.join("assets")).unwrap();
+    std::os::unix::fs::symlink(away.join("a.png"), docs.join("b.png")).unwrap();
+    for (file, inside) in [
+        ("img/a.png", true),
+        ("assets/a.png", false),
+        ("b.png", false),
+        ("none.png", false),
+        ("img/../../away/a.png", false),
+    ] {
+        assert_eq!(is_inside(&docs, &docs.join(file)), inside, "{file}");
+    }
+    assert!(!is_inside(&docs, &away.join("a.png")));
+    // However somebody has come to the folder itself is their own business.
+    let by = dir.path().join("by");
+    std::os::unix::fs::symlink(&docs, &by).unwrap();
+    assert!(is_inside(&by, &by.join("img/a.png")));
+}

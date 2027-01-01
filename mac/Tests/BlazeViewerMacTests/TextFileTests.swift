@@ -275,6 +275,58 @@ import XCTest
         XCTAssertFalse(page.text.acceptsFirstResponder, "Space is the next file")
     }
 
+    /// The field counts the whole word in a page, and not only its first letter.
+    func testTheFieldCountsInAPage() throws {
+        let page = try page("a.md", "Many more words\n\nmovie, and a movie\n")
+        let finder = TextFinder(text: source)
+        finder.open()
+        for words in ["m", "mo", "movie"] { finder.words = words }
+        XCTAssertEqual(finder.search, page.search)
+        XCTAssertEqual(finder.search, .init(at: 1, count: 2))
+        finder.next()
+        XCTAssertEqual(finder.search?.at, 2)
+        finder.words = ""
+        XCTAssertNil(finder.search)
+    }
+
+    /// A page can have hundreds of pictures. The nearest ones come first, and the farthest ones go when there are too many.
+    func testPicturesOfAPageStayWithinTheirRoom() {
+        func picture(_ at: Int, _ state: MarkdownPicture.State) -> MarkdownPicture {
+            MarkdownPicture(range: NSRange(location: at, length: 10), link: "", state: state)
+        }
+        let screen = 1000..<2000
+        var all = [0, 900, 1500, 2500, 50_000].map { picture($0, .new) }
+        XCTAssertEqual(MarkdownPicture.next(all, screen), 2)
+        all[2].state = .here(10)
+        XCTAssertEqual(MarkdownPicture.next(all, screen), 1)
+        all[1].state = .here(10)
+        all[3].state = .here(10)
+        all[0].state = .here(10)
+        XCTAssertNil(MarkdownPicture.next(all, screen), "the last one is far away")
+        XCTAssertEqual(MarkdownPicture.tooMany(all, screen, most: 40), [])
+        XCTAssertEqual(MarkdownPicture.tooMany(all, screen, most: 25), [0, 3])
+        XCTAssertEqual(MarkdownPicture.tooMany(all, screen, most: 5), [0, 3, 1], "what's on the screen stays")
+        // One that had to go doesn't come back as long as it would have to go again.
+        all[0].state = .gone(10)
+        XCTAssertNil(MarkdownPicture.next(all, screen, most: 35))
+        XCTAssertEqual(MarkdownPicture.next(all, 0..<500, most: 35), 0)
+    }
+
+    func testAPageHasThePicturesInItsFolder() throws {
+        let image = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
+        try FileManager.default.createSymbolicLink(at: folder.appending(path: "b.png"), withDestinationURL: folder.appending(path: "a.png"))
+        let page = try page("a.md", "One ![first](a.png) and ![second](b.png)\n")
+        let end = Date(timeIntervalSinceNow: 20)
+        while page.pictures.contains(where: { $0.state == .new }), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        guard case .here(let bytes) = page.pictures[0].state else { return XCTFail("no picture") }
+        XCTAssertGreaterThanOrEqual(bytes, 40 * 20 * 4)
+        let shown = page.text.textStorage?.attribute(.attachment, at: page.pictures[0].range.location, effectiveRange: nil) as? NSTextAttachment
+        XCTAssertEqual(shown?.image?.size, NSSize(width: 20, height: 10))
+        XCTAssertEqual(page.pictures[1].state, .asked, "a link can lead to another computer")
+    }
+
     func testAPageIsSearchedAndCopied() throws {
         let page = try page("a.md", "One\\\ntwo\n\n" + String(repeating: "more words\n\n", count: 200) + "Needle and needle\n")
         page.find("needle")

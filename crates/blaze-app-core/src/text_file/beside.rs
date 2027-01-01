@@ -9,10 +9,10 @@
 //!
 //! All of it goes by names alone. Listing a folder must not open what's in it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::hash::Hash;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::names::TextKind;
 use crate::media::Media;
@@ -32,20 +32,32 @@ pub enum Here {
     Aside,
 }
 
-/// The names in a folder that a text file could be about, and what most of them are.
+/// The names in a folder that a text file could be about, and what most of them are. Who owns what is the rule of
+/// `quick_sort::companions_at`, or a file with a row of its own would go along with another one.
 #[derive(Default)]
 pub struct Beside {
-    /// In small letters: the whole name of each picture, film, song, PDF and model.
-    names: HashSet<String>,
+    /// The whole name of each picture, film, song, PDF and model, in small letters, and whether it's a song.
+    names: HashMap<String, bool>,
     /// The names of pictures, films and songs without their endings.
-    stems: HashSet<String>,
+    stems: HashMap<String, Stem>,
     texts: usize,
     others: usize,
 }
 
+#[derive(Clone, Copy)]
+struct Stem {
+    songs: u32,
+    /// All of them are `.mts` that nobody has looked into, and may be TypeScript.
+    unsure: bool,
+}
+
 impl Beside {
-    /// `None` while nobody is interested in texts, or if the folder has none: then there's nothing to decide.
-    pub fn of<'a>(names: impl Iterator<Item = &'a OsStr> + Clone) -> Option<Self> {
+    /// `folder`: where they are, if that's on a disk. `None` while nobody is interested in texts, or if the folder has none: then there's
+    /// nothing to decide.
+    pub fn of<'a>(
+        folder: Option<&Path>,
+        names: impl Iterator<Item = &'a OsStr> + Clone,
+    ) -> Option<Self> {
         let text = |name: &OsStr| name.to_str().and_then(super::kind_of);
         if !super::enabled() || !names.clone().any(|n| text(n).is_some()) {
             return None;
@@ -57,47 +69,70 @@ impl Beside {
             if name.starts_with('.') {
                 continue;
             }
-            match classify_library_file(Path::new(name)) {
+            let at = folder.map_or(PathBuf::from(name), |f| f.join(name));
+            match classify_library_file(&at) {
                 Some(LibraryItemKind::Text(_)) => texts.push(name),
                 Some(LibraryItemKind::Archive(_) | LibraryItemKind::PhotoLibrary) | None => {}
                 Some(kind) => {
                     here.others += 1;
-                    let shares_its_stem = shares_its_stem(name, kind);
-                    let name = name.to_ascii_lowercase();
-                    if let Some((stem, _)) = name.rsplit_once('.').filter(|_| shares_its_stem) {
-                        here.stems.insert(stem.to_string());
-                    }
-                    here.names.insert(name);
+                    here.own(name, &at, kind);
                 }
             }
         }
         let alone = here.others == 0;
         let counts = |t: &&&str| alone || !is_subtitle(t);
-        here.texts = texts
-            .iter()
-            .filter(|t| !here.is_sidecar(t))
-            .filter(counts)
-            .count();
+        here.texts = (texts.iter().filter(|t| !here.is_sidecar(t)).filter(counts)).count();
         Some(here)
     }
 
-    /// A text file with this name is about something beside it.
+    fn own(&mut self, name: &str, at: &Path, kind: LibraryItemKind) {
+        let media = Media::of_name(name, kind);
+        let song = media == Media::Audio && !crate::karaoke::is_graphics(name);
+        let lower = name.to_ascii_lowercase();
+        // `report.pdf` and `report.txt` are two documents. Only `report.pdf.txt` is about the PDF.
+        let shares_its_stem = song || matches!(media, Media::Photo | Media::Video);
+        if let Some((stem, _)) = lower.rsplit_once('.').filter(|_| shares_its_stem) {
+            let new = Stem {
+                songs: 0,
+                unsure: true,
+            };
+            let stem = self.stems.entry(stem.to_string()).or_insert(new);
+            stem.songs += u32::from(song);
+            stem.unsure &= super::proven::is_unsure(at);
+        }
+        self.names.insert(lower, song);
+    }
+
+    /// A text file with this name is about something beside it: notes of a camera's or an editor's, captions for training, subtitles
+    /// and lyrics. A `photo.html` beside `photo.jpg` is a page of its own.
     fn is_sidecar(&self, name: &str) -> bool {
-        if self.names.is_empty() || !may_be_one(name) {
+        if self.names.is_empty() {
             return false;
         }
         let name = name.to_ascii_lowercase();
-        let Some((mut stem, _)) = name.rsplit_once('.') else {
+        let Some((mut stem, ending)) = name.rsplit_once('.') else {
             return false;
         };
+        if matches!(ending, "lrc" | "cue") {
+            // Two songs with one name: it's just as much the other one's, so it has a row of its own.
+            let only = self.stems.get(stem).is_some_and(|s| s.songs == 1);
+            return only || self.names.get(stem) == Some(&true);
+        }
+        if crate::quick_sort::TEXTS.contains(&ending) {
+            let sure = self.stems.get(stem).is_some_and(|s| !s.unsure);
+            return sure || self.names.contains_key(stem);
+        }
+        if !is_subtitle(&name) {
+            return false;
+        }
         // `film.en.forced.srt` belongs to `film.mkv`. Any other file has exactly the name.
-        while is_subtitle(&name) && !self.stems.contains(stem) {
+        while !self.stems.contains_key(stem) {
             match stem.rsplit_once('.') {
                 Some((shorter, _)) => stem = shorter,
                 None => return false,
             }
         }
-        self.stems.contains(stem) || self.names.contains(stem)
+        true
     }
 
     pub fn is(&self, name: &OsStr) -> Here {
@@ -119,24 +154,6 @@ fn is_subtitle(name: &str) -> bool {
     crate::sidecar::sidecar_codec(ending).is_some()
 }
 
-/// Endings that say something about a file with the same name: notes of a camera's or an editor's, captions for training, subtitles
-/// and lyrics. A `photo.html` beside `photo.jpg` is a page of its own.
-fn may_be_one(name: &str) -> bool {
-    const ABOUT: &[&str] = &[
-        "txt", "json", "yaml", "yml", "xml", "srt", "vtt", "ass", "ssa", "lrc", "cue",
-    ];
-    let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
-    ABOUT.iter().any(|a| a.eq_ignore_ascii_case(ending))
-}
-
-/// `report.pdf` and `report.txt` are two documents. Only `report.pdf.txt` is about the PDF.
-fn shares_its_stem(name: &str, kind: LibraryItemKind) -> bool {
-    matches!(
-        Media::of_name(name, kind),
-        Media::Photo | Media::Video | Media::Audio
-    )
-}
-
 /// The texts among these files, and what each of them is in its own folder. A file is its number, something that only its folder has,
 /// and its name. Empty while nobody is interested in texts.
 pub fn in_their_folders<'a, F: Hash + Eq>(
@@ -152,7 +169,7 @@ pub fn in_their_folders<'a, F: Hash + Eq>(
         folders.entry(folder).or_default().push((i, name));
     }
     for files in folders.values() {
-        let Some(beside) = Beside::of(files.iter().map(|f| f.1)) else {
+        let Some(beside) = Beside::of(None, files.iter().map(|f| f.1)) else {
             continue;
         };
         let here = files.iter().map(|(i, name)| (*i, beside.is(name)));
@@ -179,7 +196,7 @@ mod tests {
     fn here(names: &[&str]) -> Vec<(String, Here)> {
         let _on = super::super::force(true);
         let all = || names.iter().map(|n| OsStr::new(*n));
-        let Some(beside) = Beside::of(all()) else {
+        let Some(beside) = Beside::of(None, all()) else {
             return Vec::new();
         };
         all()
@@ -298,6 +315,65 @@ mod tests {
                         .any(|c| c.name == name);
                     let all = here(&[picture, &name]);
                     assert_eq!(of(&all, &name) == Here::Sidecar, goes, "{picture} {name}");
+                }
+            }
+        }
+    }
+
+    /// `module.mts` is TypeScript as often as a recording, and `module.json` a file of its own. A look into it settles that.
+    #[test]
+    fn a_recording_that_may_be_typescript_owns_no_texts() {
+        let _on = super::super::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = |names: [&str; 2]| {
+            let names = names.map(OsStr::new);
+            Beside::of(Some(dir.path()), names.into_iter())
+                .unwrap()
+                .is(names[1])
+                == Here::Sidecar
+        };
+        let goes = |names: [&str; 2]| {
+            let all = names.map(String::from);
+            !crate::quick_sort::companions_at(Some(dir.path()), names[0], &all).is_empty()
+        };
+        for both in [&sidecar as &dyn Fn([&str; 2]) -> bool, &goes] {
+            assert!(!both(["module.mts", "module.json"]));
+            assert!(
+                both(["module.mts", "module.en.srt"]),
+                "subtitles are a film's"
+            );
+        }
+        let say = |name: &str, kind| super::super::proven::say(&dir.path().join(name), kind);
+        say(
+            "film.mts",
+            LibraryItemKind::Video(crate::video::VideoContainer::Avchd),
+        );
+        say("code.mts", LibraryItemKind::Text(TextKind::Code));
+        for both in [&sidecar as &dyn Fn([&str; 2]) -> bool, &goes] {
+            assert!(both(["film.mts", "film.json"]));
+            assert!(!both(["code.mts", "code.json"]) && !both(["code.mts", "code.srt"]));
+        }
+    }
+
+    proptest::proptest! {
+        /// A text has no row of its own exactly when it goes along with something, whatever else is in the folder.
+        #[test]
+        fn what_has_no_row_goes_along(
+            names in proptest::collection::btree_set("(a|b|ab)(\\.(en|jpg|mp3))?\\.(jpg|HEIC|dng|mp4|mts|mp3|flac|cdg|pdf|stl|txt|JSON|yml|xml|srt|ass|lrc|cue|md|rs|zip)", 2..9),
+        ) {
+            let _songs = crate::audio::force(true);
+            let _on = super::super::force(true);
+            let names: Vec<String> = names.into_iter().collect();
+            let all = || names.iter().map(|n| OsStr::new(n.as_str()));
+            let goes: std::collections::HashSet<String> = names
+                .iter()
+                .flat_map(|n| crate::quick_sort::companions_in(n, &names))
+                .map(|c| c.name)
+                .collect();
+            if let Some(beside) = Beside::of(None, all()) {
+                for name in names.iter().filter(|n| super::super::kind_of(n).is_some()) {
+                    let alone = beside.is(OsStr::new(name)) != Here::Sidecar;
+                    proptest::prop_assert_eq!(alone, !goes.contains(name), "{} in {:?}", name, &names);
                 }
             }
         }

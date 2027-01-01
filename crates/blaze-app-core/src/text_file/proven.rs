@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::encoding::{sniff, Known, Sniffed};
@@ -34,6 +34,13 @@ pub fn known(path: &Path) -> Option<LibraryItemKind> {
         return None;
     }
     lock().as_ref()?.get(path).copied()
+}
+
+/// `.mts` is a camera's recording or TypeScript, and nobody has looked into this one. Asks no disk.
+pub fn is_unsure(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mts"))
+        && known(path).is_none()
 }
 
 /// A file with this name has to be looked into before anybody can say what it is.
@@ -78,24 +85,38 @@ pub fn look(path: &Path) {
 /// A file that's being looked into, because somebody has opened it in Browse.
 pub(crate) struct Looking {
     pub path: PathBuf,
+    /// What was on the screen and what Browse listed. If that's something else when the answer comes, nobody wants it any more.
+    pub before: Before,
+    off: Arc<AtomicBool>,
     answer: Receiver<()>,
     until: Instant,
+}
+
+/// The deck, its item on the screen, and the place in Browse.
+type Before = (u64, Option<usize>, crate::browse::Place);
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.off.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Looking {
     /// Long enough for a slow share. After that it's a file like any that Blaze doesn't know.
     const LONGEST: Duration = Duration::from_secs(4);
 
-    pub fn at(path: PathBuf, readers: &Readers, now: Instant) -> Self {
+    pub fn at(path: PathBuf, readers: &Readers, now: Instant, before: Before) -> Self {
         let (tell, answer) = mpsc::channel();
-        let file = path.clone();
-        readers.run(Place::of(&path), Default::default(), move || {
+        let (file, off) = (path.clone(), Arc::<AtomicBool>::default());
+        readers.run(Place::of(&path), Arc::clone(&off), move || {
             look(&file);
             let _ = tell.send(());
         });
         let until = now + Self::LONGEST;
         Looking {
             path,
+            before,
+            off,
             answer,
             until,
         }

@@ -637,8 +637,11 @@ final class TextTroubleView: NSView {
         moved()
     }
 
+    /// The keys are the viewer's from now on, and no longer the list's in Browse.
+    func textTouched() { model?.browse.leave() }
+
     func textPress(line: Int, at: Int, clicks: Int, extend: Bool) {
-        model?.browse.leave()
+        textTouched()
         core.text_press(UInt(line), UInt(at), UInt32(clicks), extend)
         moved()
     }
@@ -666,7 +669,9 @@ final class TextTroubleView: NSView {
     }
 
     /// The page that's on the screen instead of the source. It looks for words by itself.
-    private var page: MarkdownView? { core.text_page_number() == 0 ? nil : model?.markdown }
+    /// The view for pages, which says so itself.
+    weak var markdown: MarkdownView?
+    private var page: MarkdownView? { core.text_page_number() == 0 ? nil : markdown }
 
     var search: Search? {
         if let page { return page.search }

@@ -8,7 +8,7 @@ import SwiftUI
     private(set) var shown = false
     /// What somebody looks for. It stays for the next file, but nothing is looked for until the field is there again.
     var words = "" {
-        didSet { if words != oldValue, shown { text.find(words) } }
+        didSet { if words != oldValue, shown { find() } }
     }
     private(set) var search: TextFileCore.Search?
     /// Another number whenever the field should have the keyboard.
@@ -23,7 +23,13 @@ import SwiftUI
         asked += 1
         guard !shown else { return }
         shown = true
-        if !words.isEmpty { text.find(words) }
+        if !words.isEmpty { find() }
+    }
+
+    /// A page knows at once what's in it. A plain text says later how far the search has come, and [`follow`] is called then.
+    private func find() {
+        text.find(words)
+        search = text.search
     }
 
     func close() {
@@ -34,14 +40,17 @@ import SwiftUI
         search = nil
     }
 
-    func next(back: Bool = false) { text.findNext(back: back) }
+    func next(back: Bool = false) {
+        text.findNext(back: back)
+        search = text.search
+    }
 
     /// The text has changed: the search may have come further.
     func follow() {
         guard shown else { return }
-        let now = text.search
         // Another file came up, and the field is still there.
-        if now == nil, !words.isEmpty { text.find(words) }
+        if text.search == nil, !words.isEmpty { text.find(words) }
+        let now = text.search
         if now != search { search = now }
     }
 

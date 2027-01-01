@@ -185,7 +185,8 @@ mod scene;
 pub use blaze_ansi;
 pub use scene::{
     is_scene_extension, is_scene_file, record_says_art, scene_info, scene_look, scene_text,
-    set_scene_look, text_is_art, SceneIce, SceneInfo, SceneLook, ScenePicture,
+    set_scene_look, text_is_art, SceneIce, SceneInfo, SceneLook, ScenePicture, MAX_SCENE_BYTES,
+    SCENE_TOO_LARGE,
 };
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through blaze-mesh.
 mod model;

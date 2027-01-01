@@ -1547,3 +1547,48 @@ fn a_text_without_an_ending_opens_in_blaze() {
     assert_eq!(to, Some(blaze_core::open::Cursor::At(file)));
     assert!(elsewhere(&mut core).is_empty() && !core.dialog_open);
 }
+
+/// Blaze still looks into a file without an ending, on a slow share, and somebody clicks a photo meanwhile. The file doesn't come after all.
+#[test]
+fn a_late_look_into_a_file_brings_nothing_back() {
+    let (_dir, root, mut core) = with_others("trip");
+    // Each its own file: what a look has found is remembered.
+    let words: [&[u8]; 2] = [b"We met at nine.", &[0, 1, 2, 0, 0, 7]];
+    let tries: Vec<_> = (0..6).map(|n| (format!("try {n}"), n % 3)).collect();
+    for (n, (name, _)) in tries.iter().enumerate() {
+        std::fs::write(root.join("trip").join(name), words[n / 3]).unwrap();
+    }
+    core.browse_set_all_files(true);
+    core.browse_refresh();
+    settle(&mut core);
+    let photo = rows(&core)
+        .into_iter()
+        .find(|n| n.ends_with(".jpg"))
+        .unwrap();
+    for (name, leaves) in &tries {
+        core.show_browse(true);
+        core.browse_to(root.join("trip"));
+        settle(&mut core);
+        core.browse_open(at(&core, name, 0));
+        assert!(core.browse.looking.is_some());
+        match leaves {
+            0 => _ = core.browse_click(at(&core, &photo, 0)),
+            1 => core.browse_to(root.clone()),
+            _ => core.show_browse(false),
+        }
+        core.effects.clear();
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            core.now = std::time::Instant::now();
+            core.tick_browse(core.now);
+        }
+        assert!(core.browse.looking.is_none());
+        // The photo may bring its folder with it.
+        let file = blaze_core::open::Cursor::At(root.join("trip").join(name));
+        let scans = core.effects.iter().any(
+            |e| matches!(e, contract::CoreEffect::BeginDirScan { cursor, .. } if *cursor == file),
+        );
+        let seen = (scans, core.dialog_open, elsewhere(&mut core));
+        assert_eq!(seen, (false, false, vec![]), "{name}, {leaves}");
+    }
+}
