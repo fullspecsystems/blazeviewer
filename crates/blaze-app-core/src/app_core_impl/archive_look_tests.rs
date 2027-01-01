@@ -134,3 +134,162 @@ fn nobody_looks_while_archives_fly_by() {
     assert!(kept || progress.is_cancelled() && off.load(std::sync::atomic::Ordering::Relaxed));
     assert!(matches!(settled(&mut core), Contents::Known(_)));
 }
+
+/// A pack as the scene made them: a few pieces and a `FILE_ID.DIZ` that says what it is.
+const PACK: &[Packed] = &[
+    ("piece.ans", b"art"),
+    ("FILE_ID.DIZ", b"Blaze Art Pack\r\ntwelve pieces"),
+];
+
+fn diz_reads(core: &AppCore, item: usize) -> usize {
+    crate::scene_art::read_for_tests::times(core.source.path(item).unwrap())
+}
+
+/// Going past ZIPs at full speed reads no `FILE_ID.DIZ` and draws none (the owner's condition
+/// for having it on the card, 2027-01-01). Only the ZIP that somebody stops at gets one, and
+/// it's read once however long they stay and however often they come back.
+#[test]
+fn going_past_zips_reads_no_diz() {
+    let (_dir, mut core) = archives(&[("a.zip", PACK), ("b.zip", PACK), ("c.zip", PACK)]);
+    // A key is held, and each ZIP is on screen for a tick or two.
+    core.held.insert(BlazeKey::Space, Action::Next);
+    for item in 0..3 {
+        show(&mut core, item);
+        for _ in 0..3 {
+            core.tick_archive_look(core.now);
+            assert!(core.archive_look.looking.is_none(), "nobody looks");
+        }
+        // Its card is there all the same, as it is today, without a word about the inside.
+        let card = core.door_card().expect("the card");
+        assert_eq!(card.contents, Contents::Coming);
+        assert!(core.door_diz().is_none());
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(
+        core.archive_look.known.is_empty(),
+        "nothing was looked into"
+    );
+    assert_eq!((0..3).map(|i| diz_reads(&core, i)).sum::<usize>(), 0);
+
+    // The key is let go at the last one: that one is looked into, and its DIZ is there.
+    core.held.clear();
+    let Contents::Known(inside) = settled(&mut core) else {
+        panic!("nothing is known");
+    };
+    assert_eq!(
+        inside.diz.as_ref().unwrap().text,
+        "Blaze Art Pack\ntwelve pieces"
+    );
+    assert_eq!(
+        core.door_diz().unwrap().text,
+        "Blaze Art Pack\ntwelve pieces"
+    );
+    assert_eq!([0, 1, 2].map(|i| diz_reads(&core, i)), [0, 0, 1]);
+    // Staying, and coming back, reads nothing more.
+    for _ in 0..5 {
+        assert_eq!(core.tick_archive_look(core.now), None);
+    }
+    show(&mut core, 1);
+    core.held.insert(BlazeKey::Space, Action::Prev);
+    core.tick_archive_look(core.now);
+    show(&mut core, 2);
+    core.held.clear();
+    assert!(matches!(settled(&mut core), Contents::Known(_)));
+    assert_eq!([0, 1, 2].map(|i| diz_reads(&core, i)), [0, 0, 1]);
+}
+
+/// A look that somebody has walked away from reads no DIZ either: it has the names by then,
+/// or not, and the one file more is only for whoever is still there.
+#[test]
+fn a_look_thats_left_reads_no_diz() {
+    let (_dir, core) = archives(&[("a.zip", PACK)]);
+    let path = core.source.path(0).unwrap();
+    let left = OpenProgress::new();
+    left.request_cancel();
+    let found = look(path, ArchiveKind::Zip, &left);
+    assert!(!matches!(&found, Contents::Known(inside) if inside.diz.is_some()));
+    assert_eq!(diz_reads(&core, 0), 0);
+    // And with somebody there, it's read.
+    let found = look(path, ArchiveKind::Zip, &OpenProgress::new());
+    assert!(matches!(&found, Contents::Known(inside) if inside.diz.is_some()));
+    assert_eq!(diz_reads(&core, 0), 1);
+}
+
+/// The card is there as fast as it is today, and the DIZ comes into it with the names, in
+/// one step: the host hears of one change, and that change has both. So the names and Open
+/// move once, as they do without a DIZ, and never a second time for it.
+#[test]
+fn the_diz_comes_with_the_names_in_one_step() {
+    let (_dir, mut core) = archives(&[("pack.zip", PACK), ("plain.zip", &[("a.jpg", b"a")])]);
+    // At once, before anybody has looked: the card with its name and size.
+    let card = core.door_card().expect("the card is there at once");
+    assert_eq!(
+        (card.name.as_str(), card.contents.clone()),
+        ("pack.zip", Contents::Coming)
+    );
+    assert!(core.door_diz().is_none());
+    core.effects.clear();
+    let Contents::Known(inside) = settled(&mut core) else {
+        panic!("nothing is known");
+    };
+    let told = |e: &&contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+    assert_eq!(core.effects.iter().filter(told).count(), 1, "one change");
+    assert!(
+        !inside.rows.is_empty() && inside.diz.is_some(),
+        "with both in it"
+    );
+    // The same picture for as long as it's the same look: a host that compares the two
+    // doesn't fetch its pixels again.
+    let (first, again) = (core.door_diz().unwrap(), core.door_diz().unwrap());
+    assert!(Arc::ptr_eq(&first.rgba, &again.rgba));
+    // A ZIP without one has the card it always had, in one step as well.
+    show(&mut core, 1);
+    core.effects.clear();
+    assert!(matches!(settled(&mut core), Contents::Known(_)));
+    assert_eq!(core.effects.iter().filter(told).count(), 1);
+    assert!(core.door_diz().is_none());
+}
+
+/// How long the look into a ZIP takes with a `FILE_ID.DIZ` and without, on this disk, for a pack of 40 files and for a ZIP of 2,000. To be
+/// read, in an optimized build:
+/// `cargo test --release -p blaze-app-core --lib -- --ignored --nocapture how_long_a_diz_takes`
+#[test]
+#[ignore = "a measurement"]
+fn how_long_a_diz_takes() {
+    let row = b"\x1b[1;36m0123456789012345678901234567890123456789012\x1b[0m\r\n";
+    let diz: Vec<u8> = (0..16).flat_map(|_| row.to_vec()).collect();
+    let dir = tempfile::tempdir().unwrap();
+    for (count, size, times) in [(40, 20_000, 300), (2_000, 200, 100)] {
+        let piece = vec![b'x'; size];
+        let names: Vec<String> = (0..count).map(|i| format!("piece{i:04}.ans")).collect();
+        let mut files: Vec<Packed> = names
+            .iter()
+            .map(|n| (n.as_str(), piece.as_slice()))
+            .collect();
+        let without = dir.path().join(format!("without{count}.zip"));
+        packed(&without, &files);
+        files.push(("FILE_ID.DIZ", &diz));
+        let with = dir.path().join(format!("with{count}.zip"));
+        packed(&with, &files);
+        let time = |path: &Path| {
+            let start = std::time::Instant::now();
+            let found = look(path, ArchiveKind::Zip, &OpenProgress::new());
+            assert!(matches!(found, Contents::Known(_)));
+            start.elapsed()
+        };
+        // In turns, so that neither has the better moment.
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        for _ in 0..times {
+            a.push(time(&with));
+            b.push(time(&without));
+        }
+        let said = |name: &str, mut all: Vec<Duration>| {
+            all.sort();
+            let at = |part: f64| all[((all.len() - 1) as f64 * part) as usize].as_secs_f64() * 1e3;
+            let (half, most, nearly) = (at(0.5), at(0.95), at(0.99));
+            println!("{count} files, {name}: p50 {half:.3} ms, p95 {most:.3} ms, p99 {nearly:.3} ms of {}", all.len());
+        };
+        said("with a DIZ", a);
+        said("without one", b);
+    }
+}

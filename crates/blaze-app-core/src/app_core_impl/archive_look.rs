@@ -152,6 +152,21 @@ impl AppCore {
         known.unwrap_or(Contents::Coming)
     }
 
+    /// The `FILE_ID.DIZ` of the ZIP on screen (task #173), once somebody has stopped at it and a worker has looked. Its pixels are shared, so asking is cheap,
+    /// and the same look gives the same ones.
+    pub fn door_diz(&self) -> Option<crate::scene_art::Diz> {
+        match self.archive_contents() {
+            Contents::Known(inside) => inside.diz.clone(),
+            _ => None,
+        }
+    }
+
+    /// One step of the look, for a host's tests: the core's tick does the same, among everything else.
+    #[doc(hidden)]
+    pub fn look_into_the_archive_on_screen(&mut self) {
+        self.tick_archive_look(self.now);
+    }
+
     /// Look into the archive on screen. While somebody holds a key and archives fly by, nobody looks into any.
     pub(super) fn tick_archive_look(&mut self, now: Instant) -> Option<Instant> {
         let here = self.archive_to_look_into();

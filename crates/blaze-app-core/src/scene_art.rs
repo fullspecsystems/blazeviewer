@@ -323,6 +323,11 @@ pub const DIZ_BYTES: u64 = 8 << 10;
 pub const DIZ_ROWS: u32 = 16;
 /// The name it has, in any case.
 const DIZ_NAME: &str = "file_id.diz";
+/// A ZIP with more files than this has none read. Finding the file means going through the
+/// ZIP's table of contents once more, which took 0.3 ms for a pack of 40 files and 0.6 ms for
+/// 2,000 (measured on a Mac's own disk, 2027-01-01, `how_long_a_diz_takes`). So the card of
+/// any ZIP waits a millisecond or two for it at most, and a pack is never this large.
+pub const DIZ_FILES: usize = 10_000;
 
 /// The `FILE_ID.DIZ` at the top of the ZIP at `path`, for its card. `files` is the ZIP's
 /// table of contents, which is read already: without a small, unencrypted file of that name
@@ -333,7 +338,7 @@ pub fn diz_of(
     kind: blaze_source::ArchiveKind,
     files: &[blaze_source::Listed],
 ) -> Option<Diz> {
-    if !enabled() || kind != blaze_source::ArchiveKind::Zip {
+    if !enabled() || kind != blaze_source::ArchiveKind::Zip || files.len() > DIZ_FILES {
         return None;
     }
     let listed = files
@@ -342,7 +347,31 @@ pub fn diz_of(
     if listed.encrypted || listed.size == 0 || listed.size > DIZ_BYTES {
         return None;
     }
+    #[cfg(test)]
+    read_for_tests::note(path);
     diz_from(&blaze_source::zip_small_file(path, DIZ_NAME, DIZ_BYTES)?)
+}
+
+/// Which ZIPs had their `FILE_ID.DIZ` read, for the tests that say when that mustn't happen:
+/// a worker reads it, so a test can't see it any other way. By path, as every test has a
+/// folder of its own.
+#[cfg(test)]
+pub(crate) mod read_for_tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static READ: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub fn note(path: &Path) {
+        let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+        read.push(path.to_path_buf());
+    }
+
+    /// How often the DIZ of the ZIP at `path` was read.
+    pub fn times(path: &Path) -> usize {
+        let read = READ.lock().unwrap_or_else(|e| e.into_inner());
+        read.iter().filter(|p| p.as_path() == path).count()
+    }
 }
 
 /// A `FILE_ID.DIZ`'s bytes as its card's picture and words. `None` when there's nothing in
@@ -938,6 +967,16 @@ mod tests {
             assert_eq!(diz_of(&path, ArchiveKind::Zip, &files), None, "{files:?}");
             assert_eq!(diz_of(&nowhere, ArchiveKind::Zip, &files), None);
         }
+        // A ZIP of more files than any pack has isn't gone through once more for it.
+        let mut many: Vec<Listed> = (0..DIZ_FILES - 1)
+            .map(|i| listed(&format!("{i}.jpg"), 3, false))
+            .collect();
+        many.push(listed("File_Id.Diz", 14, false));
+        assert!(diz_of(&path, ArchiveKind::Zip, &many).is_some());
+        let before = read_for_tests::times(&path);
+        many.push(listed("one-more.jpg", 3, false));
+        assert_eq!(diz_of(&path, ArchiveKind::Zip, &many), None);
+        assert_eq!(read_for_tests::times(&path), before, "and isn't opened");
         // Another kind of archive would have to be unpacked further, and isn't.
         assert_eq!(diz_of(&path, ArchiveKind::SevenZ, &files), None);
         let _off = crate::text_file::force(false);

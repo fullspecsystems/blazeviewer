@@ -81,6 +81,44 @@ struct DoorContents: Equatable {
     }
 }
 
+/// A ZIP's `FILE_ID.DIZ` as its card shows it (task #173): the few lines that say what the archive is, as a bulletin board showed them. The core
+/// draws it in the DOS font, one pixel for each of the font's, and it's shown at one point a pixel and never scaled: its letters are the font's own.
+struct DoorDiz: Equatable {
+    let image: NSImage
+    /// Its words, a line for each row, for whoever has the card read aloud.
+    let text: String
+
+    /// A row of the DOS font, in points.
+    static let row: CGFloat = 16
+
+    var size: CGSize { image.size }
+    var rows: Int { Int(image.size.height / Self.row) }
+
+    init(image: NSImage, text: String) {
+        (self.image, self.text) = (image, text)
+    }
+
+    /// From the core's pixels, RGBA and opaque. `nil` when they aren't a picture of that size.
+    init?(width: Int, height: Int, rgba: RustVec<UInt8>, text: String) {
+        guard width > 0, height > 0, rgba.len() == width * height * 4 else { return nil }
+        let data = Data(bytes: UnsafeRawPointer(rgba.as_ptr()), count: rgba.len())
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cg = CGImage(
+                  width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { return nil }
+        self.init(image: NSImage(cgImage: cg, size: NSSize(width: width, height: height)), text: text)
+    }
+
+    /// A made-up one for `--pb-door-shot`, drawn by the core like a real one.
+    static func sample(tall: Bool) -> DoorDiz? {
+        DoorDiz(
+            width: Int(diz_sample_width(tall)), height: Int(diz_sample_height(tall)), rgba: diz_sample_rgba(tall),
+            text: diz_sample_text(tall).toString())
+    }
+}
+
 struct DoorCardView: View {
     /// The archive's full file name, e.g. `wedding-photos.zip` — elided to fit below.
     let name: String
@@ -101,6 +139,8 @@ struct DoorCardView: View {
     let onOpen: () -> Void
     /// `nil`: nothing can be said about what's in it, and the card is the picture with the name below.
     let contents: DoorContents?
+    /// The ZIP's `FILE_ID.DIZ`, if it has one. It comes with the contents, in the same step.
+    let diz: DoorDiz?
 
     /// Plain values rather than the `CoreModel` (the `HelpPanelView` idiom): the view then
     /// renders with no core behind it, which is what lets `--pb-door-shot` shoot it
@@ -108,10 +148,11 @@ struct DoorCardView: View {
     /// and Accessibility are unavailable.
     init(
         name: String, format: String, shortcut: String, artwork: NSImage?, padlock: NSImage? = nil,
-        opacity: Double = 1, available: CGSize, contents: DoorContents? = nil,
+        opacity: Double = 1, available: CGSize, contents: DoorContents? = nil, diz: DoorDiz? = nil,
         onOpen: @escaping () -> Void
     ) {
         self.contents = contents
+        self.diz = diz
         self.name = name
         self.format = format
         self.shortcut = shortcut
@@ -128,7 +169,7 @@ struct DoorCardView: View {
             name: model.doorName, format: model.doorFormat, shortcut: model.doorShortcut,
             artwork: model.doorArtwork(), padlock: model.doorContents?.locked == true ? model.padlockArtwork() : nil,
             opacity: model.panelOpacity, available: available,
-            contents: model.doorContents,
+            contents: model.doorContents, diz: model.doorDiz,
             // The same command `P` runs, and the same one the egui card's button pushes:
             // entering a door IS play/pause on an archive item.
             onOpen: { model.triggerPlay() })
@@ -181,11 +222,53 @@ struct DoorCardView: View {
     private static let line: CGFloat = 24
     private static let head: CGFloat = 80
 
+    /// Around the names, above and below.
+    private static let around: CGFloat = 7
+    /// A DIZ: the room at its sides, above and below it, and how far its black ground reaches beyond its letters.
+    private static let dizSide: CGFloat = 15
+    private static let dizPad: CGFloat = 12
+    private static let dizGround: CGFloat = 4
+    /// With fewer rows than this left of a longer one, it's left out: a sliver of a logo says nothing.
+    static let dizFewest = 4
+
+    /// How the card's room is shared out.
+    struct Rooms: Equatable {
+        /// Lines for the names, as `DoorContents.fit` takes them.
+        var lines: Int
+        /// Rows of the DIZ that are shown, from its top. 0: it's left out.
+        var dizRows: Int
+        var width: CGFloat
+        /// How tall the card comes out, but for a note's words.
+        var height: CGFloat
+    }
+
+    /// The names and Open come first, and have what they have without a DIZ: so a DIZ never pushes them off a small window, and they sit where they
+    /// always sat. The DIZ has the rows that are left, from its top. It's left out when fewer than `dizFewest` of a longer one would stay, and when
+    /// the window is narrower than it is: it's never made smaller.
+    static func rooms(available: CGSize, contents: DoorContents, diz: DoorDiz?) -> Rooms {
+        let button = contents.state == .nothing ? 0 : buttonHeight + 24
+        let fixed = PanelMetrics.headerHeight + 1 + head + button
+        let lines = Int(max(0, (available.height - fixed - 1 - 2 * around) / line))
+        let (rows, more) = lines > 0 ? contents.fit(lines: lines) : ([], "")
+        let named = rows.count + (more.isEmpty ? 0 : 1)
+        let names = named == 0 ? 0 : 1 + CGFloat(named) * line + 2 * around
+        let widest = max(200, available.width)
+        var shown = 0
+        if let diz, diz.rows > 0, diz.size.width + 2 * dizSide <= widest {
+            let room = Int(max(0, (available.height - fixed - names - 1 - 2 * dizPad) / DoorDiz.row))
+            let rows = min(diz.rows, room)
+            shown = rows >= min(diz.rows, dizFewest) ? rows : 0
+        }
+        let block = shown == 0 ? 0 : 1 + CGFloat(shown) * DoorDiz.row + 2 * dizPad
+        let wanted = shown == 0 ? contentsWidth : max(contentsWidth, (diz?.size.width ?? 0) + 2 * dizSide)
+        return Rooms(lines: lines, dizRows: shown, width: min(wanted, widest), height: fixed + names + block)
+    }
+
     private func withContents(_ contents: DoorContents) -> some View {
-        let around: CGFloat = 7
+        let around = Self.around
         let button = contents.state == .nothing ? 0 : Self.buttonHeight + 24
-        let fixed = PanelMetrics.headerHeight + 1 + Self.head + button
-        let lines = Int(max(0, (available.height - fixed - 1 - 2 * around) / Self.line))
+        let rooms = Self.rooms(available: available, contents: contents, diz: diz)
+        let lines = rooms.lines
         let (rows, more) = lines > 0 ? contents.fit(lines: lines) : ([], "")
         return VStack(spacing: 0) {
             Text(format)
@@ -218,6 +301,10 @@ struct DoorCardView: View {
             }
             .padding(.horizontal, 14)
             .frame(height: Self.head)
+            if let diz, rooms.dizRows > 0 {
+                PanelDivider()
+                dizBlock(diz, rows: rooms.dizRows)
+            }
             if !rows.isEmpty || !more.isEmpty {
                 PanelDivider()
                 VStack(spacing: 0) {
@@ -249,10 +336,25 @@ struct DoorCardView: View {
                 openButton.frame(height: button)
             }
         }
-        .frame(width: min(Self.contentsWidth, max(200, available.width)))
+        .frame(width: rooms.width)
         .panelBackground(opacity: opacity)
         .help(name)
         .arrowCursorOnHover()
+    }
+
+    /// The DIZ on black, as on a DOS screen, in both appearances: its first `rows` rows, at one point for each of the font's pixels and unsmoothed.
+    private func dizBlock(_ diz: DoorDiz, rows: Int) -> some View {
+        Image(nsImage: diz.image)
+            .interpolation(.none)
+            .resizable()
+            .frame(width: diz.size.width, height: diz.size.height)
+            .frame(height: CGFloat(rows) * DoorDiz.row, alignment: .top)
+            .clipped()
+            .padding(Self.dizGround)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: 5))
+            .padding(.vertical, Self.dizPad - Self.dizGround)
+            .accessibilityElement()
+            .accessibilityLabel(diz.text)
     }
 
     private func line(_ row: DoorContents.Row) -> some View {
@@ -409,6 +511,16 @@ enum DoorShot {
             available: room, contents: DoorContents(words), onOpen: {})
     }
 
+    /// A made-up pack with a `FILE_ID.DIZ` (task #173), in a room of this size.
+    @MainActor private static func pack(_ room: CGSize, _ art: NSImage?, tall: Bool, many: Bool = false) -> DoorCardView {
+        let few = ["Photo", "Cover.jpg", "4.1 MB", "Other", "FILE_ID.DIZ", tall ? "3 KB" : "495 bytes", "Folder", "Day 1 - Reykjavik", "62 items"]
+        let rows = many ? (0..<9).flatMap { ["Photo", "Glacier \($0 + 1).jpg", "4.1 MB"] } : few
+        let words = ["known", "1.8 GB", "214 photos, 6 videos", many ? "220" : "3"] + rows
+        return DoorCardView(
+            name: "Iceland 2024.zip", format: "ZIP Archive", shortcut: "P", artwork: art,
+            available: room, contents: DoorContents(words), diz: DoorDiz.sample(tall: tall), onOpen: {})
+    }
+
     @MainActor private static func words(_ name: String, _ format: String, _ words: [String], _ art: NSImage?, _ padlock: NSImage? = nil) -> DoorCardView {
         DoorCardView(
             name: name, format: format, shortcut: "P", artwork: art, padlock: padlock, available: CGSize(width: 1200, height: 800),
@@ -464,6 +576,30 @@ enum DoorShot {
                 .frame(width: 640, height: 520)
                 .environment(\.colorScheme, dark ? .dark : .light)
             shoot(framed, to: dir, "door-\(label)")
+        }
+
+        // A ZIP's FILE_ID.DIZ on its card (task #173), each in the room that's named: does it lose rows before the names and Open do, and is it
+        // left out where it can't be itself?
+        let small = CGSize(width: 550, height: 520)
+        let packs: [(String, CGSize, DoorCardView, Bool)] = [
+            ("short-dark", roomy, pack(roomy, artwork, tall: false), true),
+            ("tall-dark", roomy, pack(roomy, artwork, tall: true), true),
+            ("tall-light", roomy, pack(roomy, artwork, tall: true), false),
+            ("tall-many-names-dark", roomy, pack(roomy, artwork, tall: true, many: true), true),
+            ("tall-small-window-dark", small, pack(small, artwork, tall: true), true),
+            ("tall-many-names-small-window-dark", small, pack(small, artwork, tall: true, many: true), true),
+            ("tall-min-window-dark", minWindow, pack(minWindow, artwork, tall: true), true),
+            ("tall-narrow-window-dark", CGSize(width: 360, height: 800), pack(CGSize(width: 360, height: 800), artwork, tall: true), true),
+        ]
+        for (label, room, view, dark) in packs {
+            let framed =
+                ZStack {
+                    Color(nsColor: dark ? NSColor(red: 10 / 255, green: 10 / 255, blue: 12 / 255, alpha: 1) : NSColor(red: 240 / 255, green: 241 / 255, blue: 245 / 255, alpha: 1))
+                    view
+                }
+                .frame(width: room.width, height: room.height)
+                .environment(\.colorScheme, dark ? .dark : .light)
+            shoot(framed, to: dir, "door-diz-\(label)")
         }
 
         // The cards of files that aren't shown, each with its picture.

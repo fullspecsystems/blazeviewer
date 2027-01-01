@@ -487,6 +487,9 @@ final class CoreModel {
     private(set) var doorShortcut = ""
     /// What's in it. `nil` when nothing can be said about that.
     private(set) var doorContents: DoorContents?
+    /// The `FILE_ID.DIZ` of the ZIP on screen (task #173), for its card, and the core's number for it: its pixels cross when that's another, never every tick.
+    private(set) var doorDiz: DoorDiz?
+    @ObservationIgnored private var doorDizID: UInt64 = 0
 
     /// A genuinely undecodable file's reason (task #127): non-empty when the item on
     /// screen could not be decoded by any rung of the recovery ladder, so the canvas
@@ -4074,6 +4077,15 @@ final class CoreModel {
             if shortcut != doorShortcut { doorShortcut = shortcut }
             let contents = DoorContents(core.door_contents().map { $0.as_str().toString() }, locked: core.door_locked())
             if contents != doorContents { doorContents = contents }
+        }
+        // A ZIP's FILE_ID.DIZ comes with the names, in this same step, so that the card changes once. One number says whether it's another: a
+        // card that stays is asked nothing more, and archives that fly by have none.
+        let diz = door.visible ? door.diz : 0
+        if diz != doorDizID {
+            doorDizID = diz
+            doorDiz = diz == 0 ? nil : DoorDiz(
+                width: Int(core.door_diz_width()), height: Int(core.door_diz_height()), rgba: core.door_diz_rgba(),
+                text: core.door_diz_text().toString())
         }
         // There at once and gone at once, like the photo it stands in for. It faded as the panels do, 0.2 s each way: while blazing it was never quite there, and it lay over the
         // next photo for a dozen frames (the owner, 2026-12-31).
