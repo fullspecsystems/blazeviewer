@@ -249,6 +249,10 @@ impl Screening {
     }
 }
 
+/// What a playing was started for: the folder's contents, the window's size, and the look
+/// that's chosen for scene art.
+pub type Key = (u64, u64, (blaze_decode::SceneLook, blaze_decode::SceneIce));
+
 /// The piece that's being played, as the core keeps it.
 pub struct Playing {
     pub item: usize,
@@ -265,7 +269,7 @@ pub struct Playing {
     pub before: blaze_render::ViewTransform,
     /// What it was started for: the folder's contents, the window's size and the look. When
     /// one of them changes, the playing ends.
-    pub key: (u64, u64, u64),
+    pub key: Key,
     /// The still picture it was put over. Another one ends it too.
     pub over: Option<Instant>,
 }

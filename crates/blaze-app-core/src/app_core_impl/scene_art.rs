@@ -134,7 +134,7 @@ impl AppCore {
             item,
             content_gen: self.content_gen,
             epoch: self.epoch,
-            look_gen: blaze_decode::look_generation(),
+            look: blaze_decode::scene_look(),
         };
         if self.scene_art.blink.as_ref().is_some_and(|b| b.key != key) {
             // Another piece, size or look: what was made is for nothing now, and what's on
@@ -266,6 +266,83 @@ impl AppCore {
         self.draw();
     }
 
+    /// The look that Settings has, in the decoder's words. Blinking stays as each file says.
+    fn chosen_scene_look(&self) -> (blaze_decode::SceneLook, blaze_decode::SceneIce) {
+        use crate::settings::AnsiArtLook;
+        let look = match self.settings.ansi_art_look {
+            AnsiArtLook::AsFile => blaze_decode::SceneLook::AsFile,
+            AnsiArtLook::Dos => blaze_decode::SceneLook::Dos,
+            AnsiArtLook::Square => blaze_decode::SceneLook::Square,
+        };
+        (look, blaze_decode::SceneIce::AsFile)
+    }
+
+    /// Tells the decoder how ANSI art is drawn, as Settings has it. When Blaze starts, before
+    /// anything is decoded, and whenever Settings change.
+    pub(crate) fn set_scene_look(&self) {
+        let (look, ice) = self.chosen_scene_look();
+        blaze_decode::set_scene_look(look, ice);
+    }
+
+    /// Settings changed how ANSI art is drawn; `old` is what they replaced.
+    pub(crate) fn apply_scene_look(&mut self, old: &crate::settings::Settings) {
+        self.set_scene_look();
+        if old.ansi_art_look != self.settings.ansi_art_look {
+            self.redraw_scene_art();
+        }
+    }
+
+    /// The look was chosen anew, and every piece that's already drawn is in the old one. The
+    /// pieces, and only they, are drawn again: photos, posters and originals stay, and a deck
+    /// without a piece pays nothing, as for a model's colour (`recolor_models`).
+    ///
+    /// - Another look is another size, so what Details knows about a piece goes too.
+    /// - The piece on screen is read anew, as a file that has changed is: it's framed afresh
+    ///   for its new size, a long one from its top, and the old picture stays up until then.
+    /// - Pieces that are being drawn in the old look are stopped, and any that were already on
+    ///   their way are dropped when they arrive ([`Self::scene_still_outdated`]).
+    pub(crate) fn redraw_scene_art(&mut self) {
+        let source = Arc::clone(&self.source);
+        let is_piece = |item: usize| {
+            let kind = || crate::video::item_kind(source.as_ref(), item);
+            item < source.len()
+                && crate::scene_art::is_art_name(source.name(item))
+                && kind() == crate::video::LibraryItemKind::Image
+        };
+        if !(0..source.len()).any(is_piece) {
+            return;
+        }
+        self.scene_art.stills_look = blaze_decode::look_generation();
+        self.pool.cancel_where(is_piece);
+        self.pending_uploads.retain(|o| !is_piece(o.key.item));
+        let on_screen = self.displayed_item.filter(|&item| is_piece(item));
+        let stays = on_screen.and_then(|item| self.display_slot(item));
+        self.ring.evict_where(is_piece, stays);
+        let known: Vec<usize> = self.meta_cache.keys().copied().collect();
+        for item in known.into_iter().filter(|&item| is_piece(item)) {
+            self.meta_cache.remove(&item);
+            self.forget_details(item);
+        }
+        if self.fit_stash.iter().flatten().any(|s| is_piece(s.item)) {
+            self.clear_fit_stash();
+        }
+        self.thumbs.refresh_where(is_piece);
+        match on_screen {
+            Some(item) => {
+                self.stop_scene_play();
+                self.stop_scene_blink();
+                self.read_again(item, None);
+            }
+            None => self.request_prefetch(),
+        }
+    }
+
+    /// A piece decoded before the look was last chosen: dropped when it arrives, as it may be
+    /// in the old one (see [`Self::redraw_scene_art`]).
+    pub(super) fn scene_still_outdated(&self, o: &crate::decode_pool::Outcome) -> bool {
+        o.look_gen < self.scene_art.stills_look && self.item_is_scene_art(o.key.item)
+    }
+
     /// Whether `item` is a piece of scene art: a picture with one of its endings. A `.bin` is a
     /// picture only after a look has said it's one, and an `.nfo` only with codes in it.
     pub(crate) fn item_is_scene_art(&self, item: usize) -> bool {
@@ -318,6 +395,176 @@ mod tests {
         core.source = Arc::new(Named(&["a.ans", "c.jpg"]));
         assert!(!core.full_res_eligible(0));
         assert!(core.full_res_eligible(1));
+    }
+
+    /// Swaps in another look, as `apply_settings` does (without its write to the config file).
+    fn choose_look(core: &mut AppCore, look: crate::settings::AnsiArtLook) {
+        let mut new = core.settings.clone();
+        new.ansi_art_look = look;
+        let old = std::mem::replace(&mut core.settings, new);
+        core.apply_scene_look(&old);
+    }
+
+    /// Pieces, photos and a film, parked on `on` in Fit, with the first four resident and the
+    /// photo in both of its pictures.
+    fn mixed_deck(on: usize) -> AppCore {
+        use crate::app_core_impl::test_support::{make_resident, photos_named};
+        let mut core = test_core();
+        core.source = photos_named(&["a.ans", "b.jpg", "c.xb", "d.mp4", "e.ans", "f.jpg"]);
+        core.playlist = Playlist::new(6, 0).with_cursor(on);
+        core.ring = ResidentRing::new(8);
+        core.fit = Some(FitBox {
+            max_width: 100,
+            max_height: 100,
+        });
+        core.view.mode = ScaleMode::Fit;
+        core.targets = vec![0, 1, 2, 3, 4, 5];
+        let fit = core.rep_of(blaze_core::RepKind::Fit);
+        let keep = core.targets.clone();
+        for item in 0..4 {
+            make_resident(&mut core, item, fit, &keep);
+        }
+        make_resident(&mut core, 1, blaze_core::Representation::Original, &keep);
+        core.target_item = Some(on);
+        core.mark_resolved(on);
+        core.ring.set_displayed(core.ring.slot_for(on).unwrap());
+        core
+    }
+
+    fn landed(core: &AppCore, item: usize) -> crate::decode_pool::Outcome {
+        use crate::app_core_impl::test_support::rgba_full;
+        let img = rgba_full(100, 100, 100, 100);
+        let fit = blaze_core::RepKind::Fit;
+        crate::decode_pool::Outcome::synthetic(item, core.epoch, core.content_gen, fit, Ok(img))
+    }
+
+    /// The look for this test's thread alone: the process-wide one is every other test's too.
+    fn own_look() -> blaze_decode::ForcedSceneLook {
+        blaze_decode::force_scene_look(
+            blaze_decode::SceneLook::AsFile,
+            blaze_decode::SceneIce::AsFile,
+        )
+    }
+
+    /// Another look is another size for every piece, so the pieces are drawn again. Only
+    /// they: with a photo on screen, the photo keeps both its pictures, the film its poster
+    /// and the deck its generation.
+    #[test]
+    fn another_look_redraws_only_the_pieces() {
+        use crate::settings::AnsiArtLook;
+        let _look = own_look();
+        let mut core = mixed_deck(1);
+        let (epoch, gen) = (core.epoch, core.content_gen);
+        let waiting = [landed(&core, 4), landed(&core, 5)];
+        core.pending_uploads.extend(waiting);
+        for item in [0, 1] {
+            let img = crate::app_core_impl::test_support::rgba_full(100, 100, 100, 100);
+            let meta = meta_for(core.source.as_ref(), item, Path::new(""), &img);
+            core.meta_cache.insert(item, meta);
+        }
+
+        choose_look(&mut core, AnsiArtLook::Dos);
+
+        assert_eq!(blaze_decode::scene_look().0, blaze_decode::SceneLook::Dos);
+        assert!(
+            core.scene_art.stills_look > 0,
+            "what's drawn is in the old look"
+        );
+        assert_eq!((core.epoch, core.content_gen), (epoch, gen), "no new deck");
+        let there = |core: &AppCore, item| core.ring.slot_for(item).is_some();
+        assert!(
+            !there(&core, 0) && !there(&core, 2),
+            "the pieces are dropped"
+        );
+        assert!(there(&core, 1) && there(&core, 3), "photo and poster stay");
+        assert!(
+            core.ring.original_slot(1).is_some(),
+            "and the photo's original"
+        );
+        let staged: Vec<usize> = core.pending_uploads.iter().map(|o| o.key.item).collect();
+        assert_eq!(staged, [5], "a piece in the old look that waited is gone");
+        // A piece has another size now, which Details says.
+        assert!(!core.meta_cache.contains_key(&0) && core.meta_cache.contains_key(&1));
+
+        // The same choice again is no change at all.
+        let look = core.scene_art.stills_look;
+        make_resident_piece(&mut core);
+        choose_look(&mut core, AnsiArtLook::Dos);
+        assert_eq!(core.scene_art.stills_look, look);
+        assert!(there(&core, 0));
+    }
+
+    fn make_resident_piece(core: &mut AppCore) {
+        use crate::app_core_impl::test_support::make_resident;
+        let fit = core.rep_of(blaze_core::RepKind::Fit);
+        let keep = core.targets.clone();
+        make_resident(core, 0, fit, &keep);
+    }
+
+    /// The piece on screen is read anew, as a file that has changed is: it has another size,
+    /// so it's framed afresh. The old picture stays up until the new one is there.
+    #[test]
+    fn another_look_reads_the_piece_on_screen_anew() {
+        use crate::settings::AnsiArtLook;
+        let _look = own_look();
+        let mut core = mixed_deck(0);
+        let gen = core.content_gen;
+        choose_look(&mut core, AnsiArtLook::Square);
+        assert_eq!(
+            blaze_decode::scene_look().0,
+            blaze_decode::SceneLook::Square
+        );
+        assert!(core.content_gen > gen, "it's read anew");
+        // It's still the piece that's up and where Blaze is, and it's being drawn again.
+        assert_eq!((core.displayed_item, core.target_item), (Some(0), Some(0)));
+        let asked = core.pool.enqueued();
+        assert!(asked.iter().any(|&(item, _, _)| item == 0), "{asked:?}");
+        assert!(core.scene_art.stills_look > 0);
+    }
+
+    /// A deck without a piece pays nothing, and the decoder knows the choice all the same.
+    #[test]
+    fn a_deck_without_a_piece_pays_nothing_for_another_look() {
+        use crate::app_core_impl::test_support::five_photos;
+        use crate::settings::AnsiArtLook;
+        let _look = own_look();
+        let mut core = test_core();
+        core.source = five_photos();
+        let gen = core.content_gen;
+        choose_look(&mut core, AnsiArtLook::Dos);
+        assert_eq!(blaze_decode::scene_look().0, blaze_decode::SceneLook::Dos);
+        assert_eq!((core.scene_art.stills_look, core.content_gen), (0, gen));
+        assert!(core.pool.enqueued().is_empty());
+    }
+
+    /// A piece that was being drawn when the look was chosen arrives in the old one: it's
+    /// dropped. A photo that arrives then is as good as ever.
+    #[test]
+    fn a_piece_drawn_in_the_old_look_is_dropped_when_it_arrives() {
+        use crate::settings::AnsiArtLook;
+        let _look = own_look();
+        let mut core = mixed_deck(1);
+        let (piece, photo) = (landed(&core, 4), landed(&core, 5));
+        choose_look(&mut core, AnsiArtLook::Dos);
+        assert!(core.scene_still_outdated(&piece));
+        assert!(!core.scene_still_outdated(&photo));
+        // One that's drawn afterwards is in the new look.
+        assert!(!core.scene_still_outdated(&landed(&core, 4)));
+    }
+
+    /// When Blaze starts, the decoder is told what Settings has before anything is drawn.
+    #[test]
+    fn the_decoder_knows_the_look_from_the_start() {
+        let _look = own_look();
+        let mut core = test_core();
+        core.settings.ansi_art_look = crate::settings::AnsiArtLook::Square;
+        core.refresh_theme();
+        assert_eq!(
+            blaze_decode::scene_look().0,
+            blaze_decode::SceneLook::Square
+        );
+        // Blinking stays as each file says.
+        assert_eq!(blaze_decode::scene_look().1, blaze_decode::SceneIce::AsFile);
     }
 
     const WINDOW: (u32, u32) = (2560, 1440);
@@ -634,6 +881,36 @@ mod tests {
             assert!(core.tick_scene_blink(now).is_some(), "it waits for them");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// Another look needs the two halves made anew, and so does nothing else that changes
+    /// decoded pixels: a model's new colour moves the same generation, and a test beside this
+    /// one may, and neither is anything to a piece that blinks.
+    #[test]
+    fn another_look_makes_the_halves_anew_and_nothing_else_does() {
+        let _look = own_look();
+        let (mut core, _shown) = core_with_a_blinking_piece(0);
+        let t0 = core.now;
+        until_made(&mut core, t0);
+        let key = core.scene_art.blink.as_ref().unwrap().key;
+        // The generation moves, as for a model's colour: the choice is the same.
+        blaze_decode::set_scene_look(blaze_decode::SceneLook::Dos, blaze_decode::SceneIce::Blink);
+        blaze_decode::set_scene_look(
+            blaze_decode::SceneLook::AsFile,
+            blaze_decode::SceneIce::AsFile,
+        );
+        core.tick_scene_blink(t0);
+        let blink = core.scene_art.blink.as_ref().unwrap();
+        assert!(
+            blink.key == key && blink.halves.is_some(),
+            "it goes on blinking"
+        );
+        // Another look: what was made is for nothing.
+        blaze_decode::set_scene_look(blaze_decode::SceneLook::Dos, blaze_decode::SceneIce::AsFile);
+        core.tick_scene_blink(t0);
+        let blink = core.scene_art.blink.as_ref().unwrap();
+        assert!(blink.key != key && blink.halves.is_none(), "made anew");
+        assert_eq!(blink.key.look.0, blaze_decode::SceneLook::Dos);
     }
 
     /// Blinking text is there for a little under a quarter of a second, then gone as long, and

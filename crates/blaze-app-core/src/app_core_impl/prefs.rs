@@ -63,6 +63,8 @@ impl AppCore {
         // the renderer stands up on both shells, before any model is decoded.
         blaze_decode::set_model_color(self.settings.model_color);
         blaze_decode::set_model_cut_color(self.settings.model_cut_color);
+        // And how ANSI art is drawn (task #173), for the same reason.
+        self.set_scene_look();
         if dark != self.hud_dark {
             self.hud_dark = dark;
             // Pie / scan card / info panel / tree / open hint all re-rasterize with the
@@ -108,6 +110,7 @@ impl AppCore {
 
         // The 3D model look (task #153): spin speed and colour.
         self.apply_model_look(&old);
+        self.apply_scene_look(&old);
 
         // Default scale mode: apply live if it changed (re-frames + reloads at the new
         // fit). `set_scale_mode` redraws for us.
