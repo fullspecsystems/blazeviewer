@@ -390,6 +390,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   before anyone builds on new file code. (Hit 2026-12-26: every download failed there.)
 - **`swift test` can't open its test bundle, "Library not loaded: @rpath/libavutil":** the last host build was `--release --bundle-ffmpeg`,
   whose libraries are only inside the app. Run `scripts/build-swift-host.sh --debug --ffvideo` first. (Hit 2026-12-28.)
+- **A build carries the commit of another working copy:** two worktrees with the same `CARGO_TARGET_DIR`. Cargo tells the crates of a
+  workspace apart by their place in it, not by where it lies, so both copies share one build-script result, and
+  `rerun-if-changed` watches the `HEAD` of whichever copy was built first. The release script refuses such a program before
+  signing; a local build just shows the wrong commit in About. Look for both commits in the exe
+  (`grep -a -c <hash> blazeviewer.exe`). Give a second copy its own target folder, or run `cargo clean --release -p <crate>`
+  for the workspace's crates before the build that counts. (Hit 2027-01-01, packing 0.12.0.)
 - **A C file put back after a debug print still behaves like the debug build:** Cargo's `rerun-if-changed` compares times, and
   PowerShell's `Copy-Item` (like `cp -p`) keeps the copy's old modification time, so the C library isn't compiled again. A build that
   finishes in under a second after a C change is the sign. Look for a string of the change in the built DLL, and touch the file

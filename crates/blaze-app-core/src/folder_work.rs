@@ -690,7 +690,7 @@ fn copy_into(
     Ok(())
 }
 
-fn open_for_its_date(folder: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn open_for_its_date(folder: &Path) -> std::io::Result<std::fs::File> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;

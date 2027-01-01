@@ -533,6 +533,27 @@ fn nothing_random_in_folders_reaches_the_viewer_without_facts() {
     random_walk(false);
 }
 
+/// Every file, and every folder around one, gets a date of its own, days from the next one's and not in the order of the
+/// names. As made, they're milliseconds apart, and Windows is a few of those late with a folder's date in the list of the
+/// folder above: sorted by date, two of them changed places in one run out of five (2027-01-01).
+fn days_apart(root: &Path, files: &[&str]) {
+    let mut all = std::collections::BTreeSet::new();
+    for file in files {
+        let path = root.join(file);
+        let within = path.ancestors().take_while(|p| *p != root);
+        all.extend(within.map(Path::to_path_buf));
+    }
+    for (k, path) in all.iter().enumerate() {
+        let day = (k * 7 % all.len()) as u64;
+        let date = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + day * 86_400);
+        let opened = match path.is_dir() {
+            true => crate::folder_work::open_for_its_date(path),
+            false => std::fs::File::options().write(true).open(path),
+        };
+        opened.unwrap().set_modified(date).unwrap();
+    }
+}
+
 /// `BLAZE_BROWSE_SEED`: another walk than the usual one.
 fn random_walk(facts_come_along: bool) {
     let files = [
@@ -549,6 +570,7 @@ fn random_walk(facts_come_along: bool) {
         "top.jpg",
     ];
     let (_dir, root) = tree(&files);
+    days_apart(&root, &files);
     let mut core = viewing(&root, "a", 1);
     if !facts_come_along {
         core.browse.read = Some(Arc::new(|folder, shown, off| {
