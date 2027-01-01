@@ -375,16 +375,18 @@ if ($importsWhisper -and $Arch -eq "x64") {
 }
 
 # ── 6a''. The VC++ runtime ships beside the exe, the way Microsoft allows an app to carry it ("app-local"). Until
-#       0.12.0 vpk's --framework vcredist143-<arch> had Setup install Microsoft's package instead, which most PCs already
-#       have but a Windows 10 PC that skips updates often doesn't: Setup then stopped to download about 25 MB from
-#       Microsoft and asked for admin rights (the package installs for the whole PC), so a PC without admin couldn't
-#       install Blaze at all, and the portable zip, which has no Setup, couldn't start ("vcruntime140.dll was not
-#       found"). These files cost about 370 KB compressed, and the process loads the same ones from System32 today.
-#       Windows looks in the program's folder before System32 for them (none is a KnownDLL), and Blaze's own updates
-#       bring each release's copies, standing in for the security fixes Microsoft's package gets.
+#       0.12.0 vpk's --framework vcredist143-<arch> had Setup install Microsoft's package instead. Most PCs have it
+#       because another program installed it (Windows Update doesn't bring it). Where none had, Setup stopped to
+#       download about 25 MB from Microsoft and asked for admin rights (the package installs for the whole PC), so a
+#       PC without admin couldn't install Blaze at all, and the portable zip, which has no Setup, couldn't start
+#       ("vcruntime140.dll was not found"). These files cost about 380 KB compressed, and the process loaded the same
+#       ones from System32 before. Windows looks in the program's folder before System32 for them (none is a
+#       KnownDLL), and Blaze's own updates bring each release's copies, standing in for the security fixes Microsoft's
+#       package gets.
 #       The set is what the staged files import, from the redist folder of the Visual Studio that built them (its
 #       copies are at least as new as the compiler, which the runtime requires), plus the OpenMP runtime the x64
-#       speech engine needs: that engine downloads later and loads it from here (blaze_speech::ffi::interface).
+#       speech engine needs: that engine downloads later and loads it from here (blaze_speech::ffi::interface). That
+#       one (100 KB of the 380) moves into the engine's own download with its next build (publish-speech-engine.ps1).
 #       vpk skips files that are already signed, so Microsoft's signatures stay.
 if (-not $env:VCToolsRedistDir) { throw "VCToolsRedistDir isn't set: the VS developer shell (scripts/vs-dev-env.ps1) didn't run." }
 $RedistArch = Join-Path $env:VCToolsRedistDir $Arch
