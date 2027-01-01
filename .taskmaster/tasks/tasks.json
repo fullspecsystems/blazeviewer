@@ -3476,6 +3476,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 445,
+        "title": "Update all dependencies at the start of the next version",
+        "description": "Checked on 2027-01-01 before 0.12.0: no published security report needed a newer crate, and FFmpeg 8.1.4, libheif 1.23.7 and libde265 1.1.3 were the newest. Left for a quiet moment with the full tests on every system: cargo update (about 270 compatible updates, several in parsers such as zune-jpeg, exr, image-webp, sevenz-rust2 and zip), Sparkle 2.11.2 (its sign_update is a new program, so macOS asks the owner once for the key), dav1d 1.6.0 (then scripts/patches/blaze-dav1d-emu-edge.patch goes), velopack 1.x instead of 0.0.70 (which brings zip 0.6.6), and the accesskit and egui releases that replace zbus 4.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
