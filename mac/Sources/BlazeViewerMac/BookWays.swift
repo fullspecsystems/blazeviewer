@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The end of a book's page (task #461): an arrow to each side, the chapter's name between them, a line with how far into the book it is, and the number.
 /// Real buttons, so the keyboard, VoiceOver and a resting pointer have them as anywhere else.
@@ -41,6 +42,13 @@ import AppKit
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
     override var isFlipped: Bool { true }
+
+    /// A hand where a click leads somewhere, and the plain arrow over the rest, as nothing here can be selected.
+    func cursor(at place: NSPoint) -> NSCursor {
+        [back, next].contains { $0.isEnabled && $0.frame.contains(place) } ? .pointingHand : .arrow
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
     @objc private func pressed(_ arrow: BookArrow) { turn(arrow === next) }
 
@@ -159,5 +167,26 @@ import AppKit
         // A chevron looks right a little toward where it points.
         let to: CGFloat = image.accessibilityDescription == "Next Part" ? 1 : -1
         tinted.draw(in: CGRect(x: bounds.midX - size.width / 2 + to, y: bounds.midY - size.height / 2, width: size.width, height: size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+}
+
+/// The same below a page that's only a picture, and so is a photo. It lies on the window's own background.
+struct BookBar: NSViewRepresentable {
+    let ways: BookWays.What
+    let page: CGColor
+    let turn: (Bool) -> Void
+
+    func makeNSView(context: Context) -> BookWays { BookWays() }
+
+    func updateNSView(_ view: BookWays, context: Context) {
+        view.turn = turn
+        view.show(ways, ink: Self.ink(on: page))
+    }
+
+    /// White or black, whichever can be read there.
+    static func ink(on page: CGColor) -> NSColor {
+        let page = NSColor(cgColor: page)?.usingColorSpace(.sRGB) ?? .black
+        let light = 0.299 * page.redComponent + 0.587 * page.greenComponent + 0.114 * page.blueComponent
+        return light < 0.55 ? NSColor(white: 1, alpha: 0.92) : NSColor(white: 0, alpha: 0.86)
     }
 }

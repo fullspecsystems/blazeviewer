@@ -19,9 +19,23 @@ pub struct PictInfo {
     pub not_drawn: Option<String>,
 }
 
-/// The endings a PICT has where it has one. `.pic` is many other things too, so that one is asked.
+/// The endings a PICT has where it has one. `.pic` is many other things too, so that one is asked. A PNG that somebody has called `.pict` is shown as what it is. Only
+/// these few go on from here: a damaged PICT never gets to the system's reader, which draws a white page.
 pub(crate) fn is_pict_name(ext: &str, bytes: &[u8]) -> bool {
-    matches!(ext, "pict" | "pct") || (ext == "pic" && blaze_pict::looks_like_pict(bytes))
+    let others = [
+        &b"\x89PNG\r\n\x1a\n"[..],
+        b"\xff\xd8\xff",
+        b"GIF87a",
+        b"GIF89a",
+        b"II*\0",
+        b"MM\0*",
+    ];
+    let another =
+        || others.iter().any(|o| bytes.starts_with(o)) && !blaze_pict::looks_like_pict(bytes);
+    match ext {
+        "pict" | "pct" => !another(),
+        _ => ext == "pic" && blaze_pict::looks_like_pict(bytes),
+    }
 }
 
 /// Whether bytes without a telling name begin as a PICT does.
@@ -291,6 +305,23 @@ mod tests {
     }
 
     /// A PICT is drawn by its name, and by how it begins when its name says nothing or something else.
+    #[test]
+    fn another_picture_with_this_ending_is_shown_as_what_it_is() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        let red = image::RgbImage::from_pixel(7, 5, image::Rgb([200, 0, 0]));
+        red.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        for name in ["a.pict", "b.PCT"] {
+            let got = crate::decode_named_bytes(name, png.get_ref(), None, false).unwrap();
+            assert_eq!(
+                (got.width, got.height, got.pixels[0]),
+                (7, 5, 200),
+                "{name}"
+            );
+        }
+        // A damaged one is still a PICT that can't be read, and nobody else's business.
+        assert!(is_pict_name("pict", &[0x11; 600]) && is_pict_name("pct", b"BM and more"));
+    }
+
     #[test]
     fn a_pict_is_drawn_whatever_its_called() {
         for name in ["old.pict", "OLD.PCT", "old.pic", "Old Picture"] {

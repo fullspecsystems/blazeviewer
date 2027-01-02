@@ -483,6 +483,9 @@ pub(crate) fn file_bytes(
     source: &dyn blaze_source::ItemSource,
     item: usize,
 ) -> std::io::Result<Vec<u8>> {
+    if let Some(page) = source.path(item).and_then(crate::book::photo::of) {
+        return Ok(page.bytes.as_ref().clone());
+    }
     match crate::scene_art::is_art_name(source.name(item)) {
         true => crate::scene_art::bytes(source, item),
         false => source.bytes(item),

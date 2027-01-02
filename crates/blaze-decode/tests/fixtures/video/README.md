@@ -309,3 +309,14 @@ A second of a 440 Hz tone in a Flash file, packed with Nellymoser as the players
 ffmpeg -f lavfi -i "sine=frequency=440:duration=1" -ac 1 -ar 22050 -c:a nellymoser \
   -map_metadata -1 -fflags +bitexact sound_only.flv
 ```
+
+## breaks-off.rm
+
+Two seconds of a test picture and a tone as RealMedia (RealVideo 2 and AC-3), and the last quarter of the file is cut off. FFmpeg says "invalid data" at the end of it, and
+not that the file is over. 17 KB.
+
+```sh
+ffmpeg -f lavfi -i "testsrc=size=96x64:rate=15:duration=2" -f lavfi -i "sine=440:duration=2" \
+  -c:v rv20 -b:v 40k -g 15 -c:a ac3 -ac 1 -b:a 32k -map_metadata -1 whole.rm
+head -c $(($(stat -f %z whole.rm) * 73 / 100)) whole.rm > breaks-off.rm
+```

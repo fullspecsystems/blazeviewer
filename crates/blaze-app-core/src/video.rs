@@ -315,6 +315,13 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
     if let Some(kind) = crate::text_file::drawing::source_of(source.name(item)) {
         return LibraryItemKind::Text(kind);
     }
+    let photo = || source.path(item).is_some_and(crate::book::photo::is_on);
+    if crate::text_file::names::is_book(source.name(item))
+        && !crate::text_file::drawing::as_files()
+        && photo()
+    {
+        return LibraryItemKind::Image;
+    }
     file_kind(source, item)
 }
 
@@ -327,7 +334,7 @@ pub fn small_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
 /// Whether it's a book that Blaze reads (task #461).
 pub fn is_book(source: &dyn ItemSource, item: usize) -> bool {
     crate::text_file::names::is_book(source.name(item))
-        && matches!(item_kind(source, item), LibraryItemKind::Text(_))
+        && matches!(file_kind(source, item), LibraryItemKind::Text(_))
 }
 
 /// Whether there can be a small picture of it. An archive or a photo library is only ever a sign for what's in there, and a text has

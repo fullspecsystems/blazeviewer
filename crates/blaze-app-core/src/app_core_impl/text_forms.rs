@@ -374,7 +374,7 @@ impl AppCore {
     /// The page that's on the screen instead of the source. The same one again has the same address.
     pub fn text_page(&self) -> Option<&Arc<Page>> {
         let open = self.open_text().filter(|o| o.made)?;
-        open.page.as_ref()
+        open.page.as_ref().filter(|_| !self.book_shows_a_photo())
     }
 
     /// This host can draw a page. Without that, Markdown only has its source.

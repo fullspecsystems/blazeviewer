@@ -370,6 +370,7 @@ impl<C: Container> Epub<C> {
             more,
             contents: Vec::new(),
             fixed,
+            comic: false,
         };
         Ok((items, toc))
     }

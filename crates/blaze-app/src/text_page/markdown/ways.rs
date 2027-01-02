@@ -127,7 +127,7 @@ fn in_one_line(font: &mut TextFont, words: &str, of: Manner) -> Flow {
 }
 
 /// What's drawn of the line: -1 for what somebody has been through, 0 for where they are, and 1 for what comes.
-fn pieces(what: &Ways, line: Rect, scale: f32) -> Vec<(i8, Rect)> {
+pub(crate) fn pieces(what: &Ways, line: Rect, scale: f32) -> Vec<(i8, Rect)> {
     let parts = what.parts.max(1);
     let at = what.part.clamp(1, parts) - 1;
     let across =

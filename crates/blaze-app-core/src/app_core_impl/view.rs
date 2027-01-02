@@ -173,7 +173,19 @@ impl AppCore {
 
     /// What the picture leaves free at the window's edges ([`Insets`]). The next change of the view places it anew. A
     /// no-op before the renderer stands up.
-    pub fn set_content_insets(&mut self, insets: Insets) {
+    pub fn set_content_insets(&mut self, mut insets: Insets) {
+        insets.bottom += self.text_view.book_bar;
+        self.place_content(insets);
+    }
+
+    /// What the host has said, without the room for a book's bar.
+    pub fn host_insets(&self) -> Insets {
+        let mut insets = self.content_insets;
+        insets.bottom = insets.bottom.saturating_sub(self.text_view.book_bar);
+        insets
+    }
+
+    pub(super) fn place_content(&mut self, insets: Insets) {
         self.content_insets = insets;
         if let Some(r) = self.renderer.as_mut() {
             r.set_content_insets(insets);

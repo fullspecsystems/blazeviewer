@@ -48,7 +48,7 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 /// An EPUB whose package file is called `opf`, with this package and these other files.
-pub(super) fn epub(opf: &str, package: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+pub(crate) fn epub(opf: &str, package: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
     let container =
         format!("<container><rootfiles><rootfile full-path=\"{opf}\"/></rootfiles></container>");
     let mut all: Vec<(&str, &[u8])> = vec![
@@ -59,7 +59,7 @@ pub(super) fn epub(opf: &str, package: &str, files: &[(&str, &[u8])]) -> Vec<u8>
     zip(&all)
 }
 
-pub(super) fn package(manifest: &str, spine: &str) -> String {
+pub(crate) fn package(manifest: &str, spine: &str) -> String {
     format!("<package version=\"3.0\"><metadata/><manifest>{manifest}</manifest>{spine}</package>")
 }
 

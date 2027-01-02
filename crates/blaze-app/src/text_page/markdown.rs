@@ -12,6 +12,8 @@ mod sheet;
 mod spoken;
 mod ways;
 
+pub(crate) use ways::pieces as ways_line;
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -259,6 +261,14 @@ impl Markdown {
                     core.effects.push(CoreEffect::WriteClipboard(text));
                 }
             }
+        }
+    }
+
+    /// An arrow key is down, or its way isn't done.
+    pub fn glide(&mut self, core: &mut AppCore, font: &mut Opened, now: Instant) {
+        let lines = core.page_glide(now);
+        if let Some(look) = self.look.filter(|_| lines != 0.0) {
+            self.by(font, lines * look.size * 1.5);
         }
     }
 

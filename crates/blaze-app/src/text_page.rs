@@ -13,6 +13,8 @@ mod place;
 mod reading;
 mod window;
 
+pub(crate) use markdown::ways_line;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -935,6 +937,10 @@ impl TextPage {
             return self.glides.map(|_| now + core.frame_interval);
         }
         let Some(Held::Selects(at, Some(next))) = self.held else {
+            if let Some(font) = self.fonts.pages().filter(|_| core.page_glides()) {
+                self.markdown.glide(core, font, now);
+                return Some(now + core.frame_interval);
+            }
             return self.markdown.tick(now);
         };
         if now < next {

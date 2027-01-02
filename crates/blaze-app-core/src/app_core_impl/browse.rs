@@ -806,7 +806,9 @@ impl AppCore {
                 Some(path) => Facts::of(path),
                 // An archive says how large what's in it is.
                 None => Facts {
-                    size: (listing.item(entry)).and_then(|i| listing.files.size_hint(i)),
+                    size: (listing.item(entry))
+                        .filter(|_| !listing.has_pages())
+                        .and_then(|i| listing.files.size_hint(i)),
                     ..Facts::default()
                 },
             };
@@ -1429,7 +1431,7 @@ impl AppCore {
     pub fn browse_row(&self, row: usize) -> Option<Row> {
         let rows = self.browse_rows()?;
         let (listing, entry) = (rows.listing()?, *rows.entries.get(row)?);
-        let name = file_name(listing.name(entry)).to_string();
+        let name = listing.shown_name(entry).into_owned();
         let depth = listing.depth(entry);
         let Some(item) = listing.item(entry) else {
             let open = |f: &crate::browse_folder::Folder| self.browse.open.contains(f.at());

@@ -36,6 +36,11 @@ pub(crate) fn source_of(name: &str) -> Option<TextKind> {
     (as_source() && !picture && is_drawing(name)).then_some(TextKind::Code)
 }
 
+/// Whoever asks wants to know about the file, and not about what the viewer shows of it ([`AsFiles`]).
+pub(crate) fn as_files() -> bool {
+    AS_FILES.get()
+}
+
 /// Whether a program has squeezed this `.svg` into a few endless lines. Asks the disk, so only on a worker. Nothing is downloaded for it.
 pub(crate) fn is_squeezed(path: &std::path::Path) -> bool {
     use super::pretty::{self, Kind, BEGINNING};

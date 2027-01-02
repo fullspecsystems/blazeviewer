@@ -83,6 +83,11 @@ pub struct Ways {
 impl Ways {
     /// Up to so many parts have a piece of the line each. With more, it's one line with a dot (the owner, 2027-01-01).
     pub const PIECES: usize = 30;
+
+    /// For a host that isn't written in Rust.
+    pub fn json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

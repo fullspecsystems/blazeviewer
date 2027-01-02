@@ -1271,6 +1271,10 @@ pub fn decode_item_cancellable(
         // A new kind gets a compile error here rather than a silent full read.
         crate::video::LibraryItemKind::Image => {}
     }
+    if let Some(photo) = source.path(item).and_then(crate::book::photo::of) {
+        crate::decode_pool::has_read(cancel)?;
+        return decode_named_bytes(&photo.name, &photo.bytes, fit, allow_preview);
+    }
     if blaze_decode::pdf::is_pdf(source.name(item)) {
         let doc = crate::pdf::document(source, item)?;
         crate::decode_pool::has_read(cancel)?;
@@ -1755,6 +1759,9 @@ pub(crate) fn export_decode_name<'a>(
     item: usize,
     name: &'a str,
 ) -> std::borrow::Cow<'a, str> {
+    if let Some(page) = source.path(item).and_then(crate::book::photo::of) {
+        return page.name.into();
+    }
     match is_scad(name) {
         true => item_decode_name(source, item), // where the picture on screen was built
         false => name.into(),

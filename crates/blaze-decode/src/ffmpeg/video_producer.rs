@@ -143,6 +143,7 @@ struct Reader {
     packet: ff::Packet,
     /// `send_eof` delivered — the decoder is draining its B-frame tail.
     eof_sent: bool,
+    damage: super::Damage,
     /// EndOfStream published; only a SeekTo revives reads.
     parked: bool,
     /// First-published-frame PTS (stream units) — the session-relative zero.
@@ -325,6 +326,7 @@ impl Reader {
             hdr_peak,
             packet: ff::Packet::empty(),
             eof_sent: false,
+            damage: super::Damage::default(),
             parked: false,
             origin: None,
             last_ts: 0,
@@ -534,8 +536,17 @@ impl Reader {
             } else {
                 super::read_into_reused(&mut self.packet, self.input.ctx())
             };
+            let read_result = match read_result {
+                Err(e) => match self.damage.ends(&e) {
+                    Some(false) => continue,
+                    Some(true) => Err(ff::Error::Eof),
+                    None => Err(e),
+                },
+                ok => ok,
+            };
             match read_result {
                 Ok(()) => {
+                    self.damage.misses = 0;
                     if let Some(el) = &mut self.layer {
                         if Some(self.packet.stream()) == el.index {
                             el.feed(Some(&self.packet));
@@ -601,6 +612,7 @@ impl Reader {
                 self.last_ts.saturating_add(step)
             });
         self.last_ts = v;
+        self.damage.came = true;
         v
     }
 
@@ -618,7 +630,8 @@ impl Reader {
             OP_DEADLINE,
         );
         if rc < 0 {
-            return Err(format!("video seek failed: {}", ff::Error::from(rc)));
+            eprintln!("[blaze-video] seek failed: {}", ff::Error::from(rc));
+            return Err("Blaze can't jump to that place in this video".into());
         }
         super::hw::flush_video(&mut self.decoder);
         if let Some(el) = &mut self.layer {
@@ -1968,6 +1981,88 @@ mod dovi_tests {
             deinterlace: true,
             decoder: crate::DecoderPreference::Auto,
         }
+    }
+
+    /// Where pictures and sound land after jumps, in each film of a folder: `OLD_FILMS=folder`.
+    #[cfg(feature = "ffvideo")]
+    #[test]
+    #[ignore = "set OLD_FILMS to a folder with films"]
+    fn jumps_in_the_films_of_a_folder() {
+        let folder = std::env::var_os("OLD_FILMS").unwrap();
+        let mut films: Vec<_> = (std::fs::read_dir(folder).unwrap())
+            .map(|f| f.unwrap().path())
+            .collect();
+        films.sort();
+        for film in films {
+            let name = film.file_name().unwrap().to_string_lossy().into_owned();
+            let input = VideoInput::Path(film);
+            let never = Arc::new(AtomicBool::new(false));
+            let Ok((mut reader, about)) = Reader::open(&input, None, never, opts(false, false))
+            else {
+                println!("{name}: not a film");
+                continue;
+            };
+            let long = about.duration.unwrap_or_default().as_secs_f64();
+            let mut sound = crate::FfAudioDecoder::open(&input).ok();
+            for part in [0.1, 0.9, 0.3, 0.8, 0.5, 0.7, 0.05, 0.95, 0.6] {
+                let to = Duration::from_secs_f64(long * part);
+                let begun = Instant::now();
+                let target = reader.target_units(to);
+                let (mut first, mut count, mut at) = (None, 0, None);
+                let went = reader.seek(reader.seek_starts(target).0);
+                while let Ok(Some((units, _))) = reader.read_frame() {
+                    (first, count, at) = (first.or(Some(units)), count + 1, Some(units));
+                    if units >= target {
+                        break;
+                    }
+                }
+                let (zero, one) = (
+                    reader.target_units(Duration::ZERO),
+                    reader.facts.duration_to_pts(Duration::from_secs(1)),
+                );
+                let secs =
+                    |units: Option<i64>| units.map_or(-1.0, |u| (u - zero) as f64 / one as f64);
+                let heard = sound.as_mut().map(|s| match s.seek(to) {
+                    Ok(_) => format!(
+                        "{:.2} ({} samples)",
+                        s.position().as_secs_f64(),
+                        s.read(480).map_or(0, |s| s.len())
+                    ),
+                    Err(e) => format!("{e:?}"),
+                });
+                println!(
+                    "{name}: to {:.1}: {went:?}, from {:.1} in {count} pictures to {:.1}, {} ms, sound {heard:?}",
+                    to.as_secs_f64(),
+                    secs(first),
+                    secs(at),
+                    begun.elapsed().as_millis(),
+                );
+            }
+        }
+    }
+
+    /// FFmpeg calls the cut "invalid data". All that came before it is shown, and then it's the end.
+    #[cfg(feature = "ffvideo")]
+    #[test]
+    fn a_film_that_breaks_off_plays_up_to_there() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/video/breaks-off.rm");
+        let input = VideoInput::Path(path);
+        let never = Arc::new(AtomicBool::new(false));
+        let (mut reader, _) = Reader::open(&input, None, never, opts(false, false)).unwrap();
+        let mut pictures = 0;
+        while reader.read_frame().unwrap().is_some() {
+            pictures += 1;
+            assert!(pictures < 100);
+        }
+        assert!((18..30).contains(&pictures), "{pictures}");
+        let mut sound = crate::FfAudioDecoder::open(&input).unwrap();
+        let mut count = 0;
+        while !sound.at_eof() {
+            count += sound.read(4096).unwrap().len();
+        }
+        let long = count as f32 / f32::from(sound.channels()) / sound.rate() as f32;
+        assert!((1.0..2.0).contains(&long), "{long} s");
     }
 
     // With one picture left in the 30-frame HEVC fixture, VideoToolbox

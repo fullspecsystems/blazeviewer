@@ -56,7 +56,7 @@ impl AppCore {
             5 // Play Main Feature
         } else if self.disc_title_count() > 1 && item < self.disc_extras_start() {
             7 // Play and browse titles
-        } else if self.pdf_openable(item) {
+        } else if self.pdf_openable(item) || self.comic_openable(item) {
             3
         } else if self.burst_size(item).is_some() {
             8 // Open Burst

@@ -72,7 +72,7 @@ impl AppCore {
     }
 
     /// Moves a page that's taller than the window by nearly the window's height. `false`: its end is in sight already, or all of it is.
-    fn pans_a_window(&mut self, on: bool) -> bool {
+    pub(super) fn pans_a_window(&mut self, on: bool) -> bool {
         let Some((iw, ih, sw, sh)) = self.screen_and_image() else {
             return false;
         };
@@ -107,11 +107,8 @@ impl AppCore {
 
     /// Label pages by position, not by the document name repeated in every cell.
     pub fn thumbnail_name(&self, i: usize) -> String {
-        if let Some(index) = self.source.page(i) {
-            return match self.source.page_label(i) {
-                Some(label) => format!("Page {label} ({})", index + 1),
-                None => format!("Page {}", index + 1),
-            };
+        if let Some(name) = crate::pdf::page_name(self.source.as_ref(), i) {
+            return name;
         }
         if self.source.feature(i).is_some() {
             let label = self.disc_title_label(i);
@@ -548,6 +545,42 @@ mod tests {
         });
         arrive(&mut c);
         c
+    }
+
+    /// Each row had the document's name and size (the owner, 2027-01-02).
+    #[test]
+    fn the_pages_have_names_of_their_own_in_browse() {
+        use crate::app_core_impl::browse::tests::{at, rows, settle};
+        use crate::browse::{Sort, SortBy};
+        let mut c = on_page_one();
+        c.native_toast = true;
+        c.show_browse(true);
+        settle(&mut c);
+        let all: Vec<String> = (0..c.source.len()).map(|i| c.thumbnail_name(i)).collect();
+        assert!(all.len() > 1 && all[0].starts_with("Page "), "{all:?}");
+        assert_eq!(rows(&c), all);
+        // By name and by size they stay in the document's order, and a page has no size.
+        for by in [SortBy::Name, SortBy::Size] {
+            c.browse_set_sort(Sort {
+                by,
+                reversed: false,
+            });
+            settle(&mut c);
+            assert_eq!(rows(&c), all);
+        }
+        assert_eq!(c.browse_facts(0).and_then(|f| f.size), None);
+        // No page is a file, so neither command begins anything with the document.
+        let second = at(&c, &all[1], 0);
+        c.browse_focus(second);
+        c.effects.clear();
+        assert!(c.browse_rename(second, "Other.pdf").is_err());
+        c.browse_trash_picked();
+        let asks = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::ShowDialog(_));
+        assert!(!c.effects.iter().any(asks), "{:?}", c.effects);
+        assert!(fixture("pages.pdf").exists());
+        c.browse_set_filter(all.last().unwrap());
+        settle(&mut c);
+        assert_eq!(rows(&c), all[all.len() - 1..]);
     }
 
     /// The page that's on its way is there.

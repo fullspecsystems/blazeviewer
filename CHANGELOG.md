@@ -44,7 +44,7 @@ with any pre-release suffix carried only by the tag.
 - **Ebooks (EPUB, MOBI, AZW and FictionBook).** A book opens as a page that you scroll through, with its headings, pictures, tables and links.
   Page Down goes on to the next part, and Page Up goes back. So do the arrows at the end of a part, where a line shows how far into the book
   you are. Its cover is its small picture, and Details shows the title, the author and the
-  language. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
+  language. Press P in a comic, and its pages open as pictures that you go through like those in a CBZ. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
   doesn't keep what you read.
 - **Pictures from old Macs (PICT).** .pict and .pct files open on Windows, Linux and the Mac: photos, scans, screenshots,
   pictures that hold a JPEG, PNG or TIFF, and drawings with their lines, shapes, patterns and text, as QuickDraw drew them.
@@ -57,7 +57,9 @@ with any pre-release suffix carried only by the tag.
   file, so "Sunset" shows as the picture it is. An archive that's called only "Summer Pictures" is known as one when you open
   it from the file browser with All Files on. Blaze doesn't read StuffIt X (.sitx), Compact Pro, archives locked with a
   password or a few rare ways of packing, and says which it is. Nothing is unpacked to your disk.
-- **Page Up and Page Down turn the pages** of a PDF that you've opened with P.
+- **Page Up and Page Down turn the pages** of a PDF that you've opened with P. In the file browser its pages are called Page 1, Page 2 and so on, as in the
+  Thumbnails panel, and you can filter by the number.
+- **The arrow keys scroll smoothly** through books, Markdown and RTF while you hold them. Code and plain text move by whole lines.
 - **Flash and RealMedia films.** On the Mac and Linux, Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
   years of YouTube and RealPlayer. Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name, and opens on
   Windows, too.
@@ -89,6 +91,7 @@ with any pre-release suffix carried only by the tag.
 - Mac: RAW photos from newer cameras can be developed, with the system's own RAW support.
 - RAW portraits from newer Canon and Fuji cameras stand upright.
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
+- A video or song that breaks off in the middle plays as far as it goes. Some stopped a few seconds early, with an error from FFmpeg.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
 - The thumbnail strip no longer downloads photos from OneDrive or iCloud Drive that you haven't looked at. They have a cloud there

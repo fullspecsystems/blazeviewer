@@ -68,6 +68,8 @@ struct MarkdownPage: NSViewRepresentable {
     private var round = 0
     /// The arrows at the end of a book's page, and the letter whose room they have.
     private(set) var ways: BookWays?
+    private(set) var glide: CADisplayLink?
+    private var glideRest: CGFloat = 0
     private var waysAt: Int?
     /// The page isn't on the screen.
     private var away = false
@@ -219,6 +221,11 @@ struct MarkdownPage: NSViewRepresentable {
             loadNext()
         }
         setTheRest()
+        if glide == nil, core.page_glides() {
+            glide = displayLink(target: self, selector: #selector(glides))
+            glide?.add(to: .main, forMode: .common)
+            glides()
+        }
         let moves = core.text_page_moves()
         for i in stride(from: 0, to: moves.count - 1, by: 2) { move(moves[i], CGFloat(moves[i + 1])) }
     }
@@ -260,6 +267,20 @@ struct MarkdownPage: NSViewRepresentable {
     }
 
     // MARK: Moving
+
+    /// The next picture while an arrow key is down. On whole pixels, or the letters would be soft, and what's left goes to the one after it.
+    @objc func glides() {
+        let core = source.core
+        let pixel = 1 / (window?.backingScaleFactor ?? 2)
+        glideRest += CGFloat(core.page_glide()) * (look?.size ?? 15) * 1.5
+        let now = (glideRest / pixel).rounded(.towardZero) * pixel
+        if now != 0 { scroll(by: now) }
+        glideRest -= now
+        if away || !core.page_glides() {
+            glide?.invalidate()
+            (glide, glideRest) = (nil, 0)
+        }
+    }
 
     private func move(_ kind: Int32, _ n: CGFloat) {
         let line = (look?.size ?? 15) * 1.5
@@ -595,6 +616,23 @@ final class MarkdownText: NSTextView {
     weak var source: TextFileCore?
 
     override var acceptsFirstResponder: Bool { false }
+
+    /// The cursor over what lies on the page and isn't text. A text view sets its own with every movement, over its subviews as well, and the arrows of a book had the one
+    /// for text (the owner, 2027-01-02).
+    func cursor(at place: NSPoint) -> NSCursor? {
+        let ways = subviews.lazy.compactMap { $0 as? BookWays }.first { !$0.isHidden && $0.frame.contains(place) }
+        return ways.map { $0.cursor(at: convert(place, to: $0)) }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard let cursor = cursor(at: convert(event.locationInWindow, from: nil)) else { return super.mouseMoved(with: event) }
+        cursor.set()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard let cursor = cursor(at: convert(event.locationInWindow, from: nil)) else { return super.cursorUpdate(with: event) }
+        cursor.set()
+    }
 
     /// Whoever clicks here means this file from now on, and not the rows that are selected in Browse. Delete and Copy go by that.
     override func mouseDown(with event: NSEvent) {

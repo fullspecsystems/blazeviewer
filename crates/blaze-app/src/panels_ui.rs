@@ -180,6 +180,8 @@ pub enum PanelAction {
     TextFindClose,
     /// Whether capitals count, and whether it's an expression.
     TextFindHow(blaze_app_core::text_file::pattern::How),
+    /// An arrow below a book's page that's a photo: on, or back.
+    TurnBook(bool),
     /// A click on the switch between a file's sides (task #173).
     ShowSide(blaze_app_core::app_core_impl::text_forms::Side),
     /// Read the file's own subtitles, or what's heard.
@@ -540,6 +542,8 @@ pub struct PanelFrame {
     /// The switch between a file's picture or page and its source, and how far it has come or gone. The shell knows when it's there.
     pub sides: Option<sides::SideSwitch>,
     pub sides_fade: f32,
+    /// The book's page is a photo, and these are its arrows.
+    pub book: Option<book_bar::BookBar>,
     /// The photo on screen is selected (task #259).
     pub selected: bool,
     /// How many are selected, while the count leads to them (task #283).
@@ -694,6 +698,7 @@ impl PanelFrame {
             text_find: None,
             sides: None,
             sides_fade: 1.0,
+            book: book_bar::BookBar::of(core),
             selected: core.selected_here(),
             selected_count: Count::snapshot(core),
             door: core.door_card(),
@@ -929,6 +934,9 @@ pub fn build(
         Some(_) => photo.left() + EDGE + frame.pane_width,
         None => photo.left(),
     };
+    if let Some(it) = &frame.book {
+        book_bar::bar(ctx, photo, it, actions);
+    }
     if let Some(switch) = &frame.sides {
         let right = match frame.text_find {
             Some(_) => text_over::find_begins(left, corner.x),
@@ -1459,6 +1467,7 @@ const INFO_BAR_H: f32 = 4.0;
 /// extends above/below the 4 px track (the bar is a scrubber — task #79 follow-up).
 const INFO_BAR_KNOB_R: f32 = 4.5;
 const INFO_BAR_HIT_PAD: f32 = 6.0;
+pub mod book_bar;
 mod caption;
 mod date_pill;
 mod diz;

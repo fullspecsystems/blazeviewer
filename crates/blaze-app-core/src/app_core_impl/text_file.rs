@@ -47,7 +47,7 @@ pub struct TextViewing {
     places: HashMap<usize, u64>,
     /// The same for a book: which of its parts, and which page of that.
     book_places: HashMap<usize, (usize, usize)>,
-    places_of: u64,
+    pub(super) places_of: u64,
     /// Another number whenever there's something else to draw.
     seq: u64,
     /// Room in the window: lines, and columns without the one for line numbers.
@@ -67,6 +67,11 @@ pub struct TextViewing {
     /// A drawing that nobody had seen when it changed its side.
     pub(super) turning: Option<usize>,
     pub(super) moves: Vec<super::text_forms::PageMove>,
+    pub(super) glide: super::page_glide::PageGlide,
+    /// The item of a book whose page is becoming a photo, or an ordinary one again.
+    pub(super) turns: Option<usize>,
+    /// How high the bar with a book's arrows is below its photo, in pixels.
+    pub(super) book_bar: u32,
     /// How many pages were made.
     pub(super) pages: u64,
     pub(super) page_selected: bool,
@@ -382,13 +387,18 @@ impl AppCore {
     pub(super) fn tick_text_file(&mut self, now: Instant) -> Option<Instant> {
         let of = self.content_gen;
         let item = self.displayed_item.filter(|_| self.text_presented());
-        if self.open_text().map(|o| (o.item, o.of)) != item.map(|i| (i, of)) {
+        let stays = self.book_stays_open();
+        if !stays && self.open_text().map(|o| (o.item, o.of)) != item.map(|i| (i, of)) {
             self.close_text();
             if let Some(item) = item {
                 self.open_text_file(item);
             }
             self.text_changed();
             self.emit_panels_changed();
+            self.follow_book_bar();
+        }
+        if self.book_shows_a_photo() {
+            return self.tick_book().then(|| now + Duration::from_millis(2));
         }
         if self.held_nav().is_none() {
             let open = self.text_view.open.as_ref()?;
@@ -614,7 +624,12 @@ impl AppCore {
 
     /// The keys that move through a text. Up, Down and Page Up and Down would pan a photo or change the folder, and Home and End go to
     /// the first and last photo.
-    pub(super) fn text_key(&mut self, key: BlazeKey, mods: contract::Modifiers) -> bool {
+    pub(super) fn text_key(
+        &mut self,
+        key: BlazeKey,
+        mods: contract::Modifiers,
+        repeat: bool,
+    ) -> bool {
         // Ctrl with Home and End is what most programs have for the ends of a text. Home and End alone do the same here.
         let ends = matches!(key, BlazeKey::Home | BlazeKey::End);
         let plain = mods == contract::Modifiers::NONE || ends && mods == contract::Modifiers::CTRL;
@@ -623,14 +638,17 @@ impl AppCore {
         }
         if self.text_page().is_some() {
             let to = match key {
-                BlazeKey::ArrowUp => PageMove::Lines(-1),
-                BlazeKey::ArrowDown => PageMove::Lines(1),
+                BlazeKey::ArrowUp | BlazeKey::ArrowDown => {
+                    self.glide_press(key, key == BlazeKey::ArrowDown, repeat);
+                    return true;
+                }
                 BlazeKey::PageUp => PageMove::Pages(-1),
                 BlazeKey::PageDown => PageMove::Pages(1),
                 BlazeKey::Home => PageMove::Top,
                 BlazeKey::End => PageMove::End,
                 _ => return false,
             };
+            self.glide_stop();
             self.move_page(to);
             return true;
         }

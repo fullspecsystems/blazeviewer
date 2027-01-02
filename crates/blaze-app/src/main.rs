@@ -1998,8 +1998,9 @@ impl App {
             // The info line's playback bar (a live video) is a scrubber — route pointer
             // events so clicks/drags on it reach egui (it only consumes events over the pill).
             || self.video_bar_interactive()
-            // The switch between a file's sides (task #173).
+            // The switch between a file's sides (task #173), and a book's arrows.
             || self.sides_shown.is_some()
+            || self.core.book_shows_a_photo()
             // The Linux windowed menu bar is interactive — route its clicks to egui (egui only
             // consumes a click actually over the bar/dropdown, so the photo stays pannable).
             || self.menu_bar_visible()
@@ -2346,7 +2347,7 @@ impl App {
         if self.told_own_drives.replace(drives) != Some(drives) {
             self.core.browse_may_offer_in(browse_places::own_drives());
         }
-        if self.content_insets_px() != self.core.content_insets {
+        if self.content_insets_px() != self.core.host_insets() {
             self.refresh_chrome_inset();
         }
         // The egui pane's field for a name opens when the core says somebody wants to type one (task #360); the native
@@ -2538,7 +2539,7 @@ impl App {
     /// swap the plan calls for. No-op when the inset is unchanged (the common settings edit).
     fn refresh_chrome_inset(&mut self) {
         let insets = self.content_insets_px();
-        if self.core.content_insets != insets {
+        if self.core.host_insets() != insets {
             self.core.set_content_insets(insets);
             // Re-push the current view so the renderer rebuilds the photo quad against the new
             // content region (the setter only stores the inset; `render` reuses the cached
@@ -2616,6 +2617,7 @@ impl App {
             || self.text_said().is_some()
             || self.text_find.shown && self.text_is_shown()
             || self.sides_shown.is_some()
+            || self.core.book_shows_a_photo()
             || self.side_fade.fading_out()
             // A screen reader has its words from there.
             || self.text_read().is_some()
@@ -3567,6 +3569,7 @@ impl App {
             A::TextFindClose => self.close_finder(),
             A::TextFindHow(how) => self.find_by(how),
             A::ShowSide(side) => self.core.show_side(side),
+            A::TurnBook(on) => _ = self.core.book_turn(on),
             A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),
             // The Describe tab's "Ask" button opens the ask-a-question dialog
@@ -3750,7 +3753,7 @@ impl App {
         // for the new size/DPI/mode before the redraw below picks up the new geometry — keeps the
         // photo below the in-client chrome.
         let insets = self.content_insets_px();
-        if insets != self.core.content_insets {
+        if insets != self.core.host_insets() {
             // Browse's width goes with the window's: the photo is fitted again to the room it leaves (task #260), which
             // the resize above measured with the old insets.
             self.core.set_content_insets(insets);

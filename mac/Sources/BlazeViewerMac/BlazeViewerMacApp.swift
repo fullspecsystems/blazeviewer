@@ -483,6 +483,17 @@ struct ContentView: View {
                     }
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let ways = model.bookWays {
+                    BookBar(ways: ways, page: model.videoLetterboxCGColor) { model.turnBook($0) }
+                        .frame(maxWidth: 520)
+                        .frame(height: BookWays.height)
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 12)
+                        .ignoresSafeArea()
+                        .transition(.identity)
+                }
+            }
             .overlay(alignment: .top) {
                 SourceSwitchLayer(model: model, edge: edge, aside: model.textFinder.shown && contentSize.width < SourceSwitchLayer.besideFind(model.fileSides))
                     .ignoresSafeArea()
