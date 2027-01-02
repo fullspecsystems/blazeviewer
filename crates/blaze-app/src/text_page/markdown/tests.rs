@@ -221,6 +221,23 @@ fn a_link_leads_to_a_heading_of_the_page() {
     assert_eq!(b.page.top, (0, 0));
 }
 
+/// In a book, links lead to blocks. A table or a program is one block and many pieces.
+#[test]
+fn a_link_leads_to_a_block_of_the_page() {
+    let Some(mut b) = bench(TEXT, 1600.0, 60.0) else {
+        return;
+    };
+    let blocks = markdown::page(TEXT).unwrap().blocks.len();
+    assert_eq!(b.page.sheet.starts.len(), blocks);
+    let last = b.page.sheet.pieces.len() - 1;
+    assert_eq!(b.page.sheet.starts[blocks - 1], last);
+    b.page.go_to_block(&mut b.font, 2);
+    assert_eq!(b.page.sheet.pieces[b.page.top.0].text, "one");
+    // One that isn't there leads nowhere.
+    b.page.go_to_block(&mut b.font, 1000);
+    assert_eq!(b.page.sheet.pieces[b.page.top.0].text, "one");
+}
+
 /// Another size or width of the window leaves the same words on top.
 #[test]
 fn the_same_words_stay_on_top() {

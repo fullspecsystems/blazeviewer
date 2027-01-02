@@ -902,6 +902,12 @@ impl TextPage {
         }
     }
 
+    pub fn go_to_block(&mut self, block: usize) {
+        if let Some(font) = self.fonts.pages() {
+            self.markdown.go_to_block(font, block);
+        }
+    }
+
     /// Where the field in the corner looks for its words.
     pub fn looker<'a>(&'a mut self, core: &'a mut AppCore) -> Looker<'a> {
         match self.fonts.pages().filter(|_| self.markdown.is_on()) {

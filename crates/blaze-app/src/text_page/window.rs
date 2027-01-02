@@ -248,6 +248,11 @@ impl App {
                     page.go_to(&heading);
                 }
             }
+            Leads::Block(n) => {
+                if let Some(page) = self.text_page.as_mut() {
+                    page.go_to_block(n);
+                }
+            }
             Leads::File(_) | Leads::Nowhere => {}
         }
         if let Some(window) = &self.window {

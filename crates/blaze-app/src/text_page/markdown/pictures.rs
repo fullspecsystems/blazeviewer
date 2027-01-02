@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
 
 use blaze_app_core::text_file::markdown;
 use blaze_decode::{DecodedImage, FitBox, PixelFormat};
@@ -134,6 +135,17 @@ impl Made {
             self.pixels = ((self.pixels.0 / 2).max(1), (self.pixels.1 / 2).max(1));
         }
     }
+}
+
+/// Where a picture of the page comes from.
+pub enum Source {
+    /// A file in the page's folder.
+    File(PathBuf),
+    /// It was in a book, and it's in memory. With its name there.
+    Bytes(String, Arc<Vec<u8>>),
+    /// It's on its way out of the book, and the page is looked at again once it's here.
+    Soon,
+    Nowhere,
 }
 
 /// Why there's no picture.
@@ -350,34 +362,44 @@ impl Pictures {
         away.into_iter().take_while(goes).collect()
     }
 
-    /// Ask for the next one, if none is coming. `path`: where it is, if it's one that may be shown.
+    /// Ask for the next one, if none is coming. `find`: where it is, if it's one that may be shown.
     pub fn ask(
         &mut self,
         screen: &Range<usize>,
         folder: Option<&Path>,
-        path: impl Fn(&str) -> Option<PathBuf>,
+        mut find: impl FnMut(&str) -> Source,
         wake: &Wake,
     ) {
-        let Some(folder) = folder else { return };
         if self.coming.is_some() {
             return;
         }
         for n in self.wanted(screen, MOST) {
+            let source = find(&self.files[n].link);
+            if matches!(source, Source::Soon) {
+                return;
+            }
             let file = &mut self.files[n];
             file.stale = false;
             if !matches!(file.state, State::Here(_)) {
                 file.state = State::Asked;
             }
-            let Some(file) = path(&file.link) else {
-                continue;
+            let (fetch, scale) = (file.fetch, self.scale);
+            let read: Box<dyn FnOnce() -> Result<Made, Not> + Send> = match (source, folder) {
+                (Source::File(file), Some(folder)) => {
+                    let folder = folder.to_path_buf();
+                    Box::new(move || read(&folder, &file, scale, fetch))
+                }
+                (Source::Bytes(name, bytes), _) => {
+                    Box::new(move || decode(&Input::Bytes(&name, &bytes), scale).ok_or(Not::Shown))
+                }
+                _ => continue,
             };
             let (give, made) = std::sync::mpsc::channel();
-            let (folder, wake, scale) = (folder.to_path_buf(), wake.clone(), self.scale);
-            let fetch = self.files[n].fetch;
+            let wake = wake.clone();
             let started = std::thread::Builder::new()
                 .name("text-picture".into())
                 .spawn(move || {
-                    let _ = give.send(read(&folder, &file, scale, fetch));
+                    let _ = give.send(read());
                     wake();
                 });
             if started.is_ok() {
@@ -414,21 +436,43 @@ fn read(folder: &Path, file: &Path, scale: f32, fetch: bool) -> Result<Made, Not
     if !fetch && !is_here(file, &about) {
         return Err(Not::Here);
     }
-    decode(file, scale).ok_or(Not::Shown)
+    decode(&Input::File(file), scale).ok_or(Not::Shown)
 }
 
-fn decode(file: &Path, scale: f32) -> Option<Made> {
+enum Input<'a> {
+    File(&'a Path),
+    Bytes(&'a str, &'a [u8]),
+}
+
+impl Input<'_> {
+    fn decode(&self, fit: Option<FitBox>) -> Option<DecodedImage> {
+        match self {
+            Input::File(file) => blaze_decode::decode_image_file(file, fit, false),
+            Input::Bytes(name, bytes) => blaze_decode::decode_named_bytes(name, bytes, fit, false),
+        }
+        .ok()
+    }
+
+    fn ending(&self) -> &str {
+        let name = match self {
+            Input::File(file) => file,
+            Input::Bytes(name, _) => Path::new(name),
+        };
+        name.extension().and_then(|e| e.to_str()).unwrap_or("")
+    }
+}
+
+fn decode(file: &Input, scale: f32) -> Option<Made> {
     let open = |wide: u32, high: u32| {
         let fit = FitBox {
             max_width: wide,
             max_height: high,
         };
-        blaze_decode::decode_image_file(file, Some(fit), false).ok()
+        file.decode(Some(fit))
     };
     // A drawing would fill any room. It's as large as it says, in points.
-    let kind = file.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if blaze_decode::is_drawn_to_fit(kind) {
-        let own = blaze_decode::decode_image_file(file, None, false).ok()?;
+    if blaze_decode::is_drawn_to_fit(file.ending()) {
+        let own = file.decode(None)?;
         let pixels = |n: u32| ((n as f32 * scale).round() as u32).clamp(1, SIDE);
         return made(open(pixels(own.width), pixels(own.height))?, true);
     }
@@ -534,6 +578,30 @@ mod tests {
         assert!(wanted.is_empty(), "3 screens and 2000 away");
     }
 
+    /// A book's picture comes out of the book first. Then it's read like any other, and no folder is needed for it.
+    #[test]
+    fn a_books_picture_waits_for_its_bytes() {
+        let mut pictures = Pictures::new([(0..10, "book:a.svg")].into_iter());
+        pictures.at_scale(1.0);
+        let wake: Wake = Arc::new(|| ());
+        pictures.ask(&(0..100), None, |_| Source::Soon, &wake);
+        assert!(pictures.coming.is_none());
+        assert_eq!(pictures.files[0].state, State::New, "it's asked for again");
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10"/></svg>"#;
+        let bytes = Arc::new(svg.to_vec());
+        let here = |_: &str| Source::Bytes("a.svg".into(), Arc::clone(&bytes));
+        pictures.ask(&(0..100), None, here, &wake);
+        let begun = std::time::Instant::now();
+        let got = loop {
+            if let Some(got) = pictures.take() {
+                break got;
+            }
+            assert!(begun.elapsed().as_secs() < 20, "it never came");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert_eq!(got.unwrap().1.size, (20, 10));
+    }
+
     /// Each address is looked at once, and only near the screen: a list of badges can have thousands that nothing may be fetched for.
     #[test]
     fn thousands_from_servers_take_no_time() {
@@ -544,7 +612,7 @@ mod tests {
         let asked = std::cell::RefCell::new(HashSet::new());
         let path = |link: &str| {
             assert!(asked.borrow_mut().insert(link.to_string()), "{link}: twice");
-            None
+            Source::Nowhere
         };
         let wake: Wake = std::sync::Arc::new(|| ());
         let started = std::time::Instant::now();

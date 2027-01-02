@@ -8664,6 +8664,10 @@ mod ffi {
         // Where the host goes: "#heading", an address, or "" for nowhere.
         fn text_follow_link(&mut self, link: &str) -> String;
         fn text_page_picture(&self, link: &str) -> String;
+        fn book_has_picture(&mut self, link: &str) -> u8;
+        fn book_picture(&mut self, link: &str) -> Vec<u8>;
+        fn book_turn(&mut self, on: bool) -> bool;
+        fn page_begins(&self) -> i64;
         fn text_page_folder(&self) -> String;
         // 0: the file only has its source, which is on the screen, 1, or not, 2.
         fn text_shows_source(&self) -> u8;

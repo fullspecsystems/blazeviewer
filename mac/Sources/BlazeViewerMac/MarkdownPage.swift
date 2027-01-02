@@ -49,6 +49,7 @@ struct MarkdownPage: NSViewRepresentable {
     private var look: MarkdownLook?
     private var blocks: [MarkdownBlocks.Block] = []
     private var anchors: [String: Int] = [:]
+    private var starts: [Int] = []
     /// Where somebody was in each file, as a letter of its page. For as long as Blaze runs.
     private var places: [String: Int] = [:]
     private var key = ""
@@ -176,7 +177,7 @@ struct MarkdownPage: NSViewRepresentable {
             if !same { onTop = places[key] ?? 0 }
             (number, self.look) = (now, look)
             let page = MarkdownSetter(look).set(blocks)
-            anchors = page.anchors
+            (anchors, starts) = (page.anchors, page.starts)
             settles = true
             text.textStorage?.setAttributedString(page.text)
             settles = false
@@ -187,6 +188,15 @@ struct MarkdownPage: NSViewRepresentable {
             needsLayout = true
             layoutSubtreeIfNeeded()
             keepingPlace {}
+            // In a book somebody comes to a page from another one.
+            if !same {
+                switch core.page_begins() {
+                case -1: break
+                case -2: (onTop, _) = (0, scroll(to: 0))
+                case -3: scroll(to: .greatestFiniteMagnitude)
+                case let block: show(letter: starts.indices.contains(Int(block)) ? starts[Int(block)] : 0, atTop: true)
+                }
+            }
             if !looksFor.isEmpty { find(looksFor) }
             loadPictures(page.pictures)
         }
@@ -205,7 +215,11 @@ struct MarkdownPage: NSViewRepresentable {
         let line = (look?.size ?? 15) * 1.5
         switch kind {
         case 0: scroll(by: 3 * n * line)
-        case 1: scroll(by: n * (scroll.frame.height - 2 * line))
+        case 1:
+            // At the end of a page, a book goes on with the next one.
+            let was = scroll.contentView.bounds.minY
+            scroll(by: n * (scroll.frame.height - 2 * line))
+            if abs(scroll.contentView.bounds.minY - was) < 1 { _ = source.core.book_turn(n > 0) }
         case 2: scroll(to: 0)
         case 3: scroll(to: .greatestFiniteMagnitude)
         case 4: text.selectAll(nil)
@@ -257,7 +271,9 @@ struct MarkdownPage: NSViewRepresentable {
     func textView(_ view: NSTextView, clickedOnLink link: Any, at index: Int) -> Bool {
         guard let link = link as? String else { return true }
         let to = source.core.text_follow_link(link).toString()
-        if let heading = anchors[String(to.dropFirst())], to.hasPrefix("#") {
+        if to.hasPrefix("#¶"), let block = Int(to.dropFirst(2)), starts.indices.contains(block) {
+            show(letter: starts[block], atTop: true)
+        } else if let heading = anchors[String(to.dropFirst())], to.hasPrefix("#") {
             show(letter: heading, atTop: true)
         } else if !to.isEmpty, !to.hasPrefix("#"), let url = URL(string: to) ?? URL(string: to.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? "") {
             NSWorkspace.shared.open(url)
@@ -347,12 +363,24 @@ struct MarkdownPage: NSViewRepresentable {
         guard let n = MarkdownPicture.next(pictures, screen) else { return }
         let was = pictures[n].state
         pictures[n].state = .asked
-        let file = URL(filePath: pictures[n].path, directoryHint: .notDirectory)
+        let path = pictures[n].path
+        let file = URL(filePath: path, directoryHint: .notDirectory)
         loading = Task { [weak self, folder] in
-            let image = await Task.detached(priority: .utility) { Self.picture(file, folder, 1600) }.value
+            var image: CGImage?
+            if path.hasPrefix("book:") {
+                // The core takes it out of the book on a worker.
+                while !Task.isCancelled, self?.source.core.book_has_picture(path) == 0 {
+                    self?.source.kick()
+                    try? await Task.sleep(for: .milliseconds(8))
+                }
+                let bytes = Task.isCancelled ? Data() : Data(self?.source.core.book_picture(path).map { $0 } ?? [UInt8]())
+                image = await Task.detached(priority: .utility) { Self.picture(bytes, 1600) }.value
+            } else {
+                image = await Task.detached(priority: .utility) { Self.picture(file, folder, 1600) }.value
+            }
             guard let self else { return }
             // Somebody has left the page meanwhile.
-            if Task.isCancelled { return putBack(n, file, was) }
+            if Task.isCancelled { return putBack(n, path, was) }
             loading = nil
             if let image { put(image, n) }
             MarkdownPicture.tooMany(pictures, screen).forEach(drop)
@@ -360,8 +388,8 @@ struct MarkdownPage: NSViewRepresentable {
         }
     }
 
-    private func putBack(_ n: Int, _ file: URL, _ was: MarkdownPicture.State) {
-        if pictures.indices.contains(n), pictures[n].path == file.path, pictures[n].state == .asked { pictures[n].state = was }
+    private func putBack(_ n: Int, _ path: String, _ was: MarkdownPicture.State) {
+        if pictures.indices.contains(n), pictures[n].path == path, pictures[n].state == .asked { pictures[n].state = was }
     }
 
     /// A file of a few megabytes can say that it has a billion pixels, and they'd all be made for the small picture.
@@ -374,8 +402,18 @@ struct MarkdownPage: NSViewRepresentable {
     private nonisolated static func picture(_ file: URL, _ folder: String, _ most: Int) -> CGImage? {
         guard page_picture_is_inside(folder, file.path), let size = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .ubiquitousItemDownloadingStatusKey]),
             size.isRegularFile == true, size.fileSize ?? 0 < 50 << 20, size.ubiquitousItemDownloadingStatus != .notDownloaded,
-            let source = CGImageSourceCreateWithURL(file as CFURL, nil), isOfUsualSize(source)
+            let source = CGImageSourceCreateWithURL(file as CFURL, nil)
         else { return nil }
+        return small(source, most)
+    }
+
+    /// One of a book, which is in memory and never on the disk.
+    nonisolated static func picture(_ bytes: Data, _ most: Int) -> CGImage? {
+        CGImageSourceCreateWithData(bytes as CFData, nil).flatMap { small($0, most) }
+    }
+
+    private nonisolated static func small(_ source: CGImageSource, _ most: Int) -> CGImage? {
+        guard isOfUsualSize(source) else { return nil }
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: most, kCGImageSourceShouldCacheImmediately: true,

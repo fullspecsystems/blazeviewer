@@ -300,6 +300,8 @@ impl AppCoreHandle {
         match self.core.follow_link(link) {
             Leads::Out(address) => address,
             Leads::Here(heading) => format!("#{heading}"),
+            // No web address and no heading looks like that.
+            Leads::Block(n) => format!("#\u{b6}{n}"),
             Leads::File(_) | Leads::Nowhere => String::new(),
         }
     }
@@ -310,9 +312,45 @@ impl AppCoreHandle {
         folder.map_or(String::new(), |f| f.to_string_lossy().into_owned())
     }
 
+    /// A picture of the page: a file on the disk, or the link itself if it's in a book ([`Self::book_picture`]).
     pub(crate) fn text_page_picture(&self, link: &str) -> String {
+        if link.starts_with(blaze_app_core::book::INSIDE) {
+            return link.to_string();
+        }
         let file = self.core.page_picture(link);
         file.map_or(String::new(), |f| f.to_string_lossy().into_owned())
+    }
+
+    /// Whether the book has this picture: 0 if it's on its way, 1 once it's here, and 2 if there's none.
+    pub(crate) fn book_has_picture(&mut self, link: &str) -> u8 {
+        self.core.now = Instant::now();
+        match self.core.book_picture(link) {
+            None => 0,
+            Some(Some(_)) => 1,
+            Some(None) => 2,
+        }
+    }
+
+    pub(crate) fn book_picture(&mut self, link: &str) -> Vec<u8> {
+        let bytes = self.core.book_picture(link).flatten();
+        bytes.map_or(Vec::new(), |b| b.to_vec())
+    }
+
+    /// On to the next page of the book, or back. Returns whether there is one.
+    pub(crate) fn book_turn(&mut self, on: bool) -> bool {
+        self.core.now = Instant::now();
+        self.core.book_turn(on)
+    }
+
+    /// Where the page on the screen begins: -1 where somebody was in it, -2 at its top, -3 at its end, or the number of a block.
+    pub(crate) fn page_begins(&self) -> i64 {
+        use blaze_app_core::app_core_impl::book::Begins;
+        match self.core.page_begins() {
+            Begins::Own => -1,
+            Begins::Top => -2,
+            Begins::End => -3,
+            Begins::Block(n) => n as i64,
+        }
     }
 
     pub(crate) fn text_shows_source(&self) -> u8 {

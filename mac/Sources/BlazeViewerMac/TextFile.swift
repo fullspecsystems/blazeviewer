@@ -710,6 +710,9 @@ final class TextTroubleView: NSView {
         model?.kick()
     }
 
+    /// The core has something to do for the page.
+    func kick() { model?.kick() }
+
     func moved() {
         model?.kick()
         model?.textFile?.follow()

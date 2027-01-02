@@ -561,6 +561,82 @@ import XCTest
         XCTAssertEqual(page.pictures[0].state, .here(bytes))
     }
 
+    /// One of the made-up books that the core's tests use.
+    private func book(_ name: String, size: NSSize = NSSize(width: 900, height: 700)) throws -> MarkdownView {
+        let books = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../crates/blaze-app-core/tests/fixtures/books").standardizedFileURL
+        let file = folder.appending(path: name + ".epub")
+        try FileManager.default.copyItem(at: books.appending(path: name + ".epub"), to: file)
+        core = AppCoreHandle(UInt32(size.width), UInt32(size.height), 2)
+        source = TextFileCore(core: core, model: nil)
+        view = TextFileView(source: source)
+        core.open_path(file.path)
+        try settle { core.text_page_number() != 0 }
+        let page = MarkdownView(source: source)
+        page.frame = NSRect(origin: .zero, size: size)
+        page.follow()
+        page.layoutSubtreeIfNeeded()
+        return page
+    }
+
+    private func turned(_ page: MarkdownView, from number: UInt64) throws {
+        try settle { core.text_page_number() != number }
+        page.follow()
+    }
+
+    /// Page Down at the end of a part goes on with the next one, and Page Up at its beginning goes back to the end of the one before.
+    func testABookGoesOnAtTheEndOfAPage() throws {
+        let page = try book("everything", size: NSSize(width: 900, height: 300))
+        let first = page.text.string
+        XCTAssertTrue(first.contains("Next ›"))
+        XCTAssertFalse(first.contains("‹ Back"))
+        var number = core.text_page_number()
+        for _ in 0..<60 where core.text_page_number() == number {
+            core.key_down("PageDown", false, false, false, false, false)
+            page.follow()
+            try settle()
+        }
+        XCTAssertNotEqual(core.text_page_number(), number, "it stays at the end of the first part")
+        page.follow()
+        XCTAssertTrue(page.text.string.contains("‹ Back"))
+        let sight = { page.text.enclosingScrollView!.contentView.bounds }
+        XCTAssertEqual(sight().minY, 0, "the next part begins at its top")
+        number = core.text_page_number()
+        core.key_down("PageUp", false, false, false, false, false)
+        page.follow()
+        try turned(page, from: number)
+        XCTAssertEqual(page.text.string, first)
+        XCTAssertEqual(sight().maxY, page.text.frame.maxY, accuracy: 2, "whoever goes back is at the end")
+    }
+
+    func testTheLinksOfABook() throws {
+        let page = try book("everything", size: NSSize(width: 900, height: 300))
+        let words = page.text.string as NSString
+        let number = core.text_page_number()
+        let link = page.text.textStorage?.attribute(.link, at: words.range(of: "a place in it").location, effectiveRange: nil)
+        XCTAssertNil(page.text.textStorage?.attribute(.toolTip, at: words.range(of: "a place in it").location, effectiveRange: nil), "where it leads in the book says nothing")
+        XCTAssertTrue(page.textView(page.text, clickedOnLink: try XCTUnwrap(link), at: 0))
+        try turned(page, from: number)
+        let there = (page.text.string as NSString).range(of: "Here is the place.")
+        XCTAssertNotEqual(there.location, NSNotFound)
+        let box = page.text.firstRect(forCharacterRange: there, actualRange: nil)
+        XCTAssertGreaterThan(box.height, 0)
+        XCTAssertGreaterThanOrEqual(core.page_begins(), 0, "it begins at a block")
+    }
+
+    func testABookBringsItsPictures() throws {
+        let page = try book("everything")
+        XCTAssertFalse(page.pictures.isEmpty)
+        let end = Date(timeIntervalSinceNow: 20)
+        while page.pictures.contains(where: { $0.state == .new || $0.state == .asked }), Date() < end {
+            core.tick()
+            while core.next_effect() != nil {}
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        guard case .here(let bytes) = page.pictures[0].state else { return XCTFail("\(page.pictures[0].state)") }
+        XCTAssertGreaterThan(bytes, 0)
+        XCTAssertNil(MarkdownView.picture(Data("no picture".utf8), 1600))
+    }
+
     func testAPageIsSearchedAndCopied() throws {
         let page = try page("a.md", "One\\\ntwo\n\n" + String(repeating: "more words\n\n", count: 200) + "Needle and needle\n")
         page.find("needle")

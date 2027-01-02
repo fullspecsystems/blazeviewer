@@ -107,6 +107,8 @@ pub struct Sheet {
     pub pictures: Vec<Picture>,
     /// The piece of each heading, by the name that links have for it.
     pub anchors: HashMap<String, usize>,
+    /// The piece where each block of the page begins.
+    pub starts: Vec<usize>,
     /// How many letters come before each piece, and at the end, how many there are.
     pub before: Vec<usize>,
 }
@@ -123,6 +125,7 @@ impl Sheet {
         let mut sheet = Sheet::default();
         for (n, block) in page.blocks.iter().enumerate() {
             let next = page.blocks.get(n + 1);
+            sheet.starts.push(sheet.pieces.len());
             let plain = Piece {
                 shape: Shape::Words,
                 text: String::new(),

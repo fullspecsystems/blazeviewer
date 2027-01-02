@@ -14,8 +14,10 @@ mod spoken;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use blaze_app_core::app_core_impl::book::Begins;
 use blaze_app_core::app_core_impl::text_file::TextSearch;
 use blaze_app_core::app_core_impl::text_forms::PageMove;
+use blaze_app_core::book::INSIDE;
 use blaze_app_core::contract::{ClipboardPayload, CoreEffect};
 use blaze_app_core::text_file::pattern::{self, How};
 use blaze_app_core::AppCore;
@@ -25,7 +27,7 @@ use egui::{pos2, Pos2, Rect, TextureId};
 use super::fonts::Opened;
 use super::Wake;
 use lay::{Cache, Look, Set};
-use pictures::{Made, Pictures};
+use pictures::{Made, Pictures, Source};
 use roll::Roll;
 use sheet::{Sheet, PICTURE};
 
@@ -117,14 +119,22 @@ impl Markdown {
         wake: &Wake,
     ) -> bool {
         let number = core.text_page_number();
-        let mut place = None;
+        let (mut place, mut at_the_end) = (None, false);
         if number != self.number {
             self.forget();
             self.key = core.text_page_key();
             self.sheet = core.text_page().map(|p| Sheet::of(p)).unwrap_or_default();
             self.number = number;
             self.pictures = Pictures::new(self.sheet.all_pictures());
-            place = Some(self.places.get(&self.key).copied().unwrap_or_default());
+            let was = || self.places.get(&self.key).copied().unwrap_or_default();
+            // In a book somebody comes to a page from another one.
+            let begins = core.page_begins();
+            at_the_end = begins == Begins::End;
+            place = Some(match begins {
+                Begins::Own => was(),
+                Begins::Top | Begins::End => (0, 0),
+                Begins::Block(n) => (self.sheet.starts.get(n).copied().unwrap_or(0), 0),
+            });
             self.look = None;
         }
         let size = (core.settings.text_size * 1.15).round();
@@ -139,6 +149,9 @@ impl Markdown {
         }
         if let Some(place) = place {
             self.show(font, place, true);
+            if at_the_end {
+                self.go_to_the_end(font);
+            }
         }
         self.obey(core, font);
         self.follow_pictures(core, font, wake);
@@ -221,7 +234,15 @@ impl Markdown {
         let page = (look.page.height() - 2.0 * line).max(line);
         match to {
             PageMove::Lines(n) => self.by(font, 3.0 * n as f32 * line),
-            PageMove::Pages(n) => self.by(font, n as f32 * page),
+            PageMove::Pages(n) => {
+                // At the end of a page, a book goes on with the next one.
+                let was = (self.roll.at, self.roll.off);
+                self.by(font, n as f32 * page);
+                let (at, off) = (self.roll.at, self.roll.off);
+                if at == was.0 && (off - was.1).abs() < 1.0 {
+                    core.book_turn(n > 0);
+                }
+            }
             PageMove::Top => self.show(font, (0, 0), true),
             PageMove::End => self.go_to_the_end(font),
             PageMove::SelectAll => {
@@ -291,7 +312,7 @@ impl Markdown {
 
     // --- pictures ----------------------------------------------------------------------------------------------------
 
-    fn follow_pictures(&mut self, core: &AppCore, font: &mut Opened, wake: &Wake) {
+    fn follow_pictures(&mut self, core: &mut AppCore, font: &mut Opened, wake: &Wake) {
         let Some(look) = self.look.filter(|_| !self.sheet.pictures.is_empty()) else {
             return;
         };
@@ -322,8 +343,20 @@ impl Markdown {
             self.gone.extend(self.textures.remove(&n).map(|t| t.id));
             self.come.retain(|(m, _)| *m != n);
         }
-        let path = |link: &str| core.page_picture(link);
-        (self.pictures).ask(&screen, core.page_folder(), path, wake);
+        let folder = core.page_folder().map(|f| f.to_path_buf());
+        let find = |link: &str| {
+            let Some(name) = link.strip_prefix(INSIDE) else {
+                return core
+                    .page_picture(link)
+                    .map_or(Source::Nowhere, Source::File);
+            };
+            match core.book_picture(link) {
+                None => Source::Soon,
+                Some(Some(bytes)) => Source::Bytes(name.to_string(), bytes),
+                Some(None) => Source::Nowhere,
+            }
+        };
+        (self.pictures).ask(&screen, folder.as_deref(), find, wake);
     }
 
     /// The picture that has come, and whether it has another size than before. The page is drawn again for each one: a sharper one of the
@@ -405,7 +438,11 @@ impl Markdown {
 
     /// A link's address shows after a moment. Returns when.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
-        let hover = self.hover.as_mut().filter(|h| !h.says)?;
+        // Where a link leads in a book says nothing to anybody.
+        let links = &self.sheet.links;
+        let inside = |n: u32| links.get(n as usize).is_some_and(|l| l.starts_with(INSIDE));
+        let says = |h: &Hover| !h.says && !matches!(h.click, Click::Link(n) if inside(n));
+        let hover = self.hover.as_mut().filter(|h| says(h))?;
         let when = hover.since + WAIT;
         if now < when {
             return Some(when);
@@ -496,6 +533,13 @@ impl Markdown {
     /// The button that went down on a link won't come up there.
     pub fn cancel(&mut self) {
         self.pressed = None;
+    }
+
+    /// A link leads to this block of the page.
+    pub fn go_to_block(&mut self, font: &mut Opened, block: usize) {
+        if let Some(piece) = self.sheet.starts.get(block).copied() {
+            self.show(font, (piece, 0), true);
+        }
     }
 
     /// A link leads to this heading.

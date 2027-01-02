@@ -10,10 +10,13 @@ use super::*;
 use crate::book::html::Place as Spot;
 use crate::book::shelf::{Came, Shelf};
 use crate::book::{Book, Trouble, INSIDE};
-use crate::text_file::markdown::{Leads, Page};
+use crate::text_file::markdown::{Block, Kind, Leads, Page, Run};
 use crate::text_file::session::{Input, Session};
 use crate::text_file::view::View;
 
+/// The links at the end of a page. No file of a book is called that, as its name would come without `#`.
+const NEXT: &str = "book:next";
+const BACK: &str = "book:back";
 /// All pictures of a page that are kept.
 const MOST_IN_ALL: usize = 256 << 20;
 
@@ -89,6 +92,47 @@ impl Reading {
     }
 }
 
+impl Reading {
+    /// "Part 2 of 12".
+    fn says(&self) -> Option<String> {
+        let all = self.book.as_ref()?.parts.len();
+        let number = crate::words::number;
+        (all > 1).then(|| format!("Part {} of {}", number(self.part + 1), number(all)))
+    }
+
+    /// The page with a line at its end that leads on, for whoever reads with a mouse.
+    fn with_ways_on(&self, page: &Arc<Page>) -> Arc<Page> {
+        let parts = self.book.as_ref().map_or(0, |b| b.parts.len());
+        let back = self.page > 0 || self.part > 0;
+        let next = self.page + 1 < self.pages.len() || self.part + 1 < parts;
+        if !back && !next {
+            return Arc::clone(page);
+        }
+        let run = |text: &str, link: &str| Run {
+            text: text.into(),
+            link: link.into(),
+            ..Run::default()
+        };
+        let mut line = Vec::new();
+        if back {
+            line.extend([run("‹ Back", BACK), run("   ", "")]);
+        }
+        line.extend(self.says().map(|says| run(&says, "")));
+        if next {
+            line.extend([run("   ", ""), run("Next ›", NEXT)]);
+        }
+        let block = |kind, words| Block {
+            kind,
+            words,
+            ..Block::default()
+        };
+        let mut page = Page::clone(page);
+        page.blocks.push(block(Kind::Rule, Vec::new()));
+        page.blocks.push(block(Kind::Paragraph, line));
+        Arc::new(page)
+    }
+}
+
 /// Whether the file is a book that Blaze reads, by its name.
 pub(super) fn is_book(name: &str) -> bool {
     crate::text_file::names::is_book(name)
@@ -149,10 +193,7 @@ impl AppCore {
 
     /// "Part 2 of 12". A part is a file of the book and not always a chapter.
     pub fn book_says(&self) -> Option<String> {
-        let reading = self.reading()?;
-        let all = reading.book.as_ref()?.parts.len();
-        let number = crate::words::number;
-        (all > 1).then(|| format!("Part {} of {}", number(reading.part + 1), number(all)))
+        self.reading()?.says()
     }
 
     /// Where the page on the screen begins, for the host that draws it.
@@ -209,6 +250,10 @@ impl AppCore {
     /// A link that leads to another place in the book. Returns where the host goes: a block of the page that it has already, or nowhere, as the
     /// other page comes by itself.
     pub(super) fn follow_in_book(&mut self, link: &str) -> Option<Leads> {
+        if link == NEXT || link == BACK {
+            self.book_turn(link == NEXT);
+            return Some(Leads::Nowhere);
+        }
         let (part, name) = link.strip_prefix(INSIDE)?.split_once('#')?;
         let part: usize = part.parse().ok()?;
         let reading = self.reading()?;
@@ -357,6 +402,7 @@ impl AppCore {
         (reading.pictures, reading.wanted) = (HashMap::new(), Vec::new());
         reading.fetching = None;
         let text = Input::Made(Arc::new(words(&now).into_bytes()));
+        let now = reading.with_ways_on(&now);
         open.session = Session::new(text, readers);
         (open.view, open.told, open.search) = (View::new(0), None, None);
         (open.page, open.made) = (Some(now), true);

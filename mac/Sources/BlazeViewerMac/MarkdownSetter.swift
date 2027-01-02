@@ -8,6 +8,8 @@ struct MarkdownSetter {
     struct Page {
         var text = NSMutableAttributedString()
         var anchors: [String: Int] = [:]
+        /// The letter where each block begins.
+        var starts: [Int] = []
         var pictures: [(range: NSRange, link: String)] = []
     }
 
@@ -23,6 +25,7 @@ struct MarkdownSetter {
         for (i, block) in blocks.enumerated() {
             let around = (0..<block.quotes).map { _ in quote() }
             let last = i + 1 == blocks.count
+            page.starts.append(page.text.length)
             switch block.kind {
             case "heading":
                 let level = min(max(block.level, 1), 6) - 1
@@ -123,7 +126,8 @@ struct MarkdownSetter {
         if let colours = run.colours, colours.count == 2 { of[.foregroundColor] = NSColor(rgba: colours[look.dark ? 1 : 0]) }
         if let link = run.link {
             of[.link] = link
-            of[.toolTip] = link
+            // Where in a book it leads says nothing to anybody.
+            if !link.hasPrefix("book:") { of[.toolTip] = link }
         }
         guard let picture = run.picture else {
             // A line that ends within a paragraph isn't the paragraph's end.

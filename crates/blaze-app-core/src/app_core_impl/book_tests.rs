@@ -11,8 +11,16 @@ fn open(name: &str) -> Bench {
     byte_files(&[("a.epub", &book(name))])
 }
 
+/// The words of the page, without the line at its end that leads on.
 fn page(core: &AppCore) -> String {
-    words(core.text_page().expect("a page"))
+    let all = words(core.text_page().expect("a page"));
+    all.split("\n\n").next().unwrap().to_string() + if all.contains("\n\n") { "\n" } else { "" }
+}
+
+fn leads_on(core: &AppCore) -> Vec<(String, String)> {
+    let last = core.text_page().unwrap().blocks.last().unwrap();
+    let links = last.words.iter().filter(|r| r.link.len() > 1);
+    links.map(|r| (r.text.clone(), r.link.clone())).collect()
 }
 
 #[test]
@@ -30,15 +38,20 @@ fn a_book_opens_at_its_first_part_and_goes_on_from_there() {
         (None, None)
     );
     let (key, number) = (b.core.text_page_key(), b.core.text_page_number());
-    // Nothing comes before the first part.
+    // Nothing comes before the first part. The line at its end leads on, and so does Page Down there.
     assert!(!b.core.book_turn(false));
-    assert!(b.core.book_turn(true));
+    let [(text, link)] = &leads_on(&b.core)[..] else {
+        panic!("{:?}", leads_on(&b.core));
+    };
+    assert_eq!(text, "Next ›");
+    assert_eq!(b.core.follow_link(link), Leads::Nowhere);
     b.settle();
     assert_eq!(page(&b.core), "The second chapter\nAnd here it ends.\n");
     assert_eq!(b.core.page_begins(), Begins::Top);
     assert_ne!(b.core.text_page_key(), key);
     assert_ne!(b.core.text_page_number(), number);
     assert!(!b.core.book_turn(true), "the book is over");
+    assert_eq!(leads_on(&b.core)[0].0, "‹ Back");
     // Whoever goes back is at the end of the part before.
     assert!(b.core.book_turn(false));
     b.settle();
