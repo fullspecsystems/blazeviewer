@@ -18,7 +18,6 @@
 //!   larger is passed over, and what comes out of a fork is counted while it comes out. A header of a few bytes can ask
 //!   for a gigabyte, and whether it gets one is decided here.
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -37,8 +36,15 @@ pub const ONLY_RESOURCES: &str =
 pub const ONLY_A_RESOURCE: &str =
     "Blaze can't show this file. It's in a format that only old Macs used, such as an icon or a font.";
 
-/// The most that a BinHex file may hold when somebody only wants to know what's in it.
-pub(crate) const TO_LIST: u64 = 256 << 20;
+/// The most that one entry of a StuffIt archive may unpack to. Below what the other archives allow (1 GB): no Mac
+/// of StuffIt's years had this much memory, and the slowest of its packings takes 2.4 s for it where zip takes a
+/// tenth of that (the second review, 2027-01-02).
+pub(crate) const MOST_UNPACKED: u64 = 256 << 20;
+
+/// The most that a BinHex file may take when somebody only wants to know what's in it, its text and what it holds
+/// together. It has to be unwrapped to be listed at all, and is unwrapped again when it's opened. One that holds more
+/// has a card without a list.
+pub(crate) const TO_LIST: u64 = 64 << 20;
 
 /// Where a file's bytes are.
 enum From {
@@ -118,6 +124,7 @@ fn io_of(why: Why) -> io::Error {
         Why::TooLarge => io::ErrorKind::OutOfMemory,
         Why::Damaged(_) => io::ErrorKind::InvalidData,
         Why::Unreadable(kind) => kind,
+        Why::CalledOff => io::ErrorKind::Interrupted,
     };
     io::Error::new(kind, why.to_string())
 }
@@ -140,9 +147,9 @@ impl SitSource {
         let path = path.into();
         let mut file = File::open(&path)?;
         let length = file.metadata()?.len();
-        // What one entry may have, as for every other kind of archive: never more than the budget, and never more than
-        // any entry may have. Each item has its own ceiling below that, by its name (`crate::entry_ceiling`).
-        let most = budget.min(crate::MAX_ENTRY_BYTES);
+        // What one entry may have: never more than the budget, and never more than an entry of a StuffIt archive may
+        // have. Each item has its own ceiling below that, by its name (`crate::entry_ceiling`).
+        let most = budget.min(MOST_UNPACKED);
         let limits = Limits {
             max_packed: most,
             max_unpacked: most,
@@ -224,7 +231,7 @@ impl SitSource {
         if cancelled() {
             return Err(OpenError::Cancelled);
         }
-        Self::of(path, held, archive, lone, &is_supported, limits)
+        Self::of(path, held, archive, lone, &is_supported, limits, &cancelled)
     }
 
     /// The playlist of what was listed: which entries are files to show, and what they're called.
@@ -235,6 +242,7 @@ impl SitSource {
         lone: Option<(String, [u8; 4])>,
         is_supported: &impl Fn(&str) -> bool,
         limits: Limits,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, OpenError> {
         let mut files: Vec<SitFile> = Vec::new();
         let mut only_resources = 0usize;
@@ -247,9 +255,15 @@ impl SitSource {
             });
         }
         if let Some(archive) = &archive {
-            // The last of two with one name, as for the other archives. On a Mac two files in a folder can't have one.
-            let mut place: HashMap<String, usize> = HashMap::new();
+            // Each file is named with all its folders, so a file that takes a hundred bytes in the archive can take
+            // thousands here. All names together have the limit that a tar's have.
+            let most_names = crate::tar_source::OpenLimits::default().max_name_bytes;
+            let mut names = 0u64;
             for (i, entry) in archive.entries.iter().enumerate() {
+                // A long list is long work, and somebody may have gone on.
+                if i % 1024 == 0 && cancelled() {
+                    return Err(OpenError::Cancelled);
+                }
                 if entry.is_folder {
                     continue;
                 }
@@ -263,25 +277,35 @@ impl SitSource {
                 if !crate::tar_source::sane_name(&name) {
                     continue;
                 }
-                let name = by_type(name, entry.ending_by_type(), is_supported);
-                let listed = SitFile {
-                    name: name.clone(),
+                names += name.len() as u64;
+                if names > most_names {
+                    return Err(OpenError::Corrupt(
+                        "the archive has too many entries".into(),
+                    ));
+                }
+                files.push(SitFile {
+                    name: by_type(name, entry.ending_by_type(), is_supported),
                     size: entry.data.unpacked,
                     from: From::Fork(entry.data),
-                };
-                match place.get(&name) {
-                    Some(&at) => files[at] = listed,
-                    None => {
-                        place.insert(name, files.len());
-                        files.push(listed);
-                    }
-                }
+                });
             }
         }
         if files.is_empty() && only_resources > 0 {
             return Err(OpenError::Unsupported(ONLY_RESOURCES.into()));
         }
+        if cancelled() {
+            return Err(OpenError::Cancelled);
+        }
         files.sort_by(|a, b| crate::order::entry_cmp(&a.name, &b.name));
+        // The last of two with one name, as for the other archives. On a Mac two files in a folder can't have one.
+        // The order keeps equal names as they were listed, so the later one is moved into the place that stays.
+        files.dedup_by(|later, kept| {
+            let same = later.name == kept.name;
+            if same {
+                std::mem::swap(later, kept);
+            }
+            same
+        });
         // An entry that's larger than its kind can be is passed over, as in every archive: it could never be shown, and
         // a few bytes mustn't get a gigabyte unpacked to find that out.
         let fits =
@@ -470,7 +494,9 @@ pub mod fuzz {
                 Err(_) => return,
             }
         };
-        let Ok(source) = SitSource::of(PathBuf::new(), held, archive, lone, &all, limits) else {
+        let never = || false;
+        let Ok(source) = SitSource::of(PathBuf::new(), held, archive, lone, &all, limits, &never)
+        else {
             return;
         };
         for i in 0..source.len() {
@@ -795,7 +821,7 @@ mod tests {
     }
 
     /// A header of a few bytes can say that its file is as large as it likes. What a kind of file can't be, it isn't:
-    /// a piece for a text screen has 16 megabytes at most, any entry a gigabyte.
+    /// a piece for a text screen has 16 megabytes at most, any entry of a StuffIt archive 256.
     #[test]
     fn an_entry_is_no_larger_than_its_kind_can_be() {
         let claims = |name: &[u8], size: u32| {
@@ -821,15 +847,18 @@ mod tests {
             open("b.sit", &claims(b"art.ans", (16 << 20) + 1), all).len(),
             0
         );
-        assert_eq!(open("c.sit", &claims(b"photo.jpg", 1 << 30), all).len(), 1);
         assert_eq!(
-            open("d.sit", &claims(b"photo.jpg", (1 << 30) + 1), all).len(),
+            open("c.sit", &claims(b"photo.jpg", 256 << 20), all).len(),
+            1
+        );
+        assert_eq!(
+            open("d.sit", &claims(b"photo.jpg", (256 << 20) + 1), all).len(),
             0
         );
         // And never more than the budget, whatever the kind.
         assert_eq!(open("e.sit", &claims(b"photo.jpg", 5000), 4999).len(), 0);
         // One that's within its ceiling and isn't what it says comes out as damaged, with nothing of that size made.
-        let source = open("f.sit", &claims(b"photo.jpg", 1 << 30), all);
+        let source = open("f.sit", &claims(b"photo.jpg", 256 << 20), all);
         assert_eq!(
             source.bytes(0).unwrap_err().kind(),
             io::ErrorKind::InvalidData
@@ -1098,5 +1127,285 @@ mod tests {
         )
         .unwrap();
         assert_eq!(listed.len(), 2);
+    }
+
+    /// The fork of the second review's archive: 223 bytes in StuffIt's slowest packing that unpack to 128 MB, in
+    /// blocks of 16 MB that are each two long runs. Made by `two_runs` in `blaze-sit`'s tests.
+    const A_FORK_OF_TWO_RUNS: &[u8] = include_bytes!("../tests/fixtures/stuffit/two-runs.method15");
+
+    /// A classic archive of pictures that are each `packed`, in method `method`, and say they unpack to `says`.
+    fn archive_of(count: u8, method: u8, packed: &[u8], says: u32) -> Vec<u8> {
+        let mut file = b"SIT!".to_vec();
+        file.extend([0, count]);
+        file.extend((22 + u32::from(count) * (112 + packed.len() as u32)).to_be_bytes());
+        file.extend(b"rLau\x01\0\0\0\0\0\0\0");
+        for n in 0..count {
+            let mut header = vec![0u8; 112];
+            header[1] = method;
+            let name = format!("{n}.jpg");
+            header[2] = name.len() as u8;
+            header[3..3 + name.len()].copy_from_slice(name.as_bytes());
+            header[88..92].copy_from_slice(&says.to_be_bytes());
+            header[96..100].copy_from_slice(&(packed.len() as u32).to_be_bytes());
+            file.extend(header);
+            file.extend(packed);
+        }
+        file
+    }
+
+    /// The second review's archive: 3 KB with ten pictures of 223 packed bytes that each say 128 MB, and gave it
+    /// after 13 s. Their blocks have 16 MB, where StuffIt wrote 512 KB, and a byte in such a block takes nine times as
+    /// long: it counts for 32, and one such block is more than a whole file may ask for.
+    #[test]
+    fn a_few_packed_bytes_cant_keep_a_worker_for_long() {
+        let packed = A_FORK_OF_TWO_RUNS;
+        assert_eq!(packed.len(), 223);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.sit");
+        // What it says it has, and what comes of reading it: too large for 128 and 16 MB, and for 2 MB damaged, as
+        // its first block alone has more than that.
+        for (says, kind) in [
+            (128u32 << 20, io::ErrorKind::OutOfMemory),
+            (16 << 20, io::ErrorKind::OutOfMemory),
+            (2 << 20, io::ErrorKind::InvalidData),
+        ] {
+            let file = archive_of(10, 15, packed, says);
+            assert!(file.len() < 4000);
+            std::fs::write(&path, &file).unwrap();
+            let source = SitSource::open(&path, known, None, 4 << 30).unwrap();
+            // The pictures are there, each with its size as it says it.
+            assert_eq!(
+                (source.len(), source.size_hint(0)),
+                (10, Some(u64::from(says)))
+            );
+            let began = std::time::Instant::now();
+            let why = source.bytes(0).unwrap_err();
+            assert_eq!(why.kind(), kind, "{says}: {why}");
+            // It ends before the part that takes the time. (16 MB of it took two seconds.)
+            assert!(
+                began.elapsed().as_millis() < 500,
+                "{says}: {:?}",
+                began.elapsed()
+            );
+        }
+    }
+
+    /// An entry of a StuffIt archive may unpack to 256 MB, a quarter of what the other archives allow.
+    #[test]
+    fn an_entry_of_a_stuffit_archive_has_a_ceiling_of_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.sit");
+        let packed = vec![7u8; 200_000];
+        for (says, listed) in [(256u32 << 20, 1), ((256 << 20) + 1, 0), (1 << 30, 0)] {
+            std::fs::write(&path, archive_of(1, 13, &packed, says)).unwrap();
+            let source = SitSource::open(&path, known, None, 4 << 30).unwrap();
+            assert_eq!(source.len(), listed, "{says}");
+        }
+    }
+
+    /// The second review's archive: 21 folders in each other, each with a name of 63 letters that take three bytes
+    /// each, and in the innermost as many files of one byte as `bytes` has room for. A file costs 113 bytes in the
+    /// archive and 4,000 as a name with its folders.
+    fn deep(bytes: usize) -> Vec<u8> {
+        let header = |first: [u8; 2], name: &[u8], size: u32| {
+            let mut header = vec![0u8; 112];
+            header[..2].copy_from_slice(&first);
+            header[2] = name.len() as u8;
+            header[3..3 + name.len()].copy_from_slice(name);
+            header[88..92].copy_from_slice(&size.to_be_bytes());
+            header[96..100].copy_from_slice(&size.to_be_bytes());
+            header
+        };
+        let mut body = Vec::new();
+        for _ in 0..21 {
+            body.extend(header([32, 32], &[0xF0; 63], 0));
+        }
+        let mut n = 0u32;
+        while body.len() < bytes {
+            body.extend(header([0, 0], format!("{n:x}.jpg").as_bytes(), 1));
+            body.push(1);
+            n += 1;
+        }
+        for _ in 0..21 {
+            body.extend(header([33, 33], b"", 0));
+        }
+        let mut all = b"SIT!\0\x01".to_vec();
+        all.extend((22 + body.len() as u32).to_be_bytes());
+        all.extend(b"rLau\x01\0\0\0\0\0\0\0");
+        all.extend(body);
+        all
+    }
+
+    /// All names of an archive together have a limit, as in a tar: 64 MB. The second review's archive of 2 MB has
+    /// 18,539 files whose names come to 74 MB, and took 35 s and 148 MB for its card.
+    #[test]
+    fn all_names_together_have_a_limit() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.sit");
+        std::fs::write(&path, deep(2 << 20)).unwrap();
+        match SitSource::open(&path, known, None, 4 << 30) {
+            Err(OpenError::Corrupt(why)) => assert_eq!(why, "the archive has too many entries"),
+            Err(other) => panic!("{other}"),
+            Ok(source) => panic!("{} items were listed", source.len()),
+        }
+        // A smaller one of the same kind has all its files, in their order.
+        std::fs::write(&path, deep(300 << 10)).unwrap();
+        let source = SitSource::open(&path, known, None, 4 << 30).unwrap();
+        assert_eq!(source.len(), 2698);
+        assert!(source.name(0).ends_with("/0.jpg") && source.name(0).len() > 3900);
+        // Numbers count by their value, and these names are numbers written with letters among their digits.
+        let tails: Vec<&str> = (0..4)
+            .map(|i| source.name(i).rsplit('/').next().unwrap())
+            .collect();
+        assert_eq!(tails, ["0.jpg", "1.jpg", "1a.jpg", "1a0.jpg"]);
+        let in_order = |i: usize| {
+            crate::order::entry_cmp(source.name(i), source.name(i + 1)) == std::cmp::Ordering::Less
+        };
+        assert!((0..source.len() - 1).all(in_order));
+    }
+
+    /// Putting a long list together is long work, and it ends when somebody has gone on: asked before the first
+    /// entry, at every 1,024th, and before the names are put in order.
+    #[test]
+    fn listing_ends_when_its_called_off() {
+        let bytes = deep(300 << 10);
+        let limits = Limits::default();
+        let list = || blaze_sit::list(&mut Cursor::new(&bytes[..]), &limits).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let of = |stop_at: u32| {
+            asked.set(0);
+            let cancelled = || {
+                asked.set(asked.get() + 1);
+                asked.get() >= stop_at
+            };
+            let limits = Limits::default();
+            SitSource::of(
+                "a.sit".into(),
+                None,
+                Some(list()),
+                None,
+                &known,
+                limits,
+                &cancelled,
+            )
+        };
+        // 2,740 entries: asked three times on the way and once before the sorting.
+        assert_eq!(of(u32::MAX).map(|source| source.len()).ok(), Some(2698));
+        assert_eq!(asked.get(), 4);
+        for stop_at in 1..=4 {
+            assert!(
+                matches!(of(stop_at), Err(OpenError::Cancelled)),
+                "{stop_at}"
+            );
+            assert_eq!(asked.get(), stop_at);
+        }
+    }
+
+    /// Of two files with one name in one folder, the later one counts, as in the other archives.
+    #[test]
+    fn the_later_of_two_with_one_name_counts() {
+        let archive = sit(&[
+            file(b"twice.jpg", b"????", b"the first"),
+            file(b"once.jpg", b"????", b"another"),
+            file(b"twice.jpg", b"????", b"the second, and longer"),
+        ]);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.sit");
+        std::fs::write(&path, archive).unwrap();
+        let source = SitSource::open(&path, known, None, 4 << 30).unwrap();
+        assert_eq!(source.len(), 2);
+        assert_eq!((source.name(0), source.name(1)), ("once.jpg", "twice.jpg"));
+        assert_eq!(source.bytes(1).unwrap(), b"the second, and longer");
+    }
+
+    /// A BinHex file that holds `long` bytes, all the same: BinHex packs runs, and three megabytes of letters hold
+    /// 250. A text of the old Mac's, by its type. (After the second review's proof.)
+    fn binhex_of_one_byte(long: u32) -> Vec<u8> {
+        const LETTERS: &[u8; 64] =
+            b"!\"#$%&'()*+,-012345689@ABCDEFGHIJKLMNPQRSTUVXYZ[`abcdefhijklmpqr";
+        let mut bytes = vec![1, b'a', 0];
+        bytes.extend(b"TEXTttxt");
+        bytes.extend([0, 0]);
+        bytes.extend(long.to_be_bytes());
+        bytes.extend([0; 6]);
+        bytes.push(7);
+        bytes.extend([0x90, 0xFF].repeat(long as usize / 254 + 2));
+        let mut text = b"(This file must be converted with BinHex 4.0)\n:".to_vec();
+        for three in bytes.chunks(3) {
+            let n =
+                three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
+            text.extend((0..4).map(|i| LETTERS[(n >> (18 - 6 * i) & 63) as usize]));
+        }
+        text.push(b':');
+        text
+    }
+
+    /// For the card of a BinHex file, what it holds has to be unwrapped, and that may take 64 MB. The second review's
+    /// file of 2.5 MB holds 250 MB, and its card took 386 MB. Now such a file has a card without a list, as an
+    /// archive without a table of contents has.
+    #[test]
+    fn a_card_doesnt_unwrap_more_than_64_megabytes() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.hqx");
+        let text = binhex_of_one_byte(250_000_000);
+        assert!(text.len() < 3 << 20, "{} bytes", text.len());
+        std::fs::write(&path, &text).unwrap();
+        let shows = |_: &str| true;
+        let progress = OpenProgress::new();
+        let card = || crate::contents(&path, crate::ArchiveKind::StuffIt, &shows, &progress);
+        let began = std::time::Instant::now();
+        assert!(matches!(card(), Err(OpenError::TooLarge { needed, .. }) if needed > 250_000_000));
+        // By its header alone: nothing of it was unwrapped.
+        assert!(began.elapsed().as_millis() < 500, "{:?}", began.elapsed());
+        // One that holds 8 MB is listed.
+        std::fs::write(&path, binhex_of_one_byte(8 << 20)).unwrap();
+        let listed = card().unwrap();
+        assert_eq!((listed.len(), listed[0].size), (1, 8 << 20));
+    }
+
+    /// Real archives, from a folder that `BLAZE_SIT_CORPUS` names: none are in the repository. A line for each: how
+    /// many files it shows, and a sum over their names and sizes in their order, to compare before and after a change.
+    #[test]
+    #[ignore = "needs a folder of real StuffIt archives in BLAZE_SIT_CORPUS"]
+    fn real_archives() {
+        let root = std::env::var_os("BLAZE_SIT_CORPUS").expect("BLAZE_SIT_CORPUS");
+        let mut files = Vec::new();
+        let mut folders = vec![PathBuf::from(root)];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+                    Ok(kind) if kind.is_file() => files.push(entry.path()),
+                    _ => {}
+                }
+            }
+        }
+        files.sort();
+        let (mut opened, mut shown) = (0, 0);
+        for path in &files {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            match SitSource::open(path, |_: &str| true, None, 1 << 30) {
+                Ok(source) => {
+                    let mut sum = 0xcbf2_9ce4_8422_2325u64;
+                    let mut add = |bytes: &[u8]| {
+                        for &byte in bytes {
+                            sum = (sum ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+                        }
+                    };
+                    for i in 0..source.len() {
+                        add(source.name(i).as_bytes());
+                        add(&source.size_hint(i).unwrap_or(u64::MAX).to_le_bytes());
+                    }
+                    opened += 1;
+                    shown += source.len();
+                    println!("{name}\t{}\t{sum:016x}", source.len());
+                }
+                Err(why) => println!("{name}\tno\t{why}"),
+            }
+        }
+        println!(
+            "{} files: {opened} opened, {shown} items in them",
+            files.len()
+        );
     }
 }

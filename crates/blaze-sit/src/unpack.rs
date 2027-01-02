@@ -14,9 +14,12 @@ pub(crate) fn unpack_with_sum(
     method: u8,
     packed: &[u8],
     most: usize,
+    go_on: &dyn Fn() -> bool,
 ) -> Result<(Vec<u8>, Option<bool>), Why> {
     match method {
-        15 => crate::arsenic::unpack(packed, most).map(|(bytes, holds)| (bytes, Some(holds))),
+        15 => {
+            crate::arsenic::unpack(packed, most, go_on).map(|(bytes, holds)| (bytes, Some(holds)))
+        }
         other => unpack(other, packed, most).map(|bytes| (bytes, None)),
     }
 }

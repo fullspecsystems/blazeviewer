@@ -180,6 +180,8 @@ pub enum Why {
     Damaged(&'static str),
     /// The file couldn't be read.
     Unreadable(std::io::ErrorKind),
+    /// Whoever asked for it said to stop ([`read_while`]).
+    CalledOff,
 }
 
 impl std::fmt::Display for Why {
@@ -190,6 +192,7 @@ impl std::fmt::Display for Why {
             Why::TooLarge => write!(f, "This file is too large to unpack."),
             Why::Damaged(what) => write!(f, "This file is damaged in its archive: {what}."),
             Why::Unreadable(_) => write!(f, "The archive can't be read."),
+            Why::CalledOff => write!(f, "Reading this file was called off."),
         }
     }
 }
@@ -337,7 +340,22 @@ pub fn read<R: Read + Seek>(
     fork: &Fork,
     limits: &Limits,
 ) -> Result<Unpacked, Why> {
+    read_while(file, archive, fork, limits, &|| true)
+}
+
+/// [`read`] for a caller who may lose interest: `go_on` is asked as the unpacking goes, and when it says no the
+/// answer is [`Why::CalledOff`]. How often it's asked depends on the packing: method 15 asks before every block.
+pub fn read_while<R: Read + Seek>(
+    file: &mut R,
+    archive: &Archive,
+    fork: &Fork,
+    limits: &Limits,
+    go_on: &dyn Fn() -> bool,
+) -> Result<Unpacked, Why> {
     fork.can_be_read(limits)?;
+    if !go_on() {
+        return Err(Why::CalledOff);
+    }
     let io = |e: std::io::Error| Why::Unreadable(e.kind());
     file.seek(SeekFrom::Start(archive.start.saturating_add(fork.offset)))
         .map_err(io)?;
@@ -350,7 +368,7 @@ pub fn read<R: Read + Seek>(
         return Err(Why::Damaged("it breaks off"));
     }
     let (bytes, own_sum_holds) =
-        unpack::unpack_with_sum(fork.method, &packed, fork.unpacked as usize)?;
+        unpack::unpack_with_sum(fork.method, &packed, fork.unpacked as usize, go_on)?;
     if (bytes.len() as u64) != fork.unpacked {
         return Err(Why::Damaged("fewer bytes than its header says"));
     }

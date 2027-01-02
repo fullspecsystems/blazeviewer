@@ -50,8 +50,10 @@ pub struct Limits {
     pub max_pixels: u64,
     /// The most commands that are read. A file of nothing but no-ops ends there.
     pub max_ops: u32,
-    /// The most pixels that are unpacked or drawn, and the most rows that are stepped over, for a file that draws over itself
-    /// again and again or has bitmaps of thousands of rows with nothing in them.
+    /// The most work for drawing a file, in units that are each about what half a painted pixel takes: pixels unpacked
+    /// and drawn, rows stepped over, spans, and what the caller's letters and pictures cost. All from one account,
+    /// for a file that draws over itself again and again or has bitmaps of thousands of rows with nothing in them.
+    /// Looking at the file before it's drawn may take as much again, which is little work: no pixel is painted.
     pub max_work: u64,
     /// The most runs of text the caller is asked to draw. Each one is its work, which this crate can't count.
     pub max_texts: u32,

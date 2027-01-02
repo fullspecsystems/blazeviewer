@@ -36,7 +36,15 @@ pub fn is_binhex(head: &[u8]) -> bool {
 
 /// Unwraps a BinHex file: its header and its data fork, of at most `most` bytes.
 pub fn from_binhex(text: &[u8], most: u64) -> Result<Unwrapped, Why> {
-    through(text, Taker::new(most))?.done()
+    through(text, Taker::for_all_of(text, most))?.done()
+}
+
+/// For the tests: how much room was set aside for what a text holds, whether all of it then came or not.
+#[cfg(test)]
+pub(crate) fn room_set_aside(text: &[u8], most: u64) -> usize {
+    let taker = through(text, Taker::for_all_of(text, most)).ok();
+    let about = taker.and_then(|taker| taker.about);
+    about.map_or(0, |about| about.data.capacity())
 }
 
 /// How many bytes a BinHex file says its data fork has, by its header alone: nothing of the fork is unwrapped. `None`
@@ -112,6 +120,8 @@ fn through(text: &[u8], mut taker: Taker) -> Result<Taker, Why> {
 /// What the stream is made of, a byte at a time: the header, the data fork and its sum. It stops there.
 struct Taker {
     most: u64,
+    /// The most that the text can hold by its own length: see [`from_binhex`].
+    room: usize,
     /// Whoever asks only wants to know what the header says.
     only_header: bool,
     header: Vec<u8>,
@@ -122,9 +132,18 @@ struct Taker {
 }
 
 impl Taker {
+    /// For unwrapping all that a text holds. Four letters are three bytes, and two bytes can make a run 254
+    /// longer: no text holds more than 96 times its own length, whatever its header says.
+    fn for_all_of(text: &[u8], most: u64) -> Taker {
+        let mut taker = Taker::new(most);
+        taker.room = text.len().saturating_mul(96);
+        taker
+    }
+
     fn new(most: u64) -> Taker {
         Taker {
             most,
+            room: 0,
             only_header: false,
             header: Vec::with_capacity(96),
             about: None,
@@ -162,12 +181,16 @@ impl Taker {
                 return Err(Why::TooLarge);
             }
             self.data_length = data_length;
+            // Room for all of it at once: as much as the header says, and no more than the text can hold. Grown as
+            // it comes, the old and the new room are both there at each step, and 250 MB took 386.
+            let mut data = Vec::new();
+            let room = usize::try_from(data_length).unwrap_or(usize::MAX);
+            _ = data.try_reserve_exact(room.min(self.room));
             self.about = Some(Unwrapped {
                 name: blaze_oldmac::name_from_mac_roman(&header[1..1 + name_length]),
                 kind: rest[0..4].try_into().unwrap_or_default(),
                 creator: rest[4..8].try_into().unwrap_or_default(),
-                // It grows with what comes out. A header's length is only where it stops.
-                data: Vec::new(),
+                data,
                 resource_length,
                 whole,
             });
