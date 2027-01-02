@@ -48,6 +48,8 @@ pub enum LeftTab {
     #[default]
     Folders,
     Thumbnails,
+    /// Of the book on the screen (task #461).
+    Contents,
 }
 
 /// What the rich layer contributes to the shared HUD overlay slot: Help, Export mode's

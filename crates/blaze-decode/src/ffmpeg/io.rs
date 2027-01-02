@@ -379,6 +379,8 @@ impl<'a> FfInput<'a> {
                     me.set_op_deadline(None);
                 }
                 if ok {
+                    #[cfg(windows)]
+                    super::windows_h264::add_facts(me.ctx());
                     Ok(me)
                 } else {
                     Err(format!(

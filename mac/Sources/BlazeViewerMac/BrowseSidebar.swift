@@ -15,6 +15,8 @@ enum BrowseSideRow: Equatable {
     case place(BrowsePlace, pinned: Bool)
     /// Its number in the tree.
     case folder(Int)
+    /// Connect a folder on another computer (task #432).
+    case connect
 
     /// How often the rows were made. A test counts on it: a picture that arrives in the list makes none.
     @MainActor static var made = 0
@@ -29,12 +31,12 @@ enum BrowseSideRow: Equatable {
         rows.append(.pins)
         rows += model.pins.map { path in
             let url = URL(fileURLWithPath: path, isDirectory: true)
-            return .place(BrowsePlace(name: url.lastPathComponent, path: path, symbol: BrowsePlaces.symbol(url)), pinned: true)
+            return .place(
+                BrowsePlace(name: url.lastPathComponent, path: path, symbol: BrowsePlaces.symbol(url), away: model.pinsAway.contains(path)), pinned: true)
         }
-        if !places.drives.isEmpty {
-            rows.append(.head("Locations"))
-            rows += places.drives.map { .place($0, pinned: false) }
-        }
+        rows.append(.head("Locations"))
+        rows += places.drives.map { .place($0, pinned: false) }
+        rows.append(.connect)
         if !tree.isEmpty { rows.append(.head("Folders")) }
         return rows + tree
     }
@@ -117,8 +119,27 @@ final class BrowseFolderCell: NSTableCellView {
     /// The viewer is in this folder: the eye that marks the photo in the list, small, at the row's end (the owner,
     /// 2026-12-29, who missed in Browse what the old Folders panel showed).
     private let eye = NSImageView()
+    private let away = NSImageView()
+
+    /// A pinned folder on a drive that isn't connected. It has the eye's place, as the viewer can't be in there.
+    private func showSign(_ there: Bool) {
+        guard there else { return }
+        if away.superview == nil {
+            away.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Not connected")?
+                .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
+            away.contentTintColor = .secondaryLabelColor
+            away.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(away)
+            NSLayoutConstraint.activate([
+                away.centerXAnchor.constraint(equalTo: eye.centerXAnchor), away.centerYAnchor.constraint(equalTo: eye.centerYAnchor),
+            ])
+        }
+        away.isHidden = false
+        nameEnd?.constant = -28
+    }
 
     private func showEye(_ there: Bool) {
+        away.isHidden = true
         eye.isHidden = !there
         nameEnd?.constant = there ? -28 : -4
     }
@@ -199,10 +220,11 @@ final class BrowseFolderCell: NSTableCellView {
         toggled = nil
         showEye(false)
         name.stringValue = place.name
-        name.textColor = .labelColor
+        name.textColor = place.away ? .secondaryLabelColor : .labelColor
         indent?.constant = -6
-        toolTip = place.path
-        icon.image = browseSymbol(place.symbol, size: 14, .controlAccentColor)
+        toolTip = place.away ? "\(place.path)\nIts drive isn't connected" : place.path
+        icon.image = browseSymbol(place.symbol, size: 14, place.away ? .secondaryLabelColor : .controlAccentColor)
+        showSign(place.away)
         arrow.isHidden = true
         busy.stopAnimation(nil)
     }
@@ -238,10 +260,11 @@ struct BrowseSidebar: NSViewRepresentable {
     /// Read here, so that SwiftUI comes back when they change.
     let pins: [String]
     let places: [[BrowsePlace]]
+    let away: Set<String>
 
     init(model: BrowseModel) {
         self.model = model
-        pins = model.pins
+        (pins, away) = (model.pins, model.pinsAway)
         places = [model.places?.favorites ?? [], model.places?.drives ?? []]
     }
 
@@ -264,6 +287,7 @@ struct BrowseSidebar: NSViewRepresentable {
             var tree: UInt64
             var above: String
             var pins: [String]
+            var away: Set<String>
             var places: [[BrowsePlace]]
             /// The eye isn't in the tree then.
             var viewing: Bool
@@ -319,7 +343,7 @@ struct BrowseSidebar: NSViewRepresentable {
 
         func show(_ now: BrowseState) {
             let new = From(
-                tree: now.tree, above: now.above, pins: model.pins,
+                tree: now.tree, above: now.above, pins: model.pins, away: model.pinsAway,
                 places: [model.places?.favorites ?? [], model.places?.drives ?? []], viewing: model.viewing != nil,
                 pinned: BrowsePinnedRows.count(viewing: model.viewing, checked: model.checkedFiles), eye: model.eyeInTree)
             let (other, moved) = (new != from, folder != now.folder)
@@ -364,7 +388,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch row {
             case .folder(let i): model.treeRow(i).here
             case .place(let place, _): place.path == folder
-            case .head, .pins: false
+            case .head, .pins, .connect: false
             }
         }
 
@@ -376,7 +400,7 @@ struct BrowseSidebar: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             switch rows[row] {
             case .head, .pins: row == 0 ? 24 : 32
-            case .place, .folder: 26
+            case .place, .folder, .connect: 26
             }
         }
 
@@ -396,6 +420,10 @@ struct BrowseSidebar: NSViewRepresentable {
             case .place(let place, _):
                 let cell: BrowseFolderCell = made("folder")
                 cell.show(place)
+                return cell
+            case .connect:
+                let cell: BrowseFolderCell = made("folder")
+                cell.show(BrowsePlace(name: ServerConnector.title, path: "", symbol: "network"))
                 return cell
             case .folder(let i):
                 let cell: BrowseFolderCell = made("folder")
@@ -428,6 +456,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.clickTree(model.treeRow(i))
             case .place(let place, _): model.goTo(place.path)
+            case .connect: model.connectToServer("")
             case .head, .pins, nil: model.takeKeys()
             }
         }
@@ -436,7 +465,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.openTree(model.treeRow(i))
             case .place(let place, _): model.openPlace(place.path)
-            case .head, .pins, nil: break
+            case .head, .pins, .connect, nil: break
             }
         }
 
@@ -451,7 +480,7 @@ struct BrowseSidebar: NSViewRepresentable {
             let path = switch row {
             case .folder(let i): model.treeRow(i).path
             case .place(let place, _): place.path
-            case .head, .pins: ""
+            case .head, .pins, .connect: ""
             }
             return path.isEmpty ? nil : path
         }

@@ -26,7 +26,7 @@ struct DecodeErrorView: View {
     /// Not an error: a valid file with nothing to show. Titled and drawn as a note.
     let isInfo: Bool
     /// The note's title.
-    let noteTitle: String
+    let title: String
     /// The burning-Polaroid artwork (task #127); `nil` falls back to the SF-symbol glyph.
     let artwork: NSImage?
     /// For a locked PDF; `nil` falls back to a symbol, as above.
@@ -50,13 +50,13 @@ struct DecodeErrorView: View {
 
     init(
         name: String, reason: String, isInfo: Bool = false,
-        noteTitle: String = "Nothing to Show", artwork: NSImage? = nil, page: NSImage? = nil, padlock: NSImage? = nil,
+        title: String, artwork: NSImage? = nil, page: NSImage? = nil, padlock: NSImage? = nil,
         opacity: Double = 1, unlock: (() -> Void)? = nil, openLibrary: (() -> Void)? = nil
     ) {
         self.name = name
         self.reason = reason
         self.isInfo = isInfo
-        self.noteTitle = noteTitle
+        self.title = title
         self.artwork = artwork
         self.page = page
         self.padlock = padlock
@@ -67,7 +67,7 @@ struct DecodeErrorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(unlock != nil ? "Locked PDF" : (isInfo ? noteTitle : "Error Displaying Image"))
+            Text(unlock != nil ? "Locked PDF" : title)
                 .font(.headline)
                 .frame(height: PanelMetrics.headerHeight)
             PanelDivider()

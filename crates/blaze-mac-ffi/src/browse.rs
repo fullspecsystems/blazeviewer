@@ -200,6 +200,7 @@ impl AppCoreHandle {
             pending: view.pending,
             trouble: view.trouble.unwrap_or_default(),
             not_allowed: view.not_allowed,
+            connect: view.connect.unwrap_or_default(),
             title: view.title,
             selected: view.selected,
             selection: view.selection,
@@ -475,6 +476,49 @@ impl AppCoreHandle {
             open: open.unwrap_or_default(),
             show: blaze_app_core::elsewhere::SHOW.into(),
         }
+    }
+
+    pub(crate) fn browse_shares_are(&mut self, drives: Vec<String>) {
+        self.core.now = Instant::now();
+        let pairs = drives.chunks_exact(2);
+        let pairs = pairs.map(|p| (p[0].clone().into(), p[1].clone()));
+        self.core.browse_shares_are(pairs.collect());
+    }
+
+    pub(crate) fn browse_pin_is_away(&self, i: usize) -> bool {
+        let pin = self.core.browse_pins().get(i);
+        pin.is_some_and(|p| self.core.browse_away(p).is_some())
+    }
+
+    /// The file whose card is in the viewer, as Blaze can't show it (task #452). Empty: there's none.
+    pub(crate) fn other_card_path(&self) -> String {
+        let path = self.core.other_card_path();
+        path.map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+    }
+
+    /// What it says, as JSON, with what the system has said about the file's ending.
+    pub(crate) fn other_card(&self, program: &str, starts: bool) -> String {
+        let program = (!program.is_empty()).then_some(program);
+        let usual = blaze_app_core::elsewhere::Usual { program, starts };
+        let card = self.core.other_card(usual);
+        card.map_or_else(String::new, |c| c.json())
+    }
+
+    pub(crate) fn other_card_picture(&self) -> Vec<u8> {
+        let picture = self.core.other_card_picture();
+        picture.map_or_else(Vec::new, |p| p.pixels.clone())
+    }
+
+    /// In pixels. 0: it has none.
+    pub(crate) fn other_card_picture_width(&self) -> u32 {
+        self.core.other_card_picture().map_or(0, |p| p.width)
+    }
+
+    pub(crate) fn other_card_open(&mut self, program: &str, starts: bool) {
+        self.core.now = Instant::now();
+        let program = (!program.is_empty()).then_some(program);
+        let usual = blaze_app_core::elsewhere::Usual { program, starts };
+        self.core.other_card_open(usual);
     }
 
     pub(crate) fn elsewhere_answer(&mut self, answer: u8, starts: bool) {

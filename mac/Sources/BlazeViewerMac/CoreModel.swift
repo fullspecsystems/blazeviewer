@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// NSAlert sheets (native buttons + Return/Esc for free); About is the standard NSApp
 /// panel; Settings is its own window — none of those ride through here.
 enum SheetKind: String, Identifiable {
-    case password, ask, page, date, album, albumName, loading, scanning, fileName
+    case password, ask, page, date, album, albumName, loading, scanning, fileName, server
     var id: String { rawValue }
 }
 
@@ -40,6 +40,7 @@ final class CoreModel {
             self?.kick()
             self?.drainEffects()
         }
+        browse.connectToServer = { [weak self] in self?.connectToServer($0) }
         browse.willShow = { [weak self] shown in
             // From before it comes until after it has gone, only the canvas's left edge moves.
             if shown { self?.canvasView?.staysAtTheRight = true }
@@ -58,6 +59,7 @@ final class CoreModel {
     /// The presented sheet, driven by ShowDialog/CloseDialog. Set programmatically here;
     /// a *user* dismissal goes through `userDismissedSheet()` (→ `dialog_dismissed`).
     private(set) var activeSheet: SheetKind?
+    @ObservationIgnored private(set) lazy var server = ServerConnector()
     private(set) var pageCount = 0
     /// The deck a page or a date was asked for.
     private var pageDeck: UInt64 = 0
@@ -453,6 +455,13 @@ final class CoreModel {
     /// not a nag about it, so it stays put — including while blazing, where suppressing it
     /// would leave an entirely blank screen.
     private(set) var doorVisible = false
+    /// The card of a selected file that Blaze can't show (task #452), and the picture in that file.
+    private(set) var otherCard: OtherCard?
+    private(set) var otherCardPicture: CGImage?
+    /// Where it is in the window. A click on it is about the file in the list, and the list keeps the keys.
+    @ObservationIgnored var otherCardFrame = CGRect.zero
+    @ObservationIgnored private var otherCardSeq: UInt64 = 0
+    @ObservationIgnored private var otherCardUsual = Elsewhere.Usual()
     /// A text file is on the screen (task #173), and the view that draws it.
     private(set) var textVisible = false
     /// The page that was made from it, such as Markdown's. 0: its source is on the screen.
@@ -462,6 +471,10 @@ final class CoreModel {
     /// The book's page is a photo, and this is what the arrows below it say.
     private(set) var bookWays: BookWays.What?
     @ObservationIgnored private var bookWaysSaid = ""
+    /// The book's contents, while they're in the left pane. And whether it has any, for the tab beside the others.
+    private(set) var bookContents: BookContents?
+    var bookHasContents = false // set here, and by a test
+    @ObservationIgnored private var bookContentsSeq: UInt64 = 0
     @ObservationIgnored private(set) lazy var markdown = MarkdownView(source: text)
     @ObservationIgnored weak var textFile: TextFileView?
     @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
@@ -476,11 +489,38 @@ final class CoreModel {
     }
 
     /// Where a text begins: below the toolbar, and below the field that looks for words and the switch to the source, so that they cover none.
-    var textTop: CGFloat { glassTopInsetPoints + (textFinder.shown || fileSides != nil ? 48 : 0) }
+    var textTop: CGFloat { controlsTop + (textFinder.shown || fileSides != nil ? 48 : 0) }
+
+    /// Where the switch and that field begin. Quick full screen goes up to the edge of the screen, and on a MacBook the notch covers the middle of the first line there. A
+    /// photo is left as it is, as the owner wants it, and a text begins below (2027-01-02).
+    var controlsTop: CGFloat { glassTopInsetPoints + notch }
+    private(set) var notch: CGFloat = 0
+
+    func toggleBookContents() {
+        core.toggle_book_contents()
+        kick()
+    }
+
+    func goInContents(to line: Int) {
+        core.book_contents_go(UInt32(line))
+        kick()
+    }
+
+    func foldInContents(_ line: Int) {
+        core.book_contents_fold(UInt32(line))
+        kick()
+    }
 
     /// An arrow below a book's photo was clicked.
     func turnBook(_ on: Bool) {
         _ = core.book_turn(on)
+        kick()
+    }
+
+    func nameInBook(of part: Int) -> String { core.book_part_says(UInt32(part)).toString() }
+
+    func goInBook(to part: Int) {
+        core.book_go_to(UInt32(part))
         kick()
     }
 
@@ -514,7 +554,7 @@ final class CoreModel {
     /// OpenSCAD file of values for other designs. The placeholder reads as a note then.
     private(set) var decodeIsInfo = false
     /// The title of that note ("Nothing to Show", or what the file is).
-    private(set) var decodeNoteTitle = ""
+    private(set) var decodeTitle = ""
     private(set) var pdfLocked = false
     /// The card on screen is about an Apple photo library.
     private(set) var photoLibraryHere = false
@@ -723,6 +763,7 @@ final class CoreModel {
     @ObservationIgnored var openSettingsAction: (() -> Void)?
 
     @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var focusObserver: NSObjectProtocol?
     /// Prints the `--metrics` report on quit (task #78) — see `init`.
     @ObservationIgnored private var metricsObserver: NSObjectProtocol?
@@ -1064,6 +1105,11 @@ final class CoreModel {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self else { return event }
             return forward(event)
+        }
+
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            self?.pressed(in: event.window, at: event.locationInWindow)
+            return event
         }
 
         // The focus-loss release net: held keys are cleared so nothing keeps blazing —
@@ -1545,7 +1591,22 @@ final class CoreModel {
     nonisolated static let configureSlots = "configure_slots"
     var settingsTab = SettingsTab.general
 
+    /// Connect to Server (task #432), from the Go menu, the sidebar or an address that was typed into Browse's bar, which connects at once.
+    func connectToServer(_ address: String) {
+        guard !isAsking else { return }
+        server.goes = { [weak self] folder in
+            guard let self else { return }
+            if !browse.on { browse.toggle() }
+            browse.goTo(folder)
+        }
+        server.closed = { [weak self] in if self?.activeSheet == .server { self?.activeSheet = nil } }
+        server.show(address)
+        activeSheet = .server
+        if !address.isEmpty { server.connect() }
+    }
+
     private func dispatchMenuAction(_ id: String) {
+        if id == "connect_server" { return connectToServer("") }
         flushExportSizeEdit()
         tellAboutNativeFullScreen()
         if id == "fullscreen" { fullscreenHintFromMouse = !inNativeFullScreen }
@@ -2658,6 +2719,8 @@ final class CoreModel {
             menuAction("folder_tree")
         } else if tab == 1 && leftTab != 1 {
             menuAction("thumbnails")
+        } else if tab == 2 && leftTab != 2 {
+            toggleBookContents()
         }
     }
 
@@ -3044,6 +3107,30 @@ final class CoreModel {
     /// The program that the question names.
     private var elsewhereApp: URL?
 
+    private func syncOtherCard() {
+        let seq = core.other_card_seq()
+        guard seq != otherCardSeq else { return }
+        otherCardSeq = seq
+        let path = core.other_card_path().toString()
+        guard !path.isEmpty else {
+            (otherCard, otherCardPicture, otherCardFrame) = (nil, nil, .zero)
+            return
+        }
+        otherCardUsual = Elsewhere.usual(for: (path as NSString).lastPathComponent)
+        let card = try? JSONDecoder().decode(OtherCard.self, from: Data(core.other_card(otherCardUsual.name, otherCardUsual.starts).toString().utf8))
+        otherCard = card
+        let bytes = core.other_card_picture()
+        otherCardPicture = OtherCard.picture(
+            width: Int(core.other_card_picture_width()), rgba: Data(bytes: UnsafeRawPointer(bytes.as_ptr()), count: bytes.len()))
+    }
+
+    func openOtherCard() {
+        elsewhereApp = otherCardUsual.app
+        core.other_card_open(otherCardUsual.name, otherCardUsual.starts)
+        kick()
+        drainEffects()
+    }
+
     private func askToOpenElsewhere(_ path: String) {
         let usual = Elsewhere.usual(for: (path as NSString).lastPathComponent)
         let ask = core.elsewhere_question(usual.name, usual.starts)
@@ -3284,6 +3371,8 @@ final class CoreModel {
     /// binding wrote nil). The core cancels any matching in-flight op and closes.
     func userDismissedSheet() {
         log("userDismissedSheet")
+        // The core knows nothing of this one.
+        if activeSheet == .server { return server.close() }
         activeSheet = nil
         core.dialog_dismissed()
         drainEffects()
@@ -4118,6 +4207,7 @@ final class CoreModel {
         // There at once and gone at once, like the photo it stands in for. It faded as the panels do, 0.2 s each way: while blazing it was never quite there, and it lay over the
         // next photo for a dozen frames (the owner, 2026-12-31).
         if door.visible != doorVisible { doorVisible = door.visible }
+        syncOtherCard()
         if core.text_presented() != textVisible {
             textVisible.toggle()
             // A text can't be rotated, and that shows in both.
@@ -4126,6 +4216,15 @@ final class CoreModel {
         }
         let sides = FileSides(core.text_sides())
         if sides != fileSides { fileSides = sides }
+        let seq = core.book_contents_seq()
+        if seq != bookContentsSeq {
+            let (was, now) = (bookContentsSeq, seq == 0 ? nil : try? JSONDecoder().decode(BookContents.self, from: Data(core.book_contents().toString().utf8)))
+            bookContentsSeq = seq
+            // It comes and goes as the other two do.
+            if was == 0 || seq == 0 { withAnimation(Layout.chromeFade) { bookContents = now } } else { bookContents = now }
+        }
+        let hasContents = core.book_has_contents()
+        if hasContents != bookHasContents { bookHasContents = hasContents }
         let ways = core.book_photo_ways().toString()
         if ways != bookWaysSaid {
             bookWaysSaid = ways
@@ -4149,7 +4248,7 @@ final class CoreModel {
             decodeError = decodeErr
             decodeErrorName = name
             decodeIsInfo = info
-            decodeNoteTitle = info ? core.current_note_title().toString() : ""
+            decodeTitle = core.current_failure_title().toString()
             pdfLocked = locked
             photoLibraryHere = info && core.photo_library_presented()
         }
@@ -6054,6 +6153,18 @@ final class CoreModel {
         updateVideoBarHold()
     }
 
+    /// Somebody clicks, and nothing has heard it yet. Anywhere in the viewer's half it gives the viewer the keys: the photo, the playback bar, a book's arrows, a card or a panel.
+    /// One rule here, as each new button forgot it (the owner, 2027-01-02). The toolbar goes by a rule of its own ([`browse_gives_way_to`]).
+    func pressed(in window: NSWindow?, at point: NSPoint) {
+        guard browse.state.hasKeys, let canvas = canvasView, let window, window === canvas.window, !canvas.isInToolbar(point) else { return }
+        // The card of the selected file is the list's: its button opens that file.
+        let down = (window.contentView?.bounds.height ?? 0) - point.y
+        if otherCard != nil, otherCardFrame.contains(CGPoint(x: point.x, y: down)) { return }
+        // The edge that Browse is made wider with isn't the viewer's.
+        let half = canvas.bounds.insetBy(dx: ResizeEdge.outside, dy: 0)
+        if half.contains(canvas.convert(point, from: nil)) { browse.leave() }
+    }
+
     func pickerOpenChanged(_ open: Bool) {
         videoPickerOpen = open
         updateVideoBarHold()
@@ -6574,6 +6685,12 @@ final class CoreModel {
         glassToolbar && !speedModeFullscreen && glassTopInsetPoints > 1
     }
 
+    /// How much of the window's top is behind the camera's housing. In the system's own full screen a window begins below it.
+    nonisolated static func notch(fullscreen: Bool, window: CGRect, screen: CGRect?, safe: CGFloat) -> CGFloat {
+        guard fullscreen, let screen, window.maxY > screen.maxY - safe else { return 0 }
+        return safe - (screen.maxY - window.maxY)
+    }
+
     /// Compute the glass bar's height from `contentLayoutRect` (the area below the titlebar +
     /// toolbar) and hand it to the renderer (px) + the scrim overlay (points). `0` when the
     /// spike is off or in speed mode.
@@ -6584,6 +6701,8 @@ final class CoreModel {
             pts = max(0, content.bounds.height - window.contentLayoutRect.height)
         }
         if abs(pts - glassTopInsetPoints) > 0.5 { glassTopInsetPoints = pts }
+        let hidden = Self.notch(fullscreen: speedModeFullscreen, window: window.frame, screen: window.screen?.frame, safe: window.screen?.safeAreaInsets.top ?? 0)
+        if hidden != notch { notch = hidden }
         let px = UInt32((pts * window.backingScaleFactor).rounded())
         guard px != lastContentTopInsetPx else { return }
         lastContentTopInsetPx = px

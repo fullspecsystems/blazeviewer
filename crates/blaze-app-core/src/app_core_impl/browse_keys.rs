@@ -11,6 +11,11 @@ impl AppCore {
         let take = take && self.browse.visible;
         if !take {
             (self.browse.looks_soon, self.browse.opens_soon) = (false, false);
+            if self.other_card_path().is_some() {
+                // Its card goes with the next step, and the photo is there again.
+                let now = Some(self.now);
+                self.effects.push(contract::CoreEffect::SetWake(now));
+            }
         }
         if std::mem::replace(&mut self.browse.has_keys, take) == take {
             return;
@@ -198,7 +203,7 @@ impl AppCore {
             }
             Meaning::Leave => self.browse_set_filter(""),
             Meaning::AboutThePhoto => {
-                self.show_toast("This is for the photo on screen. Click the photo first.");
+                self.show_toast("This is for the file in the viewer. Click the viewer first.");
             }
             Meaning::Nothing => {}
         }

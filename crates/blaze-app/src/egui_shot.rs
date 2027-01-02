@@ -459,6 +459,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             parent_name: t.parent_name.clone(),
             archive: Vec::new(),
             tabs: t.tabs,
+            book: t.book,
         }),
         info: None,
         date: None,
@@ -470,6 +471,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         text_find: None,
         sides: None,
         book: None,
+        contents: None,
         sides_fade: 1.0,
         selected: false,
         selected_count: None,
@@ -479,6 +481,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         song: None,
         song_words: None,
         door: None,
+        other: None,
         dark,
         panel_alpha: shot_alpha(dark),
         top_inset: frame.top_inset,
@@ -712,6 +715,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             text_find: None,
             sides: None,
             book: None,
+            contents: None,
             sides_fade: 1.0,
             selected: false,
             selected_count: None,
@@ -721,6 +725,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             song: None,
             song_words: None,
             door: None,
+            other: None,
             dark,
             panel_alpha: shot_alpha(dark),
             top_inset: 0.0,
@@ -993,6 +998,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         ]),
         archive: Vec::new(),
         tabs: true,
+        book: false,
     };
 
     // Dev toggle: isolate the folder tree (drop the other panels) so its overflow / clipping
@@ -1018,6 +1024,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             text_find: None,
             sides: None,
             book: None,
+            contents: None,
             sides_fade: 1.0,
             selected: false,
             selected_count: None,
@@ -1026,16 +1033,20 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             notes: None,
             song: None,
             song_words: None,
-            door: Some(blaze_app_core::app_core::DoorCard {
-                name: if mode == "long" {
-                    "a-really-quite-unreasonably-long-archive-name-from-2019.tar.zst".into()
-                } else {
-                    "album.zip".into()
-                },
-                format: "ZIP Archive".into(),
-                shortcut: "P".into(),
-                size: "1.8 GB".into(),
-                contents: Default::default(),
+            // `PB_SHOT_DOOR=other`: the card of a file that Blaze can't show (task #452) in its place, and `setup` of one that isn't opened from here.
+            other: panels_ui::other_card::sample(mode, dark),
+            door: (!matches!(&**mode, "other" | "setup")).then(|| {
+                blaze_app_core::app_core::DoorCard {
+                    name: if mode == "long" {
+                        "a-really-quite-unreasonably-long-archive-name-from-2019.tar.zst".into()
+                    } else {
+                        "album.zip".into()
+                    },
+                    format: "ZIP Archive".into(),
+                    shortcut: "P".into(),
+                    size: "1.8 GB".into(),
+                    contents: Default::default(),
+                }
             }),
             dark,
             panel_alpha: shot_alpha(dark),
@@ -1100,6 +1111,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         text_find: None,
         sides: None,
         book: None,
+        contents: None,
         sides_fade: 1.0,
         selected: false,
         selected_count: None,
@@ -1115,6 +1127,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         song: None,
         song_words: None,
         door: None,
+        other: None,
         dark,
         panel_alpha: shot_alpha(dark),
         left_inset: 0.0,

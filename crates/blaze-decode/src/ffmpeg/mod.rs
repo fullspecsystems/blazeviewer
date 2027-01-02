@@ -101,6 +101,8 @@ pub mod identify;
 pub mod ogg_guard;
 #[cfg(feature = "ffprobe")]
 pub(crate) mod ogg_links;
+#[cfg(all(test, windows, feature = "ffprobe"))]
+mod old_film_tests;
 #[cfg(feature = "ffprobe")]
 pub mod restricted;
 pub mod tracks;
@@ -121,6 +123,10 @@ pub mod hw;
 #[cfg(all(windows, feature = "ffprobe"))]
 pub mod live_motion;
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+pub mod picture_decoder;
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub mod poster;
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub mod video_producer;
+#[cfg(windows)]
+mod windows_h264;

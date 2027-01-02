@@ -12,7 +12,7 @@ mod sheet;
 mod spoken;
 mod ways;
 
-pub(crate) use ways::pieces as ways_line;
+pub(crate) use ways::{part_at as way_at, piece_under, pieces as ways_line};
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -47,6 +47,8 @@ enum Click {
     Link(u32),
     /// Bring this file of the pictures here.
     Fetch(usize),
+    /// Go to this part of the book, counted from 0.
+    Part(usize),
 }
 
 /// A link under the mouse, or a picture that waits.
@@ -464,7 +466,11 @@ impl Markdown {
             let inside = links.get(n as usize).is_some_and(|l| l.starts_with(INSIDE));
             inside && !arrow(n)
         };
-        let says = |h: &Hover| !h.says && !matches!(h.click, Click::Link(n) if inside(n));
+        let says = |h: &Hover| match h.click {
+            Click::Link(n) => !h.says && !inside(n),
+            Click::Fetch(_) => !h.says,
+            Click::Part(_) => false, // its name is there at once
+        };
         let hover = self.hover.as_mut().filter(|h| says(h))?;
         let when = hover.since + WAIT;
         if now < when {
@@ -543,6 +549,7 @@ impl Markdown {
         }
         match click {
             Click::Link(link) => Some(self.sheet.links[link as usize].clone()),
+            Click::Part(part) => Some(format!("{INSIDE}{part}#")),
             Click::Fetch(file) => {
                 self.brings(file);
                 None

@@ -292,14 +292,17 @@ pub use song::{audio_facts, SoundDecoder};
 pub use ffmpeg::details::ff_probe_tracks;
 #[cfg(all(windows, feature = "ffprobe"))]
 pub use ffmpeg::details::ff_probe_tracks_dovi;
-#[cfg(all(windows, feature = "ffprobe"))]
-pub use ffmpeg::dovi::{header_route as ff_hevc_header_route, HevcRoute};
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub use ffmpeg::dovi::{
     header_summary as ff_dovi_header_summary, playback_available as ff_dovi_playback_available,
 };
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub use ffmpeg::probe::{clip_facts as ff_clip_facts, ClipFacts};
+#[cfg(all(windows, feature = "ffprobe"))]
+pub use ffmpeg::{
+    dovi::{header_route as ff_header_route, HevcRoute},
+    probe::is_old_codec,
+};
 // Embedded subtitle cues (task #90.2) ride with `ffprobe` for the same reason the
 // catalog does: reading a subtitle stream needs a demuxer and a *subtitle* decoder,
 // never a video one — so the trimmed Windows build serves it.
@@ -938,6 +941,11 @@ fn decode_named_bytes_inner(
         fit,
         allow_preview,
     };
+    // What these begin with is nothing else, whatever somebody has called the file (the owner, 2027-01-02). It only leads to the plain decoders. A TIFF isn't among them, as
+    // most RAW files begin like one.
+    if begins_as_a_plain_picture(bytes) {
+        return decode_bytes_inner(bytes, fit, allow_preview);
+    }
     // RAW (TIFF-shaped) and SVG (XML text) can't be told apart from a plain TIFF
     // or arbitrary text by a magic sniff, so route them by extension; everything
     // else sniffs by content.
@@ -992,6 +1000,18 @@ fn decode_named_bytes_inner(
         Err(DecodeError::Unsupported) if pict::looks_like_pict(bytes) => pict::decode(&req),
         decoded => decoded,
     }
+}
+
+/// A PNG, a JPEG, a GIF or a WebP. No RAW format that we read begins like any of them.
+fn begins_as_a_plain_picture(bytes: &[u8]) -> bool {
+    let begins = [
+        &b"\x89PNG\r\n\x1a\n"[..],
+        b"\xff\xd8\xff",
+        b"GIF87a",
+        b"GIF89a",
+    ];
+    let webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
+    webp || begins.iter().any(|b| bytes.starts_with(b))
 }
 
 /// The lowercased extension (no dot) of a file name or path, or `""` if none.

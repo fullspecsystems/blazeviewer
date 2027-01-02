@@ -73,7 +73,7 @@ impl AppCore {
         }
     }
 
-    fn hide_folder_tree_visuals_for_tab_switch(&mut self) {
+    pub(super) fn hide_folder_tree_visuals_for_tab_switch(&mut self) {
         let was_open = self.folder_tree_open;
         self.hide_folder_tree();
         self.folder_tree_open = was_open;
@@ -82,7 +82,7 @@ impl AppCore {
     /// First-open / re-open bookkeeping for the strip (task #83): enable capture
     /// (the T0 byproduct hook costs nothing until this), land the follow scroll
     /// on the current item, and kick fills.
-    fn on_thumbs_opened(&mut self) {
+    pub(super) fn on_thumbs_opened(&mut self) {
         self.thumbs.enable();
         if let Some(cur) = self.playlist.current() {
             if let Some(cmd) = self.thumbs.follow.panel_opened(cur) {

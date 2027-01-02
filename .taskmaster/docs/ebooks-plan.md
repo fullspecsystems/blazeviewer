@@ -195,6 +195,14 @@ On Buzz in `../blaze-text-corpus/books`, beside the repository.
 
 ## Handoff
 
+**2 January 2027, Rowan, at night.** The owner has read through their own books on the Mac and found them good. Since then, all on `next`:
+
+- **A page that's only a picture is a photo** (`NO_PICTURES` in `engine.rs`, and `BookWays.swift` and `book_bar.rs` for the arrows below it). "By the page, not by the book": in one book, some pages are and others aren't.
+- **P goes into a comic** as into a `.cbz`. In every other book it shows the contents (`app_core_impl/book_contents.rs`, `BookContentsPanel.swift`, `panels_ui/contents.rs`), as the third tab of the left panel. The mock-up's arrow keys within that list were left out: the arrows belong to the book.
+- **The line's pieces are links**, and pictures stand in the middle with their captions.
+- **Attacked on purpose** (`book/attack_tests.rs`, `old_formats_attack_tests.rs`, all `#[ignore]`): `cargo test --release -p blaze-app-core --lib -- attack_ --ignored --nocapture --test-threads=1`. What they found in books, RTF and StuffIt is repaired. Run them again after every change to a reader.
+
+
 **1 January 2027, Rowan, in the evening.** Steps 1, 2, 4, 5 and the covers of step 3 are built, on the branch `text-support`.
 
 - **`crates/blaze-app-core/src/book/`** reads the books: `epub.rs`, `fb2.rs` and `kindle.rs`, each behind `Volume`. All of them give HTML to `html.rs`, which makes the blocks that Markdown's page has. `shelf.rs` opens a book by what's in it, on a worker, and keeps it open. `cover.rs` makes the small picture.
@@ -207,7 +215,6 @@ On Buzz in `../blaze-text-corpus/books`, beside the repository.
 
 **Still to do:**
 
-- **P for the contents, and a comic's pages:** waits for the owner's word. The contents are read already (`Book::contents`).
 - **An `.epub` that is a folder.** A ZIP with an `.fb2` in it (`.fb2.zip`) is an archive, and the book opens in there.
 - **HUFF/CDIC** has no sample, so those say that Blaze doesn't know how they're packed.
 - **Fuzzing** is there: `scripts/fuzz.sh book_open 600 FOLDER` and `text_page` for RTF, without cargo-fuzz. Run both again before the release.

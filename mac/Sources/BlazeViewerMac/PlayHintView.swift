@@ -30,6 +30,7 @@ struct PlayHintView: View {
         case 4: return "rotate.3d"
         case 5: return "opticaldisc"
         case 8: return FolderTreePanelView.mediaIcons[10]
+        case 9: return "list.bullet"
         default: return "play.fill"
         }
     }
@@ -41,6 +42,7 @@ struct PlayHintView: View {
         case 5: return "Play Main Feature"
         case 6: return "Play Next Title"
         case 8: return "Open Burst"
+        case 9: return "Contents"
         default: return "Play"
         }
     }

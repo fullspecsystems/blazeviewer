@@ -69,6 +69,7 @@ pub struct Piece {
     pub last: bool,
     /// The paragraph before it goes on here.
     pub goes_on: bool,
+    pub centered: bool,
 }
 
 impl Piece {
@@ -144,6 +145,7 @@ impl Sheet {
                 first: true,
                 last: true,
                 goes_on: false,
+                centered: block.centered,
             };
             match block.kind {
                 Kind::Paragraph => {

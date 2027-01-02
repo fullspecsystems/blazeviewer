@@ -97,7 +97,10 @@ impl Look {
             px,
             line: line.round(),
             width: 0.0,
-            side: Side::Begin,
+            side: match piece.centered {
+                true => Side::Middle,
+                false => Side::Begin,
+            },
             ligatures: self.font.1,
         }
     }

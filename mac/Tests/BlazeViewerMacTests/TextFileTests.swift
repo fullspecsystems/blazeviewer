@@ -787,9 +787,9 @@ import XCTest
         let over = { (view: NSView) in text.cursor(at: text.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), from: view)) }
         XCTAssertEqual(over(ways.next), .pointingHand)
         XCTAssertEqual(over(ways.back), .arrow, "it leads nowhere")
-        XCTAssertEqual(over(ways), .arrow)
+        XCTAssertEqual(over(ways), .pointingHand, "each piece of the line leads to its part")
         XCTAssertNil(text.cursor(at: NSPoint(x: 100, y: 30)), "over words it's the text view's own")
-        XCTAssertEqual(ways.accessibilityLabel()?.hasSuffix("Part 1 of \(ways.what?.parts ?? 0)"), true)
+        XCTAssertEqual(ways.accessibilityValue() as? String, "Part 1 of \(ways.what?.parts ?? 0)")
         // A narrow window has a narrow line, and it's still at the end.
         page.frame.size.width = 380
         page.layoutSubtreeIfNeeded()
@@ -851,6 +851,111 @@ import XCTest
             let ink = BookBar.ink(on: CGColor(srgbRed: page, green: page, blue: page, alpha: 1))
             XCTAssertEqual(ink.whiteComponent, white ? 1 : 0, "\(page)")
         }
+    }
+
+    /// A click on a piece of the line goes to its part, and its name shows before that.
+    func testThePiecesOfTheLineLeadToTheirParts() throws {
+        let ways = BookWays()
+        ways.frame = CGRect(x: 0, y: 0, width: 520, height: BookWays.height)
+        ways.says = { "\($0 + 1). A name" }
+        for (parts, x, part) in [(12, 62, 0), (12, 64 + 33 * 4, 4), (12, 457, 11), (400, 62, 0), (400, 62 + 198, 200), (400, 457, 399)] as [(Int, CGFloat, Int)] {
+            ways.show(.init(title: "Here", part: 3, parts: parts, back: true, next: true), ink: .black)
+            for y in [38, 28, 48] as [CGFloat] { XCTAssertEqual(ways.part(at: NSPoint(x: x, y: y)) ?? -1, part, accuracy: 1, "\(x) \(y) of \(parts)") }
+            XCTAssertNil(ways.part(at: NSPoint(x: x, y: 20)), "the name is above it")
+            XCTAssertEqual(ways.cursor(at: NSPoint(x: x, y: 38)), .pointingHand)
+        }
+        XCTAssertEqual(ways.cursor(at: NSPoint(x: 260, y: 20)), .arrow)
+        ways.points(at: NSPoint(x: 460, y: 38))
+        XCTAssertEqual(ways.near, 399)
+        let words = { ways.subviews.compactMap { ($0 as? NSTextField)?.stringValue } }
+        XCTAssertTrue(words().contains("400. A name"))
+        ways.points(at: nil)
+        XCTAssertTrue(words().contains("Here"))
+        XCTAssertEqual(ways.accessibilityValue() as? String, "Part 3 of 400")
+        var went: [Bool] = []
+        ways.turn = { went.append($0) }
+        XCTAssertTrue(ways.accessibilityPerformIncrement() && ways.accessibilityPerformDecrement())
+        XCTAssertEqual(went, [true, false])
+        // In a book it's really another part.
+        let page = try book("everything")
+        let number = core.text_page_number()
+        XCTAssertEqual(page.ways?.says(1).hasPrefix("2. "), true, page.ways?.says(1) ?? "")
+        page.ways?.go(1)
+        try turned(page, from: number)
+        XCTAssertEqual(page.ways?.what?.part, 2)
+    }
+
+    /// A book's picture that stands alone is in the middle of its column, and the words below it are, too.
+    func testAPictureAloneIsInTheMiddle() throws {
+        let block = { (centered: Bool) in
+            let words = #"{"text": "A cat", "picture": "cat.png"}"#
+            return #"{"kind": "paragraph", "level": 0, "indent": 0, "quotes": 0, "marker": "", "anchor": "", "rows": [], "sides": [], "words": [\#(words)]\#(centered ? #", "centered": true"# : "")}"#
+        }
+        let blocks = try JSONDecoder().decode(MarkdownBlocks.self, from: Data(#"{"blocks": [\#(block(true)), \#(block(false))]}"#.utf8))
+        let view = try page("a.md", "Some words.\n")
+        let page = MarkdownSetter(try XCTUnwrap(view.look)).set(blocks.blocks)
+        let styles = page.pictures.map { (page.text.attribute(.paragraphStyle, at: $0.range.location, effectiveRange: nil) as? NSParagraphStyle)?.alignment }
+        XCTAssertEqual(styles, [.center, .natural])
+    }
+
+    /// P in a book opens its contents, and a click on a line goes there.
+    func testTheContentsOfABook() throws {
+        _ = try book("everything")
+        XCTAssertTrue(core.book_has_contents())
+        XCTAssertEqual(core.book_contents_seq(), 0)
+        core.toggle_book_contents()
+        XCTAssertNotEqual(core.book_contents_seq(), 0)
+        XCTAssertEqual(core.left_tab(), 2)
+        let now = { try JSONDecoder().decode(BookContents.self, from: Data(self.core.book_contents().toString().utf8)) }
+        let all = try now()
+        XCTAssertEqual(all.title, "A made-up book")
+        XCTAssertGreaterThan(all.rows.count, 1)
+        XCTAssertEqual(all.rows.filter(\.here).count, 1)
+        let other = try XCTUnwrap(all.rows.last { $0.leads && !$0.here })
+        core.book_contents_go(UInt32(other.line))
+        try settle { (try? now().rows.first(where: \.here)?.line) == other.line }
+        core.toggle_book_contents()
+        XCTAssertEqual(core.book_contents_seq(), 0)
+        XCTAssertEqual(core.left_tab(), 0)
+    }
+
+    /// The contents, to look at: `BLAZE_TEXT_SHOTS=folder`.
+    func testTheContentsToLookAt() throws {
+        guard let out = ProcessInfo.processInfo.environment["BLAZE_TEXT_SHOTS"] else { throw XCTSkip("no folder") }
+        let names = ["Before You Begin", "Setting Up", "Choosing a Shelf", "Load and levels", "A somewhat longer name of a chapter that needs more than one line", "The First Start", "Memory", "Index"]
+        let rows = names.enumerated().map { n, name in
+            let (level, open): (Int, Bool?) = [(0, nil), (0, true), (1, true), (2, nil), (2, nil), (1, nil), (0, false), (0, nil)][n]
+            return BookContents.Row(line: n, level: level, title: name, leads: n != 1, open: open, here: n == 3)
+        }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        model.bookHasContents = true
+        for (name, folds) in [("deep", true), ("flat", false)] {
+            let contents = BookContents(title: "The Furnace Room Server", author: "Somebody", folds: folds, rows: folds ? rows : rows.filter { $0.level == 0 })
+            for dark in [true, false] {
+                let view = BookContentsPanelView(model: model, contents: contents, maxHeight: 500, maxWidth: 400).padding(20)
+                let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+                host.frame = NSRect(x: 0, y: 0, width: 340, height: 460)
+                let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = host
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+                let it = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: it)
+                try XCTUnwrap(it.representation(using: .png, properties: [:])).write(to: URL(filePath: out).appending(path: "contents-\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
+    /// A MacBook's notch covers the first line of a text in quick full screen, and nowhere else.
+    func testATextBeginsBelowTheNotch() {
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let notch = { CoreModel.notch(fullscreen: $0, window: $1, screen: screen, safe: $2) }
+        XCTAssertEqual(notch(true, screen, 32), 32)
+        XCTAssertEqual(notch(true, screen, 0), 0, "a screen without one")
+        XCTAssertEqual(notch(false, screen, 32), 0, "the system's own full screen begins below it")
+        XCTAssertEqual(notch(true, CGRect(x: 0, y: 0, width: 1470, height: 924), 32), 0)
+        XCTAssertEqual(CoreModel.notch(fullscreen: true, window: screen, screen: nil, safe: 32), 0)
     }
 
     func testTheLineBetweenTheArrows() {

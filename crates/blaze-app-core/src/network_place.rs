@@ -184,6 +184,11 @@ impl Place {
         self.folders.first().map(String::as_str)
     }
 
+    /// Further into the share.
+    pub fn go_into(&mut self, folders: impl Iterator<Item = String>) {
+        self.folders.extend(folders);
+    }
+
     /// The folders in the share, for after it's connected.
     pub fn inside(&self) -> &[String] {
         self.folders.get(1..).unwrap_or_default()
@@ -314,6 +319,45 @@ impl Refused {
             _ => Refused::Other,
         })
     }
+}
+
+/// For a host that isn't written in Rust: what somebody has typed, and why it's no address.
+#[derive(serde::Serialize)]
+struct Said {
+    address: String,
+    share: String,
+    server: String,
+    inside: Vec<String>,
+    wrong: &'static str,
+}
+
+pub fn json(text: &str) -> String {
+    let said = match read(text) {
+        Ok(place) => Said {
+            address: place.address(),
+            share: place.share_address(),
+            inside: place.inside().to_vec(),
+            server: place.server,
+            wrong: "",
+        },
+        Err(why) => Said {
+            address: String::new(),
+            share: String::new(),
+            server: String::new(),
+            inside: Vec::new(),
+            wrong: why.text(),
+        },
+    };
+    serde_json::to_string(&said).unwrap_or_default()
+}
+
+/// What to say about it, in two lines, when macOS hasn't connected to this address. Nothing: somebody has closed its question.
+pub fn refused_by_macos(status: i32, text: &str) -> String {
+    let (Some(why), Ok(place)) = (Refused::of_macos(status), read(text)) else {
+        return String::new();
+    };
+    let (title, more) = why.says(&place);
+    format!("{title}\n{more}")
 }
 
 #[cfg(test)]
@@ -455,5 +499,31 @@ mod tests {
             let place = read(&text).unwrap();
             prop_assert_eq!(place.share(), Some(&*name));
         }
+    }
+
+    /// What the Mac's sheet reads. A password goes nowhere, not even to the system: it asks.
+    #[test]
+    fn a_host_gets_the_share_and_the_folders_in_it() {
+        let said: serde_json::Value = serde_json::from_str(&json(
+            "smb://robin:secret@attic.local/photos/2024/Spring Trip",
+        ))
+        .unwrap();
+        assert_eq!(said["share"], "smb://robin@attic.local/photos");
+        assert_eq!(said["server"], "attic.local");
+        assert_eq!(said["inside"], serde_json::json!(["2024", "Spring Trip"]));
+        assert_eq!(said["wrong"], "");
+        assert!(!said.to_string().contains("secret"));
+        let none: serde_json::Value = serde_json::from_str(&json("")).unwrap();
+        assert!(none["share"] == "" && none["wrong"] != "");
+    }
+
+    #[test]
+    fn what_macos_says_is_told_in_two_lines() {
+        let away = refused_by_macos(60, "smb://cellar.local/scans");
+        let (title, more) = away.split_once('\n').unwrap();
+        assert!(title.contains("cellar.local") && !more.is_empty() && !more.contains('\n'));
+        // Somebody has closed the question.
+        assert_eq!(refused_by_macos(89, "smb://cellar.local/scans"), "");
+        assert_eq!(refused_by_macos(-128, "smb://cellar.local/scans"), "");
     }
 }

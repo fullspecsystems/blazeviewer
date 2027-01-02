@@ -409,6 +409,7 @@ impl AppCore {
             self.emit_panels_changed();
             self.follow_book_bar();
         }
+        self.follow_contents();
         if self.book_shows_a_photo() {
             return self.tick_book().then(|| now + Duration::from_millis(2));
         }

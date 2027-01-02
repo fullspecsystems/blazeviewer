@@ -224,6 +224,8 @@ pub struct View {
     pub reading: bool,
     /// Why there's nothing to show, in words for people.
     pub trouble: Option<String>,
+    /// It's on a network drive that isn't connected, and this address brings it back, folder and all.
+    pub connect: Option<String>,
     /// It's because the system, or the person, doesn't let Blaze look in there. On the Mac that can be changed in the
     /// settings.
     pub not_allowed: bool,

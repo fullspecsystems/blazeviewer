@@ -561,6 +561,8 @@ pub struct Settings {
     /// Folders somebody has pinned to the sidebar of Browse (task #260), in their order. Only what was pinned on
     /// purpose, and nothing about when it was opened (ADR-026).
     pub pinned_folders: Vec<PathBuf>,
+    /// The server and share of each network drive that one of those is on, and of no other (ADR-027).
+    pub pinned_shares: Vec<crate::app_core_impl::browse_shares::PinnedShare>,
     /// How large the pictures in Browse are, in points (task #260). `None`: nobody has chosen, so it's the system's usual
     /// size, also when a later version has another idea of that.
     pub browse_list_size: Option<f32>,
@@ -695,6 +697,7 @@ impl Default for Settings {
             quick_sort: crate::quick_sort::cleared_slots(),
             album_slots: vec![String::new(); crate::quick_sort::SLOT_COUNT],
             pinned_folders: Vec::new(),
+            pinned_shares: Vec::new(),
             browse_list_size: None,
             browse_grid_size: None,
             browse_sidebar: true,
@@ -856,6 +859,10 @@ impl Settings {
         let mut pinned = std::collections::HashSet::new();
         self.pinned_folders
             .retain(|p| p.is_absolute() && pinned.insert(p.clone()));
+        // Somebody may have taken a pin out of the file by hand.
+        let pins = &self.pinned_folders;
+        self.pinned_shares
+            .retain(|s| pins.iter().any(|p| p.starts_with(&s.at)));
         for (size, layout) in [
             (&mut self.browse_list_size, crate::browse::Layout::List),
             (&mut self.browse_grid_size, crate::browse::Layout::Grid),

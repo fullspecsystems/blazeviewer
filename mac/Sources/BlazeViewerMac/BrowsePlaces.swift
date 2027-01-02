@@ -13,6 +13,8 @@ struct BrowsePlace: Equatable, Sendable {
     let path: String
     /// An SF Symbol, as in Finder's sidebar.
     let symbol: String
+    /// A pinned folder on a network drive that isn't connected.
+    var away = false
 }
 
 @MainActor @Observable
@@ -31,21 +33,28 @@ final class BrowsePlaces {
     /// What reads them. A test gives its own, so that nobody asks the Mac and the reads can be counted.
     @ObservationIgnored private let readFavorites: @Sendable () -> [BrowsePlace]
     @ObservationIgnored private let readDrives: @Sendable () -> [BrowsePlace]
+    /// The network drives that are connected, and where each comes from, in turns. For the folders on them that are pinned (task #432).
+    @ObservationIgnored private let readShares: @Sendable () -> [String]
+    @ObservationIgnored var sharesAre: ([String]) -> Void = { _ in }
 
     init() {
         readFavorites = { Self.finders() ?? Self.usual() }
         readDrives = { Self.mounted() }
+        readShares = { Self.shares() }
     }
 
     /// For tests: these, and nobody asks the Mac for its own.
     init(favorites: [BrowsePlace], drives: [BrowsePlace]) {
-        (readFavorites, readDrives) = ({ [] }, { [] })
+        (readFavorites, readDrives, readShares) = ({ [] }, { [] }, { [] })
         (self.favorites, self.drives, fixed) = (favorites, drives, true)
     }
 
     /// For tests of the reading itself: with these in place of the Mac's own.
-    init(reading favorites: @escaping @Sendable () -> [BrowsePlace], _ drives: @escaping @Sendable () -> [BrowsePlace]) {
-        (readFavorites, readDrives) = (favorites, drives)
+    init(
+        reading favorites: @escaping @Sendable () -> [BrowsePlace], _ drives: @escaping @Sendable () -> [BrowsePlace],
+        shares: @escaping @Sendable () -> [String] = { [] }
+    ) {
+        (readFavorites, readDrives, readShares) = (favorites, drives, shares)
     }
 
     /// Browse has opened. Both reads can wait for a drive that's asleep, so nobody waits for them here.
@@ -57,7 +66,7 @@ final class BrowsePlaces {
         // ask the drive again. Whoever asks meanwhile gets one more when it's back.
         guard flying == 0 else { return again = true }
         (flying, again) = (2, false)
-        let (readFavorites, readDrives) = (readFavorites, readDrives)
+        let (readFavorites, readDrives, readShares) = (readFavorites, readDrives, readShares)
         Task.detached(priority: .userInitiated) {
             let favorites = readFavorites()
             await MainActor.run {
@@ -66,9 +75,10 @@ final class BrowsePlaces {
             }
         }
         Task.detached(priority: .userInitiated) {
-            let drives = readDrives()
+            let (drives, shares) = (readDrives(), readShares())
             await MainActor.run {
                 if self.drives != drives { self.drives = drives }
+                self.sharesAre(shares)
                 self.landed()
             }
         }
@@ -148,6 +158,19 @@ final class BrowsePlaces {
     }
 
     // MARK: - Drives
+
+    /// From the system's own list, as it was when it last looked. So no server is asked, and one that's asleep holds nobody up.
+    nonisolated static func shares() -> [String] {
+        var list: UnsafeMutablePointer<statfs>?
+        let count = Int(getmntinfo_r_np(&list, MNT_NOWAIT))
+        defer { free(list) }
+        guard let list, count > 0 else { return [] }
+        func text<T>(_ field: T) -> String {
+            withUnsafeBytes(of: field) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        }
+        return UnsafeBufferPointer(start: list, count: count).filter { text($0.f_fstypename) == "smbfs" }
+            .flatMap { [text($0.f_mntonname), text($0.f_mntfromname)] }
+    }
 
     nonisolated private static func mounted() -> [BrowsePlace] {
         let keys: [URLResourceKey] = [.volumeLocalizedNameKey, .volumeIsLocalKey, .volumeIsInternalKey]

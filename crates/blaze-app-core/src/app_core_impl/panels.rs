@@ -959,6 +959,18 @@ impl AppCore {
         }
     }
 
+    /// The title of the card for something that can't be shown. A film isn't an image (Armin, 2027-01-02).
+    pub fn current_failure_title(&self) -> &'static str {
+        if self.current_nothing_to_show() {
+            return self.current_note_title();
+        }
+        let kind = |i| crate::video::item_kind(self.source.as_ref(), i);
+        match self.displayed_item.map(kind) {
+            Some(crate::video::LibraryItemKind::Video(_)) => "Error Playing Video",
+            _ => "Error Displaying Image",
+        }
+    }
+
     /// Whether the item on screen is an Apple photo library, seen as a file in its folder. On the Mac its card has a button that
     /// opens the library of the Photos app. Nothing says whether that's this one.
     pub fn photo_library_presented(&self) -> bool {
@@ -1680,6 +1692,7 @@ mod tests {
         core.current = None;
 
         assert_eq!(core.current_decode_error(), "No more bytes");
+        assert_eq!(core.current_failure_title(), "Error Displaying Image");
         let rows = core.details_panel().rows;
         assert!(
             rows.iter().any(|r| matches!(r,

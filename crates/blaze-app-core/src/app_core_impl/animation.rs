@@ -60,6 +60,7 @@ impl AppCore {
             || piece
             || self.pdf_openable(item)
             || self.comic_openable(item)
+            || (self.book_has_contents() && !self.book_contents_shown())
         {
             self.anim_hint_shown_for = Some(item);
             // Both shells present the play hint natively (the winit egui overlay / the macOS
@@ -158,6 +159,10 @@ impl AppCore {
                 None => self.open_archive_pdf(item),
             }
             return;
+        }
+        // In a book, P is for its contents.
+        if self.book_has_contents() {
+            return self.toggle_book_contents();
         }
         // A burst is a place to go into as well, and nothing in there plays: the same key leads out.
         if self.open_burst(item) || (self.in_burst() && self.leave_burst()) {

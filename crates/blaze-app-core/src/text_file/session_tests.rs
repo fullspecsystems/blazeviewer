@@ -543,7 +543,12 @@ fn an_archives_word_on_its_file_isnt_the_systems() {
     assert_eq!(system(InvalidData), Trouble::Failed);
     // "Permission denied", as the system says it of a file.
     assert_eq!(
-        Trouble::of(&io::Error::from_raw_os_error(13)),
+        // By its number, as the system says it: 13 is another one on Windows.
+        Trouble::of(&io::Error::from_raw_os_error(if cfg!(windows) {
+            5
+        } else {
+            13
+        })),
         Trouble::Forbidden
     );
 }

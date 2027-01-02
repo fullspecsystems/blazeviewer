@@ -631,7 +631,7 @@ fn disc_artwork(
 ))]
 fn ffmpeg_poster(input: &blaze_decode::VideoInput) -> bool {
     #[cfg(windows)]
-    return blaze_decode::ff_hevc_header_route(input);
+    return blaze_decode::ff_header_route(input);
     #[cfg(not(windows))]
     blaze_decode::ff_dovi_header_summary(input).is_some_and(|s| matches!(s.profile, 5 | 7 | 8))
 }
@@ -1034,6 +1034,12 @@ fn now_audio(source: &dyn ItemSource, item: usize) -> bool {
     )
 }
 
+/// A RAW photo, by its name.
+pub fn is_raw_name(name: &str) -> bool {
+    let ending = Path::new(name).extension().and_then(|e| e.to_str());
+    ending.is_some_and(|e| blaze_decode::is_raw_extension(&e.to_ascii_lowercase()))
+}
+
 /// [`decode_item`] with a mid-job cancel flag — what the decode pool runs, so a
 /// superseded video **poster probe** (task #79 phase 2: an open reader walking
 /// frames) stops between samples instead of finishing a walk nobody wants. Image
@@ -1294,12 +1300,19 @@ pub fn decode_item_cancellable(
     let read = Instant::now();
     // A piece of scene art is never more than 16 MB: a file of gigabytes with one of its endings is refused by its size, before
     // it's read (task #173). Everything else is an image by what it is, and is read whole.
+    let unread = |e: std::io::Error| DecodeError::Corrupt(format!("read error: {e}"));
     let (bytes, revision) = match art {
         true => crate::scene_art::bytes_and_revision(source, item)
+            .map(|(bytes, revision)| (Arc::new(bytes), revision))
             .map_err(crate::scene_art::read_error)?,
+        // It has two pictures, and is read once for both.
+        false if is_raw_name(source.name(item)) => {
+            crate::raw_files::read(source, item, allow_preview).map_err(unread)?
+        }
         false => source
             .bytes_and_revision(item, None)
-            .map_err(|e| DecodeError::Corrupt(format!("read error: {e}")))?,
+            .map(|(bytes, revision)| (Arc::new(bytes), revision))
+            .map_err(unread)?,
     };
     let read_ms = t_read.map(|t| t.elapsed());
     has_read_photo(source, item, cancel)?;
@@ -1786,8 +1799,15 @@ pub fn clean_decode_reason(e: &DecodeError) -> String {
         DecodeError::Corrupt(s) | DecodeError::NothingToShow(s) => s.clone(),
         other => other.to_string(),
     };
-    s.trim().trim_matches('"').trim().to_string()
+    let s = s.trim().trim_matches('"').trim();
+    if s.ends_with("decoded no frames") {
+        return NO_PICTURES.into();
+    }
+    s.to_string()
 }
+
+/// A film that FFmpeg or the system opens, and that gives no picture (Armin, 2027-01-02).
+const NO_PICTURES: &str = "Blaze found nothing in this video that it can show.";
 
 /// What the card for a photo library says (task #256). US English.
 #[cfg(not(target_os = "macos"))]
@@ -2076,6 +2096,16 @@ mod tests {
     use super::*;
 
     /// Windows ends the title at a NUL, and the "(2/20)" went with the rest (Armin, 2026-12-31).
+    #[test]
+    fn a_film_without_pictures_says_so_in_plain_words() {
+        for why in ["video decoded no frames", "replay decoded no frames"] {
+            let why = DecodeError::Corrupt(why.into());
+            assert_eq!(clean_decode_reason(&why), NO_PICTURES);
+        }
+        let other = DecodeError::Corrupt("\"No more bytes\"".into());
+        assert_eq!(clean_decode_reason(&other), "No more bytes");
+    }
+
     #[test]
     fn a_title_is_one_line() {
         assert_eq!(title_for("Trip/a\0b\n.jpg", 1, 20), "a b .jpg (2/20)");

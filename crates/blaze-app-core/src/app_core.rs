@@ -461,12 +461,22 @@ pub struct ZoomInertia {
 }
 
 /// RAW photos have two pictures (task #459).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Default)]
 pub struct RawPhotos {
     /// Those that were decoded before this look generation show the other one.
     pub stills: u64,
     /// Somebody knows that Blaze can't develop all of them. Once is enough for each time that they're wanted.
     pub told: bool,
+    /// Both pictures of the photo on the screen, ready for the switch.
+    pub(crate) both: Option<crate::app_core_impl::raw_look::Both>,
+    /// How many workers make them. One that nobody waits for any more isn't stopped halfway, and another one waits for it.
+    pub(crate) makers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// This photo is zoomed in, and its full size still shows the other picture.
+    pub(crate) zoomed: Option<usize>,
+    /// Somebody has gone to the other picture of this photo, and it isn't there yet.
+    pub(crate) swapped: Option<usize>,
+    /// Files are kept for it ([`crate::raw_files`]).
+    pub(crate) files: bool,
 }
 
 pub struct AppCore {
@@ -887,6 +897,10 @@ pub struct AppCore {
     pub trashed: crate::trashed::Trashed,
     /// The file that somebody is being asked about, whether another program may open it (task #411).
     pub elsewhere: Option<PathBuf>,
+    /// The card of a selected file that Blaze can't show.
+    pub other: crate::app_core_impl::other_card::Other,
+    /// The network drives that are connected, for the folders on them that are pinned.
+    pub browse_shares: crate::app_core_impl::browse_shares::Shares,
     /// The file awaiting a permanent-delete confirmation: set when the (themed egui) confirm
     /// dialog opens, consumed when it answers Yes. The dialog itself stays shell-owned.
     /// A path, never an index: the deck can change while the question is on screen, and the
@@ -975,6 +989,8 @@ pub struct AppCore {
     /// The left pane's tab that the tick last emitted a marker for, `None` while the pane is closed
     /// or hidden.
     pub last_left_pane: Option<crate::overlay::LeftTab>,
+    /// A book's contents in the left pane (task #461).
+    pub contents: crate::app_core_impl::book_contents::ContentsPane,
     /// The last folder or PDF path the tick emitted a marker for on behalf of the **Thumbnails
     /// breadcrumb** (task #129) — the folder path bar tracks the *displayed* photo's folder even
     /// when the Folders tab is hidden, so it can't ride `drive_fs_tree` (Folders-only). Snapshot-

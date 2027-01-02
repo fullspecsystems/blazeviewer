@@ -3236,11 +3236,11 @@
         "id": 423,
         "title": "StuffIt archives (.sit)",
         "description": "JD asked on 2026-12-31 whether Blaze opens them. It doesn't. Two crates in Rust read the classic format: stuffit 0.4.2 (MIT or Apache-2.0) and sit-rs 0.3.0 (Apache-2.0). To check first: which compression methods they read, how they behave with damaged files, and their size. Files in there have a resource fork as well, many old names have no ending, and pictures of that time are often PICT, which Blaze can't show. .sitx is another, closed format. **Plan and sources (Fabio with Rowan, 2027-01-01):** a crate of our own, `blaze-sit`, written from descriptions of the format, with `sit-algos` 0.3.0 (Apache-2.0, the decoders behind `sit-rs`) as a second opinion and named in the notices if anything of it is taken. Nothing is copied or ported from The Unarchiver (LGPL-2.1); its written descriptions of the formats may be read. **Keep away from the crate `stuffit` 0.4.2:** it says MIT or Apache-2.0, but its comments name The Unarchiver's source files as where its headers, tables and decoders come from. `unsit`, macutils and the write-ups of methods 13 and 15 weren't used: the second opinion for every decoder was `sit-algos` and `sit-rs` 0.3.0 (Apache-2.0), and the only things taken from there are numbers the format dictates, as data: method 13's five sets of code lengths and its code for codes, and method 15's table for randomized blocks (named above each table and in THIRD-PARTY-NOTICES). Whoever leans on the others notes their terms here first. **Where it stands (2027-01-01, crate `blaze-sit` on `scene-art`):** the classic container (StuffIt 1.5 to 4.5) and StuffIt 5's are listed by their headers alone, each by itself, inside MacBinary (also with a sloppy header), or inside BinHex, which is unwrapped into memory. Forks are read that are stored or packed by method 1, 2, 3, 13 or 15. Compact Pro, DiskDoubler and StuffIt X say what they are in one sentence. On Rach's samples (`.taskmaster/local/old-formats/stuffit`, never in the repo) 1,422 real archives are listed, none cut short, and 9,844 of 10,264 forks come out with the right sum; 246 are locked and say so, 165 are in methods not read (5: 149, 8: 14, 6: 2), 9 are damaged. Both fuzz targets were run with `scripts/fuzz.sh`, minutes each and millions of runs, and found nothing: `sit` (the reader) and `sit_open` (through the door, with every item read). `blaze-oldmac` has the one table from a Mac's four-letter type to today's ending. **The door is in (2027-01-01, `blaze-source/src/stuffit.rs`):** `.sit`, `.sea` and `.hqx` by their endings, a `.bin` and a file without an ending by a look into them. Listing reads no fork, an entry has its kind's ceiling, a name never becomes a path, and a file inside gets the ending its Mac type stands for. A reviewer attacked the reader for time and memory first; the one finding (headers of a StuffIt 5 archive lying over each other) is repaired. The Open dialogs and the Mac's and Windows' lists have the endings. **Still to do:** a look at it in the running apps on all three systems, then methods 5 and 8 when somebody has such a file. Listed with one plain sentence each, not read: locked entries, methods 6 and 14, `.sitx`, and content that's only in a resource fork. PICT from a resource fork would be a task of its own.",
-        "status": "pending",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n **2027-01-02:** Built by Fabio, on `next`. The owner has tried it on the Mac (2027-01-02)."
       },
       {
         "id": 424,
@@ -3370,8 +3370,8 @@
       {
         "id": 432,
         "title": "Browse: get to a network drive that isn't connected yet",
-        "description": "The owner's idea, decided on 2026-12-31: all four parts below are built after 0.12 is out, the servers nearby included. A share that's connected is in the sidebar among the drives already, with its own symbol. There's no way to connect one from Blaze. Passwords stay the system's business: Blaze never asks for one, sees one or keeps one, and there's no list of servers used (privacy). A share can be pinned like any folder.",
-        "status": "pending",
+        "description": "The owner's idea, decided on 2026-12-31: all four parts below are built after 0.12 is out, the servers nearby included. A share that's connected is in the sidebar among the drives already, with its own symbol. There's no way to connect one from Blaze. Passwords stay the system's business: Blaze never asks for one, sees one or keeps one, and there's no list of servers used (privacy). A share can be pinned like any folder. **Decided on 2027-01-02:** the servers nearby are in the Connect to Server sheet and have no row of their own in the sidebar. So Blaze looks at the network only while the sheet is open.",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [],
         "subtasks": [
@@ -3379,13 +3379,13 @@
             "id": 1,
             "title": "Mac: Connect to Server",
             "description": "A row at the end of the sidebar's drives and a command in the Go menu. Finder's own dialog can't be opened by another app, so a small sheet takes the address and hands it to macOS (NetFSMountURLAsync, or opening the smb:// address), which asks for the name and password itself. Command-K is Check in Blaze, so the command gets no key or another one. Mock-up first.",
-            "status": "pending"
+            "status": "review"
           },
           {
             "id": 2,
             "title": "smb:// typed into the address bar",
             "description": "Go to Folder takes smb://server/share as well and connects it. On Windows \\\\server\\share works as a path; try it.",
-            "status": "pending"
+            "status": "review"
           },
           {
             "id": 3,
@@ -3397,10 +3397,10 @@
             "id": 4,
             "title": "Servers nearby",
             "description": "Finder's Network folder lists them by Bonjour. macOS asks for permission to use the local network for that, so nothing is searched until somebody opens it. Comes last of the four.",
-            "status": "pending"
+            "status": "review"
           }
         ],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page. Recommended: one row, \"Connect to Server…\" (\"Map Network Drive…\" on Windows), and the servers nearby in its sheet, not as a place of their own. A pinned share keeps its server and share until it's unpinned, never a user name. To be tried before it's promised: Linux, and a mapped Windows drive that's away."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page. Recommended: one row, \"Connect to Server…\" (\"Map Network Drive…\" on Windows), and the servers nearby in its sheet, not as a place of their own. A pinned share keeps its server and share until it's unpinned, never a user name. To be tried before it's promised: Linux, and a mapped Windows drive that's away.\n **2027-01-02, Mac half built:** `ConnectToServer.swift` with `network_place.rs`: the row, the Go menu, an address in Browse's bar, and the servers nearby. Tried in the macOS 27 test Mac against a made-up Samba share: macOS's first question, Blaze's Cancel, a share that's connected already (the sheet closes and Browse goes in), and macOS's question about the local network. Not tried: a name and password typed into macOS's own window, and a list with real servers, as both need a person. Cancel doesn't take macOS's first question away, and an answer to it afterwards is ignored. Left: Windows and Linux (Armin), and a pinned share that's away, in the core for all three.\n **Pinned shares, 2027-01-02:** `browse_shares.rs` in the core and the Mac's half. The host says which network drives are connected. A pin on one that's away is grey, and the list says where it is, with a Connect button. Windows and Linux: Armin."
       },
       {
         "id": 433,
@@ -3503,8 +3503,8 @@
       {
         "id": 444,
         "title": "A photo dragged to Finder or File Explorer leaves its .xmp and its Live Photo video behind",
-        "description": "Blaze's own move takes along what belongs to a photo and isn't in the list (All Files off). A drag out hands over exactly the rows, as Finder and File Explorer do with theirs, and since 2026-12-31 such a drag moves the files on the same drive. So the photo goes, and its .xmp, which has no row, stays behind without a word. Nothing is lost, and Finder's or Explorer's Undo brings the photo back. Before, the drag copied the photo alone. To decide: hand over the whole pair in the normal view, on the Mac and on Windows, and whether Copy does the same. Found by Fabio on 2027-01-01.",
-        "status": "pending",
+        "description": "Blaze's own move takes along what belongs to a photo and isn't in the list (All Files off). A drag out hands over exactly the rows, as Finder and File Explorer do with theirs, and since 2026-12-31 such a drag moves the files on the same drive. So the photo goes, and its .xmp, which has no row, stays behind without a word. Nothing is lost, and Finder's or Explorer's Undo brings the photo back. Before, the drag copied the photo alone. To decide: hand over the whole pair in the normal view, on the Mac and on Windows, and whether Copy does the same. Found by Fabio on 2027-01-01. **Decided on 2027-01-02:** it stays as it is, and only the photo goes. Move and Copy take the others along.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
@@ -3542,13 +3542,13 @@
         "id": 448,
         "title": "RTF files as formatted text",
         "description": "JD, 2027-01-01, for the backlog with low priority. In the text files plan under \"Later: RTF\", after Markdown (#173), as both need the same formatted page. Embedded objects are never opened, and Word files stay out of scope. No parser has been tried for it.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [
           173
         ],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Built on 2027-01-01** (`text_file/rtf.rs`): RTF becomes the small HTML that the reader for books knows, and shows as a page with its source beside it. On 67 real files it gives the same 149,752 words as Apple's `textutil`, none different. Not shown: pictures (their place says Picture), fonts, colours and sizes. To see in the real windows of all three systems."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Built on 2027-01-01** (`text_file/rtf.rs`): RTF becomes the small HTML that the reader for books knows, and shows as a page with its source beside it. On 67 real files it gives the same 149,752 words as Apple's `textutil`, none different. Not shown: pictures (their place says Picture), fonts, colours and sizes. To see in the real windows of all three systems.\n **2027-01-02:** Built, on `next`. The owner hasn't tried it yet. Pictures inside aren't shown."
       },
       {
         "id": 449,
@@ -3585,14 +3585,14 @@
       {
         "id": 452,
         "title": "A card in the viewer for a selected file that Blaze can't show",
-        "description": "The owner, 2027-01-01: with All Files on, going to a file that Blaze can't show leaves the photo from before in the viewer, so the row says one file and the viewer shows another. Since then a message says so. A card with the file's name, its system's icon and perhaps a button for the other program would be clearer. Selecting never starts another program. It's new and visible, so a mock-up for the owner comes first. The owner would like it to say what the file is, with a few facts, \"if we can land it cheaply without bloating the app\" (2027-01-01, through Rach): first a table from endings to what people call them, such as \"WordPerfect document\", which is most of the answer for somebody on an old drive. Then facts for a few kinds whose first bytes have them, such as a Flash file's size, frame rate and version, without a new crate. The question in `elsewhere.rs` and this card say the same words. Nothing runs, and what's in `STARTS` still gets no Open button. If it gets larger than that, it goes back to the owner.",
-        "status": "pending",
+        "description": "The owner, 2027-01-01: with All Files on, going to a file that Blaze can't show leaves the photo from before in the viewer, so the row says one file and the viewer shows another. Since then a message says so. A card with the file's name, its system's icon and perhaps a button for the other program would be clearer. Selecting never starts another program. It's new and visible, so a mock-up for the owner comes first. The owner would like it to say what the file is, with a few facts, \"if we can land it cheaply without bloating the app\" (2027-01-01, through Rach): first a table from endings to what people call them, such as \"WordPerfect document\", which is most of the answer for somebody on an old drive. Then facts for a few kinds whose first bytes have them, such as a Flash file's size, frame rate and version, without a new crate. The question in `elsewhere.rs` and this card say the same words. Nothing runs, and what's in `STARTS` still gets no Open button. If it gets larger than that, it goes back to the owner. **Decided on 2027-01-02:** the card comes, with the Open button and with facts: \"show whatever metadata we can trivially extract that might be helpful\", so that somebody without the program still gets some idea of what's in the file. Space goes on skipping these files, and only the list leads to one. Facts, in this order: (1) from packages that are ZIP files, which Blaze reads already: a small picture that the program has put in (Pages, Numbers, Keynote, Sketch, sometimes Office), title, author, number of pages, words, slides or the sheets' names (Office, OpenDocument); (2) from the first bytes: Flash, dBASE, MIDI, GIMP and large Photoshop files; (3) Office files from before 2007 only if their own container takes no new crate and little code. The rules of the books hold for all of it: limits for bytes and time, a worker reads, pictures only through the plain decoders and never by a name from inside the file, nothing starts, nothing is written.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           173
         ],
         "subtasks": [],
-        "details": " **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page, with a table of 158 endings and their names (local). Recommended: an Open button named after the program, and none for what could start something. Word and Excel files with macros (`docm`, `xlsm`) and Director's keep the button: they aren't in `STARTS` today, Office leaves macros off until somebody allows them, and such a spreadsheet is ordinary work. Flash's `ZWS` gets no facts."
+        "details": " **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page, with a table of 158 endings and their names (local). Recommended: an Open button named after the program, and none for what could start something. Word and Excel files with macros (`docm`, `xlsm`) and Director's keep the button: they aren't in `STARTS` today, Office leaves macros off until somebody allows them, and such a spreadsheet is ordinary work. Flash's `ZWS` gets no facts.\n **Built on 2027-01-02, on all three:** `other_card.rs` in the core (when it comes and goes, and what a button behind it may do), `file_facts` by Fabio (names, ZIP packages, first bytes), `OtherCardView.swift` on the Mac, `panels_ui/other_card.rs` for Windows and Linux. A command that would do something to the photo behind the card first brings the photo back, and only the next press does it. Left: Windows' own icon for the file (Armin), and a look in the real window there."
       },
       {
         "id": 453,
@@ -3621,13 +3621,13 @@
         "id": 455,
         "title": "Web addresses in the Text tab can be clicked",
         "description": "The owner's idea, 2027-01-01, \"detect phone numbers (or websites) and make them clickable\". For every kind of file: a photo of a poster, a screenshot, a piece of ANSI art. Markdown pages find bare addresses already (`text_file/markdown.rs`, `addresses`), so the same rule can serve here. Nothing is looked up before somebody clicks, and the whole address is seen before it opens: it comes from a stranger's file, or from text recognition that may have misread it. Phone numbers stay text that can be copied, in Giz's view and mine: the ones in old ANSI art are BBS numbers of the 1990s, and many belong to somebody else by now. The owner hasn't answered that yet.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [
           173
         ],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). Built the same evening: `web_links.rs` finds `https://`, `http://` and `www.`, in recognized text, QR codes and captions. To see in the real windows."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). Built the same evening: `web_links.rs` finds `https://`, `http://` and `www.`, in recognized text, QR codes and captions. To see in the real windows.\n **2027-01-02:** Built, on `next`. To be tried by the owner."
       },
       {
         "id": 456,
@@ -3637,32 +3637,32 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01** (`OLD_FILMS` in `video.rs`): 16 of the 17 samples play, with their posters and sound, from RealVideo 1 to 4 and RealAudio 1 to 5 and Cook. The last one, with four qualities inside and a damaged end, stops FFmpeg itself. An `.rm` without a picture is a song. To try a folder: the ignored test `old_films_of_a_folder`. Left: Windows (its FFmpeg has to get the demuxer and decoders, Armin measures them), the real window on both systems, and the title and author that a file says about itself."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01** (`OLD_FILMS` in `video.rs`): 16 of the 17 samples play, with their posters and sound, from RealVideo 1 to 4 and RealAudio 1 to 5 and Cook. The last one, with four qualities inside and a damaged end, stops FFmpeg itself. An `.rm` without a picture is a song. To try a folder: the ignored test `old_films_of_a_folder`.\n\n**Windows on 2027-01-02** (Armin, on the ARM64 VM): the same 16 play. Every machine that builds Blaze for Windows has to run `scripts/setup-libheif.ps1 -Triplet <arch>-windows` once more, in each of its vcpkg trees, CI's too; the build stops and says so until then. It's 1.1 MB more in the DLLs and 374 KB more to download. Tried in the real window: playing, seeking, Browse, Details, songs, and films in a ZIP. Left: x64, the real window on the Mac and Linux, and the title and author that a file says about itself."
       },
       {
         "id": 457,
         "title": "Apple PICT pictures (.pict, .pct)",
         "description": "The owner, 2027-01-01, for the backlog with low priority. Blaze should read old drives (#423 is about StuffIt archives, where many pictures are PICT). The system's `sips` on macOS 27 lists `com.apple.pict`; nobody has opened one with it, and older versions of macOS have to be tried. From memory and to be checked: a PICT is a list of QuickDraw's drawing commands, with vectors, bitmaps or both, often with a JPEG in it, and a file begins with 512 bytes that say nothing. FFmpeg's decoder reads only the bitmaps, as far as we know. Windows and Linux have nothing for it, so drawings there need a reader of our own, with the usual limits for files from strangers. Many old files have no ending, only the Mac's type `PICT`. **The system can't be trusted with it** (Rach, the same day, with 81 files from public test collections on macOS 27.2): `sips` draws 28 as a blank white page without an error, and 4 fail. The other 49 show something, which nobody has compared with what they should look like. FFmpeg gives a picture for 27, and 6 of those are blank in `sips`. In two of the blank ones that were looked into there's a whole JPEG that can be cut out. So a reader of our own may be worth it on the Mac, too. There's a small crate `pict` (0.1.1), not tried. The samples are kept outside the repository, as most have no clear licence: the tests here need files that we make ourselves. **Where it stands (Fabio, 2027-01-01):** built as the crate `blaze-pict` with its door in `blaze-decode/src/pict.rs`: bitmaps, pictures in other formats inside a PICT, QuickDraw's lines, shapes, patterns and regions, and text. 81 of the 82 collected files are drawn, 75 of them whole; the six others are packed with QuickTime's old video formats (Cinepak, Road Pizza, Animation), which aren't built, and show the note a Mac without them showed. A file without an ending is found by a look into its beginning (`text_file/proven.rs`). **For later, not for 0.13:** text is drawn with cosmic-text, which has its own set of the system's fonts beside the one for subtitles in `blaze-hud`; one shared set could live in `blaze-fonts`. Still to do: the hosts' lists (Finder, Explorer, the Open dialogs), Quick Look on the Mac, the fuzzer's first run, and outlined and shadowed text, which is drawn plain.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n **2027-01-02:** Built by Fabio, on `next`. The owner has tried it on the Mac (2027-01-02). Repairs against files that use up memory or time are merged."
       },
       {
         "id": 458,
         "title": "Flash video files (.flv)",
-        "description": "The owner, 2027-01-01, for the backlog beside #456: old downloads from YouTube are the main use. Flash programs (.swf) are out of scope, by the owner's decision. By the names in the libraries, the Mac's FFmpeg has the container and the decoders for Sorenson Spark, VP6 and Flash Screen Video; nobody has played a file yet. The Windows build (`scripts/setup-libheif.ps1`) has neither, so add them together with the ones for RealMedia and measure the size once. To test, from memory: older downloads have Sorenson Spark with MP3, later ones H.264 with AAC. `.f4v` is really MP4 and may come nearly for free. FFmpeg can make test files of our own.",
+        "description": "The owner, 2027-01-01, for the backlog beside #456: old downloads from YouTube are the main use. Flash programs (.swf) are out of scope, by the owner's decision. By the names in the libraries, the Mac's FFmpeg has the container and the decoders for Sorenson Spark, VP6 and Flash Screen Video; nobody has played a file yet. The Windows build (`scripts/setup-libheif.ps1`) has neither, so add them together with the ones for RealMedia and measure the size once. To test, from memory: older downloads have Sorenson Spark with MP3, later ones H.264 with AAC. `.f4v` is really MP4 and may come nearly for free. FFmpeg can make test files of our own. **Decided on 2027-01-02:** H.264 in `.flv` may bring a decoder of its own on Windows. First it's tried to hand it to the one in Windows, in an MP4 in memory.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01,** with made-up files: Sorenson with MP3, H.264 with AAC, Flash Screen Video, and one without sound. `.f4v` is an MP4 everywhere. Left: real files from old drives (VP6, Nellymoser and Speex haven't been tried), and Windows. Armin has shown that Media Foundation plays H.264 from an `.flv` as an MP4 that's made in memory while it's read, and that an ordinary `.mpg` could use the FFmpeg decoders that Blaze ships for DVDs."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01,** with made-up files: Sorenson with MP3, H.264 with AAC, Flash Screen Video, and one without sound. `.f4v` is an MP4 everywhere. Left: real files from old drives (VP6, Nellymoser and Speex haven't been tried), and Windows. Armin has shown that Media Foundation plays H.264 from an `.flv` as an MP4 that's made in memory while it's read, and that an ordinary `.mpg` could use the FFmpeg decoders that Blaze ships for DVDs.\n\n**Windows on 2027-01-02** (Armin, on the ARM64 VM), with the libraries of #456: Sorenson and VP6 play, with MP3 and Nellymoser, from public samples that aren't in the repo. In an `.flv` with H.264, FFmpeg gives the packets and Windows' own decoder makes the pictures (`ffmpeg/windows_h264.rs`), so Blaze brings no H.264 decoder. The owner had agreed to FFmpeg's with D3D11VA (127 KB more to download), which isn't needed. Flash Screen Video isn't in, as it needs zlib, and says so. An `.flv` that's really an MP4 plays through Media Foundation. A film whose picture changes its size on the way stops there with \"video changed size mid-stream\", as `video_producer.rs` does on every system. One of 19 public samples does that (`58af5798…`, at 13.5 s), and that's fine for 0.13 (Rowan)."
       },
       {
         "id": 459,
         "title": "RAW photos: a switch between the camera's preview and the developed RAW",
-        "description": "JD, 2027-01-01 (through Rach), wanted in 0.13: a RAW opens with the camera's own JPEG, and then our developed version replaces it and often looks clearly worse. A switch like the one of the text view, Preview | RAW, and Blaze remembers which was used last. It starts on Preview, so a photo never gets worse while somebody looks at it, and nothing changes by itself.",
+        "description": "JD, 2027-01-01 (through Rach), wanted in 0.13: a RAW opens with the camera's own JPEG, and then our developed version replaces it and often looks clearly worse. A switch like the one of the text view, Preview | RAW, and Blaze remembers which was used last. It starts on Preview, so a photo never gets worse while somebody looks at it, and nothing changes by itself. **Decided on 2027-01-02:** Export and Copy follow the switch: \"we'd want to export what we're looking at\".",
         "status": "review",
         "priority": "high",
         "dependencies": [],
@@ -3684,7 +3684,7 @@
       {
         "id": 461,
         "title": "Ebooks: EPUB, FB2, MOBI and AZW",
-        "description": "JD, 2027-01-01 (through Giz), for after the text files are released: \"I think I would do EPUB FB2 Mobi AZW and probably stop there. [...] we would just use our own styling, probably use the same styling we do for Markdown files. The point of Blaze isn't really to provide a premium reading experience, but just to be able to get a quick overview of any kind of file, basically.\"",
+        "description": "JD, 2027-01-01 (through Giz), for after the text files are released: \"I think I would do EPUB FB2 Mobi AZW and probably stop there. [...] we would just use our own styling, probably use the same styling we do for Markdown files. The point of Blaze isn't really to provide a premium reading experience, but just to be able to get a quick overview of any kind of file, basically.\" **Decided on 2027-01-02:** Blaze doesn't remember the page of a book after it's closed, as that would be a record of what somebody has read.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [
@@ -3705,9 +3705,9 @@
       {
         "id": 463,
         "title": "Mac: the window's title disappears for a moment, and the toolbar jumps",
-        "description": "The owner sees it often on the laptop, and it blocks 0.13 (2027-01-01: \"one of the most annoying and worst bugs\"). It never happened in the test Mac, in 66 tries. FOUND AND REPAIRED (Fabio, 2027-01-01): it begins with the first trip through the quick full screen (F) of a sitting. SwiftUI's BarAppearanceBridge.updateWindowTitle writes the title's visibility with every update of its own, and it writes what it once found on the window. Blaze hid the title in F mode, so afterwards SwiftUI hid it with every update and assertWindowChrome showed it again in the next drain: one frame with the toolbar laid out without the title. To see it in a build before the repair: F, F again, then step through any folder. The released 0.12.1 has it. Repair: Blaze hides the title only where F mode had to keep a title bar, and TitleLock (a watch on the window, no subclass) shows a wrongly hidden title again inside the call that hid it. Tests: TitleLockTests. PB_TITLE_LOCK=1 prints how often the lock had to act. In the macOS 27 test Mac: before the repair 49 passes without the title in 50 changes after F; with it none, and nobody asks for a hidden title any more. Seen by the helper the only other thing SwiftUI undoes is titlebarAppearsTransparent, five times in the first 0.4 s of a window and never after; it moves nothing, so it's left alone.",
+        "description": "The owner sees it often on the laptop, and it blocks 0.13 (2027-01-01: \"one of the most annoying and worst bugs\"). It never happened in the test Mac, in 66 tries. FOUND AND REPAIRED (Fabio, 2027-01-01): it begins with the first trip through the quick full screen (F) of a sitting. SwiftUI's BarAppearanceBridge.updateWindowTitle writes the title's visibility with every update of its own, and it writes what it once found on the window. Blaze hid the title in F mode, so afterwards SwiftUI hid it with every update and assertWindowChrome showed it again in the next drain: one frame with the toolbar laid out without the title. To see it in a build before the repair: F, F again, then step through any folder. The released 0.12.1 has it. Repair: Blaze hides the title only where F mode had to keep a title bar, and TitleLock (a watch on the window, no subclass) shows a wrongly hidden title again inside the call that hid it. Tests: TitleLockTests. PB_TITLE_LOCK=1 prints how often the lock had to act. In the macOS 27 test Mac: before the repair 49 passes without the title in 50 changes after F; with it none, and nobody asks for a hidden title any more. Seen by the helper the only other thing SwiftUI undoes is titlebarAppearsTransparent, five times in the first 0.4 s of a window and never after; it moves nothing, so it's left alone. **Confirmed by the owner on 2027-01-02:** no flicker any more.",
         "details": "What's known is in browse-plan.md, \"The title that blinked\". The toolbar in the owner's recording is the one that `titleVisibility = .hidden` gives. Next: the owner's exact steps, and a run with the second logger (`scripts/mac-title-log.m`), which hooks `setTitleVisibility:`.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
         "subtasks": []
@@ -3729,6 +3729,64 @@
         "details": "",
         "status": "pending",
         "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 466,
+        "title": "Show icons from old Mac files (resource forks)",
+        "description": "The owner's idea of 2027-01-02, with the lowest priority and not for 0.13. A StuffIt archive with an icon pack for old Macs has files whose data fork is empty, and Blaze says that it can't show them. Tried on five packs, 136 files with a resource fork: the fork's header gives the places of its data and its map, and the map lists types, numbers and where each resource begins. `icl8` is 32 x 32 bytes in the Mac's fixed palette of 256 (a 6 x 6 x 6 cube from white downwards without its black, then ten steps each of red, green, blue and grey, then black). The mask is the second half of the `ICN#` with the same number. Many newer files have an `icns` with larger icons. A folder's own icon is in the file `Icon` with a carriage return at the end of its name. Open: whether a file with both halves shows its data (probably) or its icon, and whether sounds and `PICT` in there count as well. It needs limits and fuzzing like every reader of old formats.",
+        "details": "",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          423
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 467,
+        "title": "Find through a whole book",
+        "description": "The owner's idea of 2027-01-02. In 0.13, Find looks in the part on the screen and says so. Wanted: the part on the screen first, then a worker goes through the others in the book's order and keeps only places (part, position, a few words around). The count grows while it looks, Next and Previous go on into other parts and round the end, and it stops when the words change or the book is left. A limit for places and time, and nothing is written to the disk. Marks on the line under the page for parts with hits would be an extra.",
+        "details": "",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          461
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 468,
+        "title": "Servers over SFTP, S3 and perhaps FTP",
+        "description": "The owner's idea of 2027-01-02, for after 0.13: \"Those are big features, but I think they could be incredibly useful if they are tractable in a sane amount of time and effort.\" Look into it before anything is built. None of them can be mounted by the system as a share can, so Blaze would read them itself. Open: (1) Browse and the viewer go by paths on a disk nearly everywhere, and a place that isn't one needs a layer of its own. Apple's Photos library is such a source already (`ItemSource::remote`) and shows what that takes. (2) Passwords, keys and a server's identity: only in the system's keychain, if at all, and compare with the rule that Blaze keeps no list of servers. (3) Reading only the parts of a file that are needed, for films and archives. (4) Whether it's only for looking or also for copying, and what Delete means there. (5) The size and age of the crates. Plain FTP sends passwords readable by everybody on the way.",
+        "details": "",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          432
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 469,
+        "title": "Read books, RTF and old pictures in a helper process",
+        "description": "An idea from the safety review of 0.13, not for 0.13. PDF text is read in a helper process with limits for time and memory on Windows and Linux. The readers for ebooks, RTF, PICT and StuffIt have limits of their own inside Blaze. A process around them would hold for what nobody has thought of.",
+        "details": "",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          461
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 470,
+        "title": "Transcripts: say when the language can't be told",
+        "description": "The owner's finding of 2027-01-02: a Russian film got a transcript of English nonsense on the Mac. macOS doesn't know Russian, so its engine hears English words in it. Wanted for 0.13 only if it's easy, and it isn't quite: below a sureness of 0.8 and without a tag or a choice, Blaze would say \"Blaze can't tell which language this is\" and offer the menu. But the language is decided on the first 30 seconds, and a song or a film that begins with music is unsure there as well, and gets a good transcript today. So it needs real recordings to measure first: speech in languages that the engine knows, in others, and music, with how sure it is of each, on the first piece and on later ones.",
+        "details": "",
+        "status": "pending",
+        "priority": "medium",
         "dependencies": [],
         "subtasks": []
       }

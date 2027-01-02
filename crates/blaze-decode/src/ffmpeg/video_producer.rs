@@ -38,6 +38,7 @@ use ffmpeg_next as ff;
 
 use super::convert::FrameConverter;
 use super::io::FfInput;
+use super::picture_decoder::PictureDecoder;
 use super::probe::{fit_dims, video_facts, VideoFacts};
 use crate::video::{
     SeekGeneration, VideoColorInfo, VideoFrame, VideoInput, VideoProducerEvent, VideoProducerMsg,
@@ -129,7 +130,7 @@ struct Reader {
     /// Internal playback ticks per demuxer timestamp unit.
     ticks_per_unit: i64,
     needs_seek_lead: bool,
-    decoder: ff::decoder::Video,
+    decoder: PictureDecoder,
     deinterlace: bool,
     fields: Option<super::deinterlace::Fields>,
     conv: FrameConverter,
@@ -201,7 +202,12 @@ impl Reader {
             1
         };
         if facts.width == 0 || facts.height == 0 {
-            return Err("video has no frames".into());
+            let codec = opened
+                .ctx()
+                .stream(facts.index)
+                .map(|s| s.parameters().id());
+            let why = codec.and_then(|id| super::probe::why_no_decoder(opened.ctx(), id));
+            return Err(why.unwrap_or_else(|| "video has no frames".into()));
         }
         // Task #133 slice 3 (video-kept only — see the helper's scope guard):
         // skip demuxing the streams this reader ignores.
@@ -246,18 +252,21 @@ impl Reader {
             }
             _ => None,
         };
+        let found = ff::decoder::find(codec_id).is_some();
         let mut hw = match software {
             Some(n) => {
                 super::hw::bounded_software_threads(&mut ctx, n);
                 None
             }
+            None if !found => None,
             None => super::hw::try_enable(&mut ctx, codec_id),
         };
         if hw.is_none() && software.is_none() {
             super::hw::software_threads(&mut ctx);
         }
         let decoder = match ctx.decoder().video() {
-            Ok(d) => d,
+            Ok(d) => PictureDecoder::ffmpeg(d),
+            Err(_) if !found => PictureDecoder::without_ffmpeg(opened.ctx(), facts.index)?,
             // A rare open failure with hardware attached: drop the device and
             // retry pure software (libavcodec normally degrades internally, so
             // this is belt-and-suspenders rather than the expected path).
@@ -273,6 +282,7 @@ impl Reader {
                         super::hw::software_threads(&mut c);
                         c.decoder().video()
                     })
+                    .map(PictureDecoder::ffmpeg)
                     .map_err(|e| format!("FFmpeg decoder: {e}"))?
             }
             Err(e) => return Err(format!("FFmpeg decoder: {e}")),

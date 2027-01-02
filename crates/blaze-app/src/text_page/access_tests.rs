@@ -31,6 +31,14 @@ fn drawn(row: u64, from: u32, text: &str) -> Drawn {
     }
 }
 
+fn of(name: &str, file: u64) -> Of {
+    Of {
+        name: name.into(),
+        file,
+        page: 0,
+    }
+}
+
 /// Every letter is ten pixels wide, and every line twenty high.
 fn spoken(frame: &Frame) -> Spoken {
     let shown = 0..frame.lines.len();
@@ -41,10 +49,11 @@ fn spoken(frame: &Frame) -> Spoken {
         (area(100.0, n as f32 * 20.0, wide, 20.0), Some(places))
     });
     Spoken {
-        of: ("notes.txt".into(), 1),
+        of: of("notes.txt", 1),
         page: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
         parts,
         chosen,
+        left: None,
     }
 }
 
@@ -141,8 +150,15 @@ fn a_reader_can_scroll_and_select() {
     assert_eq!(ask(Action::Default, NodeId(7), None), None);
 }
 
+/// The words of the line that this place is in.
+fn line_at(at: accesskit_consumer::TextPosition) -> String {
+    let mut line = at.to_degenerate_range();
+    line.set_end(at.forward_to_line_end());
+    line.text().trim_end().into()
+}
+
 /// A heading, and a paragraph with a link in the middle of a line.
-fn page() -> Spoken {
+fn page_with_link() -> Spoken {
     let line = |key, text: &str, ends| Line {
         key,
         text: text.into(),
@@ -167,7 +183,7 @@ fn page() -> Spoken {
         ..Part::default()
     };
     Spoken {
-        of: ("guide.md".into(), 2),
+        of: of("guide.md", 2),
         parts: vec![heading, words],
         ..Spoken::default()
     }
@@ -175,7 +191,7 @@ fn page() -> Spoken {
 
 #[test]
 fn a_page_has_headings_and_links() {
-    let spoken = page();
+    let spoken = page_with_link();
     let tree = Tree::new(tree_of(&spoken), true);
     let state = tree.state();
     let all = state.node_by_id(id(spoken.id())).unwrap();
@@ -255,7 +271,7 @@ fn scrolling_does_not_keep_the_reader_busy() {
     );
     assert!(reader.has(Some(spoken(&three_lines()))));
     assert!(!reader.has(Some(spoken(&three_lines()))), "nothing new");
-    let [now, source] = [1, 2].map(|side| ("notes.txt".to_string(), side));
+    let [now, source] = [1, 2].map(|side| of("notes.txt", side));
     assert!(reader.is_of(&now) && !reader.is_of(&source));
     assert!(reader.stop() && !reader.stop());
     assert!(!reader.is_of(&now));
@@ -284,7 +300,7 @@ fn scrolled(by: usize) -> Spoken {
     let place = |n: usize, _: &Drawn| (area(0.0, n as f32, 1.0, 1.0), None);
     let (parts, chosen) = lines(&all, by..by + 10, 0.0, place);
     Spoken {
-        of: ("a.txt".into(), 1),
+        of: of("a.txt", 1),
         parts,
         chosen,
         ..Spoken::default()
@@ -335,11 +351,102 @@ fn a_reader_keeps_its_own_place_until_somebody_scrolls() {
     reader.has(Some(scrolled(40)));
     assert_eq!(at(&reader), ((430, 0), 0), "not back at the top");
     let other = Spoken {
-        of: ("b.txt".into(), 2),
+        of: of("b.txt", 2),
         ..scrolled(40)
     };
     reader.has(Some(other));
     assert_eq!(at(&reader), ((400, 0), 0), "another file");
+}
+
+/// The next page of a book begins with the first line, too. Narrator said nothing after Page Down, as it was at the first line before.
+#[test]
+fn a_reader_hears_that_a_page_is_turned() {
+    let on = |page| Spoken {
+        of: Of {
+            page,
+            ..of("a.epub", 1)
+        },
+        ..scrolled(0)
+    };
+    let (one, two) = (on(1), on(2));
+    let (from, _) = one.chosen.unwrap();
+    assert_eq!(two.chosen.unwrap().0, from);
+    assert_ne!(one.position(from), two.position(from));
+    assert_eq!(one.id(), two.id(), "it's still the same book");
+    // Where the reader was on the last page is nowhere on this one, though a line there is counted the same.
+    let mut reader = Reader::default();
+    reader.has(Some(one));
+    reader.goes(((40, 0), 2));
+    reader.has(Some(two));
+    assert_eq!(reader.now().unwrap().chosen.unwrap().1, from);
+    // And what it asks of the last page isn't done on this one.
+    let first = on(1).position(from).unwrap().node;
+    let press = ActionRequest {
+        action: Action::ScrollIntoView,
+        target: first,
+        data: None,
+    };
+    assert_eq!(on(1).asked(&press), Some(Asked::Show(from.0)));
+    assert_eq!(on(2).asked(&press), None);
+}
+
+/// For a moment both pages are there, one after the other, so that a reader can tell where it was. Then only the new one is.
+#[test]
+fn the_last_page_stays_for_a_moment() {
+    let on = |page| {
+        let mut spoken = page_with_link();
+        spoken.of.page = page;
+        spoken.parts[0].lines[0].text = format!("Page {page}");
+        spoken.chosen = Some((((0, 0), 0), ((0, 0), 0)));
+        spoken
+    };
+    let words = |reader: &Reader| {
+        let now = reader.now().unwrap();
+        let tree = Tree::new(tree_of(now), true);
+        let all = tree.state().node_by_id(id(now.id())).unwrap();
+        // The place is in the new page.
+        let at = all.text_selection().unwrap();
+        (line_at(at.start()), all.document_range().text())
+    };
+    let (t, ms) = (Instant::now(), Duration::from_millis);
+    let mut reader = Reader::default();
+    assert_eq!(reader.is_due(true, t), Ok(true));
+    reader.has(Some(on(1)));
+    assert_eq!(reader.is_due(true, t + ms(500)), Ok(true));
+    reader.has(Some(on(2)));
+    let rest = "See the plan first.\n";
+    assert_eq!(
+        words(&reader),
+        ("Page 2".into(), format!("Page 1\n{rest}Page 2\n{rest}"))
+    );
+    let link = |page: &Spoken| ActionRequest {
+        action: Action::Default,
+        target: NodeId(page.id_around(&page.parts[1].lines[1]).value()),
+        data: None,
+    };
+    let now = reader.now().unwrap();
+    assert_eq!(now.asked(&link(&on(1))), None, "that page is gone");
+    assert_eq!(now.asked(&link(&on(2))), Some(Asked::Follow(3)));
+    // Somebody scrolls meanwhile.
+    assert_eq!(reader.is_due(true, t + ms(1000)), Ok(true));
+    reader.has(Some(on(2)));
+    assert!(reader.now().unwrap().left.is_some());
+    // Nobody does anything any more, and it goes by itself.
+    let over = t + ms(500) + STAYS;
+    assert_eq!(reader.is_due(false, t + ms(1100)), Err(over));
+    assert_eq!(reader.is_due(false, over), Ok(true));
+    assert!(reader.has(Some(on(2))));
+    assert_eq!(words(&reader).1, format!("Page 2\n{rest}"));
+    assert_eq!(reader.is_due(false, over + ms(500)), Ok(false));
+    // Two pages quickly one after the other: only the last one stays. And nothing does of another file.
+    for (page, at) in [(3, 1000), (4, 1200)] {
+        assert_eq!(reader.is_due(true, over + ms(at)), Ok(true));
+        reader.has(Some(on(page)));
+    }
+    assert_eq!(words(&reader).1, format!("Page 3\n{rest}Page 4\n{rest}"));
+    assert_eq!(reader.is_due(true, over + ms(1400)), Ok(true));
+    reader.has(Some(scrolled(0)));
+    assert!(reader.now().unwrap().left.is_none());
 }
 
 /// A reader draws a frame around what it reads, and that has to stay in the window when a line goes on past its edge.
@@ -385,10 +492,11 @@ fn how_long_a_reader_takes() {
         let begin = Instant::now();
         let (parts, chosen) = lines(&all, 120..170, 0.0, place);
         let spoken = Spoken {
-            of: ("notes.txt".into(), 1),
+            of: of("notes.txt", 1),
             page: None,
             parts,
             chosen,
+            left: None,
         };
         let made = begin.elapsed();
         let _ = ctx.run(egui::RawInput::default(), |ctx| spoken.add(ctx));

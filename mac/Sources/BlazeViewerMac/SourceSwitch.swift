@@ -110,11 +110,11 @@ struct SourceSwitchLayer: View {
             let shown = near || over || Self.stays(sides, text: model.textVisible)
             ZStack(alignment: .top) {
                 PointerNear { near = $0 }
-                    .frame(width: 560, height: model.glassTopInsetPoints + 120)
+                    .frame(width: 560, height: model.controlsTop + 120)
                     .allowsHitTesting(false)
                 SourceSwitch(sides: sides) { model.show($0) }
                     .onHover { over = $0 }
-                    .padding(.top, model.glassTopInsetPoints + edge + 3)
+                    .padding(.top, model.controlsTop + edge + 3)
                     .opacity(shown ? 1 : 0)
                     .allowsHitTesting(shown)
                     .accessibilityHidden(!shown)

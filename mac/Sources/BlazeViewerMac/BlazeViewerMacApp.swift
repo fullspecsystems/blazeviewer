@@ -485,7 +485,7 @@ struct ContentView: View {
             }
             .overlay(alignment: .bottom) {
                 if let ways = model.bookWays {
-                    BookBar(ways: ways, page: model.videoLetterboxCGColor) { model.turnBook($0) }
+                    BookBar(ways: ways, page: model.videoLetterboxCGColor, model: model)
                         .frame(maxWidth: 520)
                         .frame(height: BookWays.height)
                         .padding(.horizontal, 28)
@@ -501,7 +501,7 @@ struct ContentView: View {
             .overlay(alignment: .topTrailing) {
                 if model.textVisible, model.textFinder.shown {
                     TextFinderView(finder: model.textFinder) { model.closeTextFinder() }
-                        .padding(.top, model.glassTopInsetPoints + edge)
+                        .padding(.top, model.controlsTop + edge)
                         // Left of Details, if that's there.
                         .padding(.trailing, selectedSignInset)
                         .ignoresSafeArea()
@@ -542,7 +542,7 @@ struct ContentView: View {
                         name: model.decodeErrorName,
                         reason: model.decodeError,
                         isInfo: model.decodeIsInfo,
-                        noteTitle: model.decodeNoteTitle,
+                        title: model.decodeTitle,
                         artwork: model.decodeIsInfo ? nil : model.fireArtwork(),
                         page: model.pdfLocked ? model.pdfPageArtwork() : nil,
                         padlock: model.pdfLocked ? model.padlockArtwork() : nil,
@@ -570,6 +570,22 @@ struct ContentView: View {
                 .frame(height: SelectionCount.height)
                 .padding(.top, edge)
                 .padding(.trailing, selectedSignInset)
+            }
+            // A file that Blaze can't show, whose row is selected (task #452). It covers all that's in the viewer, a song's card and a book's
+            // line included, and the panels lie over it. It comes and goes at once, as the photo would.
+            .overlay {
+                if let card = model.otherCard {
+                    ZStack {
+                        Color(cgColor: model.videoLetterboxCGColor).ignoresSafeArea().accessibilityHidden(true)
+                        OtherCardView(
+                            card: card, picture: model.otherCardPicture, opacity: model.panelOpacity, available: doorCardArea,
+                            onOpen: { model.openOtherCard() }
+                        )
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.otherCardFrame = $0 }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.identity)
+                }
             }
             // Native rich panels (task #54, mac-first) layer over the canvas here. The
             // core suppresses their HUD rasterization, so there's no double-draw; the
@@ -633,6 +649,17 @@ struct ContentView: View {
                     .padding(.leading, edge)
                     .padding(.top, edge)
                     .transition(.opacity)
+                } else if let contents = model.bookContents {
+                    BookContentsPanelView(
+                        model: model, contents: contents, maxHeight: panelMaxHeight(treeFrame), maxWidth: max(280, contentSize.width - 80)
+                    )
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .named(Self.contentSpace))
+                    } action: { treeFrame = $0 }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.leading, edge)
+                    .padding(.top, edge)
+                    .transition(.opacity)
                 } else if model.thumbsVisible {
                     ThumbnailsPanelView(
                         model: model,
@@ -684,7 +711,8 @@ struct ContentView: View {
             // The native one-line info readout (`i`), in the bottom corner the Settings
             // alignment picks (right by default). Non-interactive; the toast rides above it.
             .overlay(alignment: infoLineAlignment(model.infoLineAlign)) {
-                if model.infoLineVisible {
+                // It's about the photo, and so is the playback row in it.
+                if model.infoLineVisible, model.otherCard == nil {
                     // Capture the layout at the transition boundary. SwiftUI retains the
                     // outgoing view while its opacity falls, even after controls turn off.
                     let playbackRow = model.videoControlsVisible
@@ -724,7 +752,7 @@ struct ContentView: View {
             // keeps hit-testing. They rarely co-occur; the toast layers above it when they do.
             .overlay(alignment: .bottom) {
                 passing(.easeInOut(duration: 0.22), model.playHintVisible) {
-                    if model.playHintVisible {
+                    if model.playHintVisible, model.otherCard == nil {
                         PlayHintView(model: model)
                             .padding(.bottom, toastBottomInset)
                             .transition(.opacity)
@@ -824,6 +852,7 @@ struct ContentView: View {
                 case .loading: LoadingSheetView(model: model)
                 case .scanning: ScanningSheetView(model: model)
                 case .fileName: FileNameSheetView(model: model)
+                case .server: ConnectToServerView(connector: model.server)
                 }
             }
     }

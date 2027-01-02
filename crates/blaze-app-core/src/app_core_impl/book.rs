@@ -72,10 +72,10 @@ type Fetched = (String, Option<Vec<u8>>);
 
 pub(super) struct Reading {
     shelf: Arc<Shelf>,
-    book: Option<Arc<Book>>,
+    pub(super) book: Option<Arc<Book>>,
     trouble: Option<Trouble>,
     /// The chapter that's on the screen, and which of its pages.
-    part: usize,
+    pub(super) part: usize,
     page: usize,
     pages: Vec<Arc<Page>>,
     places: HashMap<String, Spot>,
@@ -88,6 +88,10 @@ pub(super) struct Reading {
     pictures: HashMap<String, Option<Arc<Vec<u8>>>>,
     wanted: Vec<String>,
     fetching: Option<(Off, Receiver<Fetched>)>,
+    /// What the contents call each part.
+    names: Arc<Vec<String>>,
+    /// Its contents in the left pane.
+    pub(super) folds: super::book_contents::Folds,
     /// This part is only a picture.
     photo: Option<Photo>,
     /// And that's on the screen as a photo.
@@ -112,6 +116,8 @@ impl Reading {
             pictures: HashMap::new(),
             wanted: Vec::new(),
             fetching: None,
+            names: Arc::default(),
+            folds: Default::default(),
             photo: None,
             shown: None,
         }
@@ -141,10 +147,7 @@ impl Reading {
 
     /// The name that the contents have for the part that's on the screen, and nothing for one that they leave out.
     fn title(&self) -> String {
-        let lines = self.book.iter().flat_map(|b| &b.contents);
-        let here = lines.filter(|l| l.part == Some(self.part));
-        let title = here.map(|l| l.title.trim()).find(|t| !t.is_empty());
-        title.unwrap_or_default().to_string()
+        self.names.get(self.part).cloned().unwrap_or_default()
     }
 
     /// The page with the ways on at its end, for whoever reads with a mouse.
@@ -157,6 +160,7 @@ impl Reading {
             parts: self.book.as_ref().map_or(1, |b| b.parts.len()),
             back,
             next,
+            names: Arc::clone(&self.names),
         })
     }
 
@@ -177,6 +181,18 @@ impl Reading {
 /// Whether the file is a book that Blaze reads, by its name.
 pub(super) fn is_book(name: &str) -> bool {
     crate::text_file::names::is_book(name)
+}
+
+/// The first line of the contents that leads to each part.
+fn names(book: &Book) -> Vec<String> {
+    let mut all = vec![String::new(); book.parts.len()];
+    for line in &book.contents {
+        let name = line.part.and_then(|part| all.get_mut(part));
+        if let Some(name) = name.filter(|n| n.is_empty()) {
+            *name = line.title.trim().to_string();
+        }
+    }
+    all
 }
 
 /// The words of a page as a text, a line for each of its blocks.
@@ -245,6 +261,12 @@ impl AppCore {
     /// "Part 2 of 12". A part is a file of the book and not always a chapter.
     pub fn book_says(&self) -> Option<String> {
         self.reading()?.says()
+    }
+
+    /// Find looks only in a part of this book, and says so: "Not found" was taken for the whole of it (the owner, 2027-01-02).
+    pub fn finds_in_a_part(&self) -> bool {
+        let book = self.reading().and_then(|r| r.book.as_ref());
+        book.is_some_and(|b| b.parts.len() > 1)
     }
 
     /// For Details.
@@ -319,6 +341,12 @@ impl AppCore {
             false => self.ask_for_part(part - 1, To::End),
         }
         true
+    }
+
+    /// What a part is called, for the line at the end of a page. Counted from 0.
+    pub fn book_part_says(&self, part: usize) -> String {
+        let ways = self.reading().and_then(Reading::ways);
+        ways.map_or(String::new(), |w| w.says(part))
     }
 
     /// Goes to a part of the book, and there to the place with this name, or to its beginning.
@@ -467,8 +495,14 @@ impl AppCore {
             }
         };
         if let Some(book) = came.book.take() {
+            reading.names = Arc::new(names(&book));
             reading.book = Some(Arc::new(book));
+            // Now it's known what P does here.
+            self.maybe_show_anim_hint(self.held_nav().is_some());
         }
+        let Some(reading) = self.reading_mut() else {
+            return;
+        };
         let parts = reading.book.as_ref().map_or(0, |b| b.parts.len());
         // A part without a word or a picture in it is gone past, in the direction that somebody is going. But not for long: a book can have thousands of them.
         let waited = self.now.saturating_duration_since(asked.since);

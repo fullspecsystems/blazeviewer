@@ -13,7 +13,7 @@ mod place;
 mod reading;
 mod window;
 
-pub(crate) use markdown::ways_line;
+pub(crate) use markdown::{piece_under, way_at, ways_line};
 
 use std::collections::HashMap;
 use std::rc::Rc;

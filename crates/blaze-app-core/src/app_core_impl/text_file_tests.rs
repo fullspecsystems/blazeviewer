@@ -747,24 +747,30 @@ fn a_text_follows_the_background_of_photos() {
     assert!(b.core.text_seq() > seq);
 }
 
-/// Ninety-nine thousand texts between two photos. A slideshow goes past all of them at once.
+/// Ninety-nine thousand texts between two photos. A slideshow goes past all of them at once. It was 58 ms on the Studio, once between two slides.
+///
+/// Ten times as many take about ten times as long, and that's what is checked: a limit in seconds failed three times in a night, each time because other tests had the computer
+/// (2027-01-02).
 #[test]
 fn a_slideshow_goes_past_a_hundred_thousand_texts() {
     let _on = crate::text_file::force(true);
-    let mut core = test_core();
-    let names = (1..99_999).map(|n| format!("/trip/m{n:05}.txt"));
-    let all = std::iter::once("/trip/a.jpg".to_string()).chain(names);
-    let all = all.chain(["/trip/z.jpg".to_string()]).map(PathBuf::from);
-    let deck = Arc::new(FsSource::new(all.collect()));
-    core.install_playlist(deck, "/trip".into(), None, false, 0, false);
-    let last = core.source.len() - 1;
-    let began = Instant::now();
-    core.move_playlist(Nav::Forward);
-    core.pass_over_songs(Nav::Forward, Some(0));
-    let took = began.elapsed();
-    assert_eq!(core.playlist.current(), Some(last));
-    // It was 58 ms on the Studio, once between two slides.
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    let goes_past = |texts: usize| {
+        let mut core = test_core();
+        let names = (0..texts).map(|n| format!("/trip/m{n:05}.txt"));
+        let all = std::iter::once("/trip/a.jpg".to_string()).chain(names);
+        let all = all.chain(["/trip/z.jpg".to_string()]).map(PathBuf::from);
+        let deck = Arc::new(FsSource::new(all.collect()));
+        core.install_playlist(deck, "/trip".into(), None, false, 0, false);
+        let began = Instant::now();
+        core.move_playlist(Nav::Forward);
+        core.pass_over_songs(Nav::Forward, Some(0));
+        let took = began.elapsed();
+        assert_eq!(core.playlist.current(), Some(texts + 1));
+        took
+    };
+    let best_of_three = |texts| (0..3).map(|_| goes_past(texts)).min().unwrap();
+    let (few, many) = (best_of_three(9_900), best_of_three(99_000));
+    assert!(many < few * 50, "{few:?} and {many:?}");
 }
 
 /// Somebody holds the key down through a folder whose texts are only in the cloud. Each would be downloaded on the way. The one they stop at is read.

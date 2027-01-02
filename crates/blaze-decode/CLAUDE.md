@@ -182,7 +182,7 @@ Copy and Export (`ffmpeg::dovi::HevcRoute`). It includes the HEVC decoder and D3
 acceleration. HEVC video works without the paid Store extension. Dolby Vision uses
 the shared RPU mapping and enhancement-layer pairing in `ffmpeg/dovi.rs`.
 Routing uses the codec and `ff_probe_tracks_dovi` summary from Details if available.
-Otherwise `ff_hevc_header_route` reads the container header only (0.2 ms local,
+Otherwise `ff_header_route` reads the container header only (0.2 ms local,
 20–35 ms SMB, against 0.1–0.5 s for the stream probe).
 `BLAZE_HEVC=dovi` restores Dolby Vision-only routing and `BLAZE_HEVC=mf` none (as does
 `BLAZE_DOVI=0`, or an FFmpeg without the HEVC decoder). `BLAZE_MF_HIDE=HEVC` makes Media
@@ -196,6 +196,12 @@ D3D11VA startup. `BLAZE_LIVE_PHOTO=animation` restores the animation route (H.26
 MF, WinRT audio), which stepping from the still still uses. Mac and Linux default to the
 animation route. The Mac keeps automatic decoder selection. See the
 [Live Photo plan](../../.taskmaster/docs/live-photo-video-route-plan.md).
+
+**Old films on Windows** (tasks #456 and #458). Flash and RealMedia go to FFmpeg, as Media Foundation can't even open them: by what
+the header says (`probe::is_old_film`), not by the name, so an MP4 called `.flv` stays with Media Foundation, and RealVideo in a Matroska file
+goes to FFmpeg. The small FFmpeg has no H.264, which most `.flv` files since 2008 hold, so there `PictureDecoder` gives FFmpeg's packets to Windows' own
+decoder (`ffmpeg/windows_h264.rs`). Size, pixel shape and colors then come from the stream's own header (`vui::h264_facts`), as FFmpeg would take
+them from its decoder. What neither decodes ends in the sentence of `probe::why_no_decoder`, in the player and on the card. `OLD_FILMS=<folder>` with the ignored test `old_films_of_a_folder` of the shared core goes through real files.
 
 D3D11VA reads every 4K frame back
 synchronously (~15 ms p50 at 4K, HDR10 alone), so the 5090 box decodes FEL in software slightly faster (frame threads, 14.5 ms p50); both

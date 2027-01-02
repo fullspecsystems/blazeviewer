@@ -23,6 +23,8 @@ struct MarkdownBlocks: Decodable {
         var sides: [Int]
         /// Only at the end of a book's page.
         var ways: BookWays.What?
+        /// In the middle of its column.
+        var centered: Bool?
     }
 
     var blocks: [Block]
@@ -48,7 +50,7 @@ struct MarkdownPage: NSViewRepresentable {
     var top: CGFloat = 0 { didSet { if top != oldValue { needsLayout = true } } }
 
     private var number: UInt64 = 0
-    private var look: MarkdownLook?
+    private(set) var look: MarkdownLook?
     private var blocks: [MarkdownBlocks.Block] = []
     private var anchors: [String: Int] = [:]
     private var starts: [Int] = []
@@ -245,6 +247,11 @@ struct MarkdownPage: NSViewRepresentable {
                 _ = self?.source.core.book_turn(on)
                 self?.source.kick()
             }
+            ways.go = { [weak self] part in
+                self?.source.core.book_go_to(UInt32(part))
+                self?.source.kick()
+            }
+            ways.says = { [weak self] in self?.source.core.book_part_says(UInt32($0)).toString() ?? "" }
             text.addSubview(ways)
             self.ways = ways
         }
@@ -637,6 +644,7 @@ final class MarkdownText: NSTextView {
     /// Whoever clicks here means this file from now on, and not the rows that are selected in Browse. Delete and Copy go by that.
     override func mouseDown(with event: NSEvent) {
         source?.textTouched()
+        TextFocus.leaveField(in: window)
         super.mouseDown(with: event)
     }
 

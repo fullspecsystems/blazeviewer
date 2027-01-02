@@ -604,10 +604,10 @@ enum DoorShot {
 
         // The cards of files that aren't shown, each with its picture.
         let others: [(String, DecodeErrorView)] = [
-            ("locked-pdf", .init(name: "Contract.pdf", reason: "Press P to enter its password.", isInfo: true, page: CoreModel.loadPdfPageArtwork(), padlock: padlock, unlock: {})),
-            ("photos-library", .init(name: "Photos Library.photoslibrary", reason: "", isInfo: true, noteTitle: "Apple Photo Library", openLibrary: {})),
-            ("nothing", .init(name: "values.scad", reason: "It has only values for other designs.", isInfo: true)),
-            ("damaged", .init(name: "IMG_1340.JPG", reason: "No more bytes", artwork: CoreModel.loadFireArtwork())),
+            ("locked-pdf", .init(name: "Contract.pdf", reason: "Press P to enter its password.", isInfo: true, title: "Locked PDF", page: CoreModel.loadPdfPageArtwork(), padlock: padlock, unlock: {})),
+            ("photos-library", .init(name: "Photos Library.photoslibrary", reason: "", isInfo: true, title: "Apple Photo Library", openLibrary: {})),
+            ("nothing", .init(name: "values.scad", reason: "It has only values for other designs.", isInfo: true, title: "Nothing to Show")),
+            ("damaged", .init(name: "IMG_1340.JPG", reason: "No more bytes", title: "Error Displaying Image", artwork: CoreModel.loadFireArtwork())),
         ]
         for dark in [true, false] {
             let all = ZStack {

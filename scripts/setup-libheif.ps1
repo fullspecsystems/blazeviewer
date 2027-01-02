@@ -243,6 +243,17 @@ string(APPEND OPTIONS " --enable-decoder=ape,wavpack,tta,mpc7,mpc8,tak,shorten,s
        " --enable-demuxer=eac3,dts,dtshd,truehd,mlp,loas"
        " --enable-parser=mlp,amr,tak,gsm")
 '@
+# Old films (tasks #456 and #458): Flash (.flv with Sorenson or VP6) and RealMedia (.rm, .rmvb, .ra),
+# which Windows has nothing for. Measured on ARM64 MSVC, 2027-01-01: avcodec 2.55 -> 3.61 MB, avformat
+# 619 -> 656 KB, +374 KB compressed. All of them are FFmpeg's own and LGPL. H.264 isn't among them:
+# for a newer .flv, Blaze asks Windows' own. Flash Screen Video isn't either, as it needs zlib, which this build lacks.
+$ffOld = @'
+# --- Blaze Viewer tasks #456 and #458: Flash and RealMedia ----------------
+string(APPEND OPTIONS " --enable-demuxer=flv,rm"
+       " --enable-decoder=flv,vp6,vp6a,vp6f,nellymoser,rv10,rv20,rv30,rv40,rv60"
+       " --enable-decoder=ra_144,ra_288,cook,sipr,ralf,atrac3"
+       " --enable-parser=h263,rv34,cook,sipr")
+'@
 $ffTrimEnd = '# ---------------------------------------------------------------------------'
 if ($ffPatched -notmatch 'task #179: audio files') {
     if ($ffPatched -notmatch [regex]::Escape($ffTrimEnd)) {
@@ -250,9 +261,15 @@ if ($ffPatched -notmatch 'task #179: audio files') {
     }
     $ffPatched = ([regex][regex]::Escape($ffTrimEnd)).Replace($ffPatched, "$ffTierB`r`n$ffTrimEnd", 1)
 }
+if ($ffPatched -notmatch 'tasks #456 and #458: Flash') {
+    if ($ffPatched -notmatch [regex]::Escape($ffTrimEnd)) {
+        throw "Could not find the end of the task #100 trim block in $ffPortfile; add the options for old films by hand."
+    }
+    $ffPatched = ([regex][regex]::Escape($ffTrimEnd)).Replace($ffPatched, "$ffOld`r`n$ffTrimEnd", 1)
+}
 if ($ffRebuild -or $ffPatched -ne $ffContent) {
     Set-Content -Path $ffPortfile -Value $ffPatched -NoNewline
-    Write-Host "Patched FFmpeg portfile for DVD, Dolby Vision, deinterlacing and audio files." -ForegroundColor Green
+    Write-Host "Patched FFmpeg portfile for DVD, Dolby Vision, deinterlacing, audio files and old films." -ForegroundColor Green
     $ffRebuild = $true
 }
 
@@ -293,16 +310,16 @@ if ($ffInstalled -ne $ffPin.Version) {
     throw "ffmpeg:$Triplet installed as '$ffInstalled' but ffmpeg-windows.psd1 pins $($ffPin.Version). Run: $VcpkgRoot\vcpkg.exe remove ffmpeg:$Triplet, then re-run this script."
 }
 if ($checkDvd -and -not (Test-BlazeDvdCodecs $ffBin)) {
-    throw "FFmpeg for $Triplet lacks the required DVD, Dolby Vision or audio file codecs or the BWDIF filter. Check the portfile trim."
+    throw "FFmpeg for $Triplet lacks the required DVD, Dolby Vision, audio file or old film codecs or the BWDIF filter. Check the portfile trim."
 }
 Write-Host "FFmpeg $ffInstalled installed for $Triplet." -ForegroundColor Green
 # A guard against the trim trap above. Size the DLL when there is one: on the DLL triplets we
 # ship, avcodec.lib is only an import library, so its size says nothing about the trim.
 # Measured trimmed sizes: avcodec-62.dll ~2.0 MB (2026-11-13), 3.1 MB with the HEVC decoder
-# (2026-12-20); static avcodec.lib ~23 MB vs ~131 MB untrimmed (2026-07-14). The untrimmed DLL
-# was not measured; 6 MB is about twice the trimmed one.
+# (2026-12-20), 3.6 MB with Flash and RealMedia (ARM64, 2027-01-01); static avcodec.lib ~23 MB vs
+# ~131 MB untrimmed (2026-07-14). The untrimmed DLL was not measured; 7 MB is about twice the trimmed one.
 $avcodecDll = Get-ChildItem "$VcpkgRoot\installed\$Triplet\bin" -Filter "avcodec-*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
-$avcodecFile, $limitMB, $expect = if ($avcodecDll) { $avcodecDll, 6, "~3 MB" } else { (Get-Item "$libdir\avcodec.lib"), 40, "~23 MB" }
+$avcodecFile, $limitMB, $expect = if ($avcodecDll) { $avcodecDll, 7, "~3.6 MB" } else { (Get-Item "$libdir\avcodec.lib"), 40, "~23 MB" }
 $avcodecMB = [math]::Round($avcodecFile.Length / 1MB, 1)
 if ($avcodecMB -gt $limitMB) {
     Write-Host "WARNING: $($avcodecFile.Name) is $avcodecMB MB - expected $expect for the trimmed build." -ForegroundColor Yellow

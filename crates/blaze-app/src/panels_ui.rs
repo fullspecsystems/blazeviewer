@@ -180,8 +180,13 @@ pub enum PanelAction {
     TextFindClose,
     /// Whether capitals count, and whether it's an expression.
     TextFindHow(blaze_app_core::text_file::pattern::How),
+    /// A line of a book's contents: go there, or show and hide what's below it.
+    ContentsGo(usize),
+    ContentsFold(usize),
     /// An arrow below a book's page that's a photo: on, or back.
     TurnBook(bool),
+    /// A piece of the line between them: this part of the book, counted from 0.
+    BookPart(usize),
     /// A click on the switch between a file's sides (task #173).
     ShowSide(blaze_app_core::app_core_impl::text_forms::Side),
     /// Read the file's own subtitles, or what's heard.
@@ -241,6 +246,8 @@ pub enum PanelAction {
     OpenFolder,
     /// The play hint was clicked — play the motion item (same as the `P` key).
     PlayPause,
+    /// The button on the card of a file that Blaze can't show.
+    OpenOther,
     /// A failure card's **Open Microsoft Store**: open this `ms-windows-store:` page.
     OpenStore(String),
     /// The info line's playback bar was clicked/dragged (task #79 follow-up):
@@ -313,6 +320,8 @@ pub struct TreeFrame {
     /// thumbnail strip presenter exists on this shell (`AppCore::native_thumbs`). When false
     /// the header is the plain "Folders" title.
     pub tabs: bool,
+    /// A book is on the screen, and has contents.
+    pub book: bool,
 }
 
 /// One flat archive-tree row — a folder inside a `.zip`/`.7z`, the archive root, a `…`
@@ -475,6 +484,8 @@ pub struct FailureCard {
     pub reason: String,
     /// Not an error: a valid file with nothing to show. Drawn as a note, with this title.
     pub note: Option<&'static str>,
+    /// The card's title, if nothing better is known.
+    pub says: &'static str,
     /// A locked PDF, in a folder or an archive: the Unlock button, with this shortcut hint.
     pub unlock: Option<String>,
     /// A video Windows can't decode without a Microsoft Store extension: the Store page
@@ -490,6 +501,7 @@ impl FailureCard {
             note: core
                 .current_nothing_to_show()
                 .then(|| core.current_note_title()),
+            says: core.current_failure_title(),
             unlock: (core.locked_pdf_presented() && core.play_hint_kind() == 3)
                 .then(|| core.shortcut_for(Action::PlayPause)),
             store: core
@@ -502,10 +514,9 @@ impl FailureCard {
         if self.store.is_some() {
             return "Video Codec Needed";
         }
-        match (&self.unlock, self.note) {
-            (Some(_), _) => "Locked PDF",
-            (None, Some(title)) => title,
-            (None, None) => "Error Displaying Image",
+        match self.unlock {
+            Some(_) => "Locked PDF",
+            None => self.says,
         }
     }
 }
@@ -544,6 +555,8 @@ pub struct PanelFrame {
     pub sides_fade: f32,
     /// The book's page is a photo, and these are its arrows.
     pub book: Option<book_bar::BookBar>,
+    /// Its contents, in the left pane. And whether it has any, for the tab beside the others.
+    pub contents: Option<blaze_app_core::app_core_impl::book_contents::BookContents>,
     /// The photo on screen is selected (task #259).
     pub selected: bool,
     /// How many are selected, while the count leads to them (task #283).
@@ -551,6 +564,8 @@ pub struct PanelFrame {
     /// The archive **door card** (task #105), when a door is presented. A door's frame is a
     /// 1×1 transparent sentinel, so this is the entire on-screen presence of an archive.
     pub door: Option<blaze_app_core::app_core::DoorCard>,
+    /// A selected file that Blaze can't show (task #452). It covers what's in the viewer. Shell-owned, as the system is asked about the file's ending.
+    pub other: Option<other_card::Shown>,
     /// A song's waveform (task #179): content, like the door card, drawn below every panel.
     pub waveform: Option<WaveformPanel>,
     /// A tracker module's notes, in place of its card while it plays (task #294).
@@ -586,6 +601,21 @@ pub struct PanelFrame {
 }
 
 impl PanelFrame {
+    /// A card covers what's in the viewer, and then nothing that belongs to that is drawn. What's drawn later could be above the card, as both are on the same level.
+    pub fn cover(&mut self, card: other_card::Shown) {
+        (
+            self.door,
+            self.song,
+            self.song_words,
+            self.waveform,
+            self.notes,
+        ) = Default::default();
+        (self.book, self.sides, self.text_find, self.text_trouble) = Default::default();
+        (self.failure, self.play_hint, self.info, self.date) = Default::default();
+        self.selected = false;
+        self.other = Some(card);
+    }
+
     pub fn snapshot(core: &AppCore) -> Self {
         let help = core.help_panel_visible().then(|| core.help_panel());
         let inspector = core.inspector_panel_visible().then(|| {
@@ -616,6 +646,7 @@ impl PanelFrame {
                     parent_name: core.fs_tree_parent_name(),
                     archive: Vec::new(),
                     tabs: core.native_thumbs,
+                    book: core.book_has_contents(),
                 }
             } else {
                 TreeFrame {
@@ -627,6 +658,7 @@ impl PanelFrame {
                         .map(archive_tree_rows)
                         .unwrap_or_default(),
                     tabs: core.native_thumbs,
+                    book: core.book_has_contents(),
                 }
             }
         });
@@ -699,9 +731,13 @@ impl PanelFrame {
             sides: None,
             sides_fade: 1.0,
             book: book_bar::BookBar::of(core),
+            contents: (core.book_contents_shown())
+                .then(|| core.book_contents())
+                .flatten(),
             selected: core.selected_here(),
             selected_count: Count::snapshot(core),
             door: core.door_card(),
+            other: None,
             notes: module_notes::NotesPanel::of(core),
             waveform: WaveformPanel::of(core),
             song_words: core.song_words().filter(|w| !w.lines.is_empty()),
@@ -890,6 +926,10 @@ pub fn build(
     } else {
         diz::forget(ctx);
     }
+    // Over whatever is in the viewer, and below the panels.
+    if let Some(other) = &frame.other {
+        other_card::show(ctx, &p, alpha, content, other, actions);
+    }
     // A song's card and waveform are its content too (task #179).
     if let Some(notes) = &frame.notes {
         module_notes::module_notes(ctx, &p, alpha, content, notes);
@@ -983,6 +1023,11 @@ pub fn build(
             frame.tree_fade,
             actions,
         );
+    }
+    if let Some(it) = &frame.contents {
+        let r = duck(photo.left() + EDGE, photo.left() + EDGE + frame.pane_width);
+        let size = (frame.pane_width, 1.0);
+        contents::panel(ctx, &p, alpha, (photo, r), it, size, actions);
     }
     if let Some(insp) = &frame.inspector {
         let r = duck(
@@ -1469,9 +1514,11 @@ const INFO_BAR_KNOB_R: f32 = 4.5;
 const INFO_BAR_HIT_PAD: f32 = 6.0;
 pub mod book_bar;
 mod caption;
+mod contents;
 mod date_pill;
 mod diz;
 mod module_notes;
+pub mod other_card;
 mod playback;
 mod selection;
 pub mod sides;
@@ -3220,6 +3267,7 @@ fn play_hint_panel(
     let (icon, label) = match frame.kind {
         1 => (Icon::LivePhoto, "Play"),
         3 => (Icon::File, "Open"),
+        9 => (Icon::TableList, "Contents"),
         5 => (Icon::MainFeature, "Play Main Feature"),
         6 => (Icon::Play, "Play Next Title"),
         4 => (Icon::Spin, "Spin"), // a 3D model's turntable (task #153)
@@ -5194,7 +5242,8 @@ fn tree_panel(
             // tab bar (Folders | Thumbnails), Folders selected; otherwise the plain title.
             let close = if tree.tabs {
                 let (rect, cy, controls_left, _copy, close) = header_bar(ui, p, None);
-                left_pane_tabs(ui, p, rect, cy, controls_left, LeftTab::Folders, actions);
+                let here = (LeftTab::Folders, tree.book);
+                left_pane_tabs(ui, p, rect, cy, controls_left, here, actions);
                 close
             } else {
                 panel_header(ui, p, "Folders", None).1
@@ -5601,19 +5650,25 @@ fn left_pane_tabs(
     header_rect: egui::Rect,
     cy: f32,
     controls_left: f32,
-    selected: LeftTab,
+    // A book with contents has a tab for them.
+    (selected, book): (LeftTab, bool),
     actions: &mut Vec<PanelAction>,
 ) {
     // Three modes as the pane narrows (owner request): icon + label (wide), label-only (middle
     // band — icons dropped), icon-only (near the floor — labels dropped). "Thumbnails" is the
     // long word that drives the steps.
-    let w = header_rect.width();
+    // A third word needs its room.
+    let w = header_rect.width() * if book { 2.0 / 3.0 } else { 1.0 };
     let show_label = w >= TAB_LABEL_ONLY_MIN;
     let show_icon = w >= TAB_ICON_LABEL_MIN || !show_label;
+    // Three signs alone say too little: the one that's open keeps its word.
+    let named = |tab| show_label || (book && tab == selected && header_rect.width() >= 190.0);
     let tabs = [
         (LeftTab::Folders, "Folders", Icon::Folder),
         (LeftTab::Thumbnails, "Thumbnails", Icon::Images),
+        (LeftTab::Contents, "Contents", Icon::TableList),
     ];
+    let tabs = &tabs[..if book { 3 } else { 2 }];
     let font = FontId::new(12.5, FontFamily::Proportional);
     let seg_pad = if show_label { 10.0 } else { 8.0 };
     let icon_sz = 12.5;
@@ -5622,9 +5677,9 @@ fn left_pane_tabs(
     // Natural segment widths for the chosen content.
     let natural: Vec<f32> = tabs
         .iter()
-        .map(|(_, l, _)| {
+        .map(|(tab, l, _)| {
             let icon_part = if show_icon { icon_sz } else { 0.0 };
-            let label_part = if show_label {
+            let label_part = if named(*tab) {
                 let gap = if show_icon { icon_gap } else { 0.0 };
                 gap + galley(ui, l, font.clone(), Color32::PLACEHOLDER, f32::INFINITY)
                     .size()
@@ -5668,7 +5723,7 @@ fn left_pane_tabs(
         } else {
             panel_secondary(p)
         };
-        match (show_icon, show_label) {
+        match (show_icon, named(*tab)) {
             // Icon + label: center the [icon · gap · label] group.
             (true, true) => {
                 let g = galley(ui, label, font.clone(), color, f32::INFINITY);
@@ -5686,6 +5741,10 @@ fn left_pane_tabs(
                 blaze_ui::icon::paint_tinted(ui, sq(seg.center().x, cy, icon_sz), *icon, color);
             }
         }
+        let resp = match named(*tab) {
+            true => resp,
+            false => resp.on_hover_text(*label),
+        };
         if resp.clicked() && !is_sel {
             actions.push(PanelAction::SelectLeftTab(*tab));
         }
@@ -5837,7 +5896,7 @@ pub fn thumbs_panel(
                 rect,
                 cy,
                 controls_left,
-                LeftTab::Thumbnails,
+                (LeftTab::Thumbnails, core.book_has_contents()),
                 actions,
             );
             if close {

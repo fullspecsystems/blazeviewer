@@ -328,6 +328,25 @@ fn laid_out_pieces_take_only_so_much_memory() {
     assert!(left > 0 && left < all / 8, "{left} of {all}");
 }
 
+/// A book's picture that stands alone is in the middle of its column.
+#[test]
+fn a_picture_alone_is_in_the_middle() {
+    let Some(mut b) = bench("![A cat](cat.png)\n", 900.0, 600.0) else {
+        return;
+    };
+    b.page.pictures.files[0].size = Some((60, 50));
+    let mut left = |centered| {
+        b.page.sheet.pieces[0].centered = centered;
+        b.page.cache = Cache::default();
+        let laid = b.seen()[0].2.clone();
+        let (_, row) = laid.rows_in(0, 1).next().unwrap();
+        (row.line.parts(0, 1)[0].0, laid.cells[0].width)
+    };
+    assert_eq!(left(false).0, 0.0);
+    let (x, width) = left(true);
+    assert!((x - (width - 60.0) / 2.0).abs() <= 1.0, "{x} of {width}");
+}
+
 /// As wide as it's laid out, in the text and in a table.
 #[test]
 fn a_picture_knows_how_wide_it_is_drawn() {
@@ -558,6 +577,7 @@ fn of_a_book(part: usize, parts: usize, width: f32, height: f32) -> Option<Bench
             parts,
             back: part > 1,
             next: part < parts,
+            ..Ways::default()
         }),
         ..Block::default()
     });
@@ -592,6 +612,11 @@ fn the_arrows_at_the_end_of_a_page_turn_it() {
             assert_eq!(b.page.is_on_link(), leads.is_some());
             b.page.left();
         }
+        // A piece of the line leads to its part.
+        let (b2, n2) = (placed.middles()[0], placed.middles()[1]);
+        let at = b2.lerp(n2, 0.5) + from;
+        b.page.press(&mut b.font, at, 1, false);
+        assert_eq!(b.page.release(&mut b.font, at).as_deref(), Some("book:1#"));
         // None of it is in what's copied or found.
         b.page.chosen = Some(((0, 0), (2, 0)));
         assert_eq!(

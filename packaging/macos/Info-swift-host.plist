@@ -77,11 +77,16 @@
 	     current photo to an OpenAI-compatible model server the user configures — typically
 	     on this Mac (localhost) or their own LAN. macOS 15+ gates local-network connections
 	     behind this permission; declaring it lets the system show a meaningful prompt on
-	     first use. No network access happens unless the endpoint field in Settings ▸ AI is
+	     first use. That feature uses no network unless the endpoint field in Settings ▸ AI is
 	     non-empty — opening that tab probes it once (to fill the Model picker), and
-	     Describe/Ask send the photo itself; nothing else in the app touches the network. -->
+	     Describe/Ask send the photo itself. The other use is Connect to Server, below. -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Blaze Viewer connects to the local AI model server you configure in Settings to describe images on your own machine or network.</string>
+	<string>Blaze Viewer looks for servers that you can connect to, while that list is open, and talks to the AI model server that you set up in Settings.</string>
+	<!-- Connect to Server (task #432): which devices are looked for, and only after a click there. -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_smb._tcp</string>
+	</array>
 
 	<!-- Opening the Mac's own Photos library (task #88). macOS asks with this text, and only after
 	     someone has chosen Open Photos Library. -->

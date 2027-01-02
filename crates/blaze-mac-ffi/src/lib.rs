@@ -1360,6 +1360,7 @@ impl AppCoreHandle {
         match self.core.left_tab {
             blaze_app_core::LeftTab::Folders => 0,
             blaze_app_core::LeftTab::Thumbnails => 1,
+            blaze_app_core::LeftTab::Contents => 2,
         }
     }
 
@@ -2171,6 +2172,10 @@ impl AppCoreHandle {
     /// The current theme-aware letterbox/background fill (sRGB), packed `0x00RRGGBB` — the
     /// same color photos letterbox with. The video presentation uses it so a letterboxed /
     /// Original video sits on the user's background, consistent with stills (task 79.9).
+    fn other_card_seq(&self) -> u64 {
+        self.core.other_card_seq()
+    }
+
     fn effective_letterbox_rgb(&self) -> u32 {
         let [r, g, b] = self.core.effective_letterbox();
         (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
@@ -3490,8 +3495,8 @@ impl AppCoreHandle {
         self.core.photo_library_presented()
     }
 
-    fn current_note_title(&self) -> String {
-        self.core.current_note_title().to_string()
+    fn current_failure_title(&self) -> String {
+        self.core.current_failure_title().to_string()
     }
 
     /// The displayed item's bare file name — the "can't display this image" placeholder
@@ -6489,6 +6494,18 @@ fn session_audio_seek(ptr: usize, secs: f64) -> f64 {
 }
 
 /// The speeds on offer, slowest first (task #201).
+fn server_place(text: &str) -> String {
+    blaze_app_core::network_place::json(text)
+}
+
+fn is_server_address(text: &str) -> bool {
+    blaze_app_core::network_place::is_address(text)
+}
+
+fn server_refused(status: i32, text: &str) -> String {
+    blaze_app_core::network_place::refused_by_macos(status, text)
+}
+
 fn playback_speeds() -> Vec<f32> {
     blaze_app_core::playback_speed::SPEEDS.to_vec()
 }
@@ -7269,6 +7286,8 @@ mod ffi {
         trouble: String,
         // Blaze isn't allowed to look in there, which can be changed in the Mac's settings.
         not_allowed: bool,
+        // The address that brings back the network drive that this folder is on. Empty: it isn't that.
+        connect: String,
         can_go_back: bool,
         can_go_forward: bool,
         can_go_up: bool,
@@ -8011,6 +8030,13 @@ mod ffi {
         fn playback_speed(&self) -> f32;
         fn set_playback_speed(&mut self, speed: f32);
         fn playback_speeds() -> Vec<f32>;
+        // Connect to Server: what an address says, as JSON, whether a text in Browse's bar is one, and what to say when macOS hasn't connected to it.
+        fn server_place(text: &str) -> String;
+        fn is_server_address(text: &str) -> bool;
+        // The network drives that are connected: a path and what the system says it comes from, in turns.
+        fn browse_shares_are(&mut self, drives: Vec<String>);
+        fn browse_pin_is_away(&self, i: usize) -> bool;
+        fn server_refused(status: i32, text: &str) -> String;
         fn playback_speed_label(speed: f32) -> String;
         fn media_name(media: u8) -> String;
         // The key a press counts as for the shortcuts (task #343), without a core: the Shortcuts editor.
@@ -8386,6 +8412,13 @@ mod ffi {
         fn elsewhere_question(&self, program: &str, starts: bool) -> ElsewhereFfi;
         // 0 open it, 1 show it in Finder, 2 neither.
         fn elsewhere_answer(&mut self, answer: u8, starts: bool);
+        // The card of a selected file that Blaze can't show. Another number: it says something else, or is gone.
+        fn other_card_seq(&self) -> u64;
+        fn other_card_path(&self) -> String;
+        fn other_card(&self, program: &str, starts: bool) -> String;
+        fn other_card_picture(&self) -> Vec<u8>;
+        fn other_card_picture_width(&self) -> u32;
+        fn other_card_open(&mut self, program: &str, starts: bool);
         // The button beside View Folder that leads to the viewer's place, with the eye and this name ("": they're together), and the folder in
         // the tree that has the eye ("": none).
         fn browse_viewed_tip(&self) -> String;
@@ -8628,7 +8661,7 @@ mod ffi {
         fn info_line_codec(&self) -> String;
         fn current_decode_error(&self) -> String;
         fn current_nothing_to_show(&self) -> bool;
-        fn current_note_title(&self) -> String;
+        fn current_failure_title(&self) -> String;
         fn photo_library_presented(&self) -> bool;
         fn current_file_name(&self) -> String;
         fn info_line_is_live(&self) -> bool;
@@ -8680,6 +8713,7 @@ mod ffi {
         fn text_find_how(&self) -> u8;
         fn set_text_find_how(&mut self, how: u8, what: &str);
         fn text_find_wrong(&self, what: &str) -> String;
+        fn text_finds_in_a_part(&self) -> bool;
         fn text_places(&self, text: &str, what: &str, most: usize) -> Vec<u32>;
         fn text_search(&self) -> TextSearchFfi;
         // The menus: what the text on the screen does, and its encodings. Number 0 is Automatic.
@@ -8699,6 +8733,16 @@ mod ffi {
         fn book_has_picture(&mut self, link: &str) -> u8;
         fn book_picture(&mut self, link: &str) -> Vec<u8>;
         fn book_turn(&mut self, on: bool) -> bool;
+        // The pieces of the line at the end of a book's page: what a part is called, and a click on it. Counted from 0.
+        fn book_part_says(&self, part: u32) -> String;
+        fn book_go_to(&mut self, part: u32);
+        // Its contents in the left pane. 0: they aren't on the screen. Another number: ask for them again, as JSON.
+        fn book_has_contents(&self) -> bool;
+        fn book_contents_seq(&self) -> u64;
+        fn book_contents(&self) -> String;
+        fn book_contents_go(&mut self, line: u32);
+        fn book_contents_fold(&mut self, line: u32);
+        fn toggle_book_contents(&mut self);
         // The book's page is a photo, and these are the arrows and the line below it, as JSON. "": it isn't.
         fn book_photo_ways(&self) -> String;
         fn page_begins(&self) -> i64;

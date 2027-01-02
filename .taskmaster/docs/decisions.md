@@ -474,3 +474,12 @@ the Rust and Swift names.
 file holds its path (`pinned_folders`), because the person asked for exactly that, as with a Quick Sort folder: "it's the sort of thing that
 a user would be doing consciously, so I feel like it's in line with our privacy guarantee". Nothing is pinned by itself, and nothing says when
 or how often a pinned folder was opened. Finder's Favorites and the drives are shown beside them and never written down.
+
+### ADR-027 — Connect to Server hands everything to the system, and nothing is kept
+
+**2027-01-02, the owner's decisions of 2026-12-31 and 2027-01-02 (task #432).** Browse can connect a folder on another computer.
+
+- The system connects, asks for the name and password, and keeps them if somebody wants that. Blaze sees neither. A password written into an address is dropped before it goes anywhere.
+- There's no list of servers used. The sheet opens empty, and the address is gone with it.
+- The network is only asked for servers after a click on Look for Servers, and only while the sheet is open.
+- A share that somebody pins is the one exception, as with any pin (ADR-026). Its server and its share are in the settings (`pinned_shares`) for as long as a folder on that drive is pinned, and never the user's name. Of any other network drive, nothing is kept. While the drive is away, the pin is grey, and the list says where it is and offers to connect it.

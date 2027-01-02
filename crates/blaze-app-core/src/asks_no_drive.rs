@@ -45,6 +45,7 @@ const MAY: &[(&str, &str, &str)] = &[
     ("file_news.rs", "stamp_of", "on the tree's readers"),
     ("frame_capture.rs", "start_copy", "on a thread of its own"),
     ("open.rs", "is_there", "within ask_within"),
+    ("other_card.rs", "look", "on the tree's readers"),
     ("still_there.rs", "missing", "on the tree's readers"),
     ("still_there.rs", "is_gone", "on the tree's readers"),
     (

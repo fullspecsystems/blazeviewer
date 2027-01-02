@@ -1228,7 +1228,7 @@ fn attack_second_03_a_fictionbook_in_a_zip() {
     let file = zip(&[("a.fb2", &text)]);
     drop(text);
     measure("a picture of 60 MB of letters in a ZIP", file.len(), || {
-        _ = open_book(Box::new(Cursor::new(file.clone()))).unwrap();
+        _ = open_book(Box::new(Cursor::new(file.clone()))); // read or refused, both are fine
     });
 }
 

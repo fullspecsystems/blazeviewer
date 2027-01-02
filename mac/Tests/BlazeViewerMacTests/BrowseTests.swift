@@ -460,12 +460,14 @@ final class BrowseTests: XCTestCase {
                 case .head(let title): "[\(title)]"
                 case .pins: "[Pinned]"
                 case .place(let place, let pinned): place.name + (pinned ? "*" : "")
+                case .connect: "[Connect]"
                 case .folder(let i): "/" + self.browse.treeRow(i).name
                 }
             }
         }
         let marked = { table.selectedRowIndexes.map { said()[$0] } }
-        XCTAssertEqual(Array(said().prefix(7)), ["[Favorites]", "Rome", "Pictures", "[Pinned]", "[Locations]", "Macintosh HD", "[Folders]"])
+        XCTAssertEqual(
+            Array(said().prefix(8)), ["[Favorites]", "Rome", "Pictures", "[Pinned]", "[Locations]", "Macintosh HD", "[Connect]", "[Folders]"])
         XCTAssertEqual(marked(), ["/Iceland"])
 
         // A pin, and another one before it.
@@ -479,8 +481,8 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(side.pinPlace(0), 0)
         XCTAssertEqual(side.pinPlace(5), 1)
         XCTAssertEqual(side.pinPlace(6), 2)
-        XCTAssertEqual(side.pinPlace(8), 2)
-        XCTAssertNil(side.pinPlace(9), "a drag that ends where it began")
+        XCTAssertEqual(side.pinPlace(9), 2)
+        XCTAssertNil(side.pinPlace(10), "a drag that ends where it began")
 
         // A favorite is listed with a click, and the viewer hears of it with a double-click.
         browse.goTo(root.appending(path: "Rome").path)
@@ -768,6 +770,29 @@ final class BrowseTests: XCTestCase {
         }
     }
 
+    /// Wherever somebody clicks in the viewer's half, its keys are the viewer's again: on the photo, a book's arrows, the playback bar or a card (the owner, 2027-01-02).
+    func testAClickAnywhereInTheViewerTakesTheKeysFromBrowse() throws {
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        model.browse.toggle()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let canvas = MetalCanvasNSView(frame: NSRect(x: 400, y: 0, width: 500, height: 600))
+        window.contentView?.addSubview(canvas)
+        model.canvasView = canvas
+        let click = { (point: NSPoint, other: NSWindow?) -> Bool in
+            model.browse.takeKeys()
+            XCTAssertTrue(model.browse.state.hasKeys)
+            model.pressed(in: other ?? window, at: point)
+            return !model.browse.state.hasKeys
+        }
+        for (x, y, name) in [(650, 300, "the photo"), (450, 40, "an arrow of a book"), (880, 20, "the playback bar"), (650, 560, "the switch")] {
+            XCTAssertTrue(click(NSPoint(x: x, y: y), nil), name)
+        }
+        XCTAssertFalse(click(NSPoint(x: 200, y: 300), nil), "a row")
+        XCTAssertFalse(click(NSPoint(x: 401, y: 300), nil), "the edge between the two")
+        XCTAssertFalse(click(NSPoint(x: 650, y: 300), NSWindow()), "a popover, or another window")
+    }
+
     /// Whoever clicks a photo's row, a picture of the grid or a folder in the sidebar has left the filter, and types a name or a command there (Fabio, 2026-12-30).
     func testAClickInTheListLeavesTheFilter() throws {
         open("Iceland")
@@ -787,6 +812,7 @@ final class BrowseTests: XCTestCase {
         XCTAssertNil(filter.currentEditor())
         // Text that somebody only reads keeps what's selected in it.
         let text = NSTextView(frame: filter.frame)
+        text.isEditable = false
         table.addSubview(text)
         window.makeFirstResponder(text)
         list.click(row: 1)
@@ -1660,7 +1686,7 @@ final class BrowseTests: XCTestCase {
                 return switch side.rows[i] {
                 case .folder(let n): "tree: " + browse.treeRow(n).name
                 case .place(let place, _): "place: " + place.name
-                case .head, .pins: "a heading"
+                case .head, .pins, .connect: "a heading"
                 }
             }
         }

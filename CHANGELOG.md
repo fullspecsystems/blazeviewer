@@ -9,6 +9,13 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- **A card for files that Blaze can't show.** With All Files on, selecting one shows what it is, when it was last changed, and what Blaze can
+  find out about it, such as the title, the sheets of a spreadsheet, or the small picture that its program has put into it. A button opens it in
+  its usual program. Programs and scripts never get that button, and Space still goes past all of these files.
+- **Connect to Server**, on the Mac. The last row of Locations in the file browser's sidebar and the Go menu connect a folder on another
+  computer. You can type its address, such as smb://server/share, there or into the address bar, or look for servers nearby. macOS asks for
+  the name and password. Blaze never sees them, and keeps no list of servers. A folder that you've pinned on such a drive stays in the sidebar
+  while the drive is away, in gray, and Connect brings it back.
 - **Text files.** Blaze opens documents, program code, logs and data, as fast as it opens photos. Even a log of many
   gigabytes is there at once. Code has colors for more than 200 languages, in a light and a dark theme, on the same
   background as your photos. You can select and copy, but not edit. Settings has a Text tab for the font, its size, line
@@ -31,7 +38,7 @@ with any pre-release suffix carried only by the tag.
   and signs as in Advanced Rename. Both stay on until you close Blaze.
 - **RAW photos: the camera's picture, or the developed one.** A switch at the top, like the one for Preview and Source, goes
   between them, and Blaze remembers which you used last. It starts with the camera's own picture, which no longer changes while
-  you look at it. Option-Command-U, or Ctrl+U on Windows and Linux, does the same.
+  you look at it. Both are ready while the photo is open, so you can go back and forth to compare them, also on a network drive. Option-Command-U, or Ctrl+U on Windows and Linux, does the same.
 - **Captions.** When a picture has a text file with the same name, such as 0001.txt beside 0001.png, the Text tab shows
   it above the text found in the picture.
 - **FILE_ID.DIZ.** The card of an old ZIP shows the small picture made of text that came in it.
@@ -42,9 +49,9 @@ with any pre-release suffix carried only by the tag.
 - **RTF files** open as a page with their headings, lists, tables and links, and Option-Command-U or Ctrl+U shows the source. Pictures
   in them aren't shown yet.
 - **Ebooks (EPUB, MOBI, AZW and FictionBook).** A book opens as a page that you scroll through, with its headings, pictures, tables and links.
-  Page Down goes on to the next part, and Page Up goes back. So do the arrows at the end of a part, where a line shows how far into the book
-  you are. Its cover is its small picture, and Details shows the title, the author and the
-  language. Press P in a comic, and its pages open as pictures that you go through like those in a CBZ. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
+  Page Down goes on to the next part, and Page Up goes back. So do the arrows at the end of a part, and each piece of
+  the line between them leads to its part. A page that's only a picture fits the window and zooms like a photo. Its cover is its small picture, and Details shows the title, the author and the
+  language. Press P for the contents. In a comic, P opens its pages as pictures that you go through like those in a CBZ. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
   doesn't keep what you read.
 - **Pictures from old Macs (PICT).** .pict and .pct files open on Windows, Linux and the Mac: photos, scans, screenshots,
   pictures that hold a JPEG, PNG or TIFF, and drawings with their lines, shapes, patterns and text, as QuickDraw drew them.
@@ -60,9 +67,9 @@ with any pre-release suffix carried only by the tag.
 - **Page Up and Page Down turn the pages** of a PDF that you've opened with P. In the file browser its pages are called Page 1, Page 2 and so on, as in the
   Thumbnails panel, and you can filter by the number.
 - **The arrow keys scroll smoothly** through books, Markdown and RTF while you hold them. Code and plain text move by whole lines.
-- **Flash and RealMedia films.** On the Mac and Linux, Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
-  years of YouTube and RealPlayer. Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name, and opens on
-  Windows, too.
+- **Flash and RealMedia films.** Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
+  years of YouTube and RealPlayer.
+  Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name.
 - Describe, Summarize and Read Text are buttons in their tabs, with their keys beside them. Before, a line of words named only the key.
 - In the Text tab, web addresses are links: from a photo of a poster, a QR code or a caption. Nothing is looked up before you click.
 - On Windows, Narrator reads a text line by line, and the page moves along. In a Markdown page it also finds the links, and in
@@ -87,9 +94,14 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- In the file browser, a click on another file shows it while a song or video is paused. It was only selected, as it still is while something plays.
+- A click anywhere in the viewer gives it the keys, also one on the playback bar, a card or a panel. After some of them, they
+  stayed with the file browser.
+- The card for a video that can't be played is no longer called Error Displaying Image.
 - Developed RAW photos look much closer to the camera's own pictures. They were too dark and had a pink tint.
 - Mac: RAW photos from newer cameras can be developed, with the system's own RAW support.
 - RAW portraits from newer Canon and Fuji cameras stand upright.
+- A PNG, JPEG, GIF or WebP is shown whatever it's called. With the ending of a RAW photo, a PDF or a 3D model it gave an error.
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
 - A video or song that breaks off in the middle plays as far as it goes. Some stopped a few seconds early, with an error from FFmpeg.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a

@@ -44,9 +44,10 @@ enum TextFocus {
     }
 
     /// Somebody clicks in a list, which never takes the keyboard from AppKit: its keys go through the app's monitor. A field that was being typed in would keep it,
-    /// and a click on a photo's row left the keys in the filter (Fabio, 2026-12-30).
+    /// and a click on a photo's row left the keys in the filter (Fabio, 2026-12-30). Find's field is a text view of its own and no field editor, so a click beside it
+    /// left the keys there as well (the owner, 2027-01-02).
     static func leaveField(in window: NSWindow?) {
-        guard let window, (window.firstResponder as? NSTextView)?.isFieldEditor == true else { return }
+        guard let window, isTyped(window.firstResponder) else { return }
         window.makeFirstResponder(nil)
     }
 

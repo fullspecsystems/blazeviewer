@@ -22,6 +22,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 pub mod book;
+pub mod book_contents;
 pub mod book_photo;
 mod browse;
 pub mod browse_address;
@@ -47,6 +48,7 @@ mod clipboard;
 pub(crate) mod command_target;
 pub(crate) mod compare;
 pub(crate) use compare::item_id;
+pub mod browse_shares;
 mod caption;
 mod dates;
 mod delete;
@@ -80,6 +82,7 @@ mod module_notes;
 mod nav;
 mod open;
 mod opening;
+pub mod other_card;
 mod page_glide;
 mod panels;
 mod parked;
@@ -90,7 +93,7 @@ mod playback_speed;
 mod prefs;
 mod quick_sort;
 mod quit;
-mod raw_look;
+pub(crate) mod raw_look;
 mod rename;
 pub mod rename_many;
 mod save_rotation;
@@ -435,6 +438,8 @@ impl AppCore {
             pending_delete: None,
             trashed: Default::default(),
             elsewhere: None,
+            other: Default::default(),
+            browse_shares: Default::default(),
             pending_confirm_delete: None,
             info_line: false,
             info_line_shown: false,
@@ -451,6 +456,7 @@ impl AppCore {
             native_thumbs: false,
             native_tree: false,
             last_left_pane: None,
+            contents: Default::default(),
             last_breadcrumb_snap: None,
             overlay_shown: false,
             overlay_item: None,
@@ -741,6 +747,9 @@ impl AppCore {
     /// moves a single step here. The hold loop drives continuous navigation,
     /// panning and zooming.
     pub fn dispatch_action(&mut self, action: Action) {
+        if self.is_behind_the_card(action) {
+            return;
+        }
         // A full-resolution image can still be decoding when the user copies something
         // else. Drop its receiver before a late result can overwrite the newer clipboard.
         if matches!(
@@ -2394,6 +2403,7 @@ impl AppCore {
         let text_file_wake = self.tick_text_file(now);
         // After the text's: a text that has just opened is looked into, and this waits for the answer.
         let art_form_wake = self.tick_art_form(now);
+        let raw_wake = self.tick_raw(now);
         let drawing_wake = self.tick_drawing_look(now, blazing);
         // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
         let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
@@ -2409,6 +2419,7 @@ impl AppCore {
             blink_wake,
             modem_wake,
             art_form_wake,
+            raw_wake,
             parked_wake,
             transcription_wake,
             transcript_wake,
@@ -5149,6 +5160,8 @@ impl AppCore {
             if !self.meta_cache.contains_key(&item) {
                 let m = meta_for(self.source.as_ref(), item, &self.root, img);
                 self.meta_cache.insert(item, m);
+            } else if !img.is_preview && self.is_raw_item(item) {
+                self.adopt_raw(item, img);
             } else if !img.is_preview && self.item_is_video(item) {
                 // A video's preview is the flat 320×180 placeholder (poster selection, task
                 // #114 phase 1e — Windows), and it seeds the cache, so a clip kept that size
@@ -5864,7 +5877,7 @@ fn run_platform_video_producer(
 /// is read here, on the producer thread: 0.2 ms locally, 20–35 ms over SMB.
 #[cfg(all(windows, feature = "ffprobe"))]
 fn windows_ffmpeg_route(input: &crate::video::VideoInput, known: Option<bool>) -> bool {
-    known.unwrap_or_else(|| blaze_decode::ff_hevc_header_route(input))
+    known.unwrap_or_else(|| blaze_decode::ff_header_route(input))
 }
 
 #[cfg(test)]

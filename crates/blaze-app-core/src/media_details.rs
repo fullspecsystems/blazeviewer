@@ -754,6 +754,12 @@ fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> It
         };
         #[cfg(not(all(target_os = "macos", feature = "ffvideo")))]
         let probe = native();
+        // An old film, such as Flash or RealMedia, that Windows can't even open.
+        #[cfg(all(windows, feature = "ffprobe"))]
+        let probe = probe.or_else(|_| {
+            let input = crate::video::file_input(source, item, path);
+            blaze_decode::ff_probe_video_details(&input, generation)
+        });
         if let Ok(probe) = probe {
             fill_rows(&probe.video);
             media = Some(probe.tracks);
@@ -851,7 +857,11 @@ fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> It
             // the same reader the filesystem path uses, so an archived video gets the
             // same facts (98.5) as a loose one.
             #[cfg(windows)]
-            if let Ok(probe) = blaze_decode::probe_video_details_input(&input, generation) {
+            let probe = blaze_decode::probe_video_details_input(&input, generation);
+            #[cfg(all(windows, feature = "ffprobe"))]
+            let probe = probe.or_else(|_| blaze_decode::ff_probe_video_details(&input, generation));
+            #[cfg(windows)]
+            if let Ok(probe) = probe {
                 fill_rows(&probe.video);
                 media = Some(probe.tracks);
             }
@@ -1054,6 +1064,29 @@ mod windows_ffprobe_tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../blaze-decode/tests/fixtures/video")
             .join(name)
+    }
+
+    /// Media Foundation can't open an old film (tasks #456 and #458), so all of its facts are FFmpeg's, in a ZIP as well.
+    #[test]
+    fn an_old_films_facts_are_ffmpegs() {
+        use std::io::Write;
+        let film = std::fs::read(fixture("red.flv")).unwrap();
+        let zip_path =
+            std::env::temp_dir().join(format!("blaze_md_flv_{}.zip", std::process::id()));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        zip.start_file("red.flv", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&film).unwrap();
+        zip.finish().unwrap();
+        let packed = blaze_source::ZipSource::open(&zip_path, None, |ext| ext == "flv").unwrap();
+        let loose = probe_job(&FsSource::new(vec![fixture("red.flv")]), 0, 7);
+        let packed = probe_job(&packed, 0, 7);
+        let _ = std::fs::remove_file(&zip_path);
+        for details in [loose, packed] {
+            assert_eq!(details.video_format, Some((32, 32, "Sorenson")));
+            assert_eq!(details.has_audio, Some(false));
+            assert_eq!(details.media.unwrap().backend, MediaBackend::FFmpeg);
+        }
     }
 
     #[test]

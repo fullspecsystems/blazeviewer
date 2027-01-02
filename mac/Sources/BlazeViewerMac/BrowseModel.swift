@@ -144,6 +144,8 @@ struct BrowseState: Equatable {
     var trouble = ""
     /// It's the Mac that doesn't let Blaze look in there.
     var notAllowed = false
+    /// The address that brings back the network drive that this folder is on.
+    var connect = ""
     var canGoBack = false
     var canGoForward = false
     var canGoUp = false
@@ -183,6 +185,8 @@ final class BrowseModel {
     private(set) var hidesSome = false
     /// The folders pinned in Blaze.
     private(set) var pins: [String] = []
+    /// Those on a network drive that isn't connected.
+    private(set) var pinsAway: Set<String> = []
     /// What other programs do in the folders that are listed (task #362).
     @ObservationIgnored private(set) lazy var watch = BrowseWatch { [weak self] path in
         guard let self else { return }
@@ -198,6 +202,8 @@ final class BrowseModel {
     private(set) var steps: [BrowseStep] = []
     @ObservationIgnored private var stepsOf: (version: UInt64, folder: String, title: String)?
     private(set) var address = BrowseAddressState()
+    /// The sheet for a folder on another computer, with this address in it or empty.
+    @ObservationIgnored var connectToServer: (String) -> Void = { _ in }
     /// The tooltip of Go to Viewed, the button beside View Folder that leads to what's in the viewer (`showCurrent`). "": Browse is there, and there's no button.
     private(set) var viewedTip = ""
     /// And of View Folder.
@@ -324,6 +330,13 @@ final class BrowseModel {
         if let width = Self.width(Self.treeKey, in: kept) { treeWidth = width }
         if let width = Self.width(Self.listKey, in: kept) { (listWidth, listIsChosen) = (width, true) }
         listIsPast = kept?.bool(forKey: Self.pastKey) ?? false
+        places?.sharesAre = { [weak self] shares in
+            self?.do {
+                let all = RustVec<RustString>()
+                shares.forEach { all.push(value: RustString($0)) }
+                core.browse_shares_are(all)
+            }
+        }
     }
 
     /// Something about a panel has changed.
@@ -336,7 +349,7 @@ final class BrowseModel {
             size: CGFloat(v.size), rows: Int(v.rows), of: Int(v.of),
             folder: v.folder.toString(), title: v.title.toString(),
             selected: Int(v.selected), selection: v.selection, typed: v.typed.toString(), opens: v.opens.toString(), canView: v.can_view, reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
-            notAllowed: v.not_allowed,
+            notAllowed: v.not_allowed, connect: v.connect.toString(),
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
             checked: Int(v.checked), away: v.away, allFiles: v.lists == 0 ? nil : v.lists == 2,
@@ -359,6 +372,8 @@ final class BrowseModel {
         if hides != hidesSome { hidesSome = hides }
         let pins = (0..<Int(core.browse_pin_count())).map { core.browse_pin_at(UInt($0)).toString() }
         if pins != self.pins { self.pins = pins }
+        let away = Set(pins.indices.filter { core.browse_pin_is_away(UInt($0)) }.map { pins[$0] })
+        if away != pinsAway { pinsAway = away }
         let w = core.browse_viewing()
         let together = w.name.toString().isEmpty || !new.visible
             ? nil
@@ -757,7 +772,15 @@ final class BrowseModel {
         self.do { text = core.browse_address_complete().toString() }
         return text.isEmpty ? nil : text
     }
-    func addressGo() { self.do { core.browse_address_go() } }
+    func addressGo() {
+        // A server's address isn't a path: the sheet connects to it, and Browse goes there afterwards.
+        if is_server_address(address.text) {
+            let text = address.text
+            closeAddress()
+            return connectToServer(text)
+        }
+        self.do { core.browse_address_go() }
+    }
     func addressPick(_ i: Int) { self.do { core.browse_address_pick(UInt(i)) } }
 
     // MARK: The checked files

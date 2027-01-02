@@ -78,9 +78,20 @@ pub struct Ways {
     pub parts: usize,
     pub back: bool,
     pub next: bool,
+    /// What each part is called, and nothing for one that the contents leave out. A host that isn't written in Rust asks for the one that it needs.
+    #[serde(skip)]
+    pub names: std::sync::Arc<Vec<String>>,
 }
 
 impl Ways {
+    /// What a click on this piece of the line leads to, counted from 0: "5. A Caucus-Race and a Long Tale".
+    pub fn says(&self, part: usize) -> String {
+        match self.names.get(part).filter(|n| !n.is_empty()) {
+            Some(name) => format!("{}. {name}", part + 1),
+            None => format!("Part {}", part + 1),
+        }
+    }
+
     /// Up to so many parts have a piece of the line each. With more, it's one line with a dot (the owner, 2027-01-01).
     pub const PIECES: usize = 30;
 
@@ -108,6 +119,9 @@ pub struct Block {
     pub sides: Vec<i8>,
     /// Where a link in the page leads, for a heading.
     pub anchor: String,
+    /// In the middle of its column: a book's picture that stands alone, and the words below one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub centered: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ways: Option<Ways>,
 }

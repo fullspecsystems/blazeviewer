@@ -31,7 +31,16 @@ impl AppCore {
             .filter(|d| d.probe_state == crate::media_details::ProbeState::Ready)?;
         #[cfg(all(windows, feature = "ffprobe"))]
         {
+            use crate::video::{item_kind, LibraryItemKind, VideoContainer};
             let (_, _, codec) = details.video_format?;
+            if blaze_decode::is_old_codec(codec) {
+                return Some(true);
+            }
+            // Its codec alone doesn't say what's around it, and that decides here.
+            let kind = item_kind(self.source.as_ref(), item);
+            if let LibraryItemKind::Video(VideoContainer::Flash | VideoContainer::Real) = kind {
+                return None;
+            }
             Some(blaze_decode::HevcRoute::current().takes(codec == "HEVC", details.dovi))
         }
         #[cfg(not(all(windows, feature = "ffprobe")))]
@@ -2393,6 +2402,35 @@ impl AppCore {
         } else {
             self.show_info_line(); // re-raster with (or without) the playback row
         }
+    }
+}
+
+/// Details are ready before somebody presses Play, and then they say which decoder it is. For an old film they have to say the same as its header.
+#[cfg(all(test, windows, feature = "ffprobe"))]
+mod old_film_tests {
+    use crate::app_core::ItemDetails;
+
+    #[test]
+    fn details_send_an_old_film_to_ffmpeg() {
+        let mut core = super::super::test_support::test_core();
+        let files = ["film.flv", "film.rm", "film.mkv", "film.mp4"];
+        core.source =
+            std::sync::Arc::new(blaze_source::FsSource::new(files.map(Into::into).to_vec()));
+        let mut route = |item, codec| {
+            let details = ItemDetails {
+                video_format: Some((320, 240, codec)),
+                probe_state: crate::media_details::ProbeState::Ready,
+                ..Default::default()
+            };
+            core.exif_cache.insert(item, details);
+            core.known_hevc_route(item)
+        };
+        assert_eq!(route(0, "Sorenson"), Some(true));
+        assert_eq!(route(1, "RealVideo"), Some(true));
+        assert_eq!(route(2, "RealVideo"), Some(true), "in a Matroska file");
+        // An .flv may be a real one or an MP4 by the wrong name, so its header is read.
+        assert_eq!(route(0, "H.264"), None);
+        assert_eq!(route(3, "H.264"), Some(false));
     }
 }
 

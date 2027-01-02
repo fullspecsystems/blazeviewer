@@ -666,6 +666,8 @@ struct App {
     /// A file Blaze can't show, while somebody is asked whether it opens elsewhere (task #411), with what Windows said
     /// about its ending then; and after an Open, the program's class, until the core says to open it.
     elsewhere_asked: Option<ElsewhereAsked>,
+    /// The card of a selected file that Blaze can't show (task #452), and what the system says about its ending.
+    other_card: Option<(panels_ui::other_card::Shown, open_with::Usual)>,
     /// The folders Browse lists are watched for new files (task #362).
     browse_watch: Option<browse_watch::Watcher>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
@@ -1383,6 +1385,8 @@ impl App {
             pending_delete: None,
             trashed: Default::default(),
             elsewhere: None,
+            other: Default::default(),
+            browse_shares: Default::default(),
             pending_confirm_delete: None,
             info_line: false,
             info_line_shown: false,
@@ -1407,6 +1411,7 @@ impl App {
             native_thumbs: true,
             native_tree: true,
             last_left_pane: None,
+            contents: Default::default(),
             last_breadcrumb_snap: None,
             overlay_shown: false,
             overlay_item: None,
@@ -1582,6 +1587,7 @@ impl App {
             menus_seen: 0,
             menu_told_open: false,
             elsewhere_asked: None,
+            other_card: None,
             browse_watch: None,
             browse_menu_shown: None,
             browse_menu_layout: None,
@@ -1845,6 +1851,58 @@ impl App {
             .take_if(|d| d.kind() == dialog::DialogKind::Loading);
     }
 
+    /// The card of a selected file that Blaze can't show (task #452). The system is asked about its ending once for each time that the card says something else.
+    fn other_card(&mut self) -> Option<panels_ui::other_card::Shown> {
+        let seq = self.core.other_card_seq();
+        let path = self.core.other_card_path();
+        let Some(path) = path else {
+            self.other_card = None;
+            return None;
+        };
+        let ground = self.core.effective_letterbox();
+        if let Some((shown, _)) = self.other_card.as_mut().filter(|(s, _)| s.seq == seq) {
+            shown.ground = ground;
+            return Some(shown.clone());
+        }
+        let usual = open_with::usual(path);
+        let card = self.core.other_card(blaze_app_core::elsewhere::Usual {
+            program: usual.program.as_deref(),
+            starts: usual.starts,
+        })?;
+        let shown = panels_ui::other_card::Shown {
+            seq,
+            card,
+            picture: self.core.other_card_picture().map(|p| {
+                let size = [p.width as usize, p.height as usize];
+                let image = egui::ColorImage::from_rgba_unmultiplied(size, &p.pixels);
+                Arc::new(image)
+            }),
+            ground,
+        };
+        self.other_card = Some((shown.clone(), usual));
+        Some(shown)
+    }
+
+    /// Its button. It has said which program it is, so nothing more is asked.
+    fn open_other_card(&mut self) {
+        let Some((_, usual)) = self.other_card.clone() else {
+            return;
+        };
+        let Some(path) = self.core.other_card_path().map(Path::to_path_buf) else {
+            return;
+        };
+        self.elsewhere_asked = Some(ElsewhereAsked {
+            path,
+            starts: usual.starts,
+            open: true,
+            class: usual.class,
+        });
+        self.core.other_card_open(blaze_app_core::elsewhere::Usual {
+            program: usual.program.as_deref(),
+            starts: usual.starts,
+        });
+    }
+
     /// Ask whether a file Blaze can't show opens in its usual program (task #411). Windows is asked about the ending only;
     /// the core has the words.
     fn ask_open_elsewhere(&mut self, path: PathBuf) {
@@ -1972,6 +2030,7 @@ impl App {
             // this, switching to it makes the gate false (tree_panel_visible is false on this
             // tab) and the overlay deactivates: the strip never composites and looks closed.
             || self.core.thumbs_visible()
+            || self.core.book_contents_shown()
             // Browse drawn with egui (task #260).
             || (browse_pane::kind() == Some(browse_pane::Kind::Egui) && self.core.browse_on_screen())
             // The scan pill is interactive (its Cancel button), so it joins the pointer-routing
@@ -3262,6 +3321,9 @@ impl App {
         frame.text_find = self.find_field();
         frame.sides = self.side_switch();
         frame.sides_fade = self.side_fade.resolve(&mut frame.sides, now);
+        if let Some(card) = self.other_card() {
+            frame.cover(card);
+        }
         if let Some(welcome) = frame.welcome.as_mut() {
             welcome.drops = self.drops_arrive;
         }
@@ -3445,7 +3507,9 @@ impl App {
             }
         };
         // Gate each zone on its panel being open (a stale rect from a prior open is ignored).
-        let left_open = self.core.tree_panel_visible() || self.core.thumbs_visible();
+        let left_open = self.core.tree_panel_visible()
+            || self.core.thumbs_visible()
+            || self.core.book_contents_shown();
         let over_resize = self.browse_edge.is_held()
             || self.over_browse_edge()
             || in_zone(self.left_pane_edge, left_open)
@@ -3513,6 +3577,7 @@ impl App {
             // does (the strip only pushes this for the non-selected tab, so it never closes).
             A::SelectLeftTab(blaze_app_core::LeftTab::Folders) => self.core.toggle_folder_tree(),
             A::SelectLeftTab(blaze_app_core::LeftTab::Thumbnails) => self.core.toggle_thumbnails(),
+            A::SelectLeftTab(blaze_app_core::LeftTab::Contents) => self.core.toggle_book_contents(),
             A::CloseThumbs => self.core.toggle_thumbnails(),
             // The left pane's resize drag — store the shared width; next render lays out at it.
             A::SetPaneWidth(w) => self.tree_width = w,
@@ -3570,6 +3635,9 @@ impl App {
             A::TextFindHow(how) => self.find_by(how),
             A::ShowSide(side) => self.core.show_side(side),
             A::TurnBook(on) => _ = self.core.book_turn(on),
+            A::BookPart(part) => self.core.book_go_to(part, ""),
+            A::ContentsGo(line) => self.core.book_contents_go(line),
+            A::ContentsFold(line) => self.core.book_contents_fold(line),
             A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),
             // The Describe tab's "Ask" button opens the ask-a-question dialog
@@ -3593,6 +3661,7 @@ impl App {
             A::DiscNotice { id, browse } => self.core.answer_disc_notice(id, browse),
             A::OpenFile => self.core.dispatch_action(Action::OpenFile),
             A::OpenFolder => self.core.dispatch_action(Action::OpenFolder),
+            A::OpenOther => self.open_other_card(),
             A::PlayPause => {
                 // Click the hint → play (like the P key) and dismiss it (done its job).
                 self.play_hint_fade_out = Some(Instant::now());
@@ -6657,8 +6726,8 @@ impl ApplicationHandler for App {
         {
             browse_native::click_beside();
         }
-        // A click on the picture gives the viewer the keys again (task #260), and only a click on the picture: not on the
-        // toolbar or a panel, whose buttons decide for themselves (`browse_gives_way_to`). The trash button deleted the
+        // A click in the viewer's half gives it the keys again (task #260), and only one there: not on the toolbar, whose
+        // buttons decide for themselves (`browse_gives_way_to`). The trash button deleted the
         // photo on screen while rows were selected in Browse, as the keys had gone before its command came (Armin).
         if matches!(
             event,
@@ -6682,13 +6751,18 @@ impl ApplicationHandler for App {
             } else {
                 PressPane::None
             };
-            let on_area = self.last_pointer.is_some_and(|(x, y)| {
-                self.egui_overlay
-                    .as_ref()
-                    .is_some_and(|o| o.physical_point_over_area(x, y))
+            let on_popup = self.last_pointer.is_some_and(|(x, y)| {
+                (self.egui_overlay.as_ref()).is_some_and(|o| o.is_over_popup(x, y))
             });
+            // The card of the selected file is the list's: its button opens that file.
+            let card = egui::Id::new(panels_ui::other_card::AREA);
+            let on_card = self.core.other_card_path().is_some()
+                && self.last_pointer.is_some_and(|(x, y)| {
+                    (self.egui_overlay.as_ref()).is_some_and(|o| o.is_over(card, x, y))
+                });
+            let on_popup = on_popup || on_card;
             let top = f64::from(self.core.content_insets.top);
-            if press_gives_the_photo_keys(self.last_pointer, top, on_area, pane) {
+            if press_gives_the_photo_keys(self.last_pointer, top, on_popup, pane) {
                 self.core.browse_take_keys(false);
             }
         }
@@ -8193,8 +8267,13 @@ impl ApplicationHandler for App {
 
         // The event loop's next wake: the earliest of the core's requested wake, the shell's
         // own dialog-repaint deadline, and the overlay's egui repaint; `None` = idle.
+        // What this very tick has asked for was started after the core had named its wake, such as the walk through a folder for a text that somebody stopped at. Its answer
+        // would have waited for the next key or for the mouse (2027-01-02).
+        let begun = self.core.work_pending();
+        let begun = begun.then(|| now + self.core.frame_interval);
         let wake = [
             self.requested_wake,
+            begun,
             dialog_wake,
             overlay_wake,
             text_wake,
@@ -8309,18 +8388,19 @@ enum PressPane {
 }
 
 /// Whether a press in the main window at `point` (physical pixels) is on the picture, and gives the photo the keys back
-/// from Browse (task #260). Not above `top`, the toolbar's and the menu bar's, nor over a panel or a popup (`on_area`):
-/// their buttons decide for themselves, and the trash button deleted the photo while rows were selected (Armin).
+/// from Browse (task #260). So does one on a panel, a card or the playback bar over it: each new button forgot that (the owner,
+/// 2027-01-02). Not above `top`, the toolbar's and the menu bar's, nor in a menu or another popup (`on_popup`): those decide for
+/// themselves, and the trash button deleted the photo while rows were selected (Armin).
 fn press_gives_the_photo_keys(
     point: Option<(f64, f64)>,
     top: f64,
-    on_area: bool,
+    on_popup: bool,
     pane: PressPane,
 ) -> bool {
     let Some((x, y)) = point else {
         return pane == PressPane::Native;
     };
-    if y < top || on_area {
+    if y < top || on_popup {
         return false;
     }
     match pane {
@@ -9886,7 +9966,7 @@ mod tests {
                     "{pane:?} {x}"
                 );
             }
-            // A panel or a popup over the picture.
+            // A menu over the picture.
             assert!(
                 !press_gives_the_photo_keys(Some((900.0, 400.0)), top, true, pane),
                 "{pane:?}"

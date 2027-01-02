@@ -41,6 +41,7 @@ impl AppCore {
     }
 
     fn browse_pins_changed(&mut self) {
+        self.keep_pinned_shares();
         if self.persist_prefs {
             self.settings.save();
         }

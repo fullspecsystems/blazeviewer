@@ -531,3 +531,139 @@ fn a_page_thats_only_a_picture_is_a_photo() {
     drop(b);
     assert!(!crate::book::photo::is_on(&path));
 }
+
+/// No window draws here, so a file is on the screen as soon as it's asked for.
+fn goes_to(b: &mut Bench, item: usize) {
+    (b.core.displayed_item, b.core.target_item) = (Some(item), Some(item));
+    b.settle();
+}
+
+/// Four chapters. The second has two parts of its own, and the first of those one more.
+fn with_contents() -> Vec<u8> {
+    use crate::book::attack_tests::{epub, package};
+    let line = |part: usize, title: &str, more: &str| {
+        format!("<li><a href=\"p{part}.xhtml\">{title}</a>{more}</li>")
+    };
+    let deep = line(3, "Load", "");
+    let inner = line(2, "A shelf", &format!("<ol>{deep}</ol>"))
+        + "<li><a href=\"p1.xhtml#x\">The start</a></li>";
+    let nav = [
+        line(0, "Before", ""),
+        line(1, "Setting up", &format!("<ol>{inner}</ol>")),
+        line(4, "Memory", ""),
+    ]
+    .concat();
+    let nav = format!("<html><body><nav epub:type=\"toc\"><ol>{nav}</ol></nav></body></html>");
+    let mut files = vec![("nav.xhtml".to_string(), nav.into_bytes())];
+    let mut items = "<item id=\"n\" href=\"nav.xhtml\" properties=\"nav\"/>".to_string();
+    let mut spine = String::new();
+    for n in 0..5 {
+        let words = format!("<html><body><p>Part {n}</p><p id=\"x\">More of it.</p></body></html>");
+        files.push((format!("p{n}.xhtml"), words.into_bytes()));
+        items += &format!("<item id=\"i{n}\" href=\"p{n}.xhtml\"/>");
+        spine += &format!("<itemref idref=\"i{n}\"/>");
+    }
+    let all = package(&items, &format!("<spine>{spine}</spine>"));
+    let files: Vec<_> = files.iter().map(|(n, b)| (&**n, &**b)).collect();
+    epub("b.opf", &all, &files)
+}
+
+fn contents(core: &AppCore) -> Vec<String> {
+    let rows = core.book_contents().map(|c| c.rows).unwrap_or_default();
+    rows.iter()
+        .map(|r| {
+            let sign = match r.open {
+                Some(true) => "v ",
+                Some(false) => "> ",
+                None => "",
+            };
+            let here = if r.here { " *" } else { "" };
+            format!("{}{sign}{}{here}", " ".repeat(r.level.into()), r.title)
+        })
+        .collect()
+}
+
+#[test]
+fn p_opens_the_contents_of_a_book() {
+    let book = with_contents();
+    let mut b = byte_files(&[("a.epub", &book), ("b.epub", &book), ("c.txt", b"words")]);
+    assert!(!b.core.book_contents_shown() && b.core.book_contents_seq() == 0);
+    assert!(b.core.book_has_contents());
+    b.core.toggle_play_pause();
+    b.settle();
+    assert!(b.core.book_contents_shown());
+    let begins = [
+        "Before *",
+        "v Setting up",
+        " > A shelf",
+        " The start",
+        "Memory",
+    ];
+    assert_eq!(contents(&b.core), begins);
+    // Somebody goes on, and what's folded around the part opens.
+    let seq = b.core.book_contents_seq();
+    b.core.book_go_to(3, "");
+    b.settle();
+    assert_ne!(b.core.book_contents_seq(), seq);
+    let all = [
+        "Before",
+        "v Setting up",
+        " v A shelf",
+        "  Load *",
+        " The start",
+        "Memory",
+    ];
+    assert_eq!(contents(&b.core), all);
+    // A click on a line that leads into the middle of a part is there, also with the part's own line before it.
+    b.core.book_contents_go(4);
+    b.settle();
+    assert!(page(&b.core).starts_with("Part 1"));
+    assert!(contents(&b.core)[4].ends_with("The start *"));
+    assert!(matches!(b.core.page_begins(), Begins::Block(1)));
+    // What's folded is gone, and where somebody is stays what it is.
+    b.core.book_contents_fold(1);
+    b.settle();
+    assert_eq!(contents(&b.core), ["Before", "> Setting up", "Memory"]);
+    // The next book has its own, and a text has none: the pane goes with them.
+    goes_to(&mut b, 1);
+    assert!(b.core.book_contents_shown());
+    assert_eq!(contents(&b.core), begins);
+    goes_to(&mut b, 2);
+    assert!(!b.core.folder_tree_open && !b.core.book_has_contents());
+}
+
+/// P and P again, and the pane is as it was.
+#[test]
+fn the_contents_give_the_pane_back() {
+    use crate::overlay::LeftTab;
+    let mut b = byte_files(&[("a.epub", &with_contents()), ("b.txt", b"words")]);
+    b.core.native_thumbs = true;
+    b.core.toggle_thumbnails();
+    for leave in [false, true] {
+        b.core.toggle_play_pause();
+        b.settle();
+        assert!(b.core.book_contents_shown() && !b.core.thumbs_visible());
+        match leave {
+            true => goes_to(&mut b, 1),
+            false => b.core.toggle_play_pause(),
+        }
+        b.settle();
+        assert!(b.core.thumbs_visible(), "{leave}");
+    }
+    // Another tab that somebody has chosen stays.
+    goes_to(&mut b, 0);
+    b.core.toggle_play_pause();
+    b.core.toggle_folder_tree();
+    b.settle();
+    assert_eq!(
+        (b.core.left_tab, b.core.folder_tree_open),
+        (LeftTab::Folders, true)
+    );
+    b.core.toggle_play_pause();
+    b.core.toggle_play_pause();
+    b.settle();
+    assert_eq!(
+        (b.core.left_tab, b.core.folder_tree_open),
+        (LeftTab::Folders, true)
+    );
+}

@@ -102,6 +102,12 @@ pub fn stamp(local: i64) -> String {
     format!("{y:04}-{m:02}-{d:02} {hours:02}:{minutes:02}")
 }
 
+/// "March 3, 1998".
+pub fn day(local: i64) -> String {
+    let (y, m, d) = civil(local.div_euclid(DAY));
+    format!("{} {d}, {y}", MONTHS[(m as usize - 1) % 12])
+}
+
 pub fn year_of(local: i64) -> i64 {
     civil(local.div_euclid(DAY)).0
 }

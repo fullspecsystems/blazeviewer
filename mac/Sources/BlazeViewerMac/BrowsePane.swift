@@ -163,6 +163,17 @@ struct BrowsePane: View {
                 }
                 .help("Allow it under Privacy & Security, Files & Folders")
             }
+        } else if !state.connect.isEmpty {
+            // A folder on a network drive that was there before (task #432).
+            let said = state.trouble.split(separator: "\n", maxSplits: 1).map(String.init)
+            VStack(spacing: 9) {
+                Image(systemName: "externaldrive.connected.to.line.below").font(.system(size: 34, weight: .light)).foregroundStyle(.secondary).accessibilityHidden(true)
+                Text(said.first ?? "").font(.headline)
+                Text(said.dropFirst().first ?? "").foregroundStyle(.secondary).frame(maxWidth: 260)
+                Button("Connect") { browse.connectToServer(state.connect) }.padding(.top, 4)
+            }
+            .multilineTextAlignment(.center)
+            .padding(24)
         } else if !state.trouble.isEmpty {
             words(state.trouble)
         } else if state.reading {

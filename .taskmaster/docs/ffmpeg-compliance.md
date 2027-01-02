@@ -100,6 +100,15 @@ changes the script applies to that tree's `ports\ffmpeg` on every run:
   +132 KB compressed. The list is the task #179 block in `scripts/setup-libheif.ps1`, and
   only the restricted input (`blaze-decode/src/ffmpeg/restricted.rs`) opens these demuxers.
   Patent notes: the audio plan's section 10.
+- **Old films (tasks #456 and #458, 2027-01-01).** FFmpeg's own demuxers for Flash (`flv`) and
+  RealMedia (`rm`), and its decoders for Sorenson H.263, VP6 (also with alpha), RealVideo 1 to 4 and
+  6, Nellymoser, RealAudio 14.4 and 28.8, Cook, Sipr, RealAudio Lossless and ATRAC3. All LGPL, none
+  needing `--enable-gpl`, `--enable-nonfree` or `--enable-version3`; macOS and Linux already ship
+  them. Measured on ARM64 MSVC: avcodec 2.55 → 3.61 MB, avformat 619 → 656 KB, about +374 KB
+  compressed. The list is the block for these tasks in `scripts/setup-libheif.ps1`. FFmpeg's H.264
+  decoder is not in it: an `.flv` with H.264 is taken apart by FFmpeg and decoded by Windows
+  (`ffmpeg/windows_h264.rs`). Flash Screen Video is not in it either, as it needs zlib, which this
+  build leaves out.
 
 Shipped beside the exe: the import closure of `blazeviewer.exe`, which `release-windows.ps1`
 computes with dumpbin rather than a fixed list. Measured on x64 at 8.1.3 (2026-11-13):
