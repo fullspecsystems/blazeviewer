@@ -445,6 +445,20 @@ fn attack_old_pict_05_bitmaps_of_a_huge_size_and_little_data() {
 #[ignore]
 fn attack_old_pict_06_text() {
     let mut over = Over::default();
+    // The first letter of a run of the app has the computer's fonts read, once: 0.02 to 0.06 s here. It's measured by
+    // itself, so that it isn't counted to the first file below.
+    let mut one = Pict::new(100, 100);
+    one.add(0x0D, &12i16.to_be_bytes());
+    let mut text = point(50, 10);
+    text.extend([1, b'A']);
+    one.add(0x28, &text);
+    let one = one.end();
+    measure(
+        &mut over,
+        "the first letter of a run of the app: the computer's fonts are read",
+        one.len(),
+        || decode_named_bytes("a.pict", &one, None, false).is_ok(),
+    );
     // `beside`: far to the right of the picture and below it, where nothing of it shows.
     let run = |pict: &mut Pict, n: usize, size: i16, letters: usize, beside: bool| {
         pict.add(0x0D, &size.to_be_bytes());
@@ -531,6 +545,18 @@ fn flat_png(side: u32) -> Vec<u8> {
     out
 }
 
+/// The checksum at the end of a PNG's chunk, over its four letters and what it holds.
+fn png_sum(chunk: &[u8]) -> u32 {
+    let mut sum = u32::MAX;
+    for &byte in chunk {
+        sum ^= u32::from(byte);
+        for _ in 0..8 {
+            sum = (sum >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(sum & 1));
+        }
+    }
+    !sum
+}
+
 /// QuickTime's command for a picture in another format, which says it's `size` and holds `picture`.
 fn embedded(codec: &[u8; 4], size: (u16, u16), picture: &[u8], to: [i16; 4]) -> Vec<u8> {
     let mut q = vec![0u8, 0];
@@ -607,6 +633,178 @@ fn attack_old_pict_07_pictures_inside() {
         "a.pict",
         &pict.end(),
     );
+    // As large as a picture inside may be, each drawn into one pixel: one, a few, and two hundred of them.
+    let largest = flat_png(3_464);
+    for times in [1usize, 2, 4, 200] {
+        let mut pict = Pict::new(2_000, 2_000).op(0x31, &rect(0, 0, 10, 10));
+        for _ in 0..times {
+            pict.add(
+                0x8200,
+                &embedded(b"png ", (3_464, 3_464), &largest, [0, 0, 1, 1]),
+            );
+        }
+        shown(
+            &mut over,
+            &format!("{times} PNGs of 3,464 by 3,464, each drawn into one pixel"),
+            "a.pict",
+            &pict.end(),
+        );
+    }
+    // Its own header says 10 by 10, over data for 8,000 by 8,000: the large PNG with its first chunk rewritten.
+    let mut lying = large.clone();
+    lying[16..24].copy_from_slice(&[0, 0, 0, 10, 0, 0, 0, 10]);
+    let sum = png_sum(&lying[12..29]);
+    lying[29..33].copy_from_slice(&sum.to_be_bytes());
+    let mut pict = Pict::new(2_000, 2_000).op(0x31, &rect(0, 0, 10, 10));
+    for _ in 0..16 {
+        pict.add(
+            0x8200,
+            &embedded(b"png ", (8_000, 8_000), &lying, [0, 0, 2_000, 2_000]),
+        );
+    }
+    shown(
+        &mut over,
+        "16 PNGs whose header says 10 by 10 over data for 8,000 by 8,000",
+        "a.pict",
+        &pict.end(),
+    );
+    // Marked as HDR, which the decoder takes through floats: 16 bytes for each pixel where the others have 4.
+    let mut hdr = Vec::new();
+    let mut encoder = png::Encoder::new(&mut hdr, 4_000, 3_000);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_chunk(png::chunk::ChunkType(*b"cICP"), &[9, 16, 0, 1])
+        .unwrap();
+    writer
+        .write_image_data(&vec![90u8; 4_000 * 3_000 * 4])
+        .unwrap();
+    writer.finish().unwrap();
+    let mut pict = Pict::new(2_000, 2_000).op(0x31, &rect(0, 0, 10, 10));
+    for _ in 0..4 {
+        pict.add(
+            0x8200,
+            &embedded(b"png ", (4_000, 3_000), &hdr, [0, 0, 2_000, 2_000]),
+        );
+    }
+    shown(
+        &mut over,
+        "4 PNGs of 4,000 by 3,000 marked as HDR",
+        "a.pict",
+        &pict.end(),
+    );
+    // JPEGs of noise, as large as a picture inside may be: the most work a decoder has for each pixel. Plain ones, and
+    // progressive ones, which a decoder goes over several times and keeps whole in numbers before it has any pixels.
+    // Those are only made in a build with the export's own JPEG encoder (`--features export-codecs`).
+    let mut seed = 0x2545_F491u32;
+    let noise: Vec<u8> = (0..4_000usize * 3_000 * 3)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .collect();
+    let rgba: Vec<u8> = noise
+        .chunks_exact(3)
+        .flat_map(|p| [p[0], p[1], p[2], 255])
+        .collect();
+    let plain = blaze_encode::encode_jpeg_rgba8(&rgba, 4_000, 3_000, 60).unwrap();
+    drop(rgba);
+    let progressive = blaze_encode::encode_jpeg(
+        &blaze_encode::ExportImage {
+            width: 4_000,
+            height: 3_000,
+            channels: blaze_encode::Channels::Rgb,
+            samples: blaze_encode::Samples::U8(noise),
+            color: blaze_encode::OutputColor::Srgb,
+            notes: Vec::new(),
+            metadata: Default::default(),
+        },
+        60,
+    )
+    .unwrap();
+    let is_progressive = progressive.windows(2).any(|pair| pair == [0xFF, 0xC2]);
+    assert_eq!(is_progressive, blaze_encode::jpeg::JPEGLI);
+    if !is_progressive {
+        println!("       no progressive JPEG in this build: run with --features export-codecs for that one");
+    }
+    for (jpeg, kind) in [(&plain, "plain"), (&progressive, "progressive")] {
+        if kind == "progressive" && !is_progressive {
+            continue;
+        }
+        println!(
+            "       a {kind} JPEG of noise, 4,000 by 3,000, has {:.1} MB",
+            mb(jpeg.len())
+        );
+        for times in [1usize, 12] {
+            let mut pict = Pict::new(2_000, 2_000).op(0x31, &rect(0, 0, 10, 10));
+            for _ in 0..times {
+                pict.add(
+                    0x8200,
+                    &embedded(b"jpeg", (4_000, 3_000), jpeg, [0, 0, 2_000, 2_000]),
+                );
+            }
+            shown(
+                &mut over,
+                &format!("{times} {kind} JPEGs of noise, 4,000 by 3,000"),
+                "a.pict",
+                &pict.end(),
+            );
+        }
+        // The most memory: one in a PICT that says the picture inside has 8,000 by 8,000, and is drawn as large as a
+        // PICT may be to keep that detail.
+        let pict = Pict::new(8_000, 8_000).op(
+            0x8200,
+            &embedded(b"jpeg", (8_000, 8_000), jpeg, [0, 0, 8_000, 8_000]),
+        );
+        shown(
+            &mut over,
+            &format!("1 {kind} JPEG of noise, 4,000 by 3,000, in a PICT drawn at 8,000 by 8,000"),
+            "a.pict",
+            &pict.end(),
+        );
+    }
+    // PNGs of noise, which have to be unpacked byte for byte: four of 4,000 by 3,000.
+    let mut noisy = Vec::new();
+    let mut encoder = png::Encoder::new(&mut noisy, 4_000, 3_000);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().unwrap();
+    let mut seed = 0x9E37_79B9u32;
+    let noise: Vec<u8> = (0..4_000usize * 3_000 * 3)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .collect();
+    writer.write_image_data(&noise).unwrap();
+    writer.finish().unwrap();
+    drop(noise);
+    println!(
+        "       a PNG of noise, 4,000 by 3,000, has {:.1} MB",
+        mb(noisy.len())
+    );
+    for times in [1usize, 4] {
+        let mut pict = Pict::new(2_000, 2_000).op(0x31, &rect(0, 0, 10, 10));
+        for _ in 0..times {
+            pict.add(
+                0x8200,
+                &embedded(b"png ", (4_000, 3_000), &noisy, [0, 0, 2_000, 2_000]),
+            );
+        }
+        shown(
+            &mut over,
+            &format!("{times} PNGs of noise, 4,000 by 3,000"),
+            "a.pict",
+            &pict.end(),
+        );
+    }
+    drop(noisy);
     // Many small ones.
     let small = flat_png(64);
     let mut pict = Pict::new(2_000, 2_000);

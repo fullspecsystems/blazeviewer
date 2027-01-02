@@ -1854,3 +1854,74 @@ fn a_run_of_text_costs_its_letters_whether_they_show_or_not() {
     assert!(!p.notes.cut_short);
     assert_eq!((p.notes.drawn_texts, host.asked.len()), (2000, 2000));
 }
+
+/// A picture in another format costs what the host decoded of it, whatever shows: twelve times its pixels, as decoding
+/// the slowest kind takes that much longer than painting. Hundreds of large pictures, each drawn into one pixel, were
+/// counted as what was laid on and no more (found while repairing what the attack tests found, 2027-01-02).
+#[test]
+fn a_picture_inside_costs_what_was_decoded_of_it() {
+    /// Decodes every picture as a thousand by a thousand, and counts how often it's asked.
+    struct Decoder(u32);
+    impl Host for Decoder {
+        fn picture(&mut self, _: &Embedded) -> Option<Decoded> {
+            self.0 += 1;
+            Some(Decoded {
+                width: 1000,
+                height: 1000,
+                rgba: vec![128; 4_000_000],
+            })
+        }
+    }
+    // QuickTime's command for a picture of `size` in its own format, drawn into `to`.
+    let inside = |size: (u16, u16), to: [i16; 4]| {
+        let mut q = vec![0u8, 0];
+        for m in [0x0001_0000u32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000] {
+            q.extend(m.to_be_bytes());
+        }
+        q.extend([0u8; 4]);
+        q.extend(rect(0, 0, 0, 0));
+        q.extend([0, 0]);
+        q.extend(rect(to[0], to[1], to[2], to[3]));
+        q.extend([0u8; 8]);
+        let mut about = 86u32.to_be_bytes().to_vec();
+        about.extend(b"jpeg");
+        about.resize(32, 0);
+        about.extend(size.0.to_be_bytes());
+        about.extend(size.1.to_be_bytes());
+        about.resize(44, 0);
+        about.extend(5u32.to_be_bytes());
+        about.resize(82, 0);
+        about.extend(24u16.to_be_bytes());
+        about.resize(86, 0);
+        q.extend(about);
+        q.extend(b"\xFF\xD8abc");
+        let mut data = (q.len() as u32).to_be_bytes().to_vec();
+        data.extend(q);
+        data
+    };
+    let limits = Limits {
+        max_work: 80_000_000,
+        ..Limits::default()
+    };
+    // 300 of them, each into the one pixel at the top left of a picture of 100 by 100.
+    let mut pict = Pict::new(2, [0, 0, 100, 100], true).op(0x31, &rect(50, 50, 60, 60));
+    for _ in 0..300 {
+        pict = pict.op(0x8200, &inside((1000, 1000), [0, 0, 1, 1]));
+    }
+    let mut host = Decoder(0);
+    let p = read_with(&pict.end(), &limits, &mut host).unwrap();
+    assert!(p.notes.cut_short, "{:?}", p.notes);
+    assert!(host.0 <= 7, "the host decoded {} pictures", host.0);
+    // A picture made of a few is far from that.
+    let mut pict = Pict::new(2, [0, 0, 100, 100], true);
+    for band in 0..4i16 {
+        pict = pict.op(
+            0x8200,
+            &inside((1000, 1000), [band * 25, 0, band * 25 + 25, 100]),
+        );
+    }
+    let mut host = Decoder(0);
+    let p = read_with(&pict.end(), &limits, &mut host).unwrap();
+    assert!(!p.notes.cut_short);
+    assert_eq!((p.notes.embedded, host.0), (4, 4));
+}

@@ -16,6 +16,10 @@ const MOST_DETAIL: f64 = 8.0;
 /// What a pixel of a run's letters costs, in pixels painted: the host draws each letter, lays it into the run's picture,
 /// and that's laid on here. Measured with letters of 2,000 points, which took four times as long as painting their box.
 const LETTERS_COST: u64 = 4;
+/// What a pixel of a picture in another format costs the host to decode, in pixels painted: measured with the kind
+/// that takes longest, a progressive JPEG of noise, which took 0.3 s for 16 million pixels where painting as many
+/// takes 0.026 s. So a file gets about 43 million pixels of such pictures decoded, and one more picture.
+const DECODING_COST: u64 = 12;
 
 struct Cursor<'a> {
     data: &'a [u8],
@@ -1373,6 +1377,12 @@ impl<'l, 'd> Walk<'l, 'd> {
             self.unread(codec);
             return Some(());
         };
+        // The host has decoded it by now, which is work the file asked for whatever shows of it: a large picture drawn
+        // into one pixel costs the host the same. (Laying it on is counted below, row by row.)
+        let pixels = u64::from(picture.width) * u64::from(picture.height);
+        self.steps = self
+            .steps
+            .checked_sub(pixels.saturating_mul(DECODING_COST))?;
         let (w, h) = (picture.width as usize, picture.height as i64);
         let masks = Masks {
             clip,

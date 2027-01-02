@@ -55,21 +55,95 @@ pub fn begins_as_pict(sample: &[u8]) -> bool {
 const MOST_KEPT: usize = 32 << 20;
 const MOST_KEPT_LETTERS: usize = 8192;
 
-/// The most pixels an embedded picture may have. It's shrunk into the PICT's own picture anyway.
-const MOST_EMBEDDED: u64 = 64_000_000;
+/// The most pixels a picture inside a PICT may have, by its own header: 4,000 by 3,000, a camera's picture of 2010.
+/// It's decoded whole beside the PICT's own picture, which can be as large as a PICT may be, 244 MB. The kind that
+/// takes most while it's decoded is a progressive JPEG, which is kept whole as numbers before it has any pixels:
+/// 8.6 bytes for each pixel, measured, so 104 MB at this size and 348 MB in all. (At 16 million pixels it was 382 MB,
+/// and at 64 million one PNG of 253 KB inside a PICT took 732 MB.) The pictures of the years when QuickTime wrote
+/// these files are far below this.
+const MOST_EMBEDDED: u64 = 12_000_000;
 
-/// A picture in another format: whatever this crate's decoders know by its first bytes. Never a PICT again.
-fn embedded(e: &blaze_pict::Embedded) -> Option<blaze_pict::Decoded> {
-    if u64::from(e.width) * u64::from(e.height) > MOST_EMBEDDED {
+/// Whether a decoded picture has the size its header said: that size, or the same turned on its side, as a camera's
+/// picture is once it's decoded.
+fn holds_to(said: (u32, u32), decoded: (u32, u32)) -> bool {
+    decoded == said || decoded == (said.1, said.0)
+}
+
+/// How large a picture is by its own header, with nothing of it decoded. For the formats that QuickTime put into a
+/// PICT and that are known by their first bytes: JPEG, PNG, TIFF, GIF and BMP. `None`: another format, one that
+/// doesn't say its size, or one that takes several times its size while it's decoded: colours of more than 8 bits
+/// each, a PNG marked as HDR, which goes through floats, or a picture in four inks, which has a third more to keep
+/// than one in three colours. No PICT of QuickTime's years holds one of those.
+fn own_size(data: &[u8]) -> Option<(u32, u32)> {
+    use image::{ColorType, ImageDecoder, ImageFormat};
+    let reader = image::ImageReader::new(std::io::Cursor::new(data));
+    let reader = reader.with_guessed_format().ok()?;
+    let format = reader.format()?;
+    let known = matches!(
+        format,
+        ImageFormat::Jpeg
+            | ImageFormat::Png
+            | ImageFormat::Tiff
+            | ImageFormat::Gif
+            | ImageFormat::Bmp
+    );
+    let hdr =
+        format == ImageFormat::Png && crate::png_hdr::read_cicp(data).is_some_and(|c| c.is_hdr());
+    if !known || hdr {
         return None;
     }
-    let picture = crate::decode_bytes_inner(e.data, None, false).ok()?;
-    let fits = u64::from(picture.width) * u64::from(picture.height) <= MOST_EMBEDDED;
-    (picture.format == PixelFormat::Rgba8 && fits).then_some(blaze_pict::Decoded {
+    // A JPEG's four inks are known only to the decoder that will read it: the one asked below calls them three colours.
+    if format == ImageFormat::Jpeg {
+        use zune_jpeg::zune_core::colorspace::ColorSpace;
+        let mut jpeg = zune_jpeg::JpegDecoder::new(data);
+        jpeg.decode_headers().ok()?;
+        let space = jpeg.get_input_colorspace();
+        if matches!(space, Some(ColorSpace::CMYK | ColorSpace::YCCK)) {
+            return None;
+        }
+    }
+    let decoder = reader.into_decoder().ok()?;
+    let plain = matches!(
+        decoder.color_type(),
+        ColorType::L8 | ColorType::La8 | ColorType::Rgb8 | ColorType::Rgba8
+    );
+    let inks = matches!(
+        decoder.original_color_type(),
+        image::ExtendedColorType::Cmyk8 | image::ExtendedColorType::Unknown(_)
+    );
+    (plain && !inks).then(|| decoder.dimensions())
+}
+
+/// A picture in another format, decoded by what its first bytes say it is. Never a PICT again.
+///
+/// Its size is what its own header says, and that's asked before anything is decoded. What the PICT says of it
+/// (`e.width` and `e.height`) is only what somebody wrote there, and isn't believed: 10 by 10 stood over a PNG of
+/// 8,000 by 8,000. One that's too large, or doesn't say, isn't decoded.
+///
+/// The decoder is held to that size as well. It reads the header again for itself, and it may be another reader than
+/// the one that was asked, or a second one after the first gave up. Each of them refuses more pixels than were said
+/// before it sets memory aside ([`common::within`]), and what comes out has to have the size that was said.
+fn embedded(e: &blaze_pict::Embedded) -> Option<blaze_pict::Decoded> {
+    let said = own_size(e.data)?;
+    let pixels = u64::from(said.0) * u64::from(said.1);
+    if pixels > MOST_EMBEDDED {
+        return None;
+    }
+    #[cfg(test)]
+    DECODES.with(|count| count.set(count.get() + 1));
+    let picture = common::within(pixels, || crate::decode_bytes_inner(e.data, None, false)).ok()?;
+    let held = holds_to(said, (picture.width, picture.height));
+    (picture.format == PixelFormat::Rgba8 && held).then_some(blaze_pict::Decoded {
         width: picture.width,
         height: picture.height,
         rgba: picture.pixels,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many pictures inside a PICT this thread has had decoded.
+    static DECODES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// What wasn't drawn, in words for Details: "12 shapes and 3 texts".
@@ -433,6 +507,168 @@ mod tests {
         assert!(matches!(not, Err(DecodeError::Unsupported)), "{not:?}");
     }
 
+    /// A PNG of `side` by `side` in one grey, written row by row: millions of pixels in a few kilobytes.
+    fn grey_png(side: u32) -> Vec<u8> {
+        use std::io::Write;
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, side, side);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        let mut rows = writer.stream_writer().unwrap();
+        let row = vec![200u8; side as usize];
+        for _ in 0..side {
+            rows.write_all(&row).unwrap();
+        }
+        rows.finish().unwrap();
+        drop(writer);
+        out
+    }
+
+    /// A picture inside a PICT is as large as its own header says, and that's asked before anything of it is decoded.
+    /// What the PICT around it says of its size is only what somebody wrote there: one that said 10 by 10 over a PNG
+    /// of 8,000 by 8,000 had all 64 million pixels decoded, 488 MB, to be drawn into a picture of 100 by 100 (found
+    /// by the attack tests, 2027-01-02).
+    #[test]
+    fn a_picture_inside_is_as_large_as_its_own_header_says() {
+        let inside = |data: &[u8], said: (u16, u16)| {
+            let before = DECODES.with(|count| count.get());
+            let picture = embedded(&blaze_pict::Embedded {
+                codec: *b"png ",
+                data,
+                width: said.0,
+                height: said.1,
+            });
+            (
+                picture.map(|p| (p.width, p.height)),
+                DECODES.with(|count| count.get()) - before,
+            )
+        };
+        // 5,000 by 5,000 is 25 million pixels, more than a picture inside may have. Nothing of it is decoded, whatever
+        // the PICT says it is. Twelve million are the most: 3,464 by 3,464.
+        let large = grey_png(5000);
+        assert!(large.len() < 200_000, "{} bytes", large.len());
+        for said in [(10, 10), (5000, 5000)] {
+            assert_eq!(inside(&large, said), (None, 0), "the PICT says {said:?}");
+        }
+        // One of 1,000 by 1,000 comes at its own size, whatever the PICT says of it.
+        let small = grey_png(1000);
+        for said in [(10, 10), (1000, 1000), (30000, 30000)] {
+            assert_eq!(
+                inside(&small, said),
+                (Some((1000, 1000)), 1),
+                "the PICT says {said:?}"
+            );
+        }
+        assert_eq!(inside(&grey_png(3464), (10, 10)), (Some((3464, 3464)), 1));
+        assert_eq!(inside(&grey_png(3465), (10, 10)), (None, 0));
+        // A JPEG in four inks, made by hand as no encoder here writes one: 8 by 8, every block of it nothing. The
+        // JPEG decoder knows it for what it is by its header, and it isn't decoded.
+        let mut inks = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+        inks.extend([1u8; 64]);
+        inks.extend([0xFF, 0xC0, 0, 20, 8, 0, 8, 0, 8, 4]);
+        inks.extend([1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0]);
+        for table in [0x00, 0x10] {
+            inks.extend([0xFF, 0xC4, 0, 20, table, 1]);
+            inks.extend([0u8; 16]);
+        }
+        inks.extend([0xFF, 0xDA, 0, 14, 4, 1, 0, 2, 0, 3, 0, 4, 0, 0, 63, 0]);
+        inks.extend([0x00, 0xFF, 0xD9]);
+        {
+            use image::ImageDecoder;
+            let reader = image::ImageReader::new(std::io::Cursor::new(&inks[..]));
+            let decoder = reader
+                .with_guessed_format()
+                .unwrap()
+                .into_decoder()
+                .unwrap();
+            // It's a picture of 8 by 8 to the reader of headers, which takes its inks for three colours.
+            assert_eq!(decoder.dimensions(), (8, 8));
+            assert_eq!(
+                decoder.original_color_type(),
+                image::ExtendedColorType::Rgb8
+            );
+        }
+        assert_eq!(inside(&inks, (8, 8)), (None, 0));
+        // Colours of 16 bits each take several times the picture's size while they're decoded: not decoded either.
+        let mut deep = Vec::new();
+        let mut encoder = png::Encoder::new(&mut deep, 100, 100);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&vec![7u8; 100 * 100 * 8]).unwrap();
+        writer.finish().unwrap();
+        assert_eq!(inside(&deep, (100, 100)), (None, 0));
+        // One marked as HDR goes through floats, four times the size: not decoded either.
+        let mut hdr = Vec::new();
+        let mut encoder = png::Encoder::new(&mut hdr, 100, 100);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_chunk(png::chunk::cICP, &[9, 16, 0, 1])
+            .unwrap();
+        writer.write_image_data(&vec![7u8; 100 * 100 * 4]).unwrap();
+        writer.finish().unwrap();
+        assert_eq!(inside(&hdr, (100, 100)), (None, 0));
+        // A header that says 10 by 10 over data for 8,000 by 8,000: the PNG of 8,000 with its first chunk rewritten.
+        // The decoder goes by the header too, so ten rows of ten come out and the rest is never unpacked.
+        let mut lying = grey_png(8000);
+        assert_eq!(&lying[12..16], b"IHDR");
+        lying[16..24].copy_from_slice(&[0, 0, 0, 10, 0, 0, 0, 10]);
+        let sum = crate::png_text::crc32(b"IHDR", &lying[16..29]);
+        lying[29..33].copy_from_slice(&sum.to_be_bytes());
+        let began = std::time::Instant::now();
+        let (picture, decodes) = inside(&lying, (8000, 8000));
+        assert!(
+            decodes == 1 && matches!(picture, None | Some((10, 10))),
+            "{picture:?}"
+        );
+        assert!(began.elapsed().as_millis() < 500, "{:?}", began.elapsed());
+        // Each decoder refuses by its own reading of the header when it's held to fewer pixels than that says: the
+        // one for PNG and the one for JPEG, which is another.
+        let mut jpeg = Vec::new();
+        let grey = image::GrayImage::from_pixel(64, 64, image::Luma([90]));
+        grey.write_to(
+            &mut std::io::Cursor::new(&mut jpeg),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+        assert_eq!(inside(&jpeg, (1, 1)), (Some((64, 64)), 1));
+        for (bytes, pixels) in [(&small, 1_000_000u64), (&jpeg, 64 * 64)] {
+            assert!(
+                common::within(pixels, || crate::decode_bytes_inner(bytes, None, false)).is_ok()
+            );
+            let refused =
+                common::within(pixels - 1, || crate::decode_bytes_inner(bytes, None, false));
+            assert!(refused.is_err_and(|why| common::is_too_large(&why)));
+        }
+        // Only what QuickTime put into a PICT: the same picture comes as a GIF or a BMP, and not as a QOI, a format
+        // from long after.
+        let tiny = image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 20, 30, 255]));
+        for (format, comes) in [
+            (image::ImageFormat::Gif, true),
+            (image::ImageFormat::Bmp, true),
+            (image::ImageFormat::Qoi, false),
+        ] {
+            let mut bytes = Vec::new();
+            tiny.write_to(&mut std::io::Cursor::new(&mut bytes), format)
+                .unwrap();
+            let expected = if comes { (Some((8, 8)), 1) } else { (None, 0) };
+            assert_eq!(inside(&bytes, (8, 8)), expected, "{format:?}");
+        }
+        // What doesn't say its size isn't decoded to find out: a header that breaks off, and bytes of nothing known.
+        assert_eq!(inside(&small[..20], (10, 10)), (None, 0));
+        assert_eq!(
+            inside(b"neither a picture nor a header", (10, 10)),
+            (None, 0)
+        );
+        // And the decoder has to hold to what the header said: the same size, or that size turned on its side, as a
+        // camera's picture is turned after it's decoded.
+        assert!(holds_to((640, 480), (640, 480)) && holds_to((640, 480), (480, 640)));
+        assert!(!holds_to((10, 10), (8000, 8000)) && !holds_to((640, 480), (640, 481)));
+    }
+
     /// A PICT that's shown smaller than it is comes out the same, byte for byte, as when it's made smaller the way every
     /// other picture is, and still says how large it is. Only the memory differs: see `downscale_opaque_to_fit`.
     #[test]
@@ -480,6 +716,47 @@ mod tests {
         };
         let same = decode_named_bytes("a.pict", &file, Some(fit), false).unwrap();
         assert!((same.width, same.height) == (600, 400) && same.pixels == whole.pixels);
+    }
+
+    /// When the first decoder gives up on a picture, a second one tries, and it reads the header for itself. It's held
+    /// to the size that was said as well: that's the way around the limit that a lying header would take.
+    #[test]
+    fn the_second_decoder_is_held_to_the_size_as_well() {
+        // A JPEG of 16 by 16 with stray bytes between its first two parts: the strict pass gives up on it, and the
+        // lenient one after it reads it.
+        let good = blaze_encode::encode_jpeg_rgba8(&[200u8; 16 * 16 * 4], 16, 16, 90).unwrap();
+        let boundary = 4 + usize::from(u16::from_be_bytes([good[4], good[5]]));
+        let mut bad = good[..boundary].to_vec();
+        bad.extend([0, 0, 0]);
+        bad.extend(&good[boundary..]);
+        let whole =
+            common::within(16 * 16, || crate::decode_bytes_inner(&bad, None, false)).unwrap();
+        assert!(
+            whole.recovered.is_some(),
+            "the first pass gave up, and the second read it"
+        );
+        assert_eq!((whole.width, whole.height), (16, 16));
+        let refused = common::within(16 * 16 - 1, || crate::decode_bytes_inner(&bad, None, false));
+        assert!(refused.is_err_and(|why| common::is_too_large(&why)));
+
+        // And the decoders that come after the first has given up for good, each of which would read this PNG of
+        // 1,000 by 1,000: with nothing said they do, and held to one pixel less none of them does.
+        let png = grey_png(1000);
+        let req = crate::DecodeRequest {
+            bytes: &png,
+            fit: None,
+            allow_preview: false,
+        };
+        let gave_up = || DecodeError::Corrupt("the first one gave up".into());
+        let second = crate::recover_via_fallback(&req, gave_up()).unwrap();
+        assert!(second.recovered.is_some() && (second.width, second.height) == (1000, 1000));
+        let held = common::within(1_000_000, || crate::recover_via_fallback(&req, gave_up()));
+        assert!(held.is_ok());
+        let refused = common::within(999_999, || crate::recover_via_fallback(&req, gave_up()));
+        assert!(
+            refused.is_err(),
+            "a second decoder read what the first was refused"
+        );
     }
 
     /// The letters drawn for one picture are kept for the next run that has the same ones, and for the next picture.

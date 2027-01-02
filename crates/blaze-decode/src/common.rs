@@ -21,12 +21,36 @@ const TOO_LARGE: &str = "too large";
 /// claim anything, and Rust ends the process when an allocation fails: `catch_panics` can't help.
 pub(crate) fn check_size(w: u64, h: u64, bytes_per_pixel: u64) -> Result<(), DecodeError> {
     let pixels = w.saturating_mul(h);
-    if pixels > MAX_PIXELS || pixels.saturating_mul(bytes_per_pixel) > MAX_DECODED_BYTES {
+    let most = MOST_HERE.with(|most| most.get());
+    if pixels > most || pixels.saturating_mul(bytes_per_pixel) > MAX_DECODED_BYTES {
         return Err(DecodeError::Corrupt(format!(
             "{TOO_LARGE}: {w} × {h} pixels"
         )));
     }
     Ok(())
+}
+
+thread_local! {
+    /// The most pixels a picture may claim on this thread right now: [`MAX_PIXELS`], or less inside [`within`].
+    static MOST_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(MAX_PIXELS) };
+}
+
+/// Runs `f` with a smaller limit for what a picture may claim. For a picture inside another file, after somebody has
+/// read its size from its header: whichever decoder ends up with it, and the next one after the first gave up,
+/// refuses by its own reading of the header before it sets memory aside ([`check_size`]). Two readers of one header
+/// don't always agree, and the second is the one that decodes.
+///
+/// For this thread only, which is where the decoders check. The limit before is back when `f` ends, also when it
+/// panics, and a limit inside another never widens it.
+pub(crate) fn within<T>(most_pixels: u64, f: impl FnOnce() -> T) -> T {
+    struct Back(u64);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            MOST_HERE.with(|most| most.set(self.0));
+        }
+    }
+    let _back = Back(MOST_HERE.with(|most| most.replace(most_pixels.min(most.get()))));
+    f()
 }
 
 /// Whether [`check_size`] refused it. Another decoder would only be fooled by the same claim.
@@ -446,6 +470,31 @@ fn downscale(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Inside [`within`] a picture may claim no more than was said, and afterwards what it always could.
+    #[test]
+    fn a_limit_for_a_picture_inside_holds_only_inside() {
+        assert!(check_size(8000, 8000, 4).is_ok());
+        within(100, || {
+            assert!(check_size(10, 10, 4).is_ok());
+            let refused = check_size(8000, 8000, 4).unwrap_err();
+            assert!(is_too_large(&refused), "{refused}");
+            assert!(check_size(10, 11, 4).is_err());
+            // One inside another never widens it.
+            within(1_000_000, || assert!(check_size(10, 11, 4).is_err()));
+            within(50, || assert!(check_size(10, 10, 4).is_err()));
+            assert!(check_size(10, 10, 4).is_ok());
+        });
+        assert!(check_size(8000, 8000, 4).is_ok());
+        // Also after a panic inside.
+        let caught = std::panic::catch_unwind(|| within(1, || panic!("inside")));
+        assert!(caught.is_err() && check_size(8000, 8000, 4).is_ok());
+        // And it's this thread's alone.
+        within(1, || {
+            let other = std::thread::spawn(|| check_size(8000, 8000, 4).is_ok());
+            assert!(other.join().unwrap());
+        });
+    }
 
     /// A picture without transparency comes out the same, byte for byte, whether the resizer first multiplies its
     /// colours by their alpha or not. Only the first takes the picture's memory twice.
