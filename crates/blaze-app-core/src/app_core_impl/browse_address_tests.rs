@@ -262,3 +262,22 @@ fn it_says_that_its_still_looking() {
     core.browse_address_typed("/x");
     assert!(!core.browse_address().looking);
 }
+
+/// Who signs in, and with what, is the system's business (task #432): all the core does is ask for it, and nothing is opened or listed before there's a drive.
+#[test]
+fn connecting_to_a_server_is_left_to_the_system() {
+    let (_dir, _root, mut core) = iceland();
+    let before = folder(&core);
+    core.effects.clear();
+    core.dispatch_action(Action::ConnectToServer);
+    let asks = |e: &&contract::CoreEffect| matches!(e, contract::CoreEffect::ConnectToServer);
+    assert_eq!(core.effects.iter().filter(asks).count(), 1);
+    assert_eq!(folder(&core), before);
+    assert!(!core.browse_address().open);
+    assert_eq!(
+        Action::from_id("connect_server"),
+        Some(Action::ConnectToServer)
+    );
+    let keys = core.keymap.bindings_for(Action::ConnectToServer);
+    assert!(keys.is_empty(), "nobody is given a key for it");
+}

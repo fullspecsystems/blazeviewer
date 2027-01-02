@@ -247,6 +247,7 @@ fn leaves_the_photo_alone(action: Action) -> bool {
             | BrowseGrid
             | BrowseList
             | GoToFolder
+            | ConnectToServer
             | FolderTree
             | ShowSelected
             | Thumbnails

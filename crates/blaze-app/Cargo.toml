@@ -155,6 +155,8 @@ velopack = "0.0.70"
 windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    # Map Network Drive, and a mapped drive that is away (task #432, src/network_drive.rs).
+    "Win32_NetworkManagement_WNet",
     "Win32_UI_WindowsAndMessaging",
     # What the keyboard layout prints on each key, for the shortcuts' names (task #353, src/keyboard_layout.rs).
     "Win32_UI_Input_KeyboardAndMouse",

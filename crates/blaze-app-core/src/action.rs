@@ -143,6 +143,8 @@ pub enum Action {
     BrowseList,
     /// Type or paste where Browse should go: Finder's Go to Folder and Explorer's address bar (task #380).
     GoToFolder,
+    /// Connect to a folder on another computer (task #432): the system's own dialog on Windows, a small sheet elsewhere.
+    ConnectToServer,
     /// Toggle the Thumbnails strip (`Shift+T`, task #83): the left pane's second tab
     /// beside Folders — a scrollable vertical strip of neighbor thumbnails with
     /// click-to-jump. Inspector-style per-tab semantics: opens the pane on the
@@ -317,6 +319,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::BrowseGrid,
     Action::BrowseList,
     Action::GoToFolder,
+    Action::ConnectToServer,
     Action::FolderTree,
     Action::Thumbnails,
     Action::ToggleSelected,
@@ -507,6 +510,7 @@ impl Action {
             Action::BrowseGrid => "browse_grid",
             Action::BrowseList => "browse_list",
             Action::GoToFolder => "go_to_folder",
+            Action::ConnectToServer => "connect_server",
             Action::FolderTree => "folder_tree",
             Action::Thumbnails => "thumbnails",
             Action::ToggleSelected => "toggle_selected",
@@ -654,6 +658,9 @@ impl Action {
             Action::BrowseGrid => "Browse as grid",
             Action::BrowseList => "Browse as list",
             Action::GoToFolder => "Go to folder",
+            // As each system calls it.
+            Action::ConnectToServer if cfg!(windows) => "Map network drive",
+            Action::ConnectToServer => "Connect to server",
             Action::FolderTree => "Folder tree",
             Action::Thumbnails => "Thumbnails",
             Action::ToggleSelected => "Check or uncheck",

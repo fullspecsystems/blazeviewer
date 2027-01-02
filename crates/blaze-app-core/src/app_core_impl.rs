@@ -839,6 +839,9 @@ impl AppCore {
             Action::BrowseGrid => self.browse_as(crate::browse::Layout::Grid),
             Action::BrowseList => self.browse_as(crate::browse::Layout::List),
             Action::GoToFolder => self.browse_open_address(),
+            Action::ConnectToServer => {
+                self.effects.push(contract::CoreEffect::ConnectToServer);
+            }
             Action::FolderTree => self.toggle_folder_tree(),
             Action::Thumbnails => self.toggle_thumbnails(),
             Action::ToggleSelected => self.toggle_selected(),

@@ -135,6 +135,11 @@ impl Renaming {
 }
 
 impl EguiBrowse {
+    /// Another drive or share: the sidebar reads them with the next frame.
+    pub fn places_changed(&mut self) {
+        self.places_at = None;
+    }
+
     /// Tab in the address field: the chosen offer went in, and this is the field's text now.
     pub fn set_address_text(&mut self, text: String) {
         self.address_text = Some(text);
@@ -1177,6 +1182,14 @@ fn sidebar(
                     let resp = side_row(ui, p, glyph, &place.name, 0.0, on, None);
                     place_clicked(&resp.row, &place.path, on, events);
                     pin_menu(&resp.row, &place.path, pins.contains(&place.path), events);
+                }
+                // Last among the drives (task #432), and the same words as in the Go menu.
+                if title == "Drives" {
+                    let words = crate::menu::CONNECT_TO_SERVER;
+                    let resp = side_row(ui, p, Icon::Network, words, 0.0, false, None);
+                    if resp.row.clicked() {
+                        events.push(Event::ConnectToServer);
+                    }
                 }
             }
             let rows = core.browse_tree_rows();
