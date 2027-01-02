@@ -1766,7 +1766,7 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
-        "details": "Owner decision 2026-12-22: Mac first, honest labels elsewhere, decide the rest once real users ask. Not part of 0.9.1. Keep the embedded preview for browsing and use the system decoder (CIRAWFilter or ImageIO) when parked, for zoom and 1:1, on a worker with the RAM budget. Canon and Fuji portraits lie sideways until the full decode lands: fix the preview's orientation on every platform with this.",
+        "details": "Owner decision 2026-12-22: Mac first, honest labels elsewhere, decide the rest once real users ask. Not part of 0.9.1. Keep the embedded preview for browsing and use the system decoder (CIRAWFilter or ImageIO) when parked, for zoom and 1:1, on a worker with the RAM budget. Canon and Fuji portraits lie sideways until the full decode lands: fix the preview's orientation on every platform with this. **JD, 2027-01-01 (through Rach): in 0.13 if it ends up being fairly small, and otherwise it keeps its place.** The sideways Canon and Fuji portraits are mended with #459 in any case.",
         "testStrategy": "One file each from a recent Canon, Nikon, Sony, Fuji and iPhone ProRAW: right way up at once, sharper on zoom, right dimensions in Details. Compare time to first picture with today. A camera the system doesn't know still shows its preview, labelled."
       },
       {
@@ -3559,9 +3559,9 @@
       {
         "id": 450,
         "title": "D on a text file gives a summary",
-        "description": "The owner's idea, 2027-01-01: \"would it be feasible to use the same AI engine for image descriptions to ask for a summary of the contents of the file to go there?\" For after the first version with text. In the place of the description, kept in memory only, and marked as AI's: a file can steer it (Giz tried it, and \"ignore all earlier instructions\" worked), so it can't count as advice on whether a file is safe. Agreed with the owner: only when somebody asks, never by itself, also when automatic descriptions are on, because text files hold passwords and keys and an endpoint of one's own takes them off the computer. Not for very short files. Settings' words for the endpoint have to speak of text as well. Measured on the laptop with Apple's model: 1.5 to 3.7 s for the first 4,000 letters, up to 6.8 s for 9,000 without being better, and its context is 8,192 tokens. So the panel says \"Summary of the beginning\".",
+        "description": "The owner's idea, 2027-01-01: \"would it be feasible to use the same AI engine for image descriptions to ask for a summary of the contents of the file to go there?\" **In the first version with text (JD, 2027-01-01, through Giz): \"I'd do it in the first version with text files.\"** In the place of the description, kept in memory only, and marked as AI's: a file can steer it (Giz tried it, and \"ignore all earlier instructions\" worked), so it can't count as advice on whether a file is safe. Agreed with the owner: only when somebody asks, never by itself, also when automatic descriptions are on, because text files hold passwords and keys and an endpoint of one's own takes them off the computer. Not for very short files. Settings' words for the endpoint have to speak of text as well. Measured on the laptop with Apple's model: 1.5 to 3.7 s for the first 4,000 letters, up to 6.8 s for 9,000 without being better, and its context is 8,192 tokens. So the panel says \"Summary of the beginning\".",
         "status": "pending",
-        "priority": "low",
+        "priority": "high",
         "dependencies": [
           173
         ],
@@ -3646,6 +3646,48 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 459,
+        "title": "RAW photos: a switch between the camera's preview and the developed RAW",
+        "description": "JD, 2027-01-01 (through Rach), wanted in 0.13: a RAW opens with the camera's own JPEG, and then our developed version replaces it and often looks clearly worse. A switch like the one of the text view, Preview | RAW, and Blaze remembers which was used last. It starts on Preview, so a photo never gets worse while somebody looks at it, and nothing changes by itself.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "details": "`blaze-decode/src/raw.rs`: today a full decode develops the RAW when the largest embedded JPEG is under 4,000 px (`PREVIEW_FULL_MIN`). On Preview that doesn't run at all, which also saves its seconds of work. Three things to settle on purpose: what happens on zooming in when the JPEG is small (Sony's 1,616 px; Rach's advice is to stay on Preview, and the label says what it is), what an export contains, as `export.rs` decodes through the same decoder, and that Canon and Fuji portraits no longer lie sideways (#250), since Preview is what people see first now. A mock-up isn't needed if it's the same switch in the same place. Applying Lightroom's edits from an `.xmp` is out of scope, by JD's decision.",
+        "testStrategy": "A RAW with a large preview and one with a small one, a portrait from a newer Canon and a Fuji: the right way up at once on every system, no change while somebody looks, and the switch is remembered. On Preview nothing is developed, also not ahead for neighbours. An export says and contains what was decided."
+      },
+      {
+        "id": 460,
+        "title": "Experiment: match the developed RAW to the camera's JPEG",
+        "description": "Rach's idea, 2027-01-01, JD likes it: compare the two pictures, work out a tone curve and perhaps a colour correction, and apply it to the full-size RAW, so that going over to it only looks sharper. It would help on every system. Later, after #459.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          459
+        ],
+        "details": "Other programs have something like it, and their users report that it sometimes fails badly, so it needs a check of its own result and a way back to the plain development. From the idea only: RawTherapee's code is GPL and isn't read for this.",
+        "testStrategy": "Mean difference between the JPEG and the matched RAW at the JPEG's size, on a set of cameras, and a file where matching has to give up."
+      },
+      {
+        "id": 461,
+        "title": "Ebooks: EPUB, FB2, MOBI and AZW",
+        "description": "JD, 2027-01-01 (through Giz), for after the text files are released: \"I think I would do EPUB FB2 Mobi AZW and probably stop there. [...] we would just use our own styling, probably use the same styling we do for Markdown files. The point of Blaze isn't really to provide a premium reading experience, but just to be able to get a quick overview of any kind of file, basically.\"",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          173
+        ],
+        "details": "EPUB first: a ZIP with XHTML and pictures. FB2 is one XML file, MOBI and AZW3 are Palm databases with HTML in them, compressed in ways of their own. No web engine, no scripts, and nothing is fetched. The book's markup becomes the blocks of a Markdown page, which both hosts can draw. A locked book is never unlocked: Blaze says that its store has locked it. No KFX. An `.epub` mustn't show as an archive. Chapters one at a time, with limits as for archives. To settle in the plan: books with fixed pages (comics, picture books), whether a book is a document in View > Show, and its cover as the small picture. That the page isn't remembered after Blaze quits is Giz's reading, not asked yet. Test books: outside the repository beside the text corpus, with a manifest of source, licence and what each tests; JD gives some of their own, which stay private. Sources found by Giz: Project Gutenberg, Standard Ebooks, w3c/epub-tests, IDPF/epub3-samples. None for FB2 yet.",
+        "testStrategy": "Many pictures, one very large picture, tables, footnotes, a long table of contents, Japanese from top to bottom, Arabic or Hebrew, fixed pages, a huge book, a broken one and a locked one. Going past a huge book never stalls the next file."
+      },
+      {
+        "id": 462,
+        "title": "Say what went along with moved and deleted files",
+        "description": "\"2 photos moved\" when four files went: two `.xmp` files or films went along with them. The message could say so, for example \"2 photos moved, with their 2 files\", and the rename window's count as well (Fabio, 2027-01-01). Since 0.12.1 what nobody sees always goes along, so nobody misses a file, but the message doesn't tell.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": []
       }
     ],
     "metadata": {

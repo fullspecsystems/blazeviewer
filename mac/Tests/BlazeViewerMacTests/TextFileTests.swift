@@ -267,6 +267,31 @@ import XCTest
         return page
     }
 
+    /// The page has its real height at once, also for somebody who scrolls already: a brisk scroll bounced off an end that wasn't the real one.
+    func testAPageKnowsItsEndWhileSomebodyScrolls() throws {
+        let words = "These words are made up, and there are enough of them for a few lines in a column of an ordinary width. "
+        let sections = (1...400).map { "## Section \($0)\n\n" + String(repeating: words, count: $0 % 7 + 1) + "\n\n- one\n- two\n" }
+        for place in [0, 20_000] {
+            let page = try page("long.md", sections.joined(separator: "\n"))
+            let text = page.text
+            let box = try XCTUnwrap(text.textContainer), manager = try XCTUnwrap(text.layoutManager)
+            if place > 0 { text.scrollRangeToVisible(NSRange(location: place, length: 1)) }
+            XCTAssertLessThan(manager.firstUnlaidCharacterIndex(), text.string.utf16.count, "it's drawn before all of it is laid out")
+            let clip = try XCTUnwrap(text.enclosingScrollView).contentView
+            func onTop() -> Int { text.characterIndexForInsertion(at: NSPoint(x: text.textContainerInset.width, y: clip.bounds.minY + 4)) }
+            let was = onTop()
+            let end = Date(timeIntervalSinceNow: 5)
+            while manager.firstUnlaidCharacterIndex() < text.string.utf16.count, Date() < end {
+                RunLoop.main.run(mode: .eventTracking, before: Date(timeIntervalSinceNow: 0.01))
+            }
+            let height = text.frame.height
+            XCTAssertEqual(onTop(), was, accuracy: 2, "and nothing moves for it")
+            manager.ensureLayout(for: box)
+            text.sizeToFit()
+            XCTAssertEqual(height, text.frame.height, accuracy: 1)
+        }
+    }
+
     /// Markdown is a page: its words without the signs, in their sizes, and links that lead somewhere.
     func testMarkdownIsAPage() throws {
         let words = "# Top\n\nOne **two** [three](#end) [four](javascript:x).\n\n- a\n- b\n\n```rust\nfn main() {}\n```\n\n| a | b |\n|---|---|\n| x | y |\n\n## End\n"

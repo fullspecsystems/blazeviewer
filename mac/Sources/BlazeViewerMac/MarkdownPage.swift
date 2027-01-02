@@ -63,6 +63,7 @@ struct MarkdownPage: NSViewRepresentable {
     private var loading: Task<Void, Never>?
     /// The page isn't on the screen.
     private var away = false
+    private var setting: Task<Void, Never>?
 
     init(source: TextFileCore) {
         self.source = source
@@ -121,6 +122,34 @@ struct MarkdownPage: NSViewRepresentable {
             text.textContainerInset = NSSize(width: side, height: 20)
             fitPictures()
         }
+        setTheRest()
+    }
+
+    /// Below the part that's laid out the page's height is only a guess, and it's too small: two fingers would bounce off an end that isn't the real one (the owner,
+    /// 2027-01-01). So all of it is laid out, from its first draw on and a few milliseconds at a time. This goes on while somebody scrolls.
+    private func setTheRest() {
+        guard setting == nil else { return }
+        setting = Task { [weak self] in
+            repeat { try? await Task.sleep(for: .milliseconds(4)) } while self?.setMore() == true
+            self?.setting = nil
+        }
+    }
+
+    /// Whether there's more to do.
+    private func setMore() -> Bool {
+        guard !away, let manager = text.layoutManager, let count = text.textStorage?.length else { return false }
+        let first = manager.firstUnlaidCharacterIndex()
+        let until = CACurrentMediaTime() + 0.004
+        var next = first
+        while next < count, CACurrentMediaTime() < until {
+            manager.ensureLayout(forCharacterRange: NSRange(location: next, length: min(2000, count - next)))
+            let now = manager.firstUnlaidCharacterIndex()
+            guard now > next else { return false }
+            next = now
+        }
+        // What's above the screen has another height now.
+        if first < min(next, onTop) { keepingPlace {} }
+        return next < count
     }
 
     private func place() -> (CGRect, CGFloat) {
@@ -165,6 +194,7 @@ struct MarkdownPage: NSViewRepresentable {
             away = false
             loadNext()
         }
+        setTheRest()
         let moves = core.text_page_moves()
         for i in stride(from: 0, to: moves.count - 1, by: 2) { move(moves[i], CGFloat(moves[i + 1])) }
     }
@@ -366,6 +396,7 @@ struct MarkdownPage: NSViewRepresentable {
         storage.endEditing()
         settles = false
         if onTop > range.location { keepingPlace {} }
+        setTheRest()
     }
 
     /// As wide as the column at most.
