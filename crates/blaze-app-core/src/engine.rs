@@ -820,6 +820,11 @@ pub fn decode_first(
 /// Whether this item's name says that it's a picture Blaze reads. Whoever is about to read all of a file as a picture asks first: the window's
 /// decoder, a thumbnail and Copy Image. What the deck takes for a picture for want of anything better isn't read to find out.
 pub(crate) fn name_says_picture(source: &dyn ItemSource, item: usize) -> bool {
+    // A look into the file has said so, and its name says nothing: an old Mac's picture (task #457).
+    let proven = source.path(item).and_then(crate::text_file::proven::known);
+    if proven == Some(crate::video::LibraryItemKind::Image) {
+        return true;
+    }
     let name = item_decode_name(source, item);
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
     crate::scene_art::is_art_name(source.name(item)) || blaze_decode::is_supported_extension(ending)

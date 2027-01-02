@@ -388,7 +388,18 @@ impl AppCore {
         self.take_copied_text();
         let open = self.text_view.open.as_mut()?;
         if let Some(got) = open.session.poll() {
-            if open.view.take(got) {
+            let of = |view: &View| view.window().map(|w| (w.edition, w.len));
+            let was = of(&open.view);
+            let took = open.view.take(got);
+            // Another program has written to the file, and nobody has said so yet: a page that was made from the old one isn't its page.
+            let another = was.is_some() && of(&open.view).is_some_and(|now| Some(now) != was);
+            if another && !open.made && open.reading.is_none() {
+                (open.page, open.other) = (None, None);
+                if let Some(making) = open.making.take() {
+                    self.make_text(making.hides);
+                }
+            }
+            if took {
                 self.fit_text();
                 self.text_changed();
                 self.emit_panels_changed();

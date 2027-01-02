@@ -18,7 +18,7 @@ use crate::text_file::view::View;
 const NEXT: &str = "book:next";
 const BACK: &str = "book:back";
 /// All pictures of a page that are kept.
-const MOST_IN_ALL: usize = 256 << 20;
+const MOST_IN_ALL: usize = 128 << 20;
 
 /// Where a page begins when it comes up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -43,16 +43,28 @@ enum To {
     Back(usize),
 }
 
+/// Nobody waits for that work any more once this is dropped: a job that hasn't begun never does.
+struct Off(Arc<AtomicBool>);
+
+impl Drop for Off {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// It's being read.
 struct Asks {
+    _off: Off,
     answer: Receiver<Result<Came, Trouble>>,
     part: usize,
     to: To,
 }
 
+/// A picture's link, and its bytes if it can be read.
+type Fetched = (String, Option<Vec<u8>>);
+
 pub(super) struct Reading {
     shelf: Arc<Shelf>,
-    off: Arc<AtomicBool>,
     book: Option<Arc<Book>>,
     trouble: Option<Trouble>,
     /// The chapter that's on the screen, and which of its pages.
@@ -61,17 +73,14 @@ pub(super) struct Reading {
     pages: Vec<Arc<Page>>,
     places: HashMap<String, Spot>,
     begins: Begins,
+    /// Nothing that can be read comes before this part, or after it.
+    first: bool,
+    last: bool,
     asks: Option<Asks>,
     /// `None`: there's none, or it can't be read.
     pictures: HashMap<String, Option<Arc<Vec<u8>>>>,
     wanted: Vec<String>,
-    fetching: Option<Receiver<(String, Option<Vec<u8>>)>>,
-}
-
-impl Drop for Reading {
-    fn drop(&mut self) {
-        self.off.store(true, Ordering::Relaxed);
-    }
+    fetching: Option<(Off, Receiver<Fetched>)>,
 }
 
 impl Reading {
@@ -79,7 +88,6 @@ impl Reading {
     pub(super) fn at((part, page): (usize, usize)) -> Self {
         Reading {
             shelf: Arc::default(),
-            off: Arc::default(),
             book: None,
             trouble: None,
             part,
@@ -87,6 +95,8 @@ impl Reading {
             pages: Vec::new(),
             places: HashMap::new(),
             begins: Begins::Own,
+            first: false,
+            last: false,
             asks: None,
             pictures: HashMap::new(),
             wanted: Vec::new(),
@@ -108,11 +118,17 @@ impl Reading {
         (all > 1).then(|| format!("Part {} of {}", number(self.part + 1), number(all)))
     }
 
+    /// Whether there's more before this page, and after it.
+    fn ways_on(&self) -> (bool, bool) {
+        let parts = self.book.as_ref().map_or(0, |b| b.parts.len());
+        let back = self.page > 0 || self.part > 0 && !self.first;
+        let next = self.page + 1 < self.pages.len() || self.part + 1 < parts && !self.last;
+        (back, next)
+    }
+
     /// The page with a line at its end that leads on, for whoever reads with a mouse.
     fn with_ways_on(&self, page: &Arc<Page>) -> Arc<Page> {
-        let parts = self.book.as_ref().map_or(0, |b| b.parts.len());
-        let back = self.page > 0 || self.part > 0;
-        let next = self.page + 1 < self.pages.len() || self.part + 1 < parts;
+        let (back, next) = self.ways_on();
         if !back && !next {
             return Arc::clone(page);
         }
@@ -264,17 +280,19 @@ impl AppCore {
         let Some(reading) = self.reading_mut() else {
             return false;
         };
-        let Some(book) = reading.book.as_ref().filter(|_| reading.asks.is_none()) else {
-            return reading.asks.is_some();
-        };
-        let (parts, pages) = (book.parts.len(), reading.pages.len());
+        if reading.asks.is_some() {
+            return true;
+        }
+        let (back, next) = reading.ways_on();
+        if !(if on { next } else { back }) {
+            return false;
+        }
         let (part, page) = (reading.part, reading.page);
         match on {
-            true if page + 1 < pages => self.show_book_page(page + 1, Begins::Top),
+            true if page + 1 < reading.pages.len() => self.show_book_page(page + 1, Begins::Top),
             false if page > 0 => self.show_book_page(page - 1, Begins::End),
-            true if part + 1 < parts => self.ask_for_part(part + 1, To::Top),
-            false if part > 0 => self.ask_for_part(part - 1, To::End),
-            _ => return false,
+            true => self.ask_for_part(part + 1, To::Top),
+            false => self.ask_for_part(part - 1, To::End),
         }
         true
     }
@@ -303,11 +321,13 @@ impl AppCore {
         }
         let (part, name) = link.strip_prefix(INSIDE)?.split_once('#')?;
         let part: usize = part.parse().ok()?;
-        let reading = self.reading()?;
+        let reading = self.reading_mut()?;
         let parts = reading.book.as_ref()?.parts.len();
         if part == reading.part {
             let (page, block) = reading.places.get(name).copied().unwrap_or((0, 0));
             if page == reading.page {
+                // A chapter that was asked for before this click would take the page away again.
+                reading.asks = None;
                 return Some(Leads::Block(block));
             }
         }
@@ -354,21 +374,33 @@ impl AppCore {
         let Some(item) = item else { return };
         let input = Input::of(&self.source, item).until(stays);
         let (tell, answer) = std::sync::mpsc::channel();
-        let (shelf, off) = (Arc::clone(&reading.shelf), Arc::clone(&reading.off));
-        let place = input.place();
+        let (shelf, off) = (Arc::clone(&reading.shelf), Arc::<AtomicBool>::default());
+        let (place, _off) = (input.place(), Off(Arc::clone(&off)));
         readers.run(place, Arc::clone(&off), move || {
             _ = tell.send(shelf.read(&input, part, &off));
         });
-        reading.asks = Some(Asks { answer, part, to });
+        reading.asks = Some(Asks {
+            _off,
+            answer,
+            part,
+            to,
+        });
         self.effects.push(contract::CoreEffect::SetWake(Some(now)));
     }
 
     /// Takes what has come. Returns whether something is still on its way.
     pub(super) fn tick_book(&mut self) -> bool {
+        // A tap isn't a hold: its book is opened at once, with the key still down.
+        let blazing = self.held_nav().is_some()
+            && crate::timing::elapsed_since(self.hold_start, self.now, self.initial_delay);
         let Some(reading) = self.reading_mut() else {
             return false;
         };
         if reading.asks.is_none() && reading.pages.is_empty() && reading.trouble.is_none() {
+            // Nobody opens the books that they only go past. The tick after the key is up does.
+            if blazing {
+                return false;
+            }
             let (part, page) = (reading.part, reading.page);
             self.ask_for_part(part, To::Back(page));
             return true;
@@ -417,7 +449,19 @@ impl AppCore {
             match next {
                 Some(next) => return self.ask_for_part(next, asked.to),
                 None if reading.pages.is_empty() => reading.trouble = Some(Trouble::Damaged),
-                None => {}
+                // There was only nothing on that side, and the line at the page's end doesn't lead there any more.
+                None => {
+                    let (page, begins) = match asked.to {
+                        To::Top => (reading.page, Begins::End),
+                        To::End => (reading.page, Begins::Top),
+                        _ => return self.text_changed(),
+                    };
+                    match asked.to {
+                        To::Top => reading.last = true,
+                        _ => reading.first = true,
+                    }
+                    return self.show_book_page(page, begins);
+                }
             }
             return self.text_changed();
         }
@@ -431,6 +475,7 @@ impl AppCore {
             },
         };
         (reading.part, reading.pages, reading.places) = (came.part, came.pages, came.places);
+        (reading.first, reading.last) = (false, false);
         self.show_book_page(page, begins);
     }
 
@@ -447,7 +492,7 @@ impl AppCore {
         };
         (reading.page, reading.begins) = (page, begins);
         (reading.pictures, reading.wanted) = (HashMap::new(), Vec::new());
-        reading.fetching = None;
+        (reading.fetching, reading.asks) = (None, None);
         let text = Input::Made(Arc::new(words(&now).into_bytes()));
         let now = reading.with_ways_on(&now);
         open.session = Session::new(text, readers);
@@ -475,7 +520,7 @@ impl AppCore {
             return false;
         };
         let mut changed = false;
-        if let Some(fetching) = &reading.fetching {
+        if let Some((_, fetching)) = &reading.fetching {
             match fetching.try_recv() {
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => reading.fetching = None,
@@ -494,11 +539,13 @@ impl AppCore {
             let (tell, answer) = std::sync::mpsc::channel();
             let shelf = Arc::clone(&reading.shelf);
             let place = crate::readers::Place::of_item(&source, *item);
-            readers.run(place, Arc::clone(&reading.off), move || {
-                let bytes = shelf.picture(&link);
+            let off = Arc::<AtomicBool>::default();
+            let kept = Off(Arc::clone(&off));
+            readers.run(place, Arc::clone(&off), move || {
+                let bytes = shelf.picture(&link, &off);
                 _ = tell.send((link, bytes));
             });
-            reading.fetching = Some(answer);
+            reading.fetching = Some((kept, answer));
         }
         let waits = reading.fetching.is_some();
         if changed {

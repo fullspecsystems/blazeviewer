@@ -121,4 +121,23 @@ mod tests {
             "only its own"
         );
     }
+
+    /// Names lead to where they stand, also the one of the block that begins another page of a long chapter.
+    #[test]
+    fn a_name_is_on_the_page_of_its_words() {
+        let words = "words and more ".repeat(70);
+        let blocks = (0..1500).map(|n| format!("<p id=\"n{n}\">{n} {words}</p>"));
+        let html: String = blocks.collect();
+        let chapter = chapter(&html, true, Default::default(), &Nowhere);
+        assert!(chapter.pages.len() > 2, "{}", chapter.pages.len());
+        for n in 0..1500 {
+            let (page, block) = chapter.places[&format!("n{n}")];
+            let text = &chapter.pages[page].blocks[block].words[0].text;
+            assert!(
+                text.starts_with(&format!("{n} ")),
+                "n{n} leads to {:?}",
+                &text[..8]
+            );
+        }
+    }
 }

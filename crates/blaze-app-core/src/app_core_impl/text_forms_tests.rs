@@ -562,3 +562,22 @@ fn a_drawing_further_away_is_decoded_anew_too() {
     );
     assert!(!there(&b, 0) && there(&b, 1));
 }
+
+/// Another program writes to the file while its source is on the screen. The page is made anew, and isn't the one from before.
+#[test]
+fn a_page_from_the_old_file_isnt_shown_again() {
+    let mut b = files(&[("a.md", "# Before\n\nwords\n")]);
+    let title = |core: &AppCore| core.text_page().unwrap().blocks[0].words[0].text.clone();
+    assert_eq!(title(&b.core), "Before");
+    b.core.show_side(Side::Source);
+    b.settle();
+    std::fs::write(b.folder().join("a.md"), "# After that\n\nother words\n").unwrap();
+    // It's noticed when more of it is read, before anybody has said that the file is another one.
+    b.core.go_on_reading(true);
+    b.settle();
+    assert_eq!(b.texts()[0], "# After that");
+    b.core.show_side(Side::Formatted);
+    b.core.show_side(Side::Preview);
+    b.settle();
+    assert_eq!(title(&b.core), "After that");
+}

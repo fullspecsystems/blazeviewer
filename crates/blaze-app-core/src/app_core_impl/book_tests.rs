@@ -144,14 +144,104 @@ fn an_empty_part_is_gone_past() {
     assert!(b.core.book_turn(true));
     b.settle();
     assert_eq!(page(&b.core), "Two\n");
+    let ways = |b: &Bench| {
+        leads_on(&b.core)
+            .into_iter()
+            .map(|l| l.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ways(&b), ["‹ Back", "Next ›"]);
+    // Nobody knew that there's nothing after it. Now the line says so, and the key has nothing to do there.
     b.core.book_turn(true);
     b.settle();
     assert_eq!(
-        (page(&b.core), b.core.book_turn(false)),
-        ("Two\n".into(), true)
+        (page(&b.core), ways(&b)),
+        ("Two\n".into(), vec!["‹ Back".into()])
     );
+    assert!(!b.core.book_turn(true));
+    assert!(b.core.book_turn(false));
     b.settle();
     assert_eq!(page(&b.core), "One\n");
+    b.core.book_turn(false);
+    b.settle();
+    assert_eq!(
+        (page(&b.core), ways(&b)),
+        ("One\n".into(), vec!["Next ›".into()])
+    );
+    assert!(!b.core.book_turn(false));
+}
+
+/// A chapter that was asked for first doesn't take away the place that somebody has clicked since.
+#[test]
+fn the_last_click_counts() {
+    let mut b = open("everything");
+    let runs: Vec<_> = {
+        let page = b.core.text_page().unwrap();
+        page.blocks.iter().flat_map(|b| b.words.clone()).collect()
+    };
+    let link = |text: &str| runs.iter().find(|r| r.text == text).unwrap().link.clone();
+    let before = b.core.text_page_number();
+    assert_eq!(b.core.follow_link(&link("a place in it")), Leads::Nowhere);
+    assert!(matches!(b.core.follow_link(&link("1")), Leads::Block(_)));
+    b.settle();
+    std::thread::sleep(Duration::from_millis(100));
+    b.settle();
+    assert_eq!(b.core.text_page_number(), before, "the same page");
+}
+
+/// Whoever holds the key goes past the books without opening one. A tap opens its book at once, and so does letting go.
+#[test]
+fn a_book_that_somebody_only_goes_past_isnt_opened() {
+    use crate::blaze_key::BlazeKey;
+    use crate::Action;
+    let mut b = open("mimetype-last");
+    let asks = |b: &mut Bench, held: Option<u64>| {
+        b.core.text_view.open = None;
+        b.core.held.clear();
+        b.core.now = Instant::now();
+        if let Some(ms) = held {
+            b.core.held.insert(BlazeKey::Space, Action::Next);
+            b.core.hold_start = b.core.now.checked_sub(Duration::from_millis(ms));
+            b.core.initial_delay = Duration::from_millis(400);
+        }
+        b.core.tick_text_file(b.core.now);
+        b.core.reading().unwrap().asks.is_some()
+    };
+    assert!(asks(&mut b, None));
+    assert!(asks(&mut b, Some(50)), "a tap");
+    assert!(!asks(&mut b, Some(900)), "held");
+    b.core.held.clear();
+    b.settle();
+    assert!(page(&b.core).starts_with("The first chapter"));
+}
+
+/// A part that can't be read and one that's too long say so, and the book goes on after them.
+#[test]
+fn a_part_that_isnt_all_there_says_so() {
+    use crate::book::tests::book_of;
+    let long = format!(
+        "<p>Long</p>{}",
+        "<p>x</p>".repeat(crate::book::MOST_IN_A_PART / 8 + 10)
+    );
+    let mut b = byte_files(&[(
+        "a.epub",
+        &book_of(&[b"<p>One</p>", long.as_bytes(), b"<p>Two</p>"]),
+    )]);
+    b.core.book_turn(true);
+    b.settle();
+    while b.core.reading().unwrap().page + 1 < b.core.reading().unwrap().pages.len() {
+        b.core.book_turn(true);
+        b.settle();
+    }
+    let all = words(b.core.text_page().unwrap());
+    assert!(
+        all.contains("This part is too long to be shown whole."),
+        "{}",
+        all.len()
+    );
+    b.core.book_turn(true);
+    b.settle();
+    assert_eq!(page(&b.core), "Two\n");
 }
 
 /// A book is a document like a text, and whoever goes on and comes back is where they were.

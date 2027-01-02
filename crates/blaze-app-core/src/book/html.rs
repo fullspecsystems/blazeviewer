@@ -508,7 +508,10 @@ impl<L: Links> Reader<'_, L> {
         self.breaks();
         let full = self.maker.page.blocks.len() >= BLOCKS || self.maker.counts.half();
         if self.paged > PAGE || full {
+            // The names that wait belong to what begins now, on the next page.
+            let names = std::mem::take(&mut self.names);
             self.ends_page();
+            self.names = names;
         }
         self.maker.block(kind);
         let here = (self.chapter.pages.len(), self.maker.page.blocks.len());

@@ -1880,6 +1880,17 @@ fn an_old_macs_picture_without_an_ending_opens_in_blaze() {
         (deck.source.len(), deck.source.name(0)),
         (1, "Summer Drawing")
     );
+    // And it's drawn, large and small, though its name says nothing.
+    use crate::decode_pool::Purpose;
+    for (purpose, fit) in [(Purpose::Display, 800), (Purpose::Thumb, 128)] {
+        let fit = Some(blaze_decode::FitBox {
+            max_width: fit,
+            max_height: fit,
+        });
+        let off = std::sync::atomic::AtomicBool::new(false);
+        let drawn = crate::engine::decode_item_for(&*deck.source, 0, fit, false, purpose, &off);
+        assert!(drawn.is_ok(), "{purpose:?}: {:?}", drawn.err());
+    }
 }
 
 /// Blaze still looks into a file without an ending, on a slow share, and somebody clicks a photo meanwhile. The file doesn't come after all.

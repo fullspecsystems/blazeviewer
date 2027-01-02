@@ -40,6 +40,10 @@ fn numbered(lines: usize) -> String {
 }
 
 impl Bench {
+    pub fn folder(&self) -> &std::path::Path {
+        self.dir.path()
+    }
+
     pub fn settle(&mut self) {
         let end = Instant::now() + Duration::from_secs(20);
         loop {

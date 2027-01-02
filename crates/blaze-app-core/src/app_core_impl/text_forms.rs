@@ -194,7 +194,7 @@ enum Not {
 pub(super) struct Making {
     asking: Asking<Result<Made, Not>>,
     /// The file has only just opened, and would show its source for a moment.
-    hides: bool,
+    pub(super) hides: bool,
     since: Instant,
 }
 
@@ -649,7 +649,7 @@ impl AppCore {
         self.ring.evict_where(is_one, None);
     }
 
-    fn make_text(&mut self, hides: bool) {
+    pub(super) fn make_text(&mut self, hides: bool) {
         let now = self.now;
         let Some(open) = &mut self.text_view.open else {
             return;

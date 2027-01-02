@@ -3,17 +3,17 @@
 use std::collections::HashMap;
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use blaze_source::ItemSource;
 
 use super::epub::{Epub, Zipped};
 use super::fb2::{self, Fb2};
-use super::html::Place;
+use super::html::{Chapter, Place};
 use super::kindle::Kindle;
 use super::{decode, Book, Container, Got, Trouble, Volume};
-use crate::text_file::markdown::Page;
+use crate::text_file::markdown::{Block, Kind, Page, Run};
 use crate::text_file::session::{Input, MOST_INSIDE};
 
 /// A picture that's larger stays away.
@@ -100,6 +100,27 @@ pub(super) fn open_item(source: &dyn ItemSource, item: usize) -> Option<Box<dyn 
     Some(Box::new(Cursor::new(Shared(bytes))))
 }
 
+/// A page of one sentence by Blaze.
+fn note(words: &str) -> Chapter {
+    let words = vec![Run {
+        text: words.into(),
+        italic: true,
+        ..Run::default()
+    }];
+    let block = Block {
+        kind: Kind::Paragraph,
+        words,
+        ..Block::default()
+    };
+    let pages = vec![Page {
+        blocks: vec![block],
+    }];
+    Chapter {
+        pages,
+        places: HashMap::new(),
+    }
+}
+
 struct Shared(Arc<Vec<u8>>);
 
 impl AsRef<[u8]> for Shared {
@@ -113,13 +134,22 @@ impl Shelf {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn picture(&self, link: &str) -> Option<Vec<u8>> {
-        self.lock().as_mut()?.picture(link, MOST_IN_A_PICTURE)
+    /// `off`: another page is on the screen by now, and a chapter may be waiting for the book.
+    pub fn picture(&self, link: &str, off: &AtomicBool) -> Option<Vec<u8>> {
+        let mut shelf = self.lock();
+        if off.load(Ordering::Relaxed) {
+            return None;
+        }
+        shelf.as_mut()?.picture(link, MOST_IN_A_PICTURE)
     }
 
     /// The book, if it isn't open yet, and one of its parts.
     pub fn read(&self, input: &Input, part: usize, off: &AtomicBool) -> Result<Came, Trouble> {
         let mut shelf = self.lock();
+        // Somebody has gone on while this waited for the book.
+        if off.load(Ordering::Relaxed) {
+            return Err(Trouble::Damaged);
+        }
         let mut book = None;
         if shelf.is_none() {
             let file = open(input, off).ok_or(Trouble::Damaged)?;
@@ -128,8 +158,18 @@ impl Shelf {
             *shelf = Some(volume);
         }
         let volume = shelf.as_mut().ok_or(Trouble::Damaged)?;
-        // One that can't be read has nothing in it, and the book goes on after it.
-        let (mut chapter, _) = volume.chapter(part).unwrap_or_default();
+        // A part that can't be read says so in its place, and one that's cut at its end.
+        let (mut chapter, cut) = match volume.chapter(part) {
+            Some(read) => read,
+            None => (note("Blaze can't read this part of the book."), false),
+        };
+        if cut {
+            let more = note("This part is too long to be shown whole.").pages;
+            match chapter.pages.last_mut() {
+                Some(last) => last.blocks.extend(more.into_iter().flat_map(|p| p.blocks)),
+                None => chapter.pages = more,
+            }
+        }
         super::headings::from_contents(&mut chapter, &volume.book().contents, part);
         Ok(Came {
             book,
