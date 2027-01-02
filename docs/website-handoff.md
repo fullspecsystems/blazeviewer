@@ -25,6 +25,9 @@ Not for the site yet, as it isn't in a release. All three systems have it.
 - **Ebooks:** EPUB, MOBI, AZW, AZW3, `.prc` when it's a book, and FictionBook (`.fb2`, `.fbz`). For a look into a book, and not a reader for whole novels: no page turning, no bookmarks, no notes. A book shows one part at a time, with "Back", "Part 2 of 12" and "Next" at its end. Page Down goes on past the end of a part and Page Up back. Within one sitting Blaze knows where you were in a book, and nothing of it is saved. Books with a store's lock don't open and say so. Not KFX, and not a few old MOBI files with a rare packing (HUFF/CDIC). Space, Left and Right change files, as everywhere.
 - **RTF** opens as a page, with its source as the other side. Pictures in it aren't shown.
 - **PICT:** pictures of old Macs on all three systems, also without an ending. Worth a line of its own, as Apple's own programs show many of them blank.
+- **Flash video and RealMedia:** .flv, .rm, .rmvb and .ra on the Mac and Linux. Not on Windows yet, where its small FFmpeg lacks them. Never .swf, and not .ram, which is only a link. Not every RealMedia file with several qualities inside plays.
+- **ANSI art** can be exported as a picture, and its dots stay even.
+- **VoiceOver on the Mac** reads a text on past the window, as Narrator does on Windows.
 - **Web addresses** in the Text tab are links, in what was read from a photo and in captions. A click opens the browser, and nothing is looked up before that.
 - **Describe, Summarize and Read Text** are buttons in their tabs now. **Every picture of an empty Describe or Text tab is out of date.**
 - **Advanced Rename** has Match case beside Regular expression, off at first. Before, an expression always counted capitals. **Its pictures and the guide need it.**

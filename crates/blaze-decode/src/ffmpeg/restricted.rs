@@ -88,6 +88,8 @@ const ALLOWED: &[(&str, blaze_tags::Format)] = {
         ("gsm", Raw),
         ("au", Raw),
         ("voc", Raw),
+        // RealAudio, alone or in a RealMedia file (task #456). It has four short texts about itself and no pictures.
+        ("rm", Raw),
         ("w64", Raw),
         ("flac", Flac),
         ("ogg", Ogg),

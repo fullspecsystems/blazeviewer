@@ -3243,6 +3243,93 @@ mod tests {
         }
     }
 
+    /// Real old films (#456, #458): `OLD_FILMS=<folder> cargo test --release -p blaze-app-core --features ffvideo old_films_of_a_folder -- --ignored
+    /// --nocapture`. Each one's poster, pictures and sound, read to its end or for some seconds.
+    #[cfg(all(unix, feature = "ffvideo"))]
+    #[test]
+    #[ignore = "needs OLD_FILMS pointing at a folder"]
+    fn old_films_of_a_folder() {
+        use std::sync::atomic::AtomicBool;
+        let folder = std::env::var("OLD_FILMS").unwrap();
+        let mut films: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| crate::video::classify_library_file(p).is_some())
+            .collect();
+        films.sort();
+        for film in films {
+            let name = film.file_name().unwrap().to_string_lossy().into_owned();
+            let is = blaze_decode::ff_identify(&film, None).identity;
+            let start = Instant::now();
+            let input = blaze_decode::VideoInput::Path(film.clone());
+            let poster =
+                blaze_decode::ff_decode_video_poster(&input, None, &AtomicBool::new(false));
+            let poster = match poster {
+                Ok(img) => {
+                    let bright = img
+                        .pixels
+                        .iter()
+                        .step_by(97)
+                        .map(|b| u64::from(*b))
+                        .sum::<u64>();
+                    let mean = bright / (img.pixels.len() as u64 / 97).max(1);
+                    format!("poster {}x{} ({mean})", img.width, img.height)
+                }
+                Err(e) => format!("NO POSTER: {e}"),
+            };
+            let took = start.elapsed().as_millis();
+            let (mut s, io) = VideoSession::new(SID, 3840 * 2160 * 3);
+            s.on_audio_clock(audio_sample(0, AudioClockState::Failed), Instant::now());
+            let input = blaze_decode::VideoInput::Path(film.clone());
+            std::thread::spawn(move || {
+                let options = blaze_decode::VideoProducerOptions::default();
+                let (first, size) = (SeekGeneration::FIRST, None);
+                blaze_decode::run_ff_video_producer(
+                    &input, size, SID, first, io.events, io.msgs, io.cancel, options,
+                );
+            });
+            s.set_speed(4.0, Instant::now());
+            let (begins, mut pictures, mut at) = (Instant::now(), 0, Duration::ZERO);
+            while begins.elapsed() < Duration::from_secs(6)
+                && !matches!(
+                    s.state(),
+                    VideoSessionState::Ended | VideoSessionState::Failed
+                )
+            {
+                if let Some(f) = s.poll(Instant::now()).present {
+                    (pictures, at) = (pictures + 1, f.pts);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let (state, length, error) = (s.state(), s.duration, s.error.clone());
+            s.stop();
+            // As the app plays a song, which is stricter than for a film's sound.
+            let song = is == blaze_decode::Identity::AudioOnly || name.ends_with(".ra");
+            let sound = if song {
+                blaze_decode::FfAudioDecoder::open_audio(&blaze_decode::AudioInput::file(&film), 2)
+                    .map_err(|e| e.to_string())
+            } else {
+                blaze_decode::FfAudioDecoder::open(&blaze_decode::VideoInput::Path(film))
+            };
+            let sound = sound.map(|mut d| {
+                let (mut samples, mut loud) = (0, false);
+                while let Ok(some) = d.read(4800) {
+                    loud |= some.iter().any(|s| s.abs() > 1e-4);
+                    samples += some.len();
+                    if some.is_empty() || samples > 48_000 * 60 {
+                        break;
+                    }
+                }
+                let each = d.rate().max(1) as usize * d.channels().max(1) as usize;
+                format!(
+                    "{:.1} s of sound, loud {loud}",
+                    samples as f64 / each as f64
+                )
+            });
+            eprintln!("{name}: {is:?}, {poster} in {took} ms, {pictures} pictures up to {at:.1?} of {length:.1?}, {state:?} {error:?}, {sound:?}");
+        }
+    }
+
     /// Duration independence as a structural property: stream 10 000 frames
     /// through and assert the queue + credit budget invariant after every poll —
     /// the plateau, not a fixed delta.

@@ -309,13 +309,15 @@ fn container_label(path: &Path) -> &'static str {
         .as_deref()
     {
         Some("mov" | "qt") => "MOV",
-        Some("mp4" | "m4v") => "MP4",
+        Some("mp4" | "m4v" | "f4v") => "MP4",
         Some("avi") => "AVI",
         Some("mkv") => "MKV",
         Some("webm") => "WebM",
         Some("wmv" | "asf") => "WMV",
         Some("mpg" | "mpeg" | "m2v") => "MPEG",
         Some("3gp" | "3g2") => "3GP",
+        Some("flv") => "Flash",
+        Some("rm" | "rmvb") => "RealMedia",
         Some("mts" | "m2ts" | "ts") => "AVCHD",
         _ => "Video",
     }
