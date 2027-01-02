@@ -852,6 +852,72 @@ fn attack_old_pict_08_commands_that_draw_nothing() {
     over.none();
 }
 
+/// Small files whose every unit of work was more work than a painted pixel: pieces of a pie, outlines, and spans
+/// behind a clip of thousands of pieces (the second review, 2027-01-02: three to five seconds for files of a few
+/// hundred bytes, and minutes for lines behind a comb).
+#[test]
+#[ignore]
+fn attack_old_pict_09_work_that_was_worth_more_than_its_count() {
+    let mut over = Over::default();
+    let side = 8_000i16;
+    let all = rect(0, 0, side, side);
+    let angles = |from: i16, sweep: i16| [from.to_be_bytes(), sweep.to_be_bytes()].concat();
+    // A comb of 4,000 teeth over every row.
+    let comb = {
+        let mut words: Vec<i16> = Vec::new();
+        for row in [0, side] {
+            words.push(row);
+            words.extend(0..side);
+            words.push(0x7FFF);
+        }
+        words.push(0x7FFF);
+        let mut data = ((10 + words.len() * 2) as u16).to_be_bytes().to_vec();
+        data.extend(&all);
+        data.extend(words.iter().flat_map(|v| v.to_be_bytes()));
+        data
+    };
+    let mut pies = Pict::new(side, side).op(0x61, &[&all[..], &angles(0, 180)].concat());
+    let mut outlines = Pict::new(side, side).op(0x50, &all);
+    let mut behind = Pict::new(side, side).op(0x01, &comb);
+    let mut mixed = Pict::new(side, side)
+        .op(0x08, &[0, 32])
+        .op(0x31, &all)
+        .op(0x39, &[])
+        .op(0x39, &[])
+        .op(0x50, &all);
+    for n in 0..50_000 {
+        if n < 20 {
+            pies.add(0x69, &angles(90, 180));
+        }
+        outlines.add(0x58, &[]);
+        behind.add(0x20, &all);
+        mixed.add(0x58, &[]);
+    }
+    let zigzag: Vec<u8> = (0..side)
+        .flat_map(|n| point(n, if n % 2 == 0 { 0 } else { side }))
+        .collect();
+    let mut shape = ((10 + zigzag.len()) as u16).to_be_bytes().to_vec();
+    shape.extend(&all);
+    shape.extend(zigzag);
+    let mut zigzags = Pict::new(side, side).op(0x70, &shape);
+    for _ in 0..50 {
+        zigzags.add(0x78, &[]);
+    }
+    for (what, pict) in [
+        ("halves of a pie, over and over", pies),
+        ("50,000 outlines of an oval", outlines),
+        ("50,000 lines behind a comb of 4,000 teeth", behind),
+        (
+            "the outline of a zigzag of 8,000 points, over and over",
+            zigzags,
+        ),
+        ("rectangles that mix, and then outlines", mixed),
+    ] {
+        shown(&mut over, what, "a.pict", &pict.end());
+    }
+    over.none();
+}
+
 // ----------------------------------------------------------------------------------------------------------- scene art
 
 /// The most a scene file may have, which whoever reads one for the viewer holds to.

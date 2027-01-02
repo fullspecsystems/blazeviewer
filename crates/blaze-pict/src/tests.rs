@@ -1925,3 +1925,274 @@ fn a_picture_inside_costs_what_was_decoded_of_it() {
     assert!(!p.notes.cut_short);
     assert_eq!((p.notes.embedded, host.0), (4, 4));
 }
+
+/// A picture of version 1 with this frame and these commands, as bytes.
+fn small_file(width: i16, height: i16, commands: &[u8]) -> Vec<u8> {
+    let mut file = vec![0u8; 514];
+    for side in [0, 0, height, width] {
+        file.extend(side.to_be_bytes());
+    }
+    file.extend([0x11, 0x01]);
+    file.extend(commands);
+    file.push(0xFF);
+    file
+}
+
+/// Files of a few hundred bytes that ask for as much work as a file may, each in another way (after the second
+/// review, 2027-01-02). With its name, each file.
+fn files_that_ask_for_the_most() -> Vec<(&'static str, Vec<u8>)> {
+    let (w, h) = (8000i16, 8000i16);
+    let all = rect(0, 0, h, w);
+    let angles = |a: i16, b: i16| [a.to_be_bytes(), b.to_be_bytes()].concat();
+    let mut files = Vec::new();
+    let mut add =
+        |name: &'static str, commands: Vec<u8>| files.push((name, small_file(w, h, &commands)));
+    // A piece of a pie that's one degree wide, again and again, and one that's half of it.
+    for (name, sweep) in [("thin pieces of a pie", 1), ("halves of a pie", 180)] {
+        let again = [&[0x69][..], &angles(90, sweep)].concat().repeat(20);
+        add(
+            name,
+            [&[0x61][..], &all, &angles(0, sweep), &again].concat(),
+        );
+    }
+    for (name, sweep) in [("thin arcs", 1), ("half arcs", 180)] {
+        let again = [&[0x68][..], &angles(90, sweep)].concat().repeat(20);
+        add(
+            name,
+            [&[0x60][..], &all, &angles(0, sweep), &again].concat(),
+        );
+    }
+    add(
+        "rectangles",
+        [&[0x31][..], &all, &[0x39].repeat(20)].concat(),
+    );
+    // In a way that mixes the colours.
+    add(
+        "mixed rectangles",
+        [&[0x08, 0, 32][..], &[0x31][..], &all, &[0x39].repeat(20)].concat(),
+    );
+    add("ovals", [&[0x51][..], &all, &[0x59].repeat(20)].concat());
+    add(
+        "rounded rectangles",
+        [
+            &[0x0B, 0x1F, 0x40, 0x1F, 0x40, 0x41][..],
+            &all,
+            &[0x49].repeat(20),
+        ]
+        .concat(),
+    );
+    // A pen of 1 by 1 along the whole picture.
+    add(
+        "lines",
+        [&[0x20][..], &rect(0, 0, h, w)].concat().repeat(50_000),
+    );
+    add(
+        "outlines of ovals",
+        [&[0x50][..], &all, &[0x58].repeat(900_000)].concat(),
+    );
+    // A region with thousands of columns that holds for every row: its outline, and all of it.
+    let columns: Vec<i16> = (0..8000).collect();
+    let mut rows: Vec<u8> = Vec::new();
+    rows.extend(0i16.to_be_bytes());
+    columns.iter().for_each(|c| rows.extend(c.to_be_bytes()));
+    rows.extend(0x7FFFi16.to_be_bytes());
+    rows.extend(h.to_be_bytes());
+    columns.iter().for_each(|c| rows.extend(c.to_be_bytes()));
+    rows.extend([0x7F, 0xFF, 0x7F, 0xFF]);
+    let size = (10 + rows.len()) as u16;
+    for (name, verb) in [("outlines of a comb", 0u8), ("painted combs", 1)] {
+        let again = [0x88 | verb].repeat(100);
+        add(
+            name,
+            [&[0x80 | verb][..], &size.to_be_bytes(), &all, &rows, &again].concat(),
+        );
+    }
+    // The same as what nothing is drawn outside of, and rectangles through it.
+    let clip = [&[0x01][..], &size.to_be_bytes(), &all, &rows].concat();
+    add(
+        "rectangles through a comb",
+        [&clip[..], &[0x31], &all, &[0x39].repeat(50)].concat(),
+    );
+    // And lines through it: each row of a line is a pixel, and the comb has 4,000 teeth to look through for it.
+    let lines = [&[0x20][..], &rect(0, 0, h, w)].concat().repeat(50_000);
+    add("lines through a comb", [&clip[..], &lines[..]].concat());
+    let zigzag: Vec<u8> = (0..8000i16)
+        .flat_map(|n| {
+            [if n % 2 == 0 { 0 } else { h }, n]
+                .map(|v| v.to_be_bytes())
+                .concat()
+        })
+        .collect();
+    let size = (10 + zigzag.len()) as u16;
+    for (name, verb) in [("outlines of a zigzag", 0u8), ("painted zigzags", 1)] {
+        let again = [0x78 | verb].repeat(50);
+        add(
+            name,
+            [
+                &[0x70 | verb][..],
+                &size.to_be_bytes(),
+                &all,
+                &zigzag,
+                &again,
+            ]
+            .concat(),
+        );
+    }
+    // Three rectangles that mix, which is most of what the pixels may cost, and then outlines for the rest.
+    let mixed = [&[0x08, 0, 32][..], &[0x31][..], &all, &[0x39, 0x39]].concat();
+    let outlines = [&[0x50][..], &all, &[0x58].repeat(100_000)].concat();
+    add(
+        "mixed rectangles, then outlines",
+        [mixed, outlines].concat(),
+    );
+    // A bitmap of the thinnest row, stretched over everything.
+    let mut bits = vec![0x90u8, 0, 2];
+    bits.extend(rect(0, 0, 1, 16));
+    bits.extend(rect(0, 0, 1, 16));
+    bits.extend(rect(0, 0, h, w));
+    bits.extend([0, 0, 0xAA, 0xAA]);
+    add(
+        "stretched bitmaps",
+        [&[0x31][..], &rect(0, 0, 1, 1), &bits.repeat(50)].concat(),
+    );
+    files
+}
+
+/// A comb: a region of `teeth` columns, each a pixel wide with a pixel between, over rows 0 to `height`. As the bytes
+/// of a region, with its size before them.
+fn comb(teeth: i16, height: i16) -> Vec<u8> {
+    let mut rows: Vec<u8> = Vec::new();
+    for down in [0, height] {
+        rows.extend(down.to_be_bytes());
+        (0..2 * teeth).for_each(|column| rows.extend(column.to_be_bytes()));
+        rows.extend(0x7FFFi16.to_be_bytes());
+    }
+    rows.extend(0x7FFFi16.to_be_bytes());
+    let mut region = ((10 + rows.len()) as u16).to_be_bytes().to_vec();
+    region.extend(rect(0, 0, height, 2 * teeth));
+    region.extend(rows);
+    region
+}
+
+/// A unit of work is about the same work, whatever it's spent on: what takes long is charged for it. Each of these
+/// was drawn several times as often before it was cut short, and took three to five times as long as rectangles
+/// for the same count (the second review, 2027-01-02). In small: 1,000 by 1,000 with 8 million of work is 8,000 by
+/// 8,000 with all of it.
+#[test]
+fn what_takes_long_is_charged_for_it() {
+    let limits = Limits {
+        max_work: 8_000_000,
+        ..Limits::default()
+    };
+    let drawn = |commands: Vec<u8>| {
+        let file = small_file(1000, 1000, &commands);
+        let picture = read(&file, &limits, &mut no_decoder()).unwrap();
+        assert!(picture.notes.cut_short);
+        picture.notes.drawn_shapes
+    };
+    let all = rect(0, 0, 1000, 1000);
+    let angles = |a: i16, b: i16| [a.to_be_bytes(), b.to_be_bytes()].concat();
+    // Every pixel of a piece of a pie is asked for its angle: 7 of them before.
+    let again = [&[0x69][..], &angles(90, 180)].concat().repeat(20);
+    let pies = drawn([&[0x61][..], &all, &angles(0, 180), &again].concat());
+    assert!(pies <= 2, "{pies} halves of a pie");
+    // A line from corner to corner is a thousand spans of one pixel: 2,666 of them before.
+    let lines = drawn([&[0x20][..], &all].concat().repeat(5000));
+    assert!((300..=1000).contains(&lines), "{lines} lines");
+    // The outline of an oval is two such spans in every row: 1,280 before.
+    let ovals = drawn([&[0x50][..], &all, &[0x58].repeat(5000)].concat());
+    assert!((150..=500).contains(&ovals), "{ovals} outlines of ovals");
+    // A comb of 500 teeth is 500 spans in every row, painted or as its outline: 8 before, each.
+    for verb in [0u8, 1] {
+        let combs = drawn(
+            [
+                &[0x80 | verb][..],
+                &comb(500, 1000),
+                &[0x88 | verb].repeat(50),
+            ]
+            .concat(),
+        );
+        assert!(combs <= 2, "{combs} combs, painted as {verb}");
+    }
+    // And so is a rectangle behind such a comb: 8 before.
+    let behind = drawn(
+        [
+            &[0x01][..],
+            &comb(500, 1000),
+            &[0x31],
+            &all,
+            &[0x39].repeat(50),
+        ]
+        .concat(),
+    );
+    assert!(behind <= 2, "{behind} rectangles through a comb");
+}
+
+/// Drawing has one account for all its work. With one for pixels and another for everything else, a file could use
+/// up the first with rectangles and then the second with lines, and take twice as long as either.
+#[test]
+fn drawing_has_one_account_for_all_its_work() {
+    let limits = Limits {
+        max_work: 8_000_000,
+        ..Limits::default()
+    };
+    let all = rect(0, 0, 1000, 1000);
+    // Three rectangles over everything are six of the eight million: two for each pixel.
+    let rectangles = [&[0x31][..], &all, &[0x39, 0x39]].concat();
+    let lines = [&[0x20][..], &all].concat().repeat(5000);
+    let file = small_file(1000, 1000, &[rectangles, lines].concat());
+    let picture = read(&file, &limits, &mut no_decoder()).unwrap();
+    assert!(picture.notes.cut_short);
+    // What's left is for 140 lines and a bit, where the lines had eight million of their own: 666 of them.
+    let lines = picture.notes.drawn_shapes - 3;
+    assert!(
+        (100..=150).contains(&lines),
+        "{lines} lines after the rectangles"
+    );
+}
+
+/// A span behind a clip of many pieces looks only at the pieces it can touch. Each row of a line is a span of one
+/// pixel, and it looked through all 500 teeth of a comb for it, for nothing: 300 lines behind 4,000 teeth took 4.6 s
+/// and weren't cut short, and a file's 21,000 would have taken five minutes.
+#[test]
+fn a_span_looks_only_at_the_pieces_of_the_clip_it_can_touch() {
+    let line = [&[0x20][..], &rect(0, 0, 1000, 1000)].concat();
+    let file = small_file(1000, 1000, &[&[0x01][..], &comb(500, 1000), &line].concat());
+    crate::walk::pieces_of_the_clip_looked_at();
+    let picture = read(&file, &Limits::default(), &mut no_decoder()).unwrap();
+    let looked = crate::walk::pieces_of_the_clip_looked_at();
+    assert!(
+        looked <= 2000,
+        "{looked} pieces looked at for a thousand spans"
+    );
+    // The line is there where the comb lets it through, and nowhere else.
+    assert_eq!(
+        (picture.notes.drawn_shapes, picture.notes.cut_short),
+        (1, false)
+    );
+    assert_eq!(
+        [pixel(&picture, 10, 10), pixel(&picture, 11, 11)],
+        [BLACK, WHITE]
+    );
+    assert_eq!(
+        [pixel(&picture, 998, 998), pixel(&picture, 999, 999)],
+        [BLACK, WHITE]
+    );
+}
+
+/// How long each of them takes. To look at, as the computer is never still: `--ignored --nocapture --test-threads=1`.
+#[test]
+#[ignore = "a measurement"]
+fn how_long_the_most_work_takes() {
+    for (name, file) in files_that_ask_for_the_most() {
+        let began = std::time::Instant::now();
+        let got = read(&file, &Limits::default(), &mut no_decoder());
+        let took = began.elapsed().as_secs_f64();
+        let got = got.map(|p| (p.notes.drawn_shapes, p.notes.bitmaps, p.notes.cut_short));
+        println!(
+            "{took:5.2} s  {name}, {} bytes: {:?}",
+            file.len(),
+            got.map_err(|why| why.to_string())
+        );
+    }
+}

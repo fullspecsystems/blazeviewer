@@ -16,6 +16,15 @@ const MOST_DETAIL: f64 = 8.0;
 /// What a pixel of a run's letters costs, in pixels painted: the host draws each letter, lays it into the run's picture,
 /// and that's laid on here. Measured with letters of 2,000 points, which took four times as long as painting their box.
 const LETTERS_COST: u64 = 4;
+
+/// What a span costs beside its pixels, in units of work: finding its place on the canvas. Measured, a span of one
+/// pixel takes 10 ns, where the two units that its pixel is charged take 1.4 ns each. At one unit a span, a file of
+/// lines or outlines took three times as long as one of rectangles.
+const SPAN_COST: u64 = 10;
+
+/// What asking one pixel of a piece of a pie for its angle costs, in units of work, for each pixel of the box around
+/// the oval. Measured: 6.4 ns for each pixel that's asked, which is three in four of the box.
+const ARC_COST: u64 = 4;
 /// What a pixel of a picture in another format costs the host to decode, in pixels painted: measured with the kind
 /// that takes longest, a progressive JPEG of noise, which took 0.3 s for 16 million pixels where painting as many
 /// takes 0.026 s. So a file gets about 43 million pixels of such pictures decoded, and one more picture.
@@ -405,16 +414,38 @@ struct Brush<'a> {
     shown: Rect,
     seen: Rect,
     clip: Option<&'a Region>,
-    steps: &'a mut u64,
     /// Something was painted.
     painted: bool,
+}
+
+/// Pays for work: from the canvas's account when there's one, and from the steps of only looking when there isn't.
+fn pay(canvas: &mut Option<Canvas>, steps: &mut u64, count: u64) -> Option<()> {
+    match canvas {
+        Some(canvas) => canvas.spend(count).ok(),
+        None => {
+            *steps = steps.checked_sub(count)?;
+            Some(())
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many pieces of a clip this thread's spans have looked at.
+    static PIECES_LOOKED_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// For the tests: how many pieces of a clip this thread's spans have looked at since this was last asked.
+#[cfg(test)]
+pub(crate) fn pieces_of_the_clip_looked_at() -> u64 {
+    PIECES_LOOKED_AT.with(|count| count.replace(0))
 }
 
 impl Brush<'_> {
     /// A span in the coordinates the file's commands use.
     fn span(&mut self, paint: &Paint, y: i32, x0: i32, x1: i32) -> Option<()> {
         // Every span costs something, also one that turns out not to show.
-        self.charge(1)?;
+        self.charge(SPAN_COST)?;
         let y = y.saturating_sub(self.origin.1);
         let x0 = x0.saturating_sub(self.origin.0).max(self.shown.left);
         let x1 = x1.saturating_sub(self.origin.0).min(self.shown.right);
@@ -424,10 +455,28 @@ impl Brush<'_> {
         match self.clip {
             None => self.canvas.paint(y, x0, x1, &self.at, paint).ok()?,
             Some(clip) => {
-                for pair in clip.spans(y).chunks_exact(2) {
+                // The clip's pieces in this row are in their order from the left. The first that ends after this
+                // span begins is found by halving, and the first that begins after it ends is the last looked at:
+                // a span of one pixel behind a comb of thousands of teeth looks at one of them, and not at all.
+                let row = clip.spans(y);
+                let (mut first, mut after) = (0, row.len() / 2);
+                while first < after {
+                    let middle = first + (after - first) / 2;
+                    match row[2 * middle + 1] <= x0 {
+                        true => first = middle + 1,
+                        false => after = middle,
+                    }
+                }
+                for pair in row[2 * first..].chunks_exact(2) {
+                    #[cfg(test)]
+                    PIECES_LOOKED_AT.with(|count| count.set(count.get() + 1));
+                    if pair[0] >= x1 {
+                        break;
+                    }
                     let (a, b) = (pair[0].max(x0), pair[1].min(x1));
                     if b > a {
-                        *self.steps = self.steps.checked_sub(1)?;
+                        // Each piece that shows is a span of its own.
+                        self.canvas.spend(SPAN_COST).ok()?;
                         self.canvas.paint(y, a, b, &self.at, paint).ok()?;
                     }
                 }
@@ -439,8 +488,7 @@ impl Brush<'_> {
 
     /// Counts work that paints nothing: rows gone through, bands looked at. `None` when the file has asked for too much.
     fn charge(&mut self, work: u64) -> Option<()> {
-        *self.steps = self.steps.checked_sub(work)?;
-        Some(())
+        self.canvas.spend(work).ok()
     }
 
     /// The rows of a box that can show: what going through them costs.
@@ -546,10 +594,11 @@ impl<'l, 'd> Walk<'l, 'd> {
         r.shifted(self.origin.0, self.origin.1)
     }
 
-    /// Counts work on a bitmap's rows. `None` when one file has asked for too much of it.
+    /// Counts work that paints nothing, such as a bitmap's rows. `None` when one file has asked for too much of it.
+    /// When drawing, it's paid from the account that the pixels are paid from: a file has one, and can't use up two
+    /// of them one after the other. Only looking has its own, as there's no canvas then.
     fn step(&mut self, count: u64) -> Option<()> {
-        self.steps = self.steps.checked_sub(count)?;
-        Some(())
+        pay(&mut self.canvas, &mut self.steps, count)
     }
 
     /// One command. `None`: the file ended in it, or it's one whose length nobody can know.
@@ -863,9 +912,7 @@ impl<'l, 'd> Walk<'l, 'd> {
         // The host has drawn them by now, which is work the file asked for whether they show or not: a run beside the
         // picture, or under another, costs the host the same.
         let pixels = u64::from(letters.width) * u64::from(letters.height);
-        self.steps = self
-            .steps
-            .checked_sub(pixels.saturating_mul(LETTERS_COST))?;
+        canvas.spend(pixels.saturating_mul(LETTERS_COST)).ok()?;
         let here = At {
             left: self.frame.left,
             top: self.frame.top,
@@ -918,7 +965,6 @@ impl<'l, 'd> Walk<'l, 'd> {
             shown,
             seen: shown.shifted(-self.origin.0, -self.origin.1),
             clip: self.clip_rgn.as_ref(),
-            steps: &mut self.steps,
             painted: false,
         };
         Some((brush, &self.port))
@@ -987,7 +1033,8 @@ impl<'l, 'd> Walk<'l, 'd> {
                     let (paint, pen) = (port.paint(verb), port.pen_size);
                     // Every pixel of the oval that can show is asked whether it's in the piece.
                     let asked = r.within(seen);
-                    brush.charge((asked.width().max(0) * asked.height().max(0)) as u64)?;
+                    let pixels = (asked.width().max(0) * asked.height().max(0)) as u64;
+                    brush.charge(pixels.saturating_mul(ARC_COST))?;
                     let mut sink = |y, a, b| brush.span(&paint, y, a, b);
                     match verb {
                         0 if pen.0 <= 0 || pen.1 <= 0 => Some(()),
@@ -1241,13 +1288,13 @@ impl<'l, 'd> Walk<'l, 'd> {
         let by_words = matches!(pixels, Some(Pixels::Words));
         let mut drew = false;
         for line in 0..height {
-            self.steps = self.steps.checked_sub(1)?;
+            pay(&mut self.canvas, &mut self.steps, 1)?;
             let bytes = stored_row(cur, row_bytes, stored, packed)?;
             let rel = bounds.top as i64 + line - src.top as i64;
             if !drawable || rel < 0 || rel >= src.height() || clip.is_empty() {
                 continue;
             }
-            self.steps = self.steps.checked_sub(width as u64)?;
+            pay(&mut self.canvas, &mut self.steps, width as u64)?;
             let (Some(canvas), Some(pixels)) = (self.canvas.as_mut(), &pixels) else {
                 // Only looking: it would be drawn.
                 drew = true;
@@ -1380,9 +1427,7 @@ impl<'l, 'd> Walk<'l, 'd> {
         // The host has decoded it by now, which is work the file asked for whatever shows of it: a large picture drawn
         // into one pixel costs the host the same. (Laying it on is counted below, row by row.)
         let pixels = u64::from(picture.width) * u64::from(picture.height);
-        self.steps = self
-            .steps
-            .checked_sub(pixels.saturating_mul(DECODING_COST))?;
+        canvas.spend(pixels.saturating_mul(DECODING_COST)).ok()?;
         let (w, h) = (picture.width as usize, picture.height as i64);
         let masks = Masks {
             clip,
