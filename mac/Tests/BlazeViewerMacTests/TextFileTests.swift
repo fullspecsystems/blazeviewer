@@ -12,15 +12,17 @@ import XCTest
     private var view: TextFileView!
     private var window: NSWindow!
     private var folder: URL!
+    private var textsWere = true
 
     override func setUp() async throws {
+        textsWere = text_enabled()
         text_switch(true)
         folder = FileManager.default.temporaryDirectory.appending(path: "blaze-text-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
     override func tearDown() async throws {
-        text_switch(false)
+        text_switch(textsWere)
         try? FileManager.default.removeItem(at: folder)
         (view, window, source, core) = (nil, nil, nil, nil)
     }

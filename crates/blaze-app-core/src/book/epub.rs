@@ -9,7 +9,7 @@ use quick_xml::Reader;
 
 use super::html::{self, Chapter, Links};
 use super::style::Styles;
-use super::{as_a_title, INSIDE, MOST_IN_A_NAME, MOST_IN_A_PART, MOST_LINES, MOST_PARTS};
+use super::{as_a_title, INSIDE, MOST_IN_A_NAME, MOST_LINES, MOST_PARTS};
 use super::{decode, resolve, Book, Container, Got, Line, Names, Trouble, Volume};
 use crate::text_file::markdown;
 
@@ -526,9 +526,9 @@ impl<C: Container + Send> Volume for Epub<C> {
         &self.book
     }
 
-    fn chapter(&mut self, part: usize) -> Option<(Chapter, bool)> {
+    fn begins(&mut self, part: usize, most: usize) -> Option<(Chapter, bool)> {
         let name = self.book.parts.get(part)?.clone();
-        let got = self.files.read(&name, MOST_IN_A_PART)?;
+        let got = self.files.read(&name, most)?;
         let text = decode(&got.bytes);
         let mut styles = Styles::default();
         for sheet in style_sheets(&text) {

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use blaze_source::{ItemSource, OpenProgress};
@@ -41,15 +42,21 @@ fn pictures(chapter: &Chapter) -> (Vec<&str>, bool) {
     (links, only)
 }
 
-/// By its first parts, and without unpacking a picture. A novel is through after three small files.
-pub fn is_one(volume: &mut dyn Volume) -> bool {
+/// A comic's page is one picture, in a few hundred letters of HTML.
+const LOOKS_INTO: usize = 256 << 10;
+
+/// By its first parts, and without unpacking a picture. A novel is through after three small files. `off`: somebody has gone on, and the answer counts for nothing.
+pub fn is_one(volume: &mut dyn Volume, off: &AtomicBool) -> bool {
     let parts = volume.book().parts.len();
     if parts < FEWEST {
         return false;
     }
     let (mut others, mut pages) = (0, 0);
     for part in 0..parts.min(LOOKS_AT) {
-        let chapter = volume.chapter(part);
+        if off.load(Ordering::Relaxed) {
+            return false;
+        }
+        let chapter = volume.begins(part, LOOKS_INTO);
         match chapter.is_some_and(|(c, _)| pictures(&c).1) {
             true => pages += 1,
             false => others += 1,

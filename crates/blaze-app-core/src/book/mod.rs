@@ -123,8 +123,11 @@ pub trait Container {
 /// An open book, whatever it's written in. Each of these can take long and runs on a worker.
 pub trait Volume: Send {
     fn book(&self) -> &Book;
-    /// One part as pages. `None`: it can't be read. The flag says that it was too long and is cut.
-    fn chapter(&mut self, part: usize) -> Option<(html::Chapter, bool)>;
+    /// One part as pages, from its first `most` bytes. `None`: it can't be read. The flag says that it was too long and is cut.
+    fn begins(&mut self, part: usize, most: usize) -> Option<(html::Chapter, bool)>;
+    fn chapter(&mut self, part: usize) -> Option<(html::Chapter, bool)> {
+        self.begins(part, MOST_IN_A_PART)
+    }
     /// A picture of the book, by the word that a page has for it. `None` also for one with more than `most` bytes.
     fn picture(&mut self, word: &str, most: usize) -> Option<Vec<u8>>;
 }

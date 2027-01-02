@@ -37,6 +37,13 @@ const SHOW_EXPORT_IN_FILES: &str = if cfg!(windows) {
     "Show Last Export in File Manager"
 };
 
+/// A folder on another computer (task #432), as each system calls it. The same words as the row in Browse's sidebar.
+pub const CONNECT_TO_SERVER: &str = if cfg!(windows) {
+    "Map Network Drive\u{2026}"
+} else {
+    "Connect to Server\u{2026}"
+};
+
 /// Stable string ids for the menu items. Kept in one place so the builder and the
 /// dispatcher ([`action_for`]) can never drift apart.
 /// Whether this build hears speech, so the Transcript tab and its command exist (task #293).
@@ -685,7 +692,8 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
                 | Action::AdvancedRename
                 | Action::BrowseGrid
                 | Action::BrowseList
-                | Action::GoToFolder),
+                | Action::GoToFolder
+                | Action::ConnectToServer),
             ) => MenuAction::Selection(a),
             _ if text_menu::Command::from_id(other).is_some() => {
                 MenuAction::Text(text_menu::Command::from_id(other)?)
@@ -1634,6 +1642,12 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
             crate::browse_pane::kind().is_some(),
             None,
         ),
+        &MenuItem::with_id(
+            Action::ConnectToServer.id(),
+            labeled(keymap, CONNECT_TO_SERVER, Action::ConnectToServer),
+            crate::browse_pane::kind().is_some(),
+            None,
+        ),
         &sep(),
         &item(
             ids::PREV_FOLDER,
@@ -2232,6 +2246,11 @@ pub fn menu_bar_spec(
                 item(
                     MenuAction::Selection(Action::GoToFolder),
                     &l("Go to Folder\u{2026}", Action::GoToFolder),
+                    crate::browse_pane::kind().is_some(),
+                ),
+                item(
+                    MenuAction::Selection(Action::ConnectToServer),
+                    &l(CONNECT_TO_SERVER, Action::ConnectToServer),
                     crate::browse_pane::kind().is_some(),
                 ),
                 sep(),

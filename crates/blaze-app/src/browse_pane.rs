@@ -277,6 +277,11 @@ pub enum Event {
     },
     /// The arrow beside a folder in the tree.
     TreeToggle(PathBuf),
+    /// The last row under the drives, as the Go menu's command: the system connects to a folder on another computer (task #432).
+    ConnectToServer,
+    /// A mapped drive that isn't connected, by its root. The shell's: it says so, and offers to connect it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    AwayDrive(PathBuf),
     Pin(PathBuf),
     Unpin(PathBuf),
     /// The pane's right edge was dragged to this width, in points. The window's, not the core's.
@@ -569,7 +574,11 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::Pin(path) => _ = core.browse_pin(&path, None),
         Event::Unpin(path) => _ = core.browse_unpin(&path),
         Event::Size { layout, points } => core.browse_set_size(layout, points),
-        Event::Width(_) => {}
+        Event::ConnectToServer => {
+            core.dispatch_action(blaze_app_core::Action::ConnectToServer);
+        }
+        // The shell's.
+        Event::Width(_) | Event::AwayDrive(_) => {}
     }
 }
 

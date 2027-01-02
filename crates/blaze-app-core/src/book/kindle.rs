@@ -453,7 +453,7 @@ impl Kindle {
         Ok(())
     }
 
-    /// A PalmDOC text is no HTML: each of its lines is a paragraph.
+    /// A PalmDOC text is no HTML: each of its lines is a paragraph. `&` is five times as long in there, and a whole book of them isn't one: it ends at [`MOST`].
     fn as_plain_words(&mut self) {
         let text = std::mem::take(&mut self.text);
         for line in text.split(|b| *b == b'\n') {
@@ -467,6 +467,10 @@ impl Kindle {
                     b'&' => self.text.extend(b"&amp;"),
                     0 => {}
                     byte => self.text.push(*byte),
+                }
+                if self.text.len() > MOST {
+                    self.book.more = true;
+                    return;
                 }
             }
             self.text.extend(b"</p>\n");
@@ -665,8 +669,9 @@ impl Kindle {
     }
 
     /// A part with names where something leads to, and with the words for links and pictures that other books have.
-    fn html(&self, part: usize) -> Option<Vec<u8>> {
-        let range = self.parts.get(part)?.clone();
+    fn html(&self, part: usize, most: usize) -> Option<(Vec<u8>, bool)> {
+        let whole = self.parts.get(part)?.clone();
+        let range = whole.start..whole.end.min(whole.start.saturating_add(most));
         let bytes = &self.text[range.clone()];
         let first = self.places.partition_point(|p| *p < range.start);
         let after = self.places.partition_point(|p| *p < range.end);
@@ -678,7 +683,7 @@ impl Kindle {
             done = at;
         }
         self.copy(&bytes[done..], &mut html);
-        Some(html)
+        Some((html, range.end < whole.end))
     }
 
     fn copy(&self, bytes: &[u8], html: &mut Vec<u8>) {
@@ -742,7 +747,7 @@ impl Volume for Kindle {
         &self.book
     }
 
-    fn chapter(&mut self, part: usize) -> Option<(Chapter, bool)> {
+    fn begins(&mut self, part: usize, most: usize) -> Option<(Chapter, bool)> {
         let part = match self.cover {
             Some(cover) if part == 0 => {
                 let html = format!("<p><img src=\"{cover}\"/></p>");
@@ -752,7 +757,8 @@ impl Volume for Kindle {
             Some(_) => part - 1,
             None => part,
         };
-        let html = self.html(part)?;
+        // Cut before it's made into letters: a byte that's none becomes three.
+        let (html, cut) = self.html(part, most)?;
         let html = match self.utf8 {
             true => String::from_utf8_lossy(&html),
             false => {
@@ -771,7 +777,7 @@ impl Volume for Kindle {
             }
         }
         let chapter = html::chapter(&html, self.strict, styles, self);
-        let more = chapter.more;
+        let more = cut || chapter.more;
         Some((chapter, more))
     }
 

@@ -1317,3 +1317,149 @@ fn attack_second_05_the_small_picture_of_a_book_without_a_cover() {
     );
     println!("       {:?}", got.err());
 }
+
+// ------------------------------------------------------------------------------------------------------ The second review, 2027-01-02
+
+/// In a ZIP that's large enough to let 64 MB out of it.
+fn packed_fictionbook(text: &str) -> Vec<u8> {
+    let mut seed = 0x1234_5678_9ABC_DEF1u64;
+    let mut sign = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed as u8
+    };
+    let junk: Vec<u8> = (0..1_400_000).map(|_| sign()).collect();
+    zip(&[("a.fb2", text.as_bytes()), ("junk", &junk)])
+}
+
+/// Each sign becomes six times as long, each section gets a name, and nobody counted either.
+#[test]
+#[ignore = "takes long in a debug build"]
+fn attack_fictionbooks_that_grow() {
+    const WHOLE: usize = (64 << 20) - 200;
+    let body = "<FictionBook><body><section>x";
+    let many = |begins: &str, piece: &str| [begins, &piece.repeat(WHOLE / piece.len())].concat();
+    let mut pictures = String::from("<FictionBook><body><p>x</p></body>");
+    for n in 0.. {
+        if pictures.len() > WHOLE - 60 {
+            break;
+        }
+        pictures += &format!("<binary id=\"{n:x}\"></binary>");
+    }
+    for (what, text) in [
+        ("quotes", many(body, "\"")),
+        ("sections", many(body, "<section>")),
+        ("empty sections", many(body, "<section/>")),
+        ("titles", many(body, "<title/>")),
+        ("lines of a poem", many(body, "<v/>")),
+        ("authors", many("<FictionBook><title-info>", "<author/>")),
+        ("pictures", pictures),
+    ] {
+        let file = packed_fictionbook(&text);
+        drop(text);
+        let size = file.len();
+        measure(&format!("64 MB of {what}"), size, || {
+            let book = open_book(Box::new(Cursor::new(file)));
+            _ = book.map(|mut book| book.chapter(0));
+        });
+    }
+}
+
+/// A tag without words was none of what's counted, and eight parts were read whole to see whether it's a comic.
+#[test]
+#[ignore = "takes long in a debug build"]
+fn attack_an_epub_of_empty_tags() {
+    for piece in ["<b/>", "<b></b>", "<a href='x'></a>", "</b>"] {
+        let begins = "<html><body><img src='a.png'/>";
+        let count = (MOST_IN_A_PART - 100) / piece.len();
+        let part = [begins, &piece.repeat(count), "</body></html>"].concat();
+        let file = tests::book_of(&[part.as_bytes(); 9]);
+        let what = format!("nine parts of {piece}");
+        measure(&what, file.len(), || {
+            let mut book = open_book(Box::new(Cursor::new(file))).ok().unwrap();
+            let never = std::sync::atomic::AtomicBool::new(false);
+            _ = comic::is_one(book.as_mut(), &never);
+            _ = book.chapter(0);
+        });
+    }
+}
+
+/// Packed records of the same byte again and again: ten of them in each two bytes.
+fn packed_run(byte: u8, size: usize) -> Vec<Vec<u8>> {
+    let record = |size: usize| [vec![1, byte], [0x80, 0x0F].repeat(size / 10)].concat();
+    let whole = vec![record(5_000_000); size / 5_000_000];
+    whole
+        .into_iter()
+        .chain([record(size % 5_000_000)])
+        .collect()
+}
+
+/// `&` is five letters in HTML, and a byte that's no letter becomes three.
+#[test]
+#[ignore = "takes long in a debug build"]
+fn attack_kindle_books_that_grow() {
+    let ampersands = packed_run(b'&', 49_000_000);
+    let mut head = vec![0u8; 16];
+    head[1] = 2;
+    head[8..10].copy_from_slice(&(ampersands.len() as u16).to_be_bytes());
+    let mut plain = joined(&[vec![head], ampersands].concat());
+    plain[60..68].copy_from_slice(b"TEXtREAd");
+
+    let no_letters = packed_run(0x80, 48_000_000);
+    let after = no_letters.len() + 1;
+    let long: usize = no_letters.iter().map(|r| (r.len() - 2) / 2 * 10 + 1).sum();
+    let tags = [[1, 1, 1, 0], [6, 2, 2, 0], [0, 0, 0, 1]];
+    let entry = [vec![0u8, 3], varint(0), varint(0), varint(long)].concat();
+    let tables = [table_top(&tags, 1, 0), entries(&[entry])];
+    let head = header(8, true, no_letters.len(), &[(248, after), (252, after)]);
+    let new = joined(&[vec![head], no_letters, tables.to_vec()].concat());
+
+    for (what, file) in [("49 MB of &", plain), ("48 MB of no letters", new)] {
+        let size = file.len();
+        measure(what, size, || {
+            let mut book = Kindle::open(Box::new(Cursor::new(file))).unwrap();
+            assert!(!book.chapter(0).unwrap().0.pages.is_empty(), "{what}");
+        });
+    }
+}
+
+/// Whoever has gone on doesn't wait for the parts that are still to come.
+#[test]
+fn a_book_thats_left_is_no_comic_and_reads_nothing() {
+    struct Counts(Book, usize);
+    impl Volume for Counts {
+        fn book(&self) -> &Book {
+            &self.0
+        }
+        fn begins(&mut self, _: usize, most: usize) -> Option<(html::Chapter, bool)> {
+            assert!(most < MOST_IN_A_PART, "only how a part begins");
+            self.1 += 1;
+            None
+        }
+        fn picture(&mut self, _: &str, _: usize) -> Option<Vec<u8>> {
+            None
+        }
+    }
+    let book = Book {
+        parts: vec![String::new(); 20],
+        ..Book::default()
+    };
+    let mut volume = Counts(book, 0);
+    let left = std::sync::atomic::AtomicBool::new(true);
+    assert!(!comic::is_one(&mut volume, &left) && volume.1 == 0);
+    assert!(!comic::is_one(&mut volume, &false.into()) && volume.1 > 0);
+}
+
+/// What doesn't fit ends at a whole letter, and the book says that there was more.
+#[test]
+fn a_fictionbook_ends_where_its_full() {
+    let words = "ü\"".repeat(6 << 20);
+    let text = format!(
+        "<FictionBook><body><section><p>{words}</p><p>later</p></section></body></FictionBook>"
+    );
+    let fb2 = Fb2::open(&text).unwrap();
+    assert!(fb2.book().more);
+    let whole = "<FictionBook><body><section><p>a \"b\" &amp; c</p></section></body></FictionBook>";
+    assert!(!Fb2::open(whole).unwrap().book().more);
+}

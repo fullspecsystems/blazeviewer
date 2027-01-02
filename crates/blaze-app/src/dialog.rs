@@ -102,6 +102,11 @@ pub enum DialogKind {
     /// what's typed, and Rename/Cancel. Rename surfaces as [`take_confirm_result`](DialogWindow::take_confirm_result)
     /// `Some(true)` with the name via [`take_submitted_name`](DialogWindow::take_submitted_name).
     NameFile,
+    /// A mapped drive that isn't connected (task #432, Windows), with Connect: [`crate::network_sheet`], seeded with
+    /// [`seed_network`](DialogWindow::seed_network). It surfaces as [`take_confirm_result`](DialogWindow::take_confirm_result).
+    NetworkDrive,
+    /// A field for the address of a folder on another computer (Linux), by the same sheet.
+    ConnectServer,
 }
 
 impl DialogKind {
@@ -652,6 +657,8 @@ pub struct DialogWindow {
     name_error: Option<String>,
     name_select: bool,
     submitted_name: Option<String>,
+    /// What a [`DialogKind::NetworkDrive`] or [`DialogKind::ConnectServer`] shows.
+    network: Option<crate::network_sheet::Sheet>,
 }
 
 /// The title bar's buttons. A dialog that can't be resized has only Close, as Windows' own
@@ -694,6 +701,8 @@ fn geometry(kind: DialogKind) -> (f64, f64, bool, String) {
         DialogKind::RenameQuestion | DialogKind::RenameInterrupted => {
             (500.0, 240.0, false, blaze_app_core::APP_NAME.to_string())
         }
+        DialogKind::NetworkDrive => (470.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
+        DialogKind::ConnectServer => (480.0, 225.0, false, "Connect to Server".to_string()),
         DialogKind::NameFile => (480.0, 200.0, false, "Rename".to_string()), // A touch taller than Loading for the extra current-folder line under the count.
     }
 }
@@ -709,6 +718,8 @@ pub(crate) fn dialog_shot(tab: &str) -> Option<(f64, f64, DialogKind)> {
         "open-elsewhere" => DialogKind::OpenElsewhere,
         "rename-question" => DialogKind::RenameQuestion,
         "rename-interrupted" => DialogKind::RenameInterrupted,
+        "network-drive" => DialogKind::NetworkDrive,
+        "connect-server" => DialogKind::ConnectServer,
         _ => return None,
     };
     let (w, mut h, ..) = geometry(kind);
@@ -898,6 +909,17 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
                                 Blaze Viewer can\u{2019}t show this file.\u{1f}Open in Microsoft Excel\u{1f}Show in File \
                                 Explorer\u{1f}Cancel";
             elsewhere_dialog(ctx, &sample(sample_words));
+        }
+        DialogKind::NetworkDrive | DialogKind::ConnectServer => {
+            use crate::network_sheet::{About, Sheet};
+            let about = match kind {
+                DialogKind::ConnectServer => About::Address,
+                _ => About::Drive {
+                    root: "P:\\".into(),
+                    at: sample(r"\\attic\photos"),
+                },
+            };
+            Sheet::new(about).ui(ctx);
         }
         DialogKind::RenameInterrupted => {
             let (title, text) = blaze_app_core::rename_words::interrupted(4, 12);
@@ -1162,6 +1184,7 @@ impl DialogWindow {
             },
             name_error: None,
             name_select: kind == DialogKind::NameFile,
+            network: None,
             submitted_name: None,
             archive_optout_polled: false,
             store_url: None,
@@ -1183,6 +1206,12 @@ impl DialogWindow {
 
     pub fn id(&self) -> WindowId {
         self.window.id()
+    }
+
+    /// Its own window, for a question of the system's that belongs to it.
+    #[cfg(windows)]
+    pub fn hwnd(&self) -> Option<isize> {
+        crate::hwnd_of(&self.window)
     }
 
     pub fn kind(&self) -> DialogKind {
@@ -1226,6 +1255,15 @@ impl DialogWindow {
     /// The caller pairs this with a `take_confirm_result()` of `Some(true)`.
     pub fn take_submitted_password(&mut self) -> Option<blaze_app_core::SecretString> {
         self.submitted_password.take()
+    }
+
+    pub fn seed_network(&mut self, sheet: crate::network_sheet::Sheet) {
+        self.network = Some(sheet);
+    }
+
+    /// The sheet for folders on other computers, to change what it says.
+    pub fn network(&mut self) -> Option<&mut crate::network_sheet::Sheet> {
+        self.network.as_mut()
     }
 
     pub fn seed_page(&mut self, deck: u64, count: usize) {
@@ -1531,6 +1569,7 @@ impl DialogWindow {
         let name_input = &mut self.name_input;
         let name_error = &mut self.name_error;
         let name_select = &mut self.name_select;
+        let network = &mut self.network;
         let mut full_output = ctx.run(raw_input, |ctx| match kind {
             DialogKind::About => {
                 refresh_about_logo(ctx, dark_ui, about_logo);
@@ -1636,6 +1675,9 @@ impl DialogWindow {
             }
             DialogKind::NameFile => {
                 confirm_click = name_dialog(ctx, name_input, name_error, name_select, take_focus);
+            }
+            DialogKind::NetworkDrive | DialogKind::ConnectServer => {
+                confirm_click = network.as_mut().and_then(|sheet| sheet.ui(ctx));
             }
         });
         if choice.is_some() {
@@ -2044,7 +2086,7 @@ fn about_ui(ui: &mut egui::Ui, logo: Option<&egui::TextureHandle>) {
 // Button gaps use `pbui::SPACE_3`; text-field padding `pbui::FIELD_MARGIN`; status
 // icons (lock/warning/trash) come tinted + placed from `pbui::icon`.
 const DIALOG_PAD: f32 = 22.0;
-const MSG_SIZE: f32 = 15.0;
+pub(crate) const MSG_SIZE: f32 = 15.0;
 /// Uniform inset of a dialog's bottom action bar — applied equally to the top (the
 /// divider), right, and bottom, **and** used as the gap between buttons. This is the one
 /// place dialog-button spacing is defined, so buttons always land balanced and no caller
@@ -2055,7 +2097,7 @@ const BTN_BAR_PAD: f32 = pbui::GAP;
 /// A panel frame filled to match the window background, inset by `DIALOG_PAD` on
 /// all sides. Used for both the content panel and the bottom button bar so their
 /// padding lines up.
-fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
+pub(crate) fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::default()
         .fill(ctx.style().visuals.panel_fill)
         .inner_margin(egui::Margin::same(DIALOG_PAD))
@@ -2066,7 +2108,7 @@ fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
 /// so they read `[Primary] [Cancel]` left-to-right) with a uniform [`BTN_BAR_PAD`] inset
 /// on the top (the divider), right, and bottom, **and** the same value as the gap between
 /// buttons (set via `item_spacing.x`). Callers just add buttons — no manual spacing.
-fn button_bar(ctx: &egui::Context, id: &'static str, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn button_bar(ctx: &egui::Context, id: &'static str, add: impl FnOnce(&mut egui::Ui)) {
     egui::TopBottomPanel::bottom(id)
         .frame(
             egui::Frame::default()

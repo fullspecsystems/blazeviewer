@@ -5948,6 +5948,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
         C::RevealPath(path) => E::RevealPath(path.to_string_lossy().into_owned()),
         C::AskOpenElsewhere(path) => E::AskOpenElsewhere(path.to_string_lossy().into_owned()),
         C::OpenElsewhere(path) => E::OpenElsewhere(path.to_string_lossy().into_owned()),
+        C::ConnectToServer => E::ConnectToServer,
         // The Live Photo's audio track (its companion .mov) — the host owns AVAudioPlayer.
         C::StartLiveAudio { path, at_secs } => {
             E::StartLiveAudio(path.to_string_lossy().into_owned(), at_secs)
@@ -7123,6 +7124,8 @@ mod ffi {
         AskOpenElsewhere(String),
         // They've said yes: open it with the program that was named.
         OpenElsewhere(String),
+        /// The sheet for a folder on another computer (task #432).
+        ConnectToServer,
         // Live Photo audio (path to the companion .mov, start offset in seconds).
         StartLiveAudio(String, f64),
         StopLiveAudio,

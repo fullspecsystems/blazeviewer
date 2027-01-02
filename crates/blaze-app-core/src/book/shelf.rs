@@ -61,7 +61,13 @@ pub(super) fn open_book(mut file: Box<dyn File>) -> Result<Opened, Trouble> {
     fictionbook(Got { bytes, cut })
 }
 
+/// A longer one is read alone: a folder of them has several workers, and each takes some hundred megabytes for a moment.
+const ALONE: usize = 8 << 20;
+
 fn fictionbook(got: Got) -> Result<Opened, Trouble> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let long = got.bytes.len() > ALONE;
+    let _one = long.then(|| ONE.lock().unwrap_or_else(|e| e.into_inner()));
     match got.cut {
         true => Err(Trouble::TooLarge),
         false => Ok(Box::new(Fb2::open(&decode(&got.bytes))?)),
@@ -163,8 +169,12 @@ impl Shelf {
         if shelf.is_none() {
             let file = open(input, off).ok_or(Trouble::Damaged)?;
             let mut volume = open_book(file)?;
+            let comic = super::comic::is_one(volume.as_mut(), off);
+            if off.load(Ordering::Relaxed) {
+                return Err(Trouble::Damaged);
+            }
             book = Some(Book {
-                comic: super::comic::is_one(volume.as_mut()),
+                comic,
                 ..volume.book().clone()
             });
             *shelf = Some(volume);

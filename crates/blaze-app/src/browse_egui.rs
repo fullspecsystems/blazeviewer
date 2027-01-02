@@ -135,6 +135,11 @@ impl Renaming {
 }
 
 impl EguiBrowse {
+    /// Another drive or share: the sidebar reads them with the next frame.
+    pub fn places_changed(&mut self) {
+        self.places_at = None;
+    }
+
     /// Tab in the address field: the chosen offer went in, and this is the field's text now.
     pub fn set_address_text(&mut self, text: String) {
         self.address_text = Some(text);
@@ -1178,6 +1183,14 @@ fn sidebar(
                     place_clicked(&resp.row, &place.path, on, events);
                     pin_menu(&resp.row, &place.path, pins.contains(&place.path), events);
                 }
+                // Last among the drives (task #432), and the same words as in the Go menu.
+                if title == "Drives" {
+                    let words = crate::menu::CONNECT_TO_SERVER;
+                    let resp = side_row(ui, p, Icon::Network, words, 0.0, false, None);
+                    if resp.row.clicked() {
+                        events.push(Event::ConnectToServer);
+                    }
+                }
             }
             let rows = core.browse_tree_rows();
             let above = core.browse_tree_above();
@@ -1359,7 +1372,7 @@ fn side_row(
 ) -> SideRow {
     let (cell, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), SIDE_ROW_H), Sense::hover());
-    let row = ui.interact(
+    let mut row = ui.interact(
         cell,
         ui.id().with(("side", name, indent as i32)),
         Sense::click(),
@@ -1414,12 +1427,14 @@ fn side_row(
     );
     let mut name_end = text.left();
     if text.width() > 0.0 {
-        let galley = ui.painter().layout(
-            name.to_string(),
-            FontId::proportional(TEXT),
-            p.text,
-            f32::INFINITY,
-        );
+        // One that's too long ends with an ellipsis, and the pointer shows all of it.
+        let format = egui::text::TextFormat::simple(FontId::proportional(TEXT), p.text);
+        let mut job = egui::text::LayoutJob::single_section(name.to_string(), format);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text.width());
+        let galley = ui.fonts(|f| f.layout_job(job));
+        if galley.elided {
+            row = row.on_hover_text(name);
+        }
         name_end = (text.left() + galley.size().x).min(text.right());
         ui.painter().with_clip_rect(text).galley(
             egui::pos2(text.left(), cell.center().y - galley.size().y / 2.0),

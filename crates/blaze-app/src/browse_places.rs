@@ -17,6 +17,9 @@ pub enum Kind {
     Drive,
     Removable,
     Network,
+    /// A network drive that Windows remembers and that isn't connected now (task #432). Nothing of it can be read.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Away,
     #[cfg_attr(not(windows), allow(dead_code))] // Linux doesn't say which drive that is
     Disc,
 }
@@ -38,6 +41,41 @@ pub fn drives() -> Vec<Place> {
     platform::drives()
 }
 
+/// Where a mapped drive that's away is, as Windows remembers it: `\\attic\photos`.
+#[cfg(windows)]
+pub fn address_of(root: &std::path::Path) -> Option<String> {
+    platform::address_of(root)
+}
+
+/// The drives there are, with what's known of the mapped ones: a connected one is called what its share is, and one that's only remembered is in the list as well, as
+/// away. `roots`: every letter that's taken, so a stick with a remembered drive's letter stays a stick. `leads_to`: where a connected one leads.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn with_mapped(
+    drives: Vec<Place>,
+    roots: &[String],
+    leads_to: impl Fn(&std::path::Path) -> Option<String>,
+    remembered: &[crate::network_drive::Mapped],
+) -> Vec<Place> {
+    let named = |mut place: Place| {
+        if let (Kind::Network, Some(at)) = (place.kind, leads_to(&place.path)) {
+            place.name = crate::network_drive::name(&at, &place.path.to_string_lossy());
+        }
+        place
+    };
+    let away = remembered
+        .iter()
+        .filter(|drive| !roots.contains(&drive.root));
+    let away = away.map(|drive| Place {
+        name: crate::network_drive::name(&drive.at, &drive.root),
+        path: PathBuf::from(&drive.root),
+        kind: Kind::Away,
+    });
+    let mut all: Vec<Place> = drives.into_iter().map(named).chain(away).collect();
+    // By letter, as File Explorer has them.
+    all.sort_by(|a, b| a.path.cmp(&b.path));
+    all
+}
+
 /// A drive came or went: what's in the drives is asked about again at the next look, not after a while.
 pub fn drives_changed() {
     platform::drives_changed();
@@ -51,7 +89,6 @@ pub fn wake_with(wake: impl Fn() + Send + Sync + 'static) {
     let _ = WAKE.set(Box::new(wake));
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn wake() {
     if let Some(wake) = WAKE.get() {
         wake();
@@ -138,23 +175,25 @@ mod platform {
         out
     }
 
-    pub fn drives() -> Vec<Place> {
+    /// Every letter that's taken: `C:\`.
+    fn roots() -> Vec<String> {
         let mut buf = vec![0u16; 512];
         // SAFETY: a buffer the call fills with the drives' roots, each ending in a nul.
         let n = unsafe { GetLogicalDriveStringsW(Some(&mut buf)) } as usize;
-        if n == 0 || n > buf.len() {
-            return Vec::new();
-        }
-        let mut roots = Vec::new();
-        let listed = buf[..n]
-            .split(|&c| c == 0)
-            .filter(|s| !s.is_empty())
+        // None, if it would need a larger one.
+        let all = buf.get(..n).unwrap_or_default().split(|&c| c == 0);
+        let all = all.filter(|root| !root.is_empty());
+        all.map(String::from_utf16_lossy).collect()
+    }
+
+    pub fn drives() -> Vec<Place> {
+        let roots = roots();
+        let listed: Vec<Place> = roots
+            .iter()
             .filter_map(|root| {
-                let root = String::from_utf16_lossy(root);
-                roots.push(root.clone());
                 // The kind of drive, as the survey's thread asked it: a drive isn't listed before it's known, which takes
                 // a moment at the first look.
-                let kind = survey::kind(&root)?;
+                let kind = survey::kind(root)?;
                 let letter = root.trim_end_matches('\\').to_string();
                 let (words, kind) = match kind {
                     DRIVE_FIXED => ("Local Disk", Kind::Drive),
@@ -165,7 +204,7 @@ mod platform {
                 };
                 // What's in it, as far as the survey knows. A slot or a disc drive with nothing in it isn't listed, as
                 // File Explorer hides empty drives (JD: "This PC shows C: and D: and nothing else").
-                let seen = survey::seen(&root);
+                let seen = survey::seen(root);
                 if matches!(kind, Kind::Removable | Kind::Disc) && !matches!(seen, Some(Some(_))) {
                     return None;
                 }
@@ -181,7 +220,14 @@ mod platform {
             })
             .collect();
         survey::ask_soon(&roots);
-        listed
+        let leads_to = |root: &std::path::Path| survey::leads_to(&root.to_string_lossy());
+        super::with_mapped(listed, &roots, leads_to, &survey::remembered())
+    }
+
+    pub fn address_of(root: &std::path::Path) -> Option<String> {
+        let root = root.to_string_lossy();
+        let all = survey::remembered();
+        all.into_iter().find(|d| d.root == root).map(|d| d.at)
     }
 
     pub fn drives_version() -> u64 {
@@ -190,11 +236,14 @@ mod platform {
 
     pub fn drives_changed() {
         survey::forget_when();
+        survey::ask_soon(&roots());
     }
 
     /// What's in each drive, and its name, asked on a thread of its own: never by the thread that draws (a card reader or
-    /// a disc drive can take a while to say it's empty). Network drives aren't asked, so that none is woken for a name.
+    /// a disc drive can take a while to say it's empty). Network drives aren't asked, so that none is woken for a name: where they lead, connected or only remembered,
+    /// Windows has in its own notes (task #432).
     mod survey {
+        use crate::network_drive::{self, Mapped};
         use std::collections::HashMap;
         use std::sync::Mutex;
         use std::time::{Duration, Instant};
@@ -214,8 +263,14 @@ mod platform {
             seen: HashMap<String, Option<String>>,
             /// By root: the kind of drive (`GetDriveTypeW`).
             kinds: HashMap<String, u32>,
+            /// By root: where a connected network drive leads.
+            leads: HashMap<String, String>,
+            /// The mapped drives that Windows remembers, connected or not.
+            remembered: Vec<Mapped>,
             version: u64,
             asking: bool,
+            /// Something changed while it was asked, so what it hears may be old.
+            again: bool,
             asked: Option<Instant>,
         }
 
@@ -234,11 +289,23 @@ mod platform {
             s.as_ref()?.seen.get(root).cloned()
         }
 
+        pub fn leads_to(root: &str) -> Option<String> {
+            let s = SURVEY.lock().ok()?;
+            s.as_ref()?.leads.get(root).cloned()
+        }
+
+        pub fn remembered() -> Vec<Mapped> {
+            let s = SURVEY.lock().ok();
+            let s = s.as_ref().and_then(|s| s.as_ref());
+            s.map(|s| s.remembered.clone()).unwrap_or_default()
+        }
+
         /// Asked again at the next look.
         pub fn forget_when() {
             if let Ok(mut s) = SURVEY.lock() {
                 if let Some(s) = s.as_mut() {
                     s.asked = None;
+                    s.again = s.asking;
                 }
             }
         }
@@ -280,20 +347,35 @@ mod platform {
                         .filter(|(_, kind)| **kind != super::DRIVE_REMOTE)
                         .map(|(root, _)| (root.clone(), label_of(root)))
                         .collect();
-                    let mut learnt = false;
+                    let leads: HashMap<String, String> = kinds
+                        .iter()
+                        .filter(|(_, kind)| **kind == super::DRIVE_REMOTE)
+                        .filter_map(|(root, _)| {
+                            Some((root.clone(), network_drive::leads_to(root)?))
+                        })
+                        .collect();
+                    let remembered = network_drive::remembered();
+                    let (mut learnt, mut again) = (false, false);
                     if let Ok(mut s) = SURVEY.lock() {
                         let s = s.get_or_insert_with(Survey::default);
-                        if s.seen != seen || s.kinds != kinds {
+                        let before = (&s.seen, &s.kinds, &s.leads, &s.remembered);
+                        if before != (&seen, &kinds, &leads, &remembered) {
                             s.seen = seen;
                             s.kinds = kinds;
+                            s.leads = leads;
+                            s.remembered = remembered;
                             s.version += 1;
                             learnt = true;
                         }
                         s.asking = false;
-                        s.asked = Some(Instant::now());
+                        again = std::mem::take(&mut s.again);
+                        s.asked = (!again).then(Instant::now);
                     }
                     if learnt {
                         crate::browse_places::wake();
+                    }
+                    if again {
+                        ask_soon(&super::roots());
                     }
                 });
             if started.is_err() {
@@ -350,16 +432,110 @@ mod platform {
         super::user_dirs(&dirs, &home)
     }
 
-    pub fn drives_changed() {}
-
-    /// Nothing is asked on a thread here: the mounts are read as they are.
-    pub fn drives_version() -> u64 {
-        0
+    pub fn drives_changed() {
+        shares::forget_when();
     }
 
+    pub fn drives_version() -> u64 {
+        shares::version()
+    }
+
+    /// The mounts are read as they are, which asks no drive.
     pub fn drives() -> Vec<Place> {
         let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-        super::mounted(&mounts)
+        let mut all = super::mounted(&mounts);
+        all.extend(shares::connected(super::shares_folder(&mounts)));
+        all
+    }
+
+    /// What the desktop's file manager has connected (task #432). GNOME's and its relatives have one mount for all of it, with a folder for each share, so that folder
+    /// is listed, on a thread: the program behind it can be busy with a server that doesn't answer.
+    mod shares {
+        use super::super::{share, Place};
+        use std::path::{Path, PathBuf};
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+
+        struct Shares {
+            found: Vec<Place>,
+            version: u64,
+            asking: bool,
+            asked: Option<Instant>,
+        }
+
+        static SHARES: Mutex<Shares> = Mutex::new(Shares {
+            found: Vec::new(),
+            version: 0,
+            asking: false,
+            asked: None,
+        });
+
+        const AGAIN: Duration = Duration::from_secs(3);
+
+        pub fn version() -> u64 {
+            SHARES.lock().map_or(0, |s| s.version)
+        }
+
+        pub fn forget_when() {
+            if let Ok(mut s) = SHARES.lock() {
+                s.asked = None;
+            }
+        }
+
+        /// As they were at the last look. The next one begins now, if that's a while ago.
+        pub fn connected(folder: Option<PathBuf>) -> Vec<Place> {
+            let Ok(mut s) = SHARES.lock() else {
+                return Vec::new();
+            };
+            let Some(folder) = folder else {
+                return Vec::new();
+            };
+            if !s.asking && s.asked.is_none_or(|at| at.elapsed() >= AGAIN) {
+                let thread = std::thread::Builder::new().name("share-survey".into());
+                s.asking = thread.spawn(move || look(&folder)).is_ok();
+            }
+            s.found.clone()
+        }
+
+        fn look(folder: &Path) {
+            let found = listed(folder);
+            let Ok(mut s) = SHARES.lock() else {
+                return;
+            };
+            (s.asking, s.asked) = (false, Some(Instant::now()));
+            if s.found != found {
+                s.found = found;
+                s.version += 1;
+                drop(s);
+                crate::browse_places::wake();
+            }
+        }
+
+        pub(super) fn listed(folder: &Path) -> Vec<Place> {
+            let all = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            let mut found: Vec<Place> = all.filter_map(|e| share(&e.path())).collect();
+            found.sort_by(|a, b| a.name.cmp(&b.name));
+            found
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn the_shares_in_the_file_managers_folder_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "smb-share:server=attic,share=photos",
+            "smb-share:server=attic,share=2024%20may",
+            "mtp:host=phone",
+        ] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let names: Vec<_> = shares::listed(dir.path())
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["2024 may on attic", "photos on attic"]);
+        assert!(shares::listed(&dir.path().join("gone")).is_empty());
     }
 }
 
@@ -394,6 +570,43 @@ fn user_dirs(text: &str, home: &std::path::Path) -> Vec<Place> {
         }
     }
     out
+}
+
+/// The folder with a folder for each share that GNOME's file manager and its relatives have connected, if they're running: `/run/user/1000/gvfs`.
+#[cfg_attr(windows, allow(dead_code))]
+fn shares_folder(table: &str) -> Option<PathBuf> {
+    let mut lines = table.lines().map(|l| l.split_whitespace().skip(1));
+    lines.find_map(|mut l| {
+        let at = l.next()?;
+        (l.next()? == "fuse.gvfsd-fuse").then(|| PathBuf::from(at))
+    })
+}
+
+/// A connected share, from the name its folder has there, such as `smb-share:server=attic,share=photos`. It's called what Files calls it. Phones and cameras, which are
+/// there as well, aren't shares.
+#[cfg_attr(windows, allow(dead_code))]
+fn share(path: &std::path::Path) -> Option<Place> {
+    let (kind, rest) = path.file_name()?.to_str()?.split_once(':')?;
+    let value = |key: &str| {
+        let mut all = rest.split(',').filter_map(|part| part.split_once('='));
+        all.find(|(k, _)| *k == key).map(|(_, v)| v)
+    };
+    let name = match kind {
+        "smb-share" => {
+            let address = format!("smb://{}/{}", value("server")?, value("share")?);
+            let place = blaze_app_core::network_place::read(&address).ok()?;
+            format!("{} on {}", place.share()?, place.server)
+        }
+        "sftp" | "ftp" | "ftps" | "dav" | "davs" | "nfs" | "afp-volume" => {
+            value("host").or_else(|| value("volume"))?.to_string()
+        }
+        _ => return None,
+    };
+    Some(Place {
+        name,
+        path: path.to_path_buf(),
+        kind: Kind::Network,
+    })
 }
 
 /// The drives in a mount table: the file system, and what's mounted where removable and network drives go.
@@ -495,6 +708,79 @@ XDG_TEMPLATES_DIR="$HOME/Templates"
                 ("Musik".to_string(), home.join("Musik")),
             ],
             "Documents isn't named, and Videos is the home itself: neither is listed"
+        );
+    }
+
+    /// GNOME's Files and its relatives (task #432): one mount for all shares, and a folder in it for each.
+    #[test]
+    fn a_share_the_file_manager_has_connected_is_called_what_it_calls_it() {
+        let table = "proc /proc proc rw 0 0\ngvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse rw,nosuid,user_id=1000 0 0\n";
+        let folder = Path::new("/run/user/1000/gvfs");
+        assert_eq!(shares_folder(table).as_deref(), Some(folder));
+        assert_eq!(shares_folder("/dev/sda1 / ext4 rw 0 0"), None);
+        assert!(mounted(table).is_empty(), "the mount itself is no drive");
+        for (at, name) in [
+            (
+                "smb-share:server=attic,share=photos",
+                Some("photos on attic"),
+            ),
+            (
+                "smb-share:port=4450,server=attic.local,share=my%20photos,user=robin",
+                Some("my photos on attic.local"),
+            ),
+            ("sftp:host=attic,user=robin", Some("attic")),
+            (
+                "dav:host=attic,port=8123,ssl=false,prefix=%2Fphotos",
+                Some("attic"),
+            ),
+            ("mtp:host=Some_Phone", None),
+            ("smb-share:server=attic", None),
+            ("photos", None),
+        ] {
+            let got = share(&folder.join(at));
+            assert_eq!(got.as_ref().map(|p| p.name.as_str()), name, "{at}");
+            assert!(got.is_none_or(|p| p.kind == Kind::Network && p.path == folder.join(at)));
+        }
+    }
+
+    /// A mapped drive is called what its share is, and keeps its name and its place when it's away (task #432). Until now it was gone from the sidebar then.
+    #[test]
+    fn a_mapped_drive_thats_away_stays_in_the_list() {
+        let drive = |root: &str, name: &str, kind| Place {
+            name: name.into(),
+            path: PathBuf::from(root),
+            kind,
+        };
+        let mapped = |root: &str, at: &str| crate::network_drive::Mapped {
+            root: root.into(),
+            at: at.into(),
+        };
+        let there = vec![
+            drive("C:\\", "Local Disk (C:)", Kind::Drive),
+            drive("E:\\", "STICK (E:)", Kind::Removable),
+            drive("Q:\\", "Network Drive (Q:)", Kind::Network),
+            drive("Z:\\", "Network Drive (Z:)", Kind::Network),
+        ];
+        // D: is a card reader without a card, which isn't listed.
+        let roots = ["C:\\", "D:\\", "E:\\", "Q:\\", "Z:\\"].map(String::from);
+        let leads_to = |root: &Path| (root == Path::new("Q:\\")).then(|| r"\\attic\music".into());
+        let remembered = [
+            mapped("Q:\\", r"\\attic\music"),
+            mapped("P:\\", r"\\attic\photos"),
+            mapped("D:\\", r"\\attic\cards"),
+            mapped("E:\\", r"\\attic\old"),
+        ];
+        let got = with_mapped(there, &roots, leads_to, &remembered);
+        let got: Vec<_> = got.iter().map(|p| (&*p.name, p.kind)).collect();
+        assert_eq!(
+            got,
+            [
+                ("Local Disk (C:)", Kind::Drive),
+                ("STICK (E:)", Kind::Removable),
+                ("photos (P:)", Kind::Away),
+                ("music (Q:)", Kind::Network),
+                ("Network Drive (Z:)", Kind::Network),
+            ]
         );
     }
 

@@ -39,6 +39,10 @@ use crate::video::VideoInput;
 /// our original allocation).
 const AVIO_BUF_SIZE: usize = 32 * 1024;
 
+/// The formats that a film is read as, whatever it's called. FFmpeg goes by what's in a file, and it knows lists, too (`concat`, `hls`, `vobsub` and others): a few lines of text
+/// that name other files, which it would open then, from anywhere on the disk or from a share. None of these does that. The last two are for the subtitles inside an AVI.
+pub(crate) const FILMS: &std::ffi::CStr = c"matroska,webm,mov,mp4,avi,asf,mpeg,mpegts,mpegvideo,m4v,flv,live_flv,rm,ogg,h264,hevc,dv,mxf,ivf,mp3,aac,ac3,eac3,flac,wav,aiff,srt,ass";
+
 /// Watchdog ceiling for the open + stream-info probe. Local files and RAM bytes
 /// resolve in milliseconds; only a hostile/corrupt container hits this.
 const OPEN_DEADLINE: Duration = Duration::from_secs(20);
@@ -398,7 +402,7 @@ impl<'a> FfInput<'a> {
         }
     }
 
-    /// Allocate + open the format context (no stream-info probe yet). On error,
+    /// Allocate + open the format context (no stream-info probe yet), in one of the [`FILMS`]. On error,
     /// every C allocation made here is already freed.
     unsafe fn open_raw(
         input: &VideoInput,
@@ -501,12 +505,11 @@ impl<'a> FfInput<'a> {
         };
 
         let mut ps_mut = ps;
-        let rc = ffi::avformat_open_input(
-            &mut ps_mut,
-            url.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-        );
+        let mut opts: *mut ffi::AVDictionary = std::ptr::null_mut();
+        let formats = FILMS.as_ptr();
+        ffi::av_dict_set(&mut opts, c"format_whitelist".as_ptr(), formats, 0);
+        let rc = ffi::avformat_open_input(&mut ps_mut, url.as_ptr(), std::ptr::null(), &mut opts);
+        ffi::av_dict_free(&mut opts);
         if rc < 0 {
             // On failure avformat_open_input has already freed the context;
             // the custom AVIO pieces are ours to free.
@@ -901,6 +904,29 @@ mod tests {
             by_path.ctx().streams().count(),
             by_bytes.ctx().streams().count()
         );
+    }
+
+    /// A text with a film's ending names another file, and nobody opens that one: not beside it, and not from an archive.
+    #[test]
+    fn a_film_that_names_another_file_opens_nothing() {
+        let dir = std::env::temp_dir().join(format!("blaze-film-lists-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = dir.join("other.mp4");
+        std::fs::write(&other, &*fixture_bytes()).unwrap();
+        let list = "ffconcat version 1.0\nfile other.mp4\n";
+        let playlist = format!("#EXTM3U\n#EXTINF:1,\n{}\n", other.display());
+        for (text, kind) in [(list, "concat"), (&*playlist, "hls")] {
+            for name in ["film.flv", "film.rm", "film.mkv", "film.mp4", "film.avi"] {
+                let path = dir.join(name);
+                std::fs::write(&path, text).unwrap();
+                let (data, name) = (Arc::new(text.as_bytes().to_vec()), name.to_string());
+                for input in [VideoInput::Path(path), VideoInput::Bytes { data, name }] {
+                    assert!(FfInput::open(&input, None).is_err(), "{kind}");
+                    assert!(FfInput::open_playback(&input, None).is_err(), "{kind}");
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Garbage bytes must fail with an error — not hang (the watchdog covers the
