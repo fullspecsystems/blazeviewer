@@ -71,6 +71,7 @@ mod rar4;
 mod rar_crypt;
 mod raw_bin;
 mod shared;
+mod stuffit;
 mod tar_source;
 
 #[cfg(feature = "fuzz-internals")]
@@ -82,6 +83,8 @@ pub use rar::RarSource;
 #[cfg(feature = "fuzz-internals")]
 pub use rar4::fuzz as rar4_fuzz;
 pub use raw_bin::{RawBin, RawSong};
+pub use stuffit::fuzz as stuffit_fuzz;
+pub use stuffit::SitSource;
 #[cfg(feature = "fuzz-internals")]
 pub use tar_source::fuzz;
 pub use tar_source::TarSource;

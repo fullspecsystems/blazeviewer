@@ -1,0 +1,879 @@
+//! StuffIt archives as a playlist (task #423): how files were passed around for the classic Mac. The reading is
+//! `blaze-sit`'s. This is the door: which entries are items, what they're called, and what one may cost.
+//!
+//! - **Opening reads headers and no fork.** Every fork is packed by itself, so a picture in the middle of an archive
+//!   costs its own fork and nothing else: the file is opened, one fork is read and unpacked.
+//! - **The data fork is the file.** A resource fork isn't shown, and an entry that has nothing else is no item.
+//! - **A Mac's type says what a file is** where its name doesn't: `PICT`, `JPEG`, `GIFf`, `TEXT`. Old Mac files rarely
+//!   have an ending, and everything here goes by a name's ending, so such a file gets the one its type stands for:
+//!   `Sunset` of the type `PICT` is `Sunset.pict`.
+//! - **No name becomes a path.** A `/` in a Mac's file name turns into `:`, as the Mac itself showed it from the other
+//!   side, so that only the archive's own folders are folders here.
+//! - **BinHex** (`.hqx`) has no way to its middle, so it's unwrapped into memory, with the budget as its limit. What's
+//!   inside is an archive, or one plain file, which is then an archive of one.
+//! - An entry that's locked, or packed in a way that isn't read, is an item all the same, and says why in one sentence
+//!   in place of its picture.
+//! - **An entry has a ceiling**, the same as in every other archive ([`crate::entry_ceiling`]): one that says it's
+//!   larger is passed over, and what comes out of a fork is counted while it comes out. A header of a few bytes can ask
+//!   for a gigabyte, and whether it gets one is decided here.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use blaze_sit::{Archive, Fork, Limits, Why};
+
+use crate::{out_of_range, ItemSource, OpenError, OpenProgress};
+
+/// What an archive says that has nothing but resource forks: fonts, programs, sounds of the old system.
+pub const ONLY_RESOURCES: &str =
+    "This archive only holds parts of Mac files that Blaze can't show.";
+
+/// The most that a BinHex file may hold when somebody only wants to know what's in it.
+pub(crate) const TO_LIST: u64 = 256 << 20;
+
+/// BinHex is text, a third longer than what it holds, with lines that mail added. A file so much longer than the budget
+/// isn't read at all.
+const BINHEX_SLACK: u64 = 1 << 20;
+
+/// Where a file's bytes are.
+enum From {
+    /// A data fork of the archive.
+    Fork(Fork),
+    /// Everything that was inside BinHex: it was one plain file.
+    Held,
+}
+
+struct SitFile {
+    /// Its folders and its name, joined by `/`.
+    name: String,
+    size: u64,
+    from: From,
+}
+
+/// A StuffIt archive as an [`ItemSource`]. See the module docs.
+pub struct SitSource {
+    path: PathBuf,
+    /// What was inside BinHex, in memory. `None`: the archive is the file itself.
+    held: Option<Arc<Vec<u8>>>,
+    /// `None` for the one plain file that was inside BinHex.
+    archive: Option<Archive>,
+    /// Every file with a data fork, the last of two with one name, sorted by name.
+    files: Vec<SitFile>,
+    /// Item index → `files` index.
+    items: Vec<usize>,
+    limits: Limits,
+    passwords: std::sync::OnceLock<Arc<dyn crate::DocumentPasswords>>,
+    shared: crate::shared::Shared,
+}
+
+/// One name of a Mac's file or folder, as a part of a path here. A `/` can't stay, or the name would be two folders
+/// deep. A name that is `.` or `..` means something to every program that gets hold of it, so it gets a sign too.
+fn part(name: &str) -> String {
+    let name = name.replace('/', ":");
+    match name.as_str() {
+        "" => "_".into(),
+        "." | ".." => format!("{name}_"),
+        _ => name,
+    }
+}
+
+/// A file's name with the ending its Mac type stands for, where its own ending is none that Blaze knows.
+fn by_type(
+    name: String,
+    ending: Option<&'static str>,
+    is_supported: &impl Fn(&str) -> bool,
+) -> String {
+    match ending {
+        Some(ending) if is_supported(ending) && !crate::archive_item(&name, is_supported) => {
+            format!("{name}.{ending}")
+        }
+        _ => name,
+    }
+}
+
+/// The name of the one file that was inside BinHex, which is as much a stranger's as any other.
+fn lone_name(name: &str) -> String {
+    let name = part(name);
+    match crate::tar_source::sane_name(&name) {
+        true => name,
+        false => "file".into(),
+    }
+}
+
+fn io_of(why: Why) -> io::Error {
+    let kind = match why {
+        Why::Locked => io::ErrorKind::PermissionDenied,
+        Why::Method(_) => io::ErrorKind::Unsupported,
+        Why::TooLarge => io::ErrorKind::OutOfMemory,
+        Why::Damaged(_) => io::ErrorKind::InvalidData,
+        Why::Unreadable(kind) => kind,
+    };
+    io::Error::new(kind, why.to_string())
+}
+
+impl SitSource {
+    /// All files in there, also those that aren't items.
+    pub(crate) fn listed(self) -> impl Iterator<Item = (String, u64)> {
+        self.files.into_iter().map(|f| (f.name, f.size))
+    }
+
+    /// Opens `path`: a StuffIt archive by itself, inside MacBinary, or inside BinHex. `is_supported` is asked about an
+    /// entry's ending (the app's pictures, films, sound and text). `budget` is the most that one entry may unpack to,
+    /// and the most that a BinHex file may hold.
+    pub fn open(
+        path: impl Into<PathBuf>,
+        is_supported: impl Fn(&str) -> bool,
+        progress: Option<&OpenProgress>,
+        budget: u64,
+    ) -> Result<Self, OpenError> {
+        let path = path.into();
+        let mut file = File::open(&path)?;
+        let length = file.metadata()?.len();
+        // What one entry may have, as for every other kind of archive: never more than the budget, and never more than
+        // any entry may have. Each item has its own ceiling below that, by its name (`crate::entry_ceiling`).
+        let most = budget.min(crate::MAX_ENTRY_BYTES);
+        let limits = Limits {
+            max_packed: most,
+            max_unpacked: most,
+            ..Limits::default()
+        };
+        let cancelled = || progress.is_some_and(|p| p.is_cancelled());
+        let mut head = [0u8; 8192];
+        let got = read_up_to(&mut file, &mut head)?;
+        let mut held = None;
+        let mut lone = None;
+        let archive = if blaze_sit::is_binhex(&head[..got]) {
+            if length > budget.saturating_mul(2).saturating_add(BINHEX_SLACK) {
+                return Err(OpenError::TooLarge {
+                    needed: length / 4 * 3,
+                    budget,
+                });
+            }
+            let mut text = Vec::new();
+            file.seek(SeekFrom::Start(0))?;
+            file.take(length).read_to_end(&mut text)?;
+            if cancelled() {
+                return Err(OpenError::Cancelled);
+            }
+            let inside = blaze_sit::from_binhex(&text, budget).map_err(|why| match why {
+                Why::TooLarge => OpenError::TooLarge {
+                    needed: length / 4 * 3,
+                    budget,
+                },
+                why => OpenError::Corrupt(why.to_string()),
+            })?;
+            drop(text);
+            let listed = blaze_sit::list_unwrapped(&inside, &limits);
+            let archive = match listed {
+                Ok(archive) => Some(archive),
+                // Not an archive: the one file that somebody sent.
+                Err(blaze_sit::Error::NotStuffIt) => {
+                    lone = Some((lone_name(&inside.name), inside.kind));
+                    None
+                }
+                Err(blaze_sit::Error::Unreadable(kind)) => return Err(OpenError::Io(kind.into())),
+                Err(other) => return Err(OpenError::Unsupported(other.to_string())),
+            };
+            held = Some(Arc::new(inside.data));
+            archive
+        } else {
+            match blaze_sit::list(&mut BufReader::new(file), &limits) {
+                Ok(archive) => Some(archive),
+                Err(blaze_sit::Error::NotStuffIt) => {
+                    return Err(OpenError::Corrupt("This isn't a StuffIt archive.".into()))
+                }
+                Err(blaze_sit::Error::Unreadable(kind)) => return Err(OpenError::Io(kind.into())),
+                Err(other) => return Err(OpenError::Unsupported(other.to_string())),
+            }
+        };
+        if cancelled() {
+            return Err(OpenError::Cancelled);
+        }
+        Self::of(path, held, archive, lone, &is_supported, limits)
+    }
+
+    /// The playlist of what was listed: which entries are files to show, and what they're called.
+    fn of(
+        path: PathBuf,
+        held: Option<Arc<Vec<u8>>>,
+        archive: Option<Archive>,
+        lone: Option<(String, [u8; 4])>,
+        is_supported: &impl Fn(&str) -> bool,
+        limits: Limits,
+    ) -> Result<Self, OpenError> {
+        let mut files: Vec<SitFile> = Vec::new();
+        let mut only_resources = 0usize;
+        if let Some((name, kind)) = lone {
+            let size = held.as_ref().map_or(0, |bytes| bytes.len() as u64);
+            files.push(SitFile {
+                name: by_type(name, blaze_oldmac::ending_of_type(kind), is_supported),
+                size,
+                from: From::Held,
+            });
+        }
+        if let Some(archive) = &archive {
+            // The last of two with one name, as for the other archives. On a Mac two files in a folder can't have one.
+            let mut place: HashMap<String, usize> = HashMap::new();
+            for (i, entry) in archive.entries.iter().enumerate() {
+                if entry.is_folder {
+                    continue;
+                }
+                if entry.data.is_empty() {
+                    only_resources += usize::from(!entry.resource.is_empty());
+                    continue;
+                }
+                let mut parts: Vec<String> = archive.folders_of(i).into_iter().map(part).collect();
+                parts.push(part(&entry.name));
+                let name = parts.join("/");
+                if !crate::tar_source::sane_name(&name) {
+                    continue;
+                }
+                let name = by_type(name, entry.ending_by_type(), is_supported);
+                let listed = SitFile {
+                    name: name.clone(),
+                    size: entry.data.unpacked,
+                    from: From::Fork(entry.data),
+                };
+                match place.get(&name) {
+                    Some(&at) => files[at] = listed,
+                    None => {
+                        place.insert(name, files.len());
+                        files.push(listed);
+                    }
+                }
+            }
+        }
+        if files.is_empty() && only_resources > 0 {
+            return Err(OpenError::Unsupported(ONLY_RESOURCES.into()));
+        }
+        files.sort_by(|a, b| crate::order::entry_cmp(&a.name, &b.name));
+        // An entry that's larger than its kind can be is passed over, as in every archive: it could never be shown, and
+        // a few bytes mustn't get a gigabyte unpacked to find that out.
+        let fits =
+            |file: &SitFile| file.size <= crate::entry_ceiling(&file.name).min(limits.max_unpacked);
+        let items = (0..files.len())
+            .filter(|&j| crate::archive_item(&files[j].name, is_supported) && fits(&files[j]))
+            .collect();
+        Ok(Self {
+            path,
+            held,
+            archive,
+            files,
+            items,
+            limits,
+            passwords: Default::default(),
+            shared: Default::default(),
+        })
+    }
+
+    fn read(&self, file: &SitFile) -> io::Result<Vec<u8>> {
+        let fork = match &file.from {
+            From::Held => return Ok(self.held.as_deref().cloned().unwrap_or_default()),
+            From::Fork(fork) => fork,
+        };
+        let archive = self.archive.as_ref().ok_or_else(out_of_range)?;
+        fork.can_be_read(&self.limits).map_err(io_of)?;
+        let unpacked = match &self.held {
+            Some(bytes) => {
+                blaze_sit::read(&mut Cursor::new(&bytes[..]), archive, fork, &self.limits)
+            }
+            None => blaze_sit::read(
+                &mut BufReader::new(File::open(&self.path)?),
+                archive,
+                fork,
+                &self.limits,
+            ),
+        }
+        .map_err(io_of)?;
+        match unpacked.whole {
+            true => Ok(unpacked.bytes),
+            // What came out isn't what went in, and a picture of it would be of something else.
+            false => Err(io_of(Why::Damaged("its sum doesn't match"))),
+        }
+    }
+
+    /// The beginning of a file. One that's stored as it is needs no more than that read from the disk.
+    fn beginning(&self, file: &SitFile, most: usize) -> io::Result<Vec<u8>> {
+        if let (From::Fork(fork), None, Some(archive)) = (&file.from, &self.held, &self.archive) {
+            if fork.method == 0 && !fork.locked {
+                let mut from = File::open(&self.path)?;
+                from.seek(SeekFrom::Start(archive.start.saturating_add(fork.offset)))?;
+                let mut bytes = Vec::new();
+                from.take(fork.packed.min(most as u64))
+                    .read_to_end(&mut bytes)?;
+                return Ok(bytes);
+            }
+        }
+        let mut bytes = self.read(file)?;
+        bytes.truncate(most);
+        Ok(bytes)
+    }
+}
+
+fn read_up_to(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match file.read(&mut buffer[filled..]) {
+            Ok(0) => break,
+            Ok(count) => filled += count,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
+}
+
+impl ItemSource for SitSource {
+    fn document_passwords(
+        &self,
+    ) -> Option<&std::sync::OnceLock<Arc<dyn crate::DocumentPasswords>>> {
+        Some(&self.passwords)
+    }
+
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn name(&self, i: usize) -> &str {
+        self.items
+            .get(i)
+            .map_or("", |&j| self.files[j].name.as_str())
+    }
+
+    fn container(&self) -> Option<&Path> {
+        Some(&self.path)
+    }
+
+    fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
+        let &j = self.items.get(i).ok_or_else(out_of_range)?;
+        self.read(&self.files[j])
+    }
+
+    /// Only what was inside BinHex.
+    fn in_ram(&self, _i: usize) -> bool {
+        self.held.is_some()
+    }
+
+    fn bytes_prefix(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
+        let &j = self.items.get(i).ok_or_else(out_of_range)?;
+        self.beginning(&self.files[j], max)
+    }
+
+    fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
+        let &j = self.items.get(i).ok_or_else(out_of_range)?;
+        self.shared.get(i, || self.read(&self.files[j]))
+    }
+
+    fn size_hint(&self, i: usize) -> Option<u64> {
+        self.items.get(i).map(|&j| self.files[j].size)
+    }
+
+    /// Every file in the archive, as for ZIP and plain tar: the listing is the archive's own.
+    fn sibling_names(&self, i: usize) -> Vec<String> {
+        if i >= self.items.len() {
+            return Vec::new();
+        }
+        self.files.iter().map(|f| f.name.clone()).collect()
+    }
+}
+
+/// For the fuzzer (`fuzz_targets/sit_open.rs`): any bytes as an archive, opened as the app opens one and every item
+/// read. The budget is what counts here, as it's this door that sets it.
+pub mod fuzz {
+    use super::*;
+
+    const BUDGET: u64 = 1 << 20;
+
+    pub fn sit_open(data: &[u8]) {
+        let limits = Limits {
+            max_entries: 4096,
+            max_depth: 32,
+            max_packed: BUDGET,
+            max_unpacked: BUDGET,
+        };
+        let all = |_: &str| true;
+        let (mut held, mut lone) = (Some(Arc::new(data.to_vec())), None);
+        let archive = if blaze_sit::is_binhex(&data[..data.len().min(8192)]) {
+            let Ok(inside) = blaze_sit::from_binhex(data, BUDGET) else {
+                return;
+            };
+            assert!(inside.data.len() as u64 <= BUDGET);
+            let archive = match blaze_sit::list_unwrapped(&inside, &limits) {
+                Ok(archive) => Some(archive),
+                Err(blaze_sit::Error::NotStuffIt) => {
+                    lone = Some((lone_name(&inside.name), inside.kind));
+                    None
+                }
+                Err(_) => return,
+            };
+            held = Some(Arc::new(inside.data));
+            archive
+        } else {
+            match blaze_sit::list(&mut Cursor::new(data), &limits) {
+                Ok(archive) => Some(archive),
+                Err(_) => return,
+            }
+        };
+        let Ok(source) = SitSource::of(PathBuf::new(), held, archive, lone, &all, limits) else {
+            return;
+        };
+        for i in 0..source.len() {
+            let name = source.name(i);
+            assert!(crate::tar_source::sane_name(name), "{name:?}");
+            if let Ok(bytes) = source.bytes(i) {
+                assert!(bytes.len() as u64 <= BUDGET);
+                assert_eq!(Some(bytes.len() as u64), source.size_hint(i));
+            }
+            if let Ok(beginning) = source.bytes_prefix(i, 64) {
+                assert!(beginning.len() <= 64);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // From Rach's `make-sit.py`: small archives made for tests, each file in them a notebook's page of 209 bytes.
+    const FOLDERS: &[u8] = include_bytes!("../tests/fixtures/stuffit/folders.sit");
+    const MAC_NAMES: &[u8] = include_bytes!("../tests/fixtures/stuffit/mac-names.sit");
+    const CLIMBING: &[u8] = include_bytes!("../tests/fixtures/stuffit/names-that-climb.sit");
+    const IN_MACBINARY: &[u8] = include_bytes!("../tests/fixtures/stuffit/wrapped.sit.bin");
+    const LOCKED: &[u8] = include_bytes!("../tests/fixtures/stuffit/says-locked.sit");
+    const ONLY_A_RESOURCE_FORK: &[u8] =
+        include_bytes!("../tests/fixtures/stuffit/resource-only.sit");
+    /// `folders.sit` as the Mac's own `binhex` wrote it.
+    const FOLDERS_IN_BINHEX: &[u8] = include_bytes!("../tests/fixtures/stuffit/folders.sit.hqx");
+    /// A picture of one dot, with the type `GIFf` and no ending, as the Mac's own `binhex` wrote it.
+    const A_DOT_IN_BINHEX: &str = "(This file must be converted with BinHex 4.0)\n\
+        :!d4[G!\"(58CQEfGXC3#3\"5-!N!5QaNG*4MJjB3%!!3#!!!$r!!$rN!-X!*!%!3!\n\
+        \"!!!#!N3\"!$ZD5!!!:\n";
+    const DOT: [u8; 35] = [
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0x80, 0, 0, 0xFF, 0, 0, 0xFF, 0xFF, 0xFF,
+        0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0, 0x3B,
+    ];
+
+    fn sum(bytes: &[u8]) -> u16 {
+        bytes.iter().fold(0u16, |mut sum, &byte| {
+            sum ^= u16::from(byte);
+            for _ in 0..8 {
+                sum = if sum & 1 != 0 {
+                    sum >> 1 ^ 0xA001
+                } else {
+                    sum >> 1
+                };
+            }
+            sum
+        })
+    }
+
+    enum Made<'a> {
+        File {
+            name: &'a [u8],
+            kind: &'a [u8; 4],
+            data: &'a [u8],
+            resource: &'a [u8],
+            method: u8,
+        },
+        Open(&'a [u8]),
+        Close,
+    }
+
+    fn file<'a>(name: &'a [u8], kind: &'a [u8; 4], data: &'a [u8]) -> Made<'a> {
+        Made::File {
+            name,
+            kind,
+            data,
+            resource: b"",
+            method: 0,
+        }
+    }
+
+    /// An archive of the older kind, with everything stored as it is.
+    fn sit(entries: &[Made]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for entry in entries {
+            // What the header begins with, and what's in it.
+            type Parts<'a> = ([u8; 2], &'a [u8], &'a [u8; 4], [&'a [u8]; 2]);
+            let (first, name, kind, [data, resource]): Parts = match entry {
+                Made::File {
+                    name,
+                    kind,
+                    data,
+                    resource,
+                    method,
+                } => ([0, *method], name, kind, [data, resource]),
+                Made::Open(name) => ([32, 32], name, b"\0\0\0\0", [b"", b""]),
+                Made::Close => ([33, 33], b"", b"\0\0\0\0", [b"", b""]),
+            };
+            let mut header = vec![0u8; 112];
+            header[..2].copy_from_slice(&first);
+            header[2] = name.len() as u8;
+            header[3..3 + name.len()].copy_from_slice(name);
+            header[66..70].copy_from_slice(kind);
+            header[70..74].copy_from_slice(b"ttxt");
+            header[84..88].copy_from_slice(&(resource.len() as u32).to_be_bytes());
+            header[88..92].copy_from_slice(&(data.len() as u32).to_be_bytes());
+            header[92..96].copy_from_slice(&(resource.len() as u32).to_be_bytes());
+            header[96..100].copy_from_slice(&(data.len() as u32).to_be_bytes());
+            header[100..102].copy_from_slice(&sum(resource).to_be_bytes());
+            header[102..104].copy_from_slice(&sum(data).to_be_bytes());
+            let own = sum(&header[..110]);
+            header[110..].copy_from_slice(&own.to_be_bytes());
+            body.extend(header);
+            body.extend_from_slice(resource);
+            body.extend_from_slice(data);
+        }
+        let mut archive = b"SIT!".to_vec();
+        archive.extend((entries.len() as u16).to_be_bytes());
+        archive.extend((22 + body.len() as u32).to_be_bytes());
+        archive.extend(b"rLau\x01\0\0\0\0\0\0\0");
+        archive.extend(body);
+        archive
+    }
+
+    fn known(ending: &str) -> bool {
+        matches!(ending, "jpg" | "gif" | "txt" | "pict")
+    }
+
+    /// The archive as a file, opened with a budget of a megabyte.
+    fn opened(name: &str, bytes: &[u8]) -> (tempfile::TempDir, Result<SitSource, OpenError>) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let source = SitSource::open(path, known, None, 1 << 20);
+        (folder, source)
+    }
+
+    fn names(source: &SitSource) -> Vec<&str> {
+        (0..source.len()).map(|i| source.name(i)).collect()
+    }
+
+    #[test]
+    fn a_stuffit_archive_is_a_playlist_of_its_files() {
+        let (_folder, source) = opened("Notebook.sit", FOLDERS);
+        let source = source.unwrap();
+        // Pages of text with the type `TEXT` and no ending, in folders: each is what its type says.
+        assert_eq!(
+            names(&source),
+            [
+                "Cover.txt",
+                "Notebook/Page 1.txt",
+                "Notebook/Loose pages/Page 2.txt"
+            ]
+        );
+        assert_eq!(source.decode_name(0), None);
+        assert_eq!(source.size_hint(0), Some(209));
+        assert!(!source.in_ram(0));
+        assert!(source
+            .container()
+            .is_some_and(|path| path.ends_with("Notebook.sit")));
+        // Stored, and packed in two ways: the same page comes out of each.
+        let cover = source.bytes(0).unwrap();
+        assert_eq!(cover.len(), 209);
+        assert_eq!(source.bytes(1).unwrap(), cover);
+        assert_eq!(source.bytes(2).unwrap(), cover);
+        assert_eq!(source.bytes_prefix(0, 20).unwrap(), &cover[..20]);
+        assert_eq!(source.bytes_prefix(2, 20).unwrap(), &cover[..20]);
+        assert_eq!(*source.shared_bytes(1).unwrap(), cover);
+        assert!(source.bytes(3).is_err());
+        assert_eq!(source.sibling_names(0).len(), 3);
+        // The same archive inside MacBinary, which is how most of them are, whatever they're called.
+        let (_folder, wrapped) = opened("Notebook.sit", IN_MACBINARY);
+        let wrapped = wrapped.unwrap();
+        assert_eq!(names(&wrapped), names(&source));
+        assert_eq!(wrapped.bytes(2).unwrap(), cover);
+    }
+
+    /// The name says what a file is, and where it says nothing that Blaze knows, the Mac's type does. What neither says
+    /// is no item, and neither is a file that has only a resource fork.
+    #[test]
+    fn the_name_or_the_type_says_what_a_file_is() {
+        let archive = sit(&[
+            Made::Open(b"Trip"),
+            file(b"one.jpg", b"????", b"a picture by its name"),
+            file(b"Sunset", b"PICT", b"a picture by its type"),
+            file(b"two.JPG", b"TEXT", b"the name is believed first"),
+            file(b"Settings", b"pref", b"nobody knows what this is"),
+            file(
+                b"notes.xyz",
+                b"TEXT",
+                b"an ending that Blaze doesn't know, and a type it does",
+            ),
+            Made::File {
+                name: b"Icon\r",
+                kind: b"icon",
+                data: b"",
+                resource: b"only this",
+                method: 0,
+            },
+            Made::Close,
+            file(b"._one.jpg", b"JPEG", b"what a Mac leaves beside a file"),
+        ]);
+        let (_folder, source) = opened("Trip.sea", &archive);
+        let source = source.unwrap();
+        assert_eq!(
+            names(&source),
+            [
+                "Trip/notes.xyz.txt",
+                "Trip/one.jpg",
+                "Trip/Sunset.pict",
+                "Trip/two.JPG"
+            ]
+        );
+        // The name is the whole answer: nothing else is asked what to decode it as.
+        assert!((0..4).all(|i| source.decode_name(i).is_none()));
+        assert_eq!(source.bytes(2).unwrap(), b"a picture by its type");
+        // All files with a data fork are listed for whoever asks what's in the archive, items or not.
+        assert_eq!(source.listed().count(), 6);
+    }
+
+    /// A `/` in a Mac's file name is part of the name. It becomes `:`, and only the archive's own folders are folders.
+    /// Names that mean something to other programs get a sign, and nothing is left out or doubled.
+    #[test]
+    fn no_name_opens_a_folder_or_climbs_out_of_one() {
+        let (_folder, source) = opened("names.sit", CLIMBING);
+        let source = source.unwrap();
+        let all = names(&source);
+        assert_eq!(all.len(), 5, "{all:?}");
+        assert!(
+            all.iter()
+                .all(|name| !name.contains('/') && !name.contains('\0')),
+            "{all:?}"
+        );
+        assert!(
+            all.contains(&"..:..:climbed.txt")
+                && all.contains(&":tmp:climbed.txt")
+                && all.contains(&".._.txt"),
+            "{all:?}"
+        );
+        let (_folder, source) = opened("mac.sit", MAC_NAMES);
+        let source = source.unwrap();
+        assert!(
+            names(&source).contains(&"a:b in the name.txt"),
+            "{:?}",
+            names(&source)
+        );
+        assert!(names(&source).contains(&"Café ƒ.txt"));
+        // Two that have the same name once the `/` is gone: the last one, as for two of one name in any archive.
+        let archive = sit(&[
+            file(b"a/b.txt", b"TEXT", b"first"),
+            file(b"a:b.txt", b"TEXT", b"second"),
+            Made::Open(b"a"),
+            file(b"b.txt", b"TEXT", b"in a real folder"),
+            Made::Close,
+        ]);
+        let (_folder, source) = opened("same.sit", &archive);
+        let source = source.unwrap();
+        assert_eq!(names(&source), ["a:b.txt", "a/b.txt"]);
+        assert_eq!(source.bytes(0).unwrap(), b"second");
+        assert_eq!(source.bytes(1).unwrap(), b"in a real folder");
+    }
+
+    /// What can't be read is an item all the same, and says why in one sentence. Nothing of it is read for that.
+    #[test]
+    fn what_cant_be_read_says_why() {
+        let (_folder, source) = opened("locked.sit", LOCKED);
+        let source = source.unwrap();
+        assert_eq!(source.len(), 1);
+        let why = source.bytes(0).unwrap_err();
+        assert_eq!(why.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            why.to_string(),
+            "This file is locked with a password, and Blaze doesn't open locked StuffIt archives."
+        );
+        let archive = sit(&[
+            Made::File {
+                name: b"installer.jpg",
+                kind: b"JPEG",
+                data: b"whatever",
+                resource: b"",
+                method: 14,
+            },
+            file(b"large.jpg", b"JPEG", &[7u8; 5000]),
+            file(b"fine.jpg", b"JPEG", b"fine"),
+        ]);
+        let mut changed = archive.clone();
+        let last = changed.len() - 1;
+        changed[last] ^= 1;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("three.sit");
+        std::fs::write(&path, &changed).unwrap();
+        // With room for 4,000 bytes in one entry.
+        let source = SitSource::open(&path, known, None, 4000).unwrap();
+        // The one that's larger than an entry may be is passed over, as in every archive.
+        assert_eq!(names(&source), ["fine.jpg", "installer.jpg"]);
+        let damaged = source.bytes(0).unwrap_err();
+        assert_eq!(damaged.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            damaged.to_string(),
+            "This file is damaged in its archive: its sum doesn't match."
+        );
+        let method = source.bytes(1).unwrap_err();
+        assert_eq!(method.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(
+            method.to_string(),
+            "This file is packed in a way that Blaze doesn't read (StuffIt's method 14)."
+        );
+        assert!(source.bytes(2).is_err());
+        assert_eq!(
+            source.listed().count(),
+            3,
+            "it's still there for whoever asks what's in the archive"
+        );
+        // A beginning costs no more than itself where the file is stored as it is.
+        let source = SitSource::open(&path, known, None, 1 << 20).unwrap();
+        assert_eq!(names(&source), ["fine.jpg", "installer.jpg", "large.jpg"]);
+        assert_eq!(source.bytes_prefix(2, 16).unwrap(), [7u8; 16]);
+        assert_eq!(source.bytes(2).unwrap().len(), 5000);
+    }
+
+    /// A header of a few bytes can say that its file is as large as it likes. What a kind of file can't be, it isn't:
+    /// a piece for a text screen has 16 megabytes at most, any entry a gigabyte.
+    #[test]
+    fn an_entry_is_no_larger_than_its_kind_can_be() {
+        let claims = |name: &[u8], size: u32| {
+            let mut archive = sit(&[file(name, b"????", b"a few bytes")]);
+            archive[22 + 88..22 + 92].copy_from_slice(&size.to_be_bytes());
+            archive
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let open = |name: &str, bytes: &[u8], budget: u64| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            SitSource::open(
+                path,
+                |ending: &str| matches!(ending, "jpg" | "ans"),
+                None,
+                budget,
+            )
+            .unwrap()
+        };
+        let all = u64::MAX;
+        assert_eq!(open("a.sit", &claims(b"art.ans", 16 << 20), all).len(), 1);
+        assert_eq!(
+            open("b.sit", &claims(b"art.ans", (16 << 20) + 1), all).len(),
+            0
+        );
+        assert_eq!(open("c.sit", &claims(b"photo.jpg", 1 << 30), all).len(), 1);
+        assert_eq!(
+            open("d.sit", &claims(b"photo.jpg", (1 << 30) + 1), all).len(),
+            0
+        );
+        // And never more than the budget, whatever the kind.
+        assert_eq!(open("e.sit", &claims(b"photo.jpg", 5000), 4999).len(), 0);
+        // One that's within its ceiling and isn't what it says comes out as damaged, with nothing of that size made.
+        let source = open("f.sit", &claims(b"photo.jpg", 1 << 30), all);
+        assert_eq!(
+            source.bytes(0).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn what_isnt_an_archive_to_show_says_so() {
+        let (_folder, only) = opened("fonts.sit", ONLY_A_RESOURCE_FORK);
+        assert!(matches!(only, Err(OpenError::Unsupported(why)) if why == ONLY_RESOURCES));
+        let (_folder, nothing) = opened(
+            "nothing.sit",
+            b"This is a letter, and somebody called it .sit.",
+        );
+        assert!(matches!(nothing, Err(OpenError::Corrupt(_))));
+        // Another packer of the time, as a `.sea` usually is.
+        let mut compact = vec![1, 1, 0x3E, 0xD4, 0, 0, 0, 30];
+        compact.resize(60, 7);
+        let (_folder, other) = opened("old.sea", &compact);
+        assert!(
+            matches!(other, Err(OpenError::Unsupported(why)) if why == "This is a Compact Pro archive, which Blaze doesn't read.")
+        );
+        let (_folder, empty) = opened("empty.sit", &sit(&[]));
+        assert_eq!(empty.unwrap().len(), 0);
+    }
+
+    /// BinHex is unwrapped into memory. An archive inside is the archive, and one plain file is an archive of one.
+    #[test]
+    fn what_is_inside_binhex_is_opened() {
+        let (_folder, source) = opened("Notebook.sit.hqx", FOLDERS_IN_BINHEX);
+        let source = source.unwrap();
+        assert_eq!(
+            names(&source),
+            [
+                "Cover.txt",
+                "Notebook/Page 1.txt",
+                "Notebook/Loose pages/Page 2.txt"
+            ]
+        );
+        assert!(source.in_ram(0));
+        assert_eq!(source.bytes(2).unwrap().len(), 209);
+        assert_eq!(source.bytes(2).unwrap(), source.bytes(0).unwrap());
+        // One picture that somebody mailed: its name and its type are in BinHex's own header.
+        let (_folder, dot) = opened("Dot.hqx", A_DOT_IN_BINHEX.as_bytes());
+        let dot = dot.unwrap();
+        assert_eq!(names(&dot), ["Dot.gif"]);
+        assert_eq!(dot.bytes(0).unwrap(), DOT);
+        assert_eq!(dot.bytes_prefix(0, 6).unwrap(), b"GIF89a");
+        assert_eq!(dot.size_hint(0), Some(35));
+        // More than the budget allows is refused before anything is unwrapped, and a file that breaks off says so.
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Notebook.sit.hqx");
+        std::fs::write(&path, FOLDERS_IN_BINHEX).unwrap();
+        assert!(matches!(
+            SitSource::open(&path, known, None, 100),
+            Err(OpenError::TooLarge { .. })
+        ));
+        let (_folder, cut) = opened("cut.hqx", &FOLDERS_IN_BINHEX[..600]);
+        assert!(matches!(cut, Err(OpenError::Corrupt(_))));
+    }
+
+    #[test]
+    fn the_endings_of_stuffit_are_archives() {
+        for name in [
+            "Trip.sit",
+            "Trip.SIT",
+            "Installer.sea",
+            "mail.hqx",
+            "Trip.sit.hqx",
+        ] {
+            assert_eq!(
+                crate::archive_kind(Path::new(name)),
+                Some(crate::ArchiveKind::StuffIt),
+                "{name}"
+            );
+        }
+        assert_eq!(crate::ArchiveKind::StuffIt.title(), "StuffIt Archive");
+        assert!(crate::ArchiveKind::StuffIt.has_contents());
+    }
+
+    /// Asking what's in an archive reads no fork: it works with everything after the headers cut away.
+    #[test]
+    fn listing_reads_no_fork() {
+        let archive = sit(&[
+            file(b"one.jpg", b"JPEG", &[1u8; 3000]),
+            file(b"two.jpg", b"JPEG", &[2u8; 3000]),
+        ]);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("two.sit");
+        // The second file's bytes aren't there at all.
+        std::fs::write(&path, &archive[..archive.len() - 2990]).unwrap();
+        let listed =
+            crate::contents::contents(&path, crate::ArchiveKind::StuffIt, &OpenProgress::new());
+        // It ends early, and says what it has.
+        let listed = listed.unwrap();
+        assert_eq!(
+            listed
+                .iter()
+                .map(|f| (f.name.as_str(), f.size))
+                .collect::<Vec<_>>(),
+            [("one.jpg", 3000)]
+        );
+        std::fs::write(&path, &archive).unwrap();
+        let listed =
+            crate::contents::contents(&path, crate::ArchiveKind::StuffIt, &OpenProgress::new())
+                .unwrap();
+        assert_eq!(listed.len(), 2);
+    }
+}

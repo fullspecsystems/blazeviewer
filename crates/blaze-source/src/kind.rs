@@ -31,6 +31,9 @@ pub enum ArchiveKind {
     Rar,
     /// A disc image, `.iso` (task #421): lazy, as the files lie in it whole ([`crate::DiscImage`]).
     Disc,
+    /// StuffIt, the classic Mac's archives (`.sit`, `.sea`, and `.hqx` around them, task #423): lazy, as every fork is
+    /// packed by itself ([`crate::SitSource`]). Only what's inside BinHex is held in memory.
+    StuffIt,
 }
 
 impl ArchiveKind {
@@ -70,6 +73,7 @@ impl ArchiveKind {
             ArchiveKind::TarXz => "TAR.XZ",
             ArchiveKind::Rar => "RAR",
             ArchiveKind::Disc => "ISO",
+            ArchiveKind::StuffIt => "StuffIt",
         }
     }
 
@@ -99,6 +103,8 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
         "rar" | "cbr" => ArchiveKind::Rar,
         "tar" => ArchiveKind::Tar,
         "iso" => ArchiveKind::Disc,
+        // A `.sea` unpacked itself on a Mac, and a `.hqx` is a Mac's file as text for mail. What's inside says the rest.
+        "sit" | "sea" | "hqx" => ArchiveKind::StuffIt,
         // Once somebody has looked into it.
         "bin" => match crate::RawBin::known(path)? {
             crate::RawBin::Disc => ArchiveKind::Disc,

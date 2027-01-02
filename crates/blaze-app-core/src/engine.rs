@@ -3141,6 +3141,7 @@ mod tests {
             blaze_source::ArchiveKind::TarZst,
             blaze_source::ArchiveKind::TarXz,
             blaze_source::ArchiveKind::Rar,
+            blaze_source::ArchiveKind::StuffIt,
         ] {
             assert!(!archive_placeholder(kind).codec.is_empty(), "{kind:?}");
         }
