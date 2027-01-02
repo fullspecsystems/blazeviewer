@@ -301,7 +301,14 @@ pub(crate) fn decode(req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
             }
         })?;
     let (size, not_drawn) = ((picture.width, picture.height), missing(&picture.notes));
-    let mut image = common::finalize(picture.rgba, size.0, size.1, None, "PICT", req.fit, false)?;
+    // A PICT is drawn on white paper and nothing of it is transparent, so it's made smaller without the copy that
+    // transparency would need: a frame of 8,000 by 8,000 took 548 MB to be shown small, and 244 MB of that is the picture.
+    let (rgba, width, height) = match req.fit {
+        Some(fit) => common::downscale_opaque_to_fit(picture.rgba, size.0, size.1, fit)?,
+        None => (picture.rgba, size.0, size.1),
+    };
+    let mut image = common::finalize(rgba, width, height, None, "PICT", None, false)?;
+    (image.orig_width, image.orig_height) = size;
     image.model = Some(std::sync::Arc::new(crate::ModelInfo {
         source_bytes: req.bytes.len() as u64,
         geometry: None,
@@ -412,6 +419,55 @@ mod tests {
         // And something that only has the name is no picture of ours.
         let not = decode_named_bytes("notes.pict", b"just some text", None, false);
         assert!(matches!(not, Err(DecodeError::Unsupported)), "{not:?}");
+    }
+
+    /// A PICT that's shown smaller than it is comes out the same, byte for byte, as when it's made smaller the way every
+    /// other picture is, and still says how large it is. Only the memory differs: see `downscale_opaque_to_fit`.
+    #[test]
+    fn a_pict_shown_smaller_is_the_same_picture() {
+        // 600 by 400. The left half painted in a pattern of single pixels, and thin lines across the right half: what
+        // looks different first if a picture is made smaller another way.
+        let mut file = vec![0u8; 512];
+        file.extend([0, 0, 0, 0, 0, 0, 1, 144, 2, 88, 0x11, 0x01]);
+        file.extend([0x09, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55]);
+        file.extend([0x31, 0, 0, 0, 0, 1, 144, 1, 44]);
+        file.extend([0x09, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+        for n in 0..20u16 {
+            file.push(0x20);
+            for edge in [n * 20, 300, 400 - n * 20, 600] {
+                file.extend(edge.to_be_bytes());
+            }
+        }
+        file.push(0xFF);
+        let whole = decode_named_bytes("a.pict", &file, None, false).unwrap();
+        assert_eq!((whole.width, whole.height), (600, 400));
+        assert!(
+            whole.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255),
+            "nothing of a PICT is transparent"
+        );
+        for (max_width, max_height) in [(256, 256), (200, 300), (599, 399), (97, 31)] {
+            let fit = FitBox {
+                max_width,
+                max_height,
+            };
+            let smaller = decode_named_bytes("a.pict", &file, Some(fit), false).unwrap();
+            let (pixels, width, height) =
+                common::downscale_to_fit(whole.pixels.clone(), 600, 400, fit).unwrap();
+            assert_eq!((smaller.width, smaller.height), (width, height), "{fit:?}");
+            assert!(smaller.pixels == pixels, "{fit:?}: the pixels differ");
+            assert_eq!(
+                (smaller.orig_width, smaller.orig_height),
+                (600, 400),
+                "{fit:?}"
+            );
+        }
+        // One that fits is left as it is.
+        let fit = FitBox {
+            max_width: 2560,
+            max_height: 1600,
+        };
+        let same = decode_named_bytes("a.pict", &file, Some(fit), false).unwrap();
+        assert!((same.width, same.height) == (600, 400) && same.pixels == whole.pixels);
     }
 
     /// The letters drawn for one picture are kept for the next run that has the same ones, and for the next picture.
