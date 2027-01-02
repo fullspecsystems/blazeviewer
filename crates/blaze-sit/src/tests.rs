@@ -417,6 +417,25 @@ fn an_archive_inside_binhex_is_unwrapped() {
 }
 
 /// BinHex that's damaged, cut off, or larger than it may be.
+/// What a BinHex file says it holds is read from its header, with nothing unwrapped.
+#[test]
+fn a_binhex_header_says_what_it_holds() {
+    use crate::binhex_holds;
+    let wrapped = in_binhex(b"a file", &[7u8; 5000]);
+    assert_eq!(binhex_holds(&wrapped), Some(5000));
+    // The header is in the first line of letters, so that much of the text is enough.
+    let letters = wrapped.iter().position(|&byte| byte == b':').unwrap();
+    assert_eq!(binhex_holds(&wrapped[..letters + 66]), Some(5000));
+    assert_eq!(binhex_holds(&wrapped[..letters + 10]), None);
+    assert_eq!(binhex_holds(b"no letters here"), None);
+    assert_eq!(
+        binhex_holds(FROM_THE_SYSTEM.as_bytes()),
+        from_binhex(FROM_THE_SYSTEM.as_bytes(), 1 << 20)
+            .ok()
+            .map(|f| f.data.len() as u64)
+    );
+}
+
 #[test]
 fn damaged_binhex_says_so() {
     let wrapped = in_binhex(b"Summer.sit", &small());

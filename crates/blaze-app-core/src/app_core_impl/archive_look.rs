@@ -192,7 +192,12 @@ fn look(path: &Path, kind: ArchiveKind, progress: &OpenProgress) -> Contents {
     if crate::browse_counts::only_in_the_cloud(path) {
         return Contents::Unknown;
     }
-    match blaze_source::contents(path, kind, progress) {
+    match blaze_source::contents(
+        path,
+        kind,
+        &crate::scan::is_supported_archive_entry,
+        progress,
+    ) {
         Ok(files) => {
             let mut inside = Inside::of(&files);
             // A ZIP's FILE_ID.DIZ (task #173): one small file more, unless somebody has gone on.

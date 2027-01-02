@@ -9,8 +9,9 @@
 //!   `Sunset` of the type `PICT` is `Sunset.pict`.
 //! - **No name becomes a path.** A `/` in a Mac's file name turns into `:`, as the Mac itself showed it from the other
 //!   side, so that only the archive's own folders are folders here.
-//! - **BinHex** (`.hqx`) has no way to its middle, so it's unwrapped into memory, with the budget as its limit. What's
-//!   inside is an archive, or one plain file, which is then an archive of one.
+//! - **BinHex** (`.hqx`) has no way to its middle, so it's unwrapped into memory. The budget is the limit for the text
+//!   and what it holds together, as both are in memory meanwhile. What's inside is an archive, or one plain file, which
+//!   is then an archive of one.
 //! - An entry that's locked, or packed in a way that isn't read, is an item all the same, and says why in one sentence
 //!   in place of its picture.
 //! - **An entry has a ceiling**, the same as in every other archive ([`crate::entry_ceiling`]): one that says it's
@@ -33,10 +34,6 @@ pub const ONLY_RESOURCES: &str =
 
 /// The most that a BinHex file may hold when somebody only wants to know what's in it.
 pub(crate) const TO_LIST: u64 = 256 << 20;
-
-/// BinHex is text, a third longer than what it holds, with lines that mail added. A file so much longer than the budget
-/// isn't read at all.
-const BINHEX_SLACK: u64 = 1 << 20;
 
 /// Where a file's bytes are.
 enum From {
@@ -152,30 +149,44 @@ impl SitSource {
         let mut held = None;
         let mut lone = None;
         let archive = if blaze_sit::is_binhex(&head[..got]) {
-            if length > budget.saturating_mul(2).saturating_add(BINHEX_SLACK) {
+            // The text and what it holds are both in memory while it's unwrapped, so both count against the budget.
+            // BinHex packs runs, and a little text can hold a great deal: what comes out is counted as it comes, and
+            // may take what the text leaves of the budget.
+            if length > budget {
                 return Err(OpenError::TooLarge {
-                    needed: length / 4 * 3,
+                    needed: length,
                     budget,
                 });
             }
             let mut text = Vec::new();
+            text.try_reserve_exact(length as usize)
+                .map_err(|_| OpenError::OutOfMemory)?;
             file.seek(SeekFrom::Start(0))?;
-            file.take(length).read_to_end(&mut text)?;
-            if cancelled() {
+            if !crate::read_cancellable(&mut file, length, &mut text, &cancelled)? {
                 return Err(OpenError::Cancelled);
             }
-            let inside = blaze_sit::from_binhex(&text, budget).map_err(|why| match why {
-                Why::TooLarge => OpenError::TooLarge {
-                    needed: length / 4 * 3,
-                    budget,
-                },
-                why => OpenError::Corrupt(why.to_string()),
-            })?;
+            let inside =
+                blaze_sit::from_binhex(&text, budget - length).map_err(|why| match why {
+                    // What its header says it holds, with the text: at least that much is needed.
+                    Why::TooLarge => OpenError::TooLarge {
+                        needed: length.saturating_add(
+                            blaze_sit::binhex_holds(&text).unwrap_or(budget - length + 1),
+                        ),
+                        budget,
+                    },
+                    why => OpenError::Corrupt(why.to_string()),
+                })?;
             drop(text);
             let listed = blaze_sit::list_unwrapped(&inside, &limits);
             let archive = match listed {
                 Ok(archive) => Some(archive),
-                // Not an archive: the one file that somebody sent.
+                // Not an archive: the one file that somebody sent. A font or a sound of the old system is nothing but
+                // a resource fork, as in an archive.
+                Err(blaze_sit::Error::NotStuffIt)
+                    if inside.data.is_empty() && inside.resource_length > 0 =>
+                {
+                    return Err(OpenError::Unsupported(ONLY_RESOURCES.into()))
+                }
                 Err(blaze_sit::Error::NotStuffIt) => {
                     lone = Some((lone_name(&inside.name), inside.kind));
                     None
@@ -186,7 +197,17 @@ impl SitSource {
             held = Some(Arc::new(inside.data));
             archive
         } else {
-            match blaze_sit::list(&mut BufReader::new(file), &limits) {
+            // A listing is many small reads, each an answer to wait for on a slow share. They end when somebody calls
+            // the opening off, and what was listed until then is dropped below.
+            let mut file = BufReader::new(Stops {
+                inner: file,
+                progress,
+            });
+            let listed = blaze_sit::list(&mut file, &limits);
+            if cancelled() {
+                return Err(OpenError::Cancelled);
+            }
+            match listed {
                 Ok(archive) => Some(archive),
                 Err(blaze_sit::Error::NotStuffIt) => {
                     return Err(OpenError::Corrupt("This isn't a StuffIt archive.".into()))
@@ -316,6 +337,27 @@ impl SitSource {
         let mut bytes = self.read(file)?;
         bytes.truncate(most);
         Ok(bytes)
+    }
+}
+
+/// Reads that end once somebody has called the opening off.
+struct Stops<'a, R> {
+    inner: R,
+    progress: Option<&'a OpenProgress>,
+}
+
+impl<R: Read> Read for Stops<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.progress.is_some_and(|p| p.is_cancelled()) {
+            return Err(io::Error::other("the opening was called off"));
+        }
+        self.inner.read(buffer)
+    }
+}
+
+impl<R: Seek> Seek for Stops<'_, R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(to)
     }
 }
 
@@ -452,6 +494,12 @@ mod tests {
     const LOCKED: &[u8] = include_bytes!("../tests/fixtures/stuffit/says-locked.sit");
     const ONLY_A_RESOURCE_FORK: &[u8] =
         include_bytes!("../tests/fixtures/stuffit/resource-only.sit");
+    /// 300,000 noughts as a text, `Blank` of the type `TEXT`, as the Mac's own `binhex` wrote it: BinHex packs runs, so
+    /// 4,867 bytes of text hold sixty times as much.
+    const BLANK_IN_BINHEX: &[u8] = include_bytes!("../tests/fixtures/stuffit/blank.hqx");
+    /// A sound of the old system, which is nothing but a resource fork, as the Mac's own `binhex` wrote it.
+    const ONLY_A_RESOURCE_FORK_IN_BINHEX: &str = "(This file must be converted with BinHex 4.0)\n\
+        :\"N0SD@ePF`\"cCQPXE@pfF`#3#55VfJ#3\"!%!N!-\"&!#3!a3!N!-b!*!8[-!!:\n";
     /// One picture of one dot, with the type `GIFf` and no ending: what `sit` below makes, as a file for the tests of
     /// other crates.
     const A_DOT: &[u8] = include_bytes!("../tests/fixtures/stuffit/a-dot.sit");
@@ -838,6 +886,131 @@ mod tests {
         assert!(matches!(cut, Err(OpenError::Corrupt(_))));
     }
 
+    /// Whoever lists an archive without opening it gets the names that the viewer has once it's open: Browse matches
+    /// its rows to the viewer's items by them. So a file that's known by its type is listed with the type's ending too.
+    #[test]
+    fn what_is_listed_has_the_items_names() {
+        let trip = sit(&[
+            Made::Open(b"Trip"),
+            file(b"one.jpg", b"????", b"by its name"),
+            file(b"Sunset", b"PICT", b"by its type"),
+            file(b"two.JPG", b"TEXT", b"the name first"),
+            file(b"Settings", b"pref", b"nobody knows"),
+            Made::Close,
+        ]);
+        let folder = tempfile::tempdir().unwrap();
+        for (name, bytes) in [
+            ("trip.sit", &trip[..]),
+            ("pages.sit", FOLDERS),
+            ("names.sit", CLIMBING),
+            ("pages.sit.hqx", FOLDERS_IN_BINHEX),
+            ("Dot.hqx", A_DOT_IN_BINHEX.as_bytes()),
+        ] {
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let source = SitSource::open(&path, known, None, 1 << 20).unwrap();
+            let listed = crate::contents::contents(
+                &path,
+                crate::ArchiveKind::StuffIt,
+                &known,
+                &OpenProgress::new(),
+            );
+            let listed: Vec<String> = listed.unwrap().into_iter().map(|f| f.name).collect();
+            for item in names(&source) {
+                assert!(
+                    listed.iter().any(|l| l == item),
+                    "{name}: {item:?} isn't in {listed:?}"
+                );
+            }
+            assert!(listed.len() >= source.len());
+        }
+        let path = folder.path().join("trip.sit");
+        let listed = crate::contents::contents(
+            &path,
+            crate::ArchiveKind::StuffIt,
+            &known,
+            &OpenProgress::new(),
+        );
+        let listed: Vec<String> = listed.unwrap().into_iter().map(|f| f.name).collect();
+        assert_eq!(
+            listed,
+            [
+                "Trip/one.jpg",
+                "Trip/Settings",
+                "Trip/Sunset.pict",
+                "Trip/two.JPG"
+            ]
+        );
+    }
+
+    /// What was inside BinHex stays in memory, and the text it came from is there too while it's unwrapped. Both count
+    /// against the budget, which is what may be in memory. BinHex packs runs, so what comes out is counted as it comes.
+    #[test]
+    fn what_binhex_takes_counts_against_the_budget() {
+        let folder = tempfile::tempdir().unwrap();
+        let open = |name: &str, bytes: &[u8], budget: u64| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            SitSource::open(path, known, None, budget)
+        };
+        // 1,281 bytes of text hold an archive of 1,566.
+        let (text, inside) = (FOLDERS_IN_BINHEX.len() as u64, FOLDERS.len() as u64);
+        assert_eq!(
+            open("a.hqx", FOLDERS_IN_BINHEX, text + inside)
+                .unwrap()
+                .len(),
+            3
+        );
+        let short = open("a.hqx", FOLDERS_IN_BINHEX, text + inside - 1);
+        assert!(
+            matches!(short, Err(OpenError::TooLarge { needed, budget }) if needed == text + inside && budget == text + inside - 1)
+        );
+        // Less than the text itself: nothing is read.
+        assert!(
+            matches!(open("a.hqx", FOLDERS_IN_BINHEX, text - 1), Err(OpenError::TooLarge { needed, .. }) if needed == text)
+        );
+        // A little text that holds a lot.
+        let text = BLANK_IN_BINHEX.len() as u64;
+        let blank = open("b.hqx", BLANK_IN_BINHEX, text + 300_000).unwrap();
+        assert_eq!(
+            (blank.name(0), blank.size_hint(0)),
+            ("Blank.txt", Some(300_000))
+        );
+        assert_eq!(blank.bytes(0).unwrap(), vec![0u8; 300_000]);
+        let short = open("b.hqx", BLANK_IN_BINHEX, 300_000);
+        assert!(
+            matches!(short, Err(OpenError::TooLarge { needed, .. }) if needed == text + 300_000)
+        );
+    }
+
+    /// One file inside BinHex that has nothing but a resource fork says what an archive of such files says.
+    #[test]
+    fn a_resource_fork_alone_inside_binhex_says_so() {
+        let (_folder, sound) = opened("Chimes.hqx", ONLY_A_RESOURCE_FORK_IN_BINHEX.as_bytes());
+        assert!(matches!(sound, Err(OpenError::Unsupported(why)) if why == ONLY_RESOURCES));
+    }
+
+    /// An opening that somebody has called off reads nothing more: on a slow share a listing is many small reads.
+    #[test]
+    fn an_opening_that_is_called_off_stops_reading() {
+        let progress = OpenProgress::new();
+        let mut reads = Stops {
+            inner: Cursor::new(FOLDERS),
+            progress: Some(&progress),
+        };
+        let mut some = [0u8; 16];
+        assert_eq!(reads.read(&mut some).unwrap(), 16);
+        progress.request_cancel();
+        assert!(reads.read(&mut some).is_err());
+        for (name, bytes) in [("a.sit", FOLDERS), ("a.hqx", FOLDERS_IN_BINHEX)] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let opened = SitSource::open(path, known, Some(&progress), 1 << 20);
+            assert!(matches!(opened, Err(OpenError::Cancelled)), "{name}");
+        }
+    }
+
     #[test]
     fn the_fixture_with_a_picture_is_what_the_tests_make() {
         assert_eq!(A_DOT, sit(&[file(b"Dot", b"GIFf", &DOT)]));
@@ -877,8 +1050,12 @@ mod tests {
         let path = folder.path().join("two.sit");
         // The second file's bytes aren't there at all.
         std::fs::write(&path, &archive[..archive.len() - 2990]).unwrap();
-        let listed =
-            crate::contents::contents(&path, crate::ArchiveKind::StuffIt, &OpenProgress::new());
+        let listed = crate::contents::contents(
+            &path,
+            crate::ArchiveKind::StuffIt,
+            &known,
+            &OpenProgress::new(),
+        );
         // It ends early, and says what it has.
         let listed = listed.unwrap();
         assert_eq!(
@@ -889,9 +1066,13 @@ mod tests {
             [("one.jpg", 3000)]
         );
         std::fs::write(&path, &archive).unwrap();
-        let listed =
-            crate::contents::contents(&path, crate::ArchiveKind::StuffIt, &OpenProgress::new())
-                .unwrap();
+        let listed = crate::contents::contents(
+            &path,
+            crate::ArchiveKind::StuffIt,
+            &known,
+            &OpenProgress::new(),
+        )
+        .unwrap();
         assert_eq!(listed.len(), 2);
     }
 }

@@ -69,9 +69,14 @@ impl ArchiveKind {
 
 /// The files in an archive, without folders and without what macOS leaves in one. [`OpenError::PasswordRequired`] when even the names are encrypted. It reads the disk, so
 /// only on a worker. `progress` can call it off.
+///
+/// `shows` is the app's rule for which endings it shows. The names are the ones the viewer has for its items once the
+/// archive is open, and for one kind that takes the rule: in a StuffIt archive a file that's known by its Mac type alone
+/// is called by that type's ending, where the app shows it (`Sunset` is `Sunset.pict`).
 pub fn contents(
     path: &Path,
     kind: ArchiveKind,
+    shows: &dyn Fn(&str) -> bool,
     progress: &OpenProgress,
 ) -> Result<Vec<Listed>, OpenError> {
     let plain = |(name, size)| Listed {
@@ -93,9 +98,10 @@ pub fn contents(
             rar.listed().map(plain).collect()
         }
         ArchiveKind::StuffIt => {
-            // Nothing is wanted, so no fork is read. What's inside BinHex has to be unwrapped to be listed at all.
-            let sit =
-                crate::SitSource::open(path, nothing, Some(progress), crate::stuffit::TO_LIST)?;
+            // No fork is read for it. What's inside BinHex has to be unwrapped to be listed at all. The rule for what
+            // the app shows is passed on, as the names depend on it.
+            let shows = |ending: &str| shows(ending);
+            let sit = crate::SitSource::open(path, shows, Some(progress), crate::stuffit::TO_LIST)?;
             sit.listed().map(plain).collect()
         }
         ArchiveKind::Disc => {
@@ -228,7 +234,7 @@ mod tests {
         for path in [zip_at, tar_at] {
             let kind = crate::archive_kind(&path).unwrap();
             assert!(kind.has_contents());
-            let mut all: Vec<_> = contents(&path, kind, &progress)
+            let mut all: Vec<_> = contents(&path, kind, &|_| false, &progress)
                 .unwrap()
                 .into_iter()
                 .map(|f| (f.name, f.size as usize))
@@ -240,7 +246,7 @@ mod tests {
         }
         let gz = dir.path().join("a.tar.gz");
         std::fs::write(&gz, b"").unwrap();
-        assert!(contents(&gz, ArchiveKind::TarGz, &progress).is_err());
+        assert!(contents(&gz, ArchiveKind::TarGz, &|_| false, &progress).is_err());
         assert!(!ArchiveKind::TarGz.has_contents());
         let bad = dir.path().join("bad.zip");
         std::fs::write(&bad, b"no zip").unwrap();
@@ -250,7 +256,10 @@ mod tests {
             ArchiveKind::Rar,
             ArchiveKind::Disc,
         ] {
-            assert!(contents(&bad, kind, &progress).is_err(), "{kind:?}");
+            assert!(
+                contents(&bad, kind, &|_| false, &progress).is_err(),
+                "{kind:?}"
+            );
         }
     }
 
@@ -276,7 +285,7 @@ mod tests {
         let is_jpg = |ext: &str| ext == "jpg";
         let viewer = crate::ZipSource::open(&path, None, is_jpg).unwrap();
         let progress = OpenProgress::default();
-        let list = contents(&path, ArchiveKind::Zip, &progress).unwrap();
+        let list = contents(&path, ArchiveKind::Zip, &|_| false, &progress).unwrap();
         let mut list: Vec<&str> = list.iter().map(|f| &*f.name).collect();
         let mut shown: Vec<&str> = (0..viewer.len()).map(|i| viewer.name(i)).collect();
         list.sort_unstable();

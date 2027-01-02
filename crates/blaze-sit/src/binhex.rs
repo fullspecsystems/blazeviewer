@@ -36,6 +36,20 @@ pub fn is_binhex(head: &[u8]) -> bool {
 
 /// Unwraps a BinHex file: its header and its data fork, of at most `most` bytes.
 pub fn from_binhex(text: &[u8], most: u64) -> Result<Unwrapped, Why> {
+    through(text, Taker::new(most))?.done()
+}
+
+/// How many bytes a BinHex file says its data fork has, by its header alone: nothing of the fork is unwrapped. `None`
+/// where there's no header to read. For whoever has to say how much room unwrapping would take.
+pub fn binhex_holds(text: &[u8]) -> Option<u64> {
+    let mut taker = Taker::new(u64::MAX);
+    taker.only_header = true;
+    let taker = through(text, taker).ok()?;
+    taker.about.is_some().then_some(taker.data_length)
+}
+
+/// The text's letters as bytes, through their runs, each to the taker until it has what it wants.
+fn through(text: &[u8], mut taker: Taker) -> Result<Taker, Why> {
     let banner = text
         .windows(BANNER.len())
         .position(|window| window == BANNER)
@@ -59,7 +73,6 @@ pub fn from_binhex(text: &[u8], most: u64) -> Result<Unwrapped, Why> {
     // Letters to bytes, bytes through their runs, and each byte that comes out to whoever is next in line.
     let (mut bits, mut have) = (0u32, 0u32);
     let (mut last, mut marked) = (0u8, false);
-    let mut taker = Taker::new(most);
     'letters: for &letter in letters {
         let value = match letter {
             b'\r' | b'\n' | b' ' | b'\t' => continue,
@@ -93,12 +106,14 @@ pub fn from_binhex(text: &[u8], most: u64) -> Result<Unwrapped, Why> {
             }
         }
     }
-    taker.done()
+    Ok(taker)
 }
 
 /// What the stream is made of, a byte at a time: the header, the data fork and its sum. It stops there.
 struct Taker {
     most: u64,
+    /// Whoever asks only wants to know what the header says.
+    only_header: bool,
     header: Vec<u8>,
     /// Known once the header is whole.
     about: Option<Unwrapped>,
@@ -110,6 +125,7 @@ impl Taker {
     fn new(most: u64) -> Taker {
         Taker {
             most,
+            only_header: false,
             header: Vec::with_capacity(96),
             about: None,
             data_length: 0,
@@ -155,7 +171,7 @@ impl Taker {
                 resource_length,
                 whole,
             });
-            return Ok(false);
+            return Ok(self.only_header);
         };
         if (about.data.len() as u64) < self.data_length {
             about.data.push(byte);

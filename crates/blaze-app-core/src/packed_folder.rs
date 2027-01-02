@@ -56,7 +56,8 @@ impl Names {
             let whole = archive.whole.clone();
             readers.run(Place::to_list(&archive.at), off.clone(), move || {
                 // Whoever has opened it has seen its names, so there's nothing to say when they can't be read now.
-                let files = blaze_source::contents(&at, kind, &theirs).unwrap_or_default();
+                let shows = &crate::scan::is_supported_archive_entry;
+                let files = blaze_source::contents(&at, kind, shows, &theirs).unwrap_or_default();
                 // Another program can have put another archive in its place. Then the list would have some of both (Fabio, 2026-12-31).
                 let same = {
                     let names: HashSet<&str> = files.iter().map(|f| f.name.as_str()).collect();

@@ -46,7 +46,7 @@ mod tests5;
 
 use std::io::{Read, Seek, SeekFrom};
 
-pub use binhex::{from_binhex, is_binhex, Unwrapped};
+pub use binhex::{binhex_holds, from_binhex, is_binhex, Unwrapped};
 
 /// What an archive may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
