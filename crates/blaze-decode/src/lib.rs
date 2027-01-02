@@ -180,9 +180,12 @@ pub use label::{is_label, label_text, LabelInfo, LabelText};
 pub use vector::{is_vector_extension, VectorPicture, MAX_REGION_PIXELS};
 // Scene art (task #173): ANSI, BinaryText and XBIN files drawn in the DOS font through blaze-ansi.
 mod scene;
+// Apple PICT (task #457), through blaze-pict.
+mod pict;
 /// The DOS font and character set, for whoever draws text in them: `blaze_ansi::Font::vga16()`
 /// has the glyphs, `blaze_ansi::cp437::from_char` the way from a letter to its code.
 pub use blaze_ansi;
+pub use pict::PictInfo;
 pub use scene::{
     force_scene_look, is_scene_extension, is_scene_file, record_says_art, scene_info, scene_look,
     scene_playback, scene_text, scene_text_and_words, set_scene_look, text_is_art, ForcedSceneLook,
@@ -966,6 +969,10 @@ fn decode_named_bytes_inner(
     if scene::is_scene_extension(&ext) && scene::is_scene_file(name, bytes) {
         return scene::decode(name, &req);
     }
+    // Apple PICT (task #457): by name, and never by the system's own reader, which draws many as a white page.
+    if pict::is_pict_name(&ext, bytes) {
+        return pict::decode(&req);
+    }
     // 3D models (task #151): parsed + rendered to a still by `blaze-mesh`. A 3MF is a ZIP and
     // STL/OBJ are arbitrary bytes, so these can only ever be routed by name.
     if let Some(format) = blaze_mesh::ModelFormat::from_extension(&ext) {
@@ -980,6 +987,8 @@ fn decode_named_bytes_inner(
         // Nothing knows these bytes, but a record at their end says they're art for a text
         // screen: a piece saved as `.txt`, or under no ending at all.
         Err(DecodeError::Unsupported) if scene::record_says_art(bytes) => scene::decode(name, &req),
+        // A PICT under no ending, as the old Mac left most of them.
+        Err(DecodeError::Unsupported) if pict::looks_like_pict(bytes) => pict::decode(&req),
         decoded => decoded,
     }
 }
@@ -1081,7 +1090,9 @@ pub fn is_supported_extension(ext: &str) -> bool {
         // 2D CAD drawings, drawn to a still (task #169).
         "dxf", "dwg", //
         // Brother P-touch labels.
-        "lbx",
+        "lbx", //
+        // Apple PICT (task #457).
+        "pict", "pct",
     ];
     if e == "pdf" {
         return pdf::AVAILABLE;

@@ -37,6 +37,9 @@ with any pre-release suffix carried only by the tag.
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
   old modem. Shift+, and Shift+. choose 2,400, 14,400, 28,800 or 56,000 baud. An .nfo with color codes is drawn that way, too, and
   Option-Command-U or Ctrl+U shows its text.
+- **Pictures from old Macs (PICT).** .pict and .pct files open on Windows, Linux and the Mac: photos, scans, screenshots, and
+  pictures that hold a JPEG, PNG or TIFF. Blaze reads them itself, as macOS shows many of them as a blank page. Drawings made
+  of lines, shapes and text aren't drawn yet, and Blaze says so.
 - On Windows, Narrator reads a text line by line, and the page moves along. In a Markdown page it also finds the links, and in
   Find it says how many there are.
 - On Windows, Blaze is listed for text files under Open With, Choose another app. What opens them today stays as it is.

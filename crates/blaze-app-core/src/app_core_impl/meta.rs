@@ -83,6 +83,8 @@ impl AppCore {
             fields.push(("Dimensions", crate::meta::label_size(label, false)));
         } else if let Some(scene) = &model.scene {
             fields.push(("Dimensions", crate::scene_art::dimensions(scene)));
+        } else if let Some(pict) = &model.pict {
+            fields.push(("Dimensions", format!("{} × {}", pict.size.0, pict.size.1)));
         } else if let Some(g) = &model.geometry {
             fields.push(("Dimensions", meta.model_dimensions(g, false)));
             if let Some(v) = self
@@ -114,6 +116,10 @@ impl AppCore {
             "File Size",
             format!("{} bytes", hud::format_thousands(model.source_bytes)),
         ));
+        // What of a PICT Blaze doesn't draw yet (task #457).
+        if let Some(missing) = model.pict.as_ref().and_then(|p| p.not_drawn.as_ref()) {
+            fields.push(("Not drawn", missing.clone()));
+        }
         // What a piece of scene art says about itself, and how it's drawn (task #173).
         if let Some(scene) = &model.scene {
             fields.extend(crate::scene_art::fields(scene));
@@ -1180,6 +1186,51 @@ mod tests {
         core
     }
 
+    /// A made-up PICT: a line, which isn't drawn yet, and a bitmap of 16 by 2.
+    fn pict_with_a_line() -> Vec<u8> {
+        let mut file = vec![0u8; 512];
+        file.extend([0, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0x11, 0x01]);
+        file.extend([0x20, 0, 0, 0, 0, 0, 1, 0, 9]);
+        file.extend([0x90, 0, 2]);
+        for _ in 0..3 {
+            file.extend([0, 0, 0, 0, 0, 2, 0, 16]);
+        }
+        file.extend([0, 0, 0xFF, 0x00, 0x00, 0xFF, 0xFF]);
+        file
+    }
+
+    /// A PICT's Details say what it is and what of it isn't drawn, and nothing about a model, though the decoder's notes
+    /// travel the same way.
+    #[test]
+    fn a_picts_details_say_what_isnt_drawn() {
+        let core = displayed_model("old.pict", &pict_with_a_line());
+        let text = core.details_panel().copy_text();
+        for expected in ["Dimensions: 16 × 2", "Format: PICT", "Not drawn: 1 shape"] {
+            assert!(text.contains(expected), "{text}");
+        }
+        for wrong in ["Triangles", "Vertices", "Units", "Objects", "3MF"] {
+            assert!(!text.contains(wrong), "{text}");
+        }
+    }
+
+    /// The line under a picture gives a PICT's size in pixels, as for any picture. It said "Embedded preview", which is what
+    /// a 3MF without its model says.
+    #[test]
+    fn the_line_under_a_pict_gives_its_size() {
+        let core = displayed_model("old.pict", &pict_with_a_line());
+        let parts = core.info_line_parts(core.current.as_ref().unwrap());
+        assert!(parts.contains(&"16×2".to_string()), "{parts:?}");
+        assert!(!parts.iter().any(|p| p.contains("preview")), "{parts:?}");
+    }
+
+    /// And under a piece of scene art it gives the size of its screen in characters. It said "Embedded preview" as well.
+    #[test]
+    fn the_line_under_scene_art_gives_its_screen() {
+        let core = displayed_model("a.ans", b"hello\r\nthere\r\n");
+        let parts = core.info_line_parts(core.current.as_ref().unwrap());
+        assert_eq!(parts, ["a.ans", "80×2 characters"]);
+    }
+
     /// A label's size is the one on tape, and what's missing from the picture is said, in the panel and in the copy.
     #[test]
     fn a_labels_details_say_its_size_and_what_is_missing() {
@@ -1271,6 +1322,7 @@ mod tests {
                 ..old.label.clone().unwrap()
             }),
             scene: None,
+            pict: None,
         }));
         let text = core.details_panel().copy_text();
         assert!(text.contains("Date: Today's, set when printed"), "{text}");

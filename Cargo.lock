@@ -974,6 +974,7 @@ dependencies = [
  "blaze-encode",
  "blaze-mesh",
  "blaze-modules",
+ "blaze-pict",
  "blaze-tags",
  "bytemuck",
  "cc",

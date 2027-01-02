@@ -148,6 +148,122 @@ fn a_bitmap_of_one_bit_is_black_where_its_bits_are_set() {
     }
 }
 
+/// A scan of 144 to the inch: the frame at the beginning says 8 by 1 points, and the first command says that the picture's own
+/// frame is 16 by 2 pixels. The bitmap is placed in those. Drawn by the first frame, only its top left quarter was there.
+#[test]
+fn a_finer_picture_is_drawn_in_its_own_frame() {
+    let mut bytes = one_bit(2, true);
+    // The frame at the beginning: half the size.
+    bytes[512 + 2..512 + 10].copy_from_slice(&rect(0, 0, 1, 8));
+    // The first command: version -2, 144 to the inch both ways, and the picture's own frame.
+    let header = 512 + 10 + 4 + 2;
+    bytes[header..header + 2].copy_from_slice(&[0xFF, 0xFE]);
+    bytes[header + 4..header + 12].copy_from_slice(&[0, 144, 0, 0, 0, 144, 0, 0]);
+    bytes[header + 12..header + 20].copy_from_slice(&rect(0, 0, 2, 16));
+    let p = drawn(&bytes);
+    assert_eq!((p.width, p.height), (16, 2));
+    assert_eq!(
+        (pixel(&p, 0, 0), pixel(&p, 8, 0), pixel(&p, 15, 1)),
+        (BLACK, WHITE, BLACK)
+    );
+}
+
+/// A bitmap of 16 by 2 with its place in the picture, and nothing else in the bitmap command's data.
+fn bitmap_16_by_2(dst: [i16; 4]) -> Vec<u8> {
+    let mut data = vec![0, 2];
+    data.extend(rect(0, 0, 2, 16));
+    data.extend(rect(0, 0, 2, 16));
+    data.extend(rect(dst[0], dst[1], dst[2], dst[3]));
+    data.extend([0, 0]);
+    data.extend([0xFF, 0x00, 0x00, 0xFF]);
+    data
+}
+
+/// A picture of nothing but bitmaps is as large as they are, also when its frame is larger: a scan that says its frame in
+/// points finer than it has pixels came out three times as large as its data. With a line in it, it keeps its frame.
+#[test]
+fn a_picture_of_bitmaps_is_as_large_as_its_bitmaps() {
+    let stretched = bitmap_16_by_2([0, 0, 8, 64]);
+    let p = drawn(&Pict::new(2, [0, 0, 8, 64], true).op(0x90, &stretched).end());
+    assert_eq!((p.width, p.height), (16, 2));
+    assert_eq!(
+        (pixel(&p, 0, 0), pixel(&p, 8, 0), pixel(&p, 15, 1)),
+        (BLACK, WHITE, BLACK)
+    );
+    let p = drawn(
+        &Pict::new(2, [0, 0, 8, 64], true)
+            .op(0x20, &[0; 8])
+            .op(0x90, &stretched)
+            .end(),
+    );
+    assert_eq!((p.width, p.height), (64, 8));
+    assert_eq!(
+        (pixel(&p, 31, 3), pixel(&p, 32, 3), pixel(&p, 63, 7)),
+        (BLACK, WHITE, BLACK)
+    );
+}
+
+/// The frame in a picture's first command is taken only if it has the shape of the frame at the beginning. Anything else
+/// there is left alone.
+#[test]
+fn a_first_command_with_another_shape_isnt_the_frame() {
+    let mut bytes = one_bit(2, true);
+    let header = 512 + 10 + 4 + 2;
+    bytes[header..header + 2].copy_from_slice(&[0xFF, 0xFE]);
+    bytes[header + 12..header + 20].copy_from_slice(&rect(0, 0, 16, 2));
+    let p = drawn(&bytes);
+    assert_eq!((p.width, p.height), (16, 2));
+    assert_eq!(
+        (pixel(&p, 0, 0), pixel(&p, 8, 0), pixel(&p, 15, 1)),
+        (BLACK, WHITE, BLACK)
+    );
+}
+
+/// A frame larger than the limits makes a smaller picture, not an error: the whole of it, shrunk.
+#[test]
+fn a_frame_past_the_limits_is_drawn_smaller() {
+    let limits = Limits {
+        max_side: 100,
+        ..Limits::default()
+    };
+    let pict = Pict::new(2, [0, 0, 50, 400], true)
+        .op(0x20, &[0; 8])
+        .op(0x90, &bitmap_16_by_2([0, 0, 50, 400]));
+    let p = read(&pict.end(), &limits, &mut no_decoder()).unwrap();
+    assert!(
+        p.width <= 100 && p.height <= 100 && p.width >= 90,
+        "{} by {}",
+        p.width,
+        p.height
+    );
+    assert_eq!(
+        (pixel(&p, 0, 0), pixel(&p, p.width - 1, p.height - 1)),
+        (BLACK, BLACK)
+    );
+    assert_eq!(pixel(&p, p.width - 1, 0), WHITE);
+}
+
+/// Rows that take no bytes are work too: a bitmap can say it has 30,000 of them, and a file can have thousands of such bitmaps.
+#[test]
+fn rows_of_nothing_are_counted() {
+    // No pixels across either, so there's nothing to draw of it.
+    let mut empty = vec![0, 0];
+    empty.extend(rect(0, 0, 30000, 0));
+    empty.extend(rect(0, 0, 30000, 8));
+    empty.extend(rect(0, 0, 4, 4));
+    empty.extend([0, 0]);
+    let mut pict = Pict::new(1, [0, 0, 4, 4], true).op(0x90, &bitmap_16_by_2([0, 0, 4, 4]));
+    for _ in 0..400 {
+        pict = pict.op(0x90, &empty);
+    }
+    let limits = Limits {
+        max_work: 1_000_000,
+        ..Limits::default()
+    };
+    let p = read(&pict.end(), &limits, &mut no_decoder()).unwrap();
+    assert!(p.notes.cut_short, "{:?}", p.notes);
+}
+
 #[test]
 fn a_file_is_known_by_how_it_begins() {
     assert!(looks_like_pict(&one_bit(1, true)) && looks_like_pict(&one_bit(2, false)));
@@ -173,7 +289,13 @@ fn a_bitmap_with_a_colour_table_is_unpacked_and_stretched() {
     data.extend([0, 0]);
     data.extend(row(8, &[0, 0, 0, 0, 1, 1, 1, 1]));
     data.extend(row(8, &[2, 2, 2, 2, 9, 9, 9, 9]));
-    let p = drawn(&Pict::new(2, [0, 0, 4, 16], true).op(0x98, &data).end());
+    // With a line in it, a picture is never smaller than its frame.
+    let p = drawn(
+        &Pict::new(2, [0, 0, 4, 16], true)
+            .op(0x20, &[0; 8])
+            .op(0x98, &data)
+            .end(),
+    );
     assert_eq!((p.width, p.height), (16, 4));
     assert_eq!(
         (pixel(&p, 0, 0), pixel(&p, 7, 1), pixel(&p, 8, 1)),
@@ -239,6 +361,17 @@ fn sixteen_bits_are_five_each() {
 /// A picture in another format, as QuickTime left it: the caller's decoder is asked, and the picture is drawn at its own size
 /// though the frame is half of that.
 fn with_a_jpeg(extra: &[(u16, Vec<u8>)]) -> Vec<u8> {
+    with_embedded(b"jpeg", (4, 2), 24, b"\xFF\xD8abc", extra)
+}
+
+/// A picture of `size` in QuickTime's format `codec`, in a frame of 2 by 1, and then `extra` commands.
+fn with_embedded(
+    codec: &[u8; 4],
+    size: (u16, u16),
+    depth: u16,
+    picture: &[u8],
+    extra: &[(u16, Vec<u8>)],
+) -> Vec<u8> {
     let mut q = vec![0u8, 0];
     for m in [0x0001_0000u32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000] {
         q.extend(m.to_be_bytes());
@@ -249,14 +382,17 @@ fn with_a_jpeg(extra: &[(u16, Vec<u8>)]) -> Vec<u8> {
     q.extend(rect(0, 0, 1, 2));
     q.extend([0u8; 8]);
     let mut about = 86u32.to_be_bytes().to_vec();
-    about.extend(b"jpeg");
+    about.extend(codec);
     about.resize(32, 0);
-    about.extend([0, 4, 0, 2]);
+    about.extend(size.0.to_be_bytes());
+    about.extend(size.1.to_be_bytes());
     about.resize(44, 0);
-    about.extend(5u32.to_be_bytes());
+    about.extend((picture.len() as u32).to_be_bytes());
+    about.resize(82, 0);
+    about.extend(depth.to_be_bytes());
     about.resize(86, 0);
     q.extend(about);
-    q.extend(b"\xFF\xD8abc");
+    q.extend(picture);
     let mut data = (q.len() as u32).to_be_bytes().to_vec();
     data.extend(q);
     let mut pict = Pict::new(2, [0, 0, 1, 2], true).op(0x8200, &data);
@@ -285,6 +421,33 @@ fn an_embedded_picture_goes_to_the_callers_decoder() {
     assert!(!p.notes.incomplete());
 }
 
+/// QuickTime's pictures without any packing are read here, with no decoder asked: 24 bits a pixel, then 32, whose first
+/// byte isn't a colour.
+#[test]
+fn an_unpacked_quicktime_picture_needs_no_decoder() {
+    for (depth, pixels) in [
+        (24, vec![1u8, 2, 3, 4, 5, 6]),
+        (32, vec![0, 1, 2, 3, 0, 4, 5, 6]),
+    ] {
+        let bytes = with_embedded(b"raw ", (2, 1), depth, &pixels, &[]);
+        let p = read(&bytes, &Limits::default(), &mut no_decoder())
+            .unwrap_or_else(|e| panic!("{depth}: {e:?}"));
+        assert_eq!((p.width, p.height, p.notes.embedded), (2, 1, 1), "{depth}");
+        assert_eq!(
+            (pixel(&p, 0, 0), pixel(&p, 1, 0)),
+            ([1, 2, 3], [4, 5, 6]),
+            "{depth}"
+        );
+    }
+    // Too few bytes for its size, or a depth that needs a colour table: nobody reads it, and that's said.
+    let short = with_embedded(b"raw ", (2, 1), 24, &[1, 2, 3], &[]);
+    let Err(Error::NothingDrawn(notes)) = read(&short, &Limits::default(), &mut no_decoder())
+    else {
+        panic!()
+    };
+    assert_eq!(notes.unread, [*b"raw "]);
+}
+
 /// Nobody can read it: that's said, with the format's name, and there's no white page.
 #[test]
 fn a_picture_nobody_can_read_is_an_error_that_names_it() {
@@ -311,7 +474,15 @@ fn what_stands_in_for_an_embedded_picture_is_left_out_when_the_picture_is_there(
     black.extend(rect(0, 0, 1, 8));
     black.extend(rect(0, 0, 1, 2));
     black.extend([0, 0, 0xFF]);
-    let bytes = with_a_jpeg(&[(0x28, text), (0x90, black)]);
+    let bytes = with_a_jpeg(&[(0x28, text.clone()), (0x90, black)]);
+    // With nothing but the note after a picture nobody can read, the error is about the picture.
+    let only_note = with_a_jpeg(&[(0x28, text)]);
+    let err = read(&only_note, &Limits::default(), &mut no_decoder()).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "a PICT with only a picture in the format \u{201c}jpeg\u{201d}"
+    );
+
     let mut grey = |_: &Embedded| {
         Some(Decoded {
             width: 1,
@@ -427,15 +598,12 @@ fn every_kind_of_command_is_stepped_over() {
 #[test]
 fn a_file_cant_ask_for_more_than_the_limits() {
     let limits = Limits::default();
-    // A frame of nine hundred million pixels.
+    // A frame of nine hundred million pixels with nothing in it: no picture is made for it.
     let huge = Pict::new(2, [0, 0, 30000, 30000], true).end();
-    assert_eq!(
-        read(&huge, &limits, &mut no_decoder()),
-        Err(Error::BadFrame {
-            width: 30000,
-            height: 30000
-        })
-    );
+    let Err(Error::NothingDrawn(notes)) = read(&huge, &limits, &mut no_decoder()) else {
+        panic!()
+    };
+    assert_eq!((notes.frame, notes.cut_short), ((30000, 30000), false));
     // A bitmap that says it has 32,000 rows and has none.
     let mut tall = (0x8000u16 | 4000).to_be_bytes().to_vec();
     tall.extend(rect(0, 0, 32000, 30000));
@@ -461,7 +629,7 @@ fn a_file_cant_ask_for_more_than_the_limits() {
     };
     assert!(notes.cut_short);
     // One small bitmap stretched over the picture again and again: the work is counted.
-    let mut over = Pict::new(1, [0, 0, 1000, 1000], true);
+    let mut over = Pict::new(1, [0, 0, 1000, 1000], true).op(0x20, &[0; 8]);
     let mut bitmap = vec![0, 1];
     bitmap.extend(rect(0, 0, 1, 8));
     bitmap.extend(rect(0, 0, 1, 8));

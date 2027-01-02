@@ -16,9 +16,13 @@
 //! an [`Error`], never a white page: the system's own reader gives white pages for a third of
 //! the old files it's handed, without a word.
 //!
-//! Pure: no I/O and no unsafe code. Every file here is untrusted. No size a file gives is
-//! believed before it's checked against [`Limits`], nothing is allocated by a header's word
-//! alone, every loop uses up input or counted work, and there's no recursion.
+//! A file is gone through twice: once to see what there is to draw and how fine it is, and once
+//! to draw it. A picture of nothing but bitmaps is as large as they are, and one with lines or
+//! text in it is never smaller than its frame.
+//!
+//! Pure: no I/O and no unsafe code. Every file here is untrusted. The picture's memory is made
+//! only once the first pass has found something to draw, and never past [`Limits`], whatever
+//! the frame says. Every loop uses up input or counted work, and there's no recursion.
 
 #![forbid(unsafe_code)]
 
@@ -40,7 +44,8 @@ pub struct Limits {
     pub max_pixels: u64,
     /// The most commands that are read. A file of nothing but no-ops ends there.
     pub max_ops: u32,
-    /// The most pixels that are unpacked or drawn in all, for a file that draws over itself again and again.
+    /// The most pixels that are unpacked or drawn, and the most rows that are stepped over, for a file that draws over itself
+    /// again and again or has bitmaps of thousands of rows with nothing in them.
     pub max_work: u64,
 }
 
@@ -106,8 +111,6 @@ impl Notes {
 pub enum Error {
     /// It doesn't begin as a PICT does, with or without the 512 bytes before it.
     NotPict,
-    /// Its frame is empty, or larger than [`Limits`] allow.
-    BadFrame { width: i64, height: i64 },
     /// It's a PICT, and nothing of it could be drawn. The notes say what's in it.
     NothingDrawn(Notes),
 }
@@ -116,12 +119,11 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::NotPict => write!(f, "not a PICT picture"),
-            Error::BadFrame { width, height } => {
-                write!(f, "a PICT with a frame of {width} by {height}")
-            }
             Error::NothingDrawn(notes) => {
                 let mut what = Vec::new();
-                if notes.shapes > 0 || notes.texts > 0 {
+                // Beside a picture nobody could read, the drawing commands are the note a Mac without QuickTime showed in its
+                // place. The picture is what the file is about.
+                if (notes.shapes > 0 || notes.texts > 0) && notes.unread.is_empty() {
                     what.push("drawing commands, which Blaze doesn't draw yet".to_string());
                 }
                 for codec in &notes.unread {

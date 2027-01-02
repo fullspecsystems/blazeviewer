@@ -80,12 +80,37 @@ fn start_at(bytes: &[u8], base: usize) -> Option<Start> {
         [0x11, 0x01, ..] => (1, cur.pos + 2),
         _ => return None,
     };
-    (!frame.is_empty()).then_some(Start {
+    if frame.is_empty() {
+        return None;
+    }
+    let frame = own_frame(bytes, at, &frame).unwrap_or(frame);
+    Some(Start {
         frame,
         version,
         at,
         base,
     })
+}
+
+/// A picture of version 2 can say in its first command that it's finer than 72 points to the inch. Then everything in it is
+/// placed in a frame of its own pixels, which that command gives, and the frame at the file's beginning is only how large it
+/// is on paper. Whoever draws by the first frame gets the top left corner of a scan and nothing else.
+///
+/// It's taken only if it has the first frame's shape, give or take the point that the first one was rounded to. Some programs
+/// wrote other things there.
+fn own_frame(bytes: &[u8], at: usize, first: &Rect) -> Option<Rect> {
+    let mut cur = Cursor {
+        data: bytes,
+        pos: at,
+    };
+    if cur.u16()? != 0x0C00 || cur.u16()? != 0xFFFE {
+        return None;
+    }
+    cur.skip(2 + 4 + 4)?;
+    let own = cur.rect()?;
+    let (w, h, fw, fh) = (own.width(), own.height(), first.width(), first.height());
+    let same_shape = w * (fh - 1) <= h * (fw + 1) && h * (fw - 1) <= w * (fh + 1);
+    (!own.is_empty() && same_shape).then_some(own)
 }
 
 /// A file has 512 bytes before the picture that say nothing. A picture from elsewhere, such as a resource, has none.
@@ -107,28 +132,42 @@ pub fn read(
 ) -> Result<Picture, Error> {
     let start = start(bytes).ok_or(Error::NotPict)?;
     let (width, height) = (start.frame.width(), start.frame.height());
-    let fits = |scale: f64| {
-        let (w, h) = (width as f64 * scale, height as f64 * scale);
-        w <= limits.max_side as f64
-            && h <= limits.max_side as f64
-            && w * h <= limits.max_pixels as f64
+    let named = |mut notes: Notes| {
+        (notes.version, notes.frame) = (start.version, (width as u32, height as u32));
+        notes
     };
-    if !fits(1.0) {
-        return Err(Error::BadFrame { width, height });
-    }
-    // Once through to see how much detail its bitmaps have, and once to draw at that size.
+    // Once through to see what there is to draw and how much detail it has. No picture is made for a file with nothing to draw
+    // in it, whatever size its frame says.
     let mut look = Walk::new(limits, &start, 1.0, None, decode);
     look.run(bytes, &start);
-    let mut scale = look.detail.clamp(1.0, MOST_DETAIL);
-    while !fits(scale) {
-        scale = (scale * 0.9).max(1.0);
+    if look.notes.bitmaps == 0 && !look.hopeful {
+        return Err(Error::NothingDrawn(named(look.notes)));
     }
-    let size = |side: i64| ((side as f64 * scale).round() as u32).max(1);
-    let canvas = Canvas::new(size(width), size(height), limits.max_work);
+    // A picture of nothing but bitmaps is as large as they are. With lines or text in it, it's never smaller than its frame.
+    let only_pictures = look.notes.shapes == 0 && look.notes.texts == 0;
+    let least = if only_pictures { 0.0 } else { 1.0 };
+    let mut scale = match look.detail > 0.0 {
+        true => look.detail.clamp(least, MOST_DETAIL),
+        false => 1.0,
+    };
+    let fits = |scale: f64| {
+        let (w, h) = (width as f64 * scale, height as f64 * scale);
+        let side = limits.max_side as f64;
+        (w <= side && h <= side && w * h <= limits.max_pixels as f64) || scale < 1e-6
+    };
+    while !fits(scale) {
+        scale *= 0.9;
+    }
+    let size = |side: i64| ((side as f64 * scale).round() as u32).clamp(1, limits.max_side.max(1));
+    let (w, mut h) = (size(width), size(height));
+    while u64::from(w) * u64::from(h) > limits.max_pixels && h > 1 {
+        h -= 1;
+    }
+    // Then once more to draw at that size.
+    let canvas = Canvas::new(w, h, limits.max_work);
     let mut draw = Walk::new(limits, &start, scale, Some(canvas), look.decode);
     draw.run(bytes, &start);
-    let mut notes = draw.notes;
-    (notes.version, notes.frame) = (start.version, (width as u32, height as u32));
+    let notes = named(draw.notes);
     let canvas = draw.canvas.take().ok_or(Error::NotPict)?;
     if notes.bitmaps == 0 && notes.embedded == 0 {
         return Err(Error::NothingDrawn(notes));
@@ -151,10 +190,15 @@ struct Walk<'l, 'd> {
     /// Nothing is drawn outside of it, in the frame's coordinates.
     clip: Rect,
     notes: Notes,
-    /// `None`: only looking at how much detail there is.
+    /// `None`: only looking at what there is to draw, and how much detail it has.
     canvas: Option<Canvas>,
-    /// The most pixels a bitmap has for each point of where it goes.
+    /// The most pixels a bitmap has for each point of where it goes. Nought if there's no bitmap.
     detail: f64,
+    /// There's a picture in another format that a decoder may be able to read.
+    hopeful: bool,
+    /// Rows left to step over or unpack before the file has asked for too much. Rows can take no bytes at all, so the
+    /// file's length doesn't count them.
+    steps: u64,
     decode: &'d mut dyn FnMut(&Embedded) -> Option<Decoded>,
     /// An embedded picture was just drawn, and what follows is what a Mac without QuickTime drew in its place: a note that
     /// QuickTime is needed, or a coarse bitmap. It's left out until the picture sets its clip again or brings the next one.
@@ -185,7 +229,9 @@ impl<'l, 'd> Walk<'l, 'd> {
             clip: start.frame,
             notes: Notes::default(),
             canvas,
-            detail: 1.0,
+            detail: 0.0,
+            hopeful: false,
+            steps: limits.max_work,
             decode,
             stand_in: false,
             row: Vec::new(),
@@ -229,6 +275,12 @@ impl<'l, 'd> Walk<'l, 'd> {
 
     fn here(&self, r: Rect) -> Rect {
         r.shifted(self.origin.0, self.origin.1)
+    }
+
+    /// Counts work on a bitmap's rows. `None` when one file has asked for too much of it.
+    fn step(&mut self, count: u64) -> Option<()> {
+        self.steps = self.steps.checked_sub(count)?;
+        Some(())
     }
 
     /// One command. `None`: the file ended in it, or it's one whose length nobody can know.
@@ -357,6 +409,7 @@ impl<'l, 'd> Walk<'l, 'd> {
                 Self::pixel_map(cur)?;
                 Self::colour_table(cur)?;
                 for _ in 0..bounds.height().max(0) {
+                    self.step(1)?;
                     stored_row(cur, row_bytes, row_bytes, row_bytes >= 8)?;
                 }
                 Some(())
@@ -384,13 +437,11 @@ impl<'l, 'd> Walk<'l, 'd> {
         match inside(&mut q) {
             Some(op @ (0x90 | 0x91 | 0x98 | 0x99 | 0x9A | 0x9B)) if !self.stand_in => {
                 // Cut off inside, it's a damaged bitmap and the picture goes on after it.
-                if self.bitmap(&mut q, op).is_none() && self.canvas.is_some() {
+                if self.bitmap(&mut q, op).is_none() {
                     self.notes.bad_bitmaps += 1;
                 }
             }
-            _ if self.canvas.is_some() && !self.stand_in && !self.clip.is_empty() => {
-                self.unread(*b"raw ")
-            }
+            _ if !self.stand_in && !self.clip.is_empty() => self.unread(*b"raw "),
             _ => {}
         }
         self.stand_in |= self.notes.bitmaps > before;
@@ -471,16 +522,18 @@ impl<'l, 'd> Walk<'l, 'd> {
         let by_words = matches!(pixels, Some(Pixels::Words));
         let mut drew = false;
         for line in 0..height {
+            self.step(1)?;
             let bytes = stored_row(cur, row_bytes, stored, packed)?;
-            let (Some(canvas), Some(pixels), true) = (self.canvas.as_mut(), &pixels, drawable)
-            else {
-                continue;
-            };
             let rel = bounds.top as i64 + line - src.top as i64;
-            if rel < 0 || rel >= src.height() || clip.is_empty() {
+            if !drawable || rel < 0 || rel >= src.height() || clip.is_empty() {
                 continue;
             }
-            canvas.spend(width as u64).ok()?;
+            self.step(width as u64)?;
+            let (Some(canvas), Some(pixels)) = (self.canvas.as_mut(), &pixels) else {
+                // Only looking: it would be drawn.
+                drew = true;
+                continue;
+            };
             match (packed, by_words) {
                 (true, true) => unpack_words(bytes, &mut self.row, want),
                 (true, false) => unpack_bytes(bytes, &mut self.row, want),
@@ -493,7 +546,7 @@ impl<'l, 'd> Walk<'l, 'd> {
             canvas.row(&self.colours, rel, part, to, clip, ink).ok()?;
             drew = true;
         }
-        if self.canvas.is_some() && !self.stand_in {
+        if !self.stand_in {
             match (drew, pixels.is_some() || clip.is_empty()) {
                 (true, _) => self.notes.bitmaps += 1,
                 (false, false) => self.notes.bad_bitmaps += 1,
@@ -576,14 +629,25 @@ impl<'l, 'd> Walk<'l, 'd> {
             .max((width as f64 / dst.width() as f64).max(height as f64 / dst.height() as f64));
         let (to, clip) = (self.area(dst), self.area(self.clip));
         self.stand_in = false;
-        if self.canvas.is_none() || clip.is_empty() {
+        if clip.is_empty() {
             return Some(());
         }
-        let decoded = (self.decode)(&Embedded {
-            codec,
-            data,
-            width,
-            height,
+        if self.canvas.is_none() {
+            self.hopeful = true;
+            return Some(());
+        }
+        // QuickTime's own "no packing at all" needs no decoder: its pixels are there as they are.
+        let depth = word(82).unwrap_or(0);
+        let plain = (codec == *b"raw ")
+            .then(|| unpacked(depth, width, height, data))
+            .flatten();
+        let decoded = plain.or_else(|| {
+            (self.decode)(&Embedded {
+                codec,
+                data,
+                width,
+                height,
+            })
         });
         let good = decoded.filter(|d| {
             d.width > 0
@@ -615,6 +679,37 @@ impl<'l, 'd> Walk<'l, 'd> {
         self.stand_in = true;
         Some(())
     }
+}
+
+/// A picture that QuickTime stored without packing it: 16, 24 or 32 bits a pixel, row after row. `None` for fewer bits, which
+/// need a colour table, and when there are fewer bytes than the picture needs.
+fn unpacked(depth: u16, width: u16, height: u16, data: &[u8]) -> Option<Decoded> {
+    let each = match depth {
+        16 => 2,
+        24 => 3,
+        32 => 4,
+        _ => return None,
+    };
+    let (w, h) = (width as usize, height as usize);
+    let pixels = data.get(..w * h * each)?;
+    let five = |v: u16| ((v << 3) | (v >> 2)) as u8;
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for p in pixels.chunks_exact(each) {
+        let rgb = match each {
+            2 => {
+                let v = u16::from_be_bytes([p[0], p[1]]);
+                [five((v >> 10) & 31), five((v >> 5) & 31), five(v & 31)]
+            }
+            3 => [p[0], p[1], p[2]],
+            _ => [p[1], p[2], p[3]],
+        };
+        rgba.extend([rgb[0], rgb[1], rgb[2], 255]);
+    }
+    Some(Decoded {
+        width: width.into(),
+        height: height.into(),
+        rgba,
+    })
 }
 
 /// One row of a bitmap as it's stored: `stored` bytes as they are, or packed behind a length that's one byte, or two for rows of

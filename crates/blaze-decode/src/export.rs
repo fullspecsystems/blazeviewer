@@ -240,7 +240,21 @@ fn export_named_inner(
     if ext == "tga" {
         return crate::image_backend::export_format(bytes, image::ImageFormat::Tga);
     }
-    export_bytes_inner(bytes)
+    // Apple PICT (task #457): by name, as the display decode finds it.
+    if crate::pict::is_pict_name(&ext, bytes) {
+        let img = crate::pict::decode(&full_res(bytes))?;
+        return Ok(from_decoded(img, "blaze-pict"));
+    }
+    match export_bytes_inner(bytes) {
+        // And under no ending, as the old Mac left most of them.
+        Err(ExportDecodeError::Decode(DecodeError::Unsupported))
+            if crate::pict::looks_like_pict(bytes) =>
+        {
+            let img = crate::pict::decode(&full_res(bytes))?;
+            Ok(from_decoded(img, "blaze-pict"))
+        }
+        exported => exported,
+    }
 }
 
 fn export_bytes_inner(bytes: &[u8]) -> Result<ExportSource, ExportDecodeError> {
