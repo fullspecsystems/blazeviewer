@@ -147,30 +147,19 @@ fn attack_facts_03_parts_that_unpack_without_end() {
         );
         assert!(facts.cut_short);
     }
-    let pictures = [
-        "preview.jpg",
-        "QuickLook/Thumbnail.jpg",
-        "QuickLook/Thumbnail.png",
-        "QuickLook/Preview.png",
-        "docProps/thumbnail.jpeg",
-        "docProps/thumbnail.png",
-        "Thumbnails/thumbnail.png",
-        "previews/preview.png",
-        "metadata/thumbnails/thumbnail.png",
-        "preview.png",
-        "thumbnail.png",
-        "preview-web.jpg",
-        "preview-micro.jpg",
-    ];
+    // Under every name that a picture is looked for.
+    let pictures = super::zipped::PICTURES;
     let parts: Vec<(&str, &[u8])> = pictures.iter().map(|name| (*name, &picture[..])).collect();
     let file = zip_of(&parts);
-    let facts = looked(&mut over, "13 pictures of 64 MB each", "a.key", &file);
+    let what = format!("{} pictures of 64 MB each", pictures.len());
+    let facts = looked(&mut over, &what, "a.key", &file);
     assert_eq!(facts.picture, None);
     // Together: the words and the pictures.
     let mut parts: Vec<(&str, &[u8])> = words.iter().map(|name| (*name, &title[..])).collect();
     parts.extend(pictures.iter().map(|name| (*name, &picture[..])));
     let file = zip_of(&parts);
-    looked(&mut over, "21 parts of 64 MB each", "a.docx", &file);
+    let what = format!("{} parts of 64 MB each", parts.len());
+    looked(&mut over, &what, "a.docx", &file);
     over.none();
 }
 

@@ -322,13 +322,38 @@ fn the_picture_a_program_put_in_is_handed_on_as_it_lies_there() {
         (Some("Numbers Spreadsheet"), Some(JPEG))
     );
     assert!(facts.rows.is_empty());
-    // What has a picture's name and isn't a PNG or a JPEG is left, and the next one is tried.
+    // What has a picture's name and isn't a picture that the card's decoder takes is left, and the next is tried:
+    // a drawing in words, a TIFF, a BMP's two letters with nothing of a BMP after them.
     let file = zip_of(&[
         ("preview.jpg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
-        ("QuickLook/Thumbnail.jpg", b"GIF89a"),
+        ("QuickLook/Thumbnail.jpg", b"II*\0\x08\0\0\0"),
+        (
+            "QuickLook/Thumbnail.png",
+            b"BM, said the sheep, and nothing more of a picture",
+        ),
         ("Thumbnails/thumbnail.png", PNG),
     ]);
     assert_eq!(facts_of("odd.pages", &file).picture.as_deref(), Some(PNG));
+    // A GIF, a BMP and a WebP are handed on as well, as the card's decoder takes them.
+    let mut bmp = b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+    bmp.extend([0u8; 52]);
+    for picture in [
+        &b"GIF89a\x01\0\x01\0"[..],
+        &bmp,
+        &b"RIFF\x20\0\0\0WEBPVP8 "[..],
+    ] {
+        let file = zip_of(&[("metadata/thumbnails/thumbnail.bmp", picture)]);
+        assert_eq!(
+            facts_of("logo.cdr", &file).picture.as_deref(),
+            Some(picture)
+        );
+    }
+    // FreeCAD's, whose folder has a small letter and whose file a large one.
+    let file = zip_of(&[
+        ("thumbnails/Thumbnail.png", PNG),
+        ("Document.xml", b"<Document/>"),
+    ]);
+    assert_eq!(facts_of("part.FCStd", &file).picture.as_deref(), Some(PNG));
     let file = zip_of(&[("preview.jpg", b"%PDF-1.4"), ("thumbnail.png", b"MZ\x90\0")]);
     assert_eq!(facts_of("odd.pages", &file).picture, None);
     // One that's too large isn't handed on in part.

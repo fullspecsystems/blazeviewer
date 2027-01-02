@@ -19,26 +19,35 @@ use super::{
     MOST_IN_A_PICTURE,
 };
 
-/// Where programs keep a picture of the document, in the order they're tried: the larger ones first.
-const PICTURES: [&str; 13] = [
+/// Where programs keep a picture of the document, in the order they're tried: the larger ones first. A name that no
+/// package has costs nothing, so the ones that were only read about are here beside the ones seen in files.
+pub(super) const PICTURES: [&str; 19] = [
     // Pages, Numbers and Keynote since 2013.
     "preview.jpg",
     // The same three from 2009, and the programs that do it Apple's way, such as Procreate.
     "QuickLook/Thumbnail.jpg",
     "QuickLook/Thumbnail.png",
+    "QuickLook/Preview.jpg",
     "QuickLook/Preview.png",
     // Office, when "Save preview picture" was on, and XPS.
     "docProps/thumbnail.jpeg",
     "docProps/thumbnail.png",
-    // OpenDocument and OpenRaster.
+    // OpenDocument, OpenRaster, XMind, MuseScore.
     "Thumbnails/thumbnail.png",
+    // FreeCAD.
+    "thumbnails/Thumbnail.png",
     // Sketch.
     "previews/preview.png",
-    // CorelDRAW.
+    // CorelDRAW since X4, which keeps a BMP or a PNG. The names are as remembered, and not yet seen in a file.
     "metadata/thumbnails/thumbnail.png",
-    // Krita, Adobe XD.
+    "metadata/thumbnails/thumbnail.bmp",
+    "previews/thumbnail.png",
+    // Krita, KOffice, Adobe XD.
     "preview.png",
     "thumbnail.png",
+    // OmniGraffle, GeoGebra.
+    "preview.jpeg",
+    "geogebra_thumbnail.png",
     // The smaller ones that Pages, Numbers and Keynote keep beside the first.
     "preview-web.jpg",
     "preview-micro.jpg",
