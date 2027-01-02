@@ -321,10 +321,11 @@ themselves. What was compared, and what was left out for want of any statement (
 
 ## StuffIt's code tables — Apache-2.0
 
-StuffIt's method 13 has five ready-made sets of code lengths built in, and a fixed code for writing a set down. Every
-reader of such archives needs the same numbers. Ours are embedded as data in `crates/blaze-sit/src/tables13.rs` (task #423)
-and were taken from [sit-algos](https://codeberg.org/cyco/sit-rs) 0.3.0 (Apache-2.0, `licenses/apache-2.0.txt`). The decoder
-that uses them is our own.
+StuffIt's method 13 has five ready-made sets of code lengths built in, and a fixed code for writing a set down. Its
+method 15 has a table of 256 steps for blocks that are "randomized". Every reader of such archives needs the same
+numbers. Ours are embedded as data in `crates/blaze-sit/src/tables13.rs` and `tables15.rs` (task #423) and were taken from
+[sit-algos](https://codeberg.org/cyco/sit-rs) 0.3.0 (Apache-2.0, `licenses/apache-2.0.txt`). The decoders that use them
+are our own.
 
 ## Sparkle (macOS auto-update) — MIT
 

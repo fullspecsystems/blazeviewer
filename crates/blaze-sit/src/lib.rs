@@ -9,7 +9,7 @@
 //! ```
 //!
 //! What's read so far: the classic container (StuffIt 1.5 to 4.5) and StuffIt 5's, each by itself or inside MacBinary,
-//! with forks that are stored or packed by method 1, 2, 3 or 13. An archive inside BinHex is unwrapped first
+//! with forks that are stored or packed by method 1, 2, 3, 13 or 15. An archive inside BinHex is unwrapped first
 //! ([`from_binhex`]), into memory, as BinHex has no way to its middle. An entry that's locked, or packed in a way this
 //! doesn't read yet, is listed all the same, and says in one sentence why it can't be shown ([`Why`]).
 //!
@@ -20,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 
+mod arsenic;
 mod binhex;
 mod bits;
 mod classic;
@@ -28,6 +29,7 @@ mod five;
 mod huffman;
 mod lz_huffman;
 mod tables13;
+mod tables15;
 mod unpack;
 mod wrap;
 
@@ -333,10 +335,12 @@ pub fn read<R: Read + Seek>(
     if (packed.len() as u64) < fork.packed {
         return Err(Why::Damaged("it breaks off"));
     }
-    let bytes = unpack::unpack(fork.method, &packed, fork.unpacked as usize)?;
+    let (bytes, own_sum_holds) =
+        unpack::unpack_with_sum(fork.method, &packed, fork.unpacked as usize)?;
     if (bytes.len() as u64) != fork.unpacked {
         return Err(Why::Damaged("fewer bytes than its header says"));
     }
-    let whole = crc::sum(&bytes) == fork.sum;
+    // A way of packing that keeps a sum of its own has no other in the header.
+    let whole = own_sum_holds.unwrap_or_else(|| crc::sum(&bytes) == fork.sum);
     Ok(Unpacked { bytes, whole })
 }
