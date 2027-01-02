@@ -59,6 +59,7 @@ with any pre-release suffix carried only by the tag.
 - Windows: the toolbar's icons were faint at 125%, 150% and 175% display scaling, with some lines only half as dark as
   others. They're as dark as at 100% now.
 - Windows: a click into the file browser's filter field works right after a click on the photo, too. What you typed went nowhere.
+- While a drive was busy, the folders beside the file browser could stay away until you pressed a key or moved the mouse.
 
 ## [0.12.0] - 2027-01-01
 

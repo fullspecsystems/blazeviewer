@@ -321,6 +321,10 @@ Still to do:
   and so are those of the rename dialog now, as both are `blaze_ui::segmented`.
 - **The DIZ on a ZIP's card** (`panels_ui/diz.rs`): the rule of `DoorCardView.rooms`, in whole pixels of the screen, so its letters keep even strokes at 150 % and 125 % as well. A screen reader gets its words without the blocks and lines around them.
 - **Captions and the look of ANSI art:** the Text tab and Settings > Text have them, with the Mac's words.
+- **Who a key belongs to** (`unseen.rs`): egui only knows where a click went once it has drawn, so a key right after a click or after Ctrl+F is given to the panels after they have been drawn, three times at most. Edit > Select All and Copy go to
+  the field that somebody types in. A finger belongs to the file it went down on (`TextPage::has_fingers`).
+- **Pictures of a page** are read when the page is opened. One that changes on the disk meanwhile stays as it was until the page is opened again. A reader's action on a page that has just been left does nothing, and for up to 150 ms it can
+  still have that page's words.
 - **What it can't do yet:** Narrator's H doesn't find headings. The reader gets them as headings in words ("heading level 2"), but AccessKit 0.16, which egui 0.29 needs, doesn't pass the level on to Windows. A table is read row by row,
   with no commands for tables. After Ctrl+End the reader is at the first line in the window, as Blaze has no caret of its own.
 - **Less motion on Linux** (`blaze-fonts/src/portal.rs`, `motion_linux.rs`): the desktop's portal says `reduced-motion`, as KDE's does, or GNOME's older `enable-animations`, at the start and whenever it's changed.
