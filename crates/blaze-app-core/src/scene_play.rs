@@ -16,8 +16,9 @@ use blaze_source::ItemSource;
 
 use crate::readers::{Place, Readers};
 
-/// The speeds, in bits a second, slowest first: the modems of 1987, 1991 and 1994.
-pub const BAUDS: [u32; 3] = [2_400, 14_400, 28_800];
+/// The speeds, in bits a second, slowest first: the modems of 1987, 1991, 1994 and 1998. The last one never reached its number on a
+/// telephone line, but it's the one people remember (the owner, 2027-01-01).
+pub const BAUDS: [u32; 4] = [2_400, 14_400, 28_800, 56_000];
 
 /// Which of [`BAUDS`] it starts with: 14,400, at which a screen takes about three seconds.
 pub const USUAL: usize = 1;
@@ -26,6 +27,20 @@ pub const USUAL: usize = 1;
 /// it, its eight, and one to stop.
 pub fn bytes_in(time: Duration, baud: u32) -> f64 {
     time.as_secs_f64() * baud as f64 / 10.0
+}
+
+/// Whether blinking text is gone at `now`, on a screen whose blinking began at `since`: there for one
+/// [`BLINK_HALF`](blaze_decode::blaze_ansi::BLINK_HALF), gone for the next. The worker that draws and the core that shows go by the same two.
+pub fn dark_at(since: Instant, now: Instant) -> bool {
+    let half = blaze_decode::blaze_ansi::BLINK_HALF.as_micros().max(1);
+    (now.saturating_duration_since(since).as_micros() / half) % 2 == 1
+}
+
+/// When it changes next after `now`.
+pub fn next_change(since: Instant, now: Instant) -> Instant {
+    let half = blaze_decode::blaze_ansi::BLINK_HALF;
+    let done = now.saturating_duration_since(since).as_micros() / half.as_micros().max(1);
+    since + half * (done as u32 + 1)
 }
 
 /// What a speed is called, as in "14,400 baud".
@@ -106,6 +121,8 @@ pub struct Frame {
     pub height: u32,
     /// Everything has arrived: this is the last picture until it's played again.
     pub done: bool,
+    /// The piece has blinking text: another picture follows when that goes or comes, also with nothing arriving.
+    pub blinks: bool,
 }
 
 /// A piece on its screen, by the time it's told.
@@ -125,6 +142,8 @@ pub struct Screening {
     ended: bool,
     /// The screen hasn't changed since its last picture.
     drawn: bool,
+    /// Blinking text is gone right now ([`Screening::set_dark`]).
+    dark: bool,
 }
 
 impl Screening {
@@ -158,7 +177,21 @@ impl Screening {
             paused: false,
             ended: false,
             drawn: false,
+            dark: false,
         })
+    }
+
+    /// Whether the piece has text that blinks in the look it's drawn in. With iCE colours nothing does.
+    pub fn blinks(&self) -> bool {
+        self.playback.whole().has_blink && !self.look.ice
+    }
+
+    /// Blinking text goes, or comes back. The screen is drawn again for it if the piece has any.
+    pub fn set_dark(&mut self, dark: bool) {
+        if self.dark != dark && self.blinks() {
+            self.drawn = false;
+        }
+        self.dark = dark;
     }
 
     pub fn screen(&self) -> Screen {
@@ -218,14 +251,19 @@ impl Screening {
         self.drawn = true;
         let (width, height) = self.screen.size;
         let on_screen = self.playback.so_far().window(self.top, self.screen.rows);
+        let look = Look {
+            blink_off: self.dark,
+            ..self.look
+        };
         let rgba = on_screen
-            .draw(self.look, [0.0, 0.0, 1.0, 1.0], (width, height))
+            .draw(look, [0.0, 0.0, 1.0, 1.0], (width, height))
             .ok()?;
         Some(Frame {
             rgba,
             width,
             height,
             done: self.ended,
+            blinks: self.blinks(),
         })
     }
 
@@ -272,6 +310,10 @@ pub struct Playing {
     pub key: Key,
     /// The still picture it was put over. Another one ends it too.
     pub over: Option<Instant>,
+    /// Since when blinking text blinks on its screen, if it does: the worker draws by this clock, and the core comes back by it.
+    pub blinking: Option<Instant>,
+    /// The last picture said that the piece has blinking text.
+    pub blinks: bool,
 }
 
 /// What the one who shows it asks of the worker.
@@ -310,12 +352,15 @@ impl Modem {
     /// One that has begun looks whether it's still wanted after reading and after playing
     /// through. Only a piece that's ready gets a thread of its own, which draws until the
     /// modem is dropped.
+    ///
+    /// `blinking`: since when blinking text blinks on its screen ([`dark_at`]). `None`: it stands still, as less motion was asked for.
     pub fn start(
         readers: &Readers,
         source: Arc<dyn ItemSource>,
         item: usize,
         stage: Stage,
         baud: u32,
+        blinking: Option<Instant>,
     ) -> Modem {
         let (asks, asked) = channel();
         let newest = Arc::new(Mutex::new(None));
@@ -342,7 +387,8 @@ impl Modem {
             }
             // Playing takes as long as somebody watches, so it isn't a reader's job.
             let playing = std::thread::Builder::new().name("blaze-modem".into());
-            if playing.spawn(move || run(screening, asked, slot)).is_err() {
+            let run = move || run(screening, asked, slot, blinking);
+            if playing.spawn(run).is_err() {
                 flag.store(true, Ordering::Release);
             }
         });
@@ -384,8 +430,15 @@ impl Modem {
 
 /// The worker: draws the screen as bytes arrive, and does what it's asked, until nobody asks
 /// any more.
-fn run(mut screening: Screening, asked: Receiver<Ask>, newest: Arc<Mutex<Option<Frame>>>) {
+fn run(
+    mut screening: Screening,
+    asked: Receiver<Ask>,
+    newest: Arc<Mutex<Option<Frame>>>,
+    blinking: Option<Instant>,
+) {
     let started = Instant::now();
+    // Only a piece with blinking text is woken for it.
+    let blinking = blinking.filter(|_| screening.blinks());
     let does = |screening: &mut Screening, ask: Ask| {
         let now = started.elapsed();
         match ask {
@@ -404,17 +457,25 @@ fn run(mut screening: Screening, asked: Receiver<Ask>, newest: Arc<Mutex<Option<
             }
         }
         let drawing = Instant::now();
+        if let Some(since) = blinking {
+            screening.set_dark(dark_at(since, drawing));
+        }
         if let Some(frame) = screening.frame(started.elapsed()) {
             *newest.lock().unwrap_or_else(|e| e.into_inner()) = Some(frame);
         }
         // While bytes arrive, until the next picture. Paused or at its end there's nothing to
-        // wake up for but being asked, however long that takes.
-        let asked_for = match screening.runs() {
-            true => {
+        // wake up for but being asked, however long that takes, and blinking text that goes or comes.
+        let asked_for = match (screening.runs(), blinking) {
+            (true, _) => {
                 let wait = PICTURE.saturating_sub(drawing.elapsed());
                 asked.recv_timeout(wait.max(Duration::from_millis(1)))
             }
-            false => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            (false, Some(since)) => {
+                let now = Instant::now();
+                let wait = next_change(since, now).saturating_duration_since(now);
+                asked.recv_timeout(wait.max(Duration::from_millis(1)))
+            }
+            (false, None) => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match asked_for {
             Ok(ask) => does(&mut screening, ask),
@@ -708,11 +769,97 @@ mod tests {
         }
     }
 
+    /// A screen whose first cell is a blinking white block.
+    fn blinking_piece() -> Vec<u8> {
+        use blaze_decode::blaze_ansi::sauce;
+        let mut file = b"\x1b[5;1;37m\xdb\x1b[0m steady\x1b[25;80Hx".to_vec();
+        file.push(0x1A);
+        file.extend(sauce::record(sauce::CHARACTER, 1, [80, 25], 0b10010, ""));
+        file
+    }
+
+    fn first_pixel(frame: &Frame) -> [u8; 3] {
+        [frame.rgba[0], frame.rgba[1], frame.rgba[2]]
+    }
+
+    /// 56,000 comes after 28,800. A real one was slower on the line, but it's the number people remember (the owner, 2027-01-01).
+    #[test]
+    fn the_fastest_modem_is_the_one_of_1998() {
+        assert_eq!(BAUDS, [2_400, 14_400, 28_800, 56_000]);
+        assert_eq!(name(BAUDS[3]), "56,000 baud");
+        assert_eq!(BAUDS[USUAL], 14_400, "and it starts as before");
+    }
+
+    /// On a DOS screen blinking text blinks while a piece arrives and after. It stood still for as long as the piece was
+    /// played, and after its end until Esc (the owner, 2027-01-01: "when I'm playing it it isn't blinking"). The screen is drawn
+    /// again when the text goes and when it comes, and only then.
+    #[test]
+    fn the_screen_is_drawn_again_when_blinking_text_goes_and_comes() {
+        let (playback, look) = blaze_decode::scene_playback("b.ans", &blinking_piece()).unwrap();
+        let mut play = Screening::new(playback, look, (640, 400), 28_800).unwrap();
+        let end = play.frame(SECOND).unwrap();
+        assert!(end.done && end.blinks);
+        assert_eq!(first_pixel(&end), [255, 255, 255]);
+        assert!(play.frame(SECOND).is_none());
+        play.set_dark(true);
+        let dark = play.frame(SECOND).unwrap();
+        assert!(dark.done && dark.blinks);
+        assert_eq!(first_pixel(&dark), [0, 0, 0]);
+        play.set_dark(true);
+        assert!(play.frame(SECOND).is_none(), "once for each change");
+        play.set_dark(false);
+        assert_eq!(first_pixel(&play.frame(SECOND).unwrap()), [255, 255, 255]);
+        // A piece without blinking text has nothing to draw again.
+        let mut plain = screening(25, (640, 400), 28_800);
+        assert!(!plain.frame(SECOND).unwrap().blinks);
+        plain.set_dark(true);
+        assert!(plain.frame(SECOND).is_none());
+    }
+
+    /// The text is gone in every second half of the blinking, counted from when the playing began.
+    #[test]
+    fn blinking_goes_by_the_clock_it_was_given() {
+        let half = blaze_decode::blaze_ansi::BLINK_HALF;
+        let since = Instant::now();
+        assert!(!dark_at(since, since) && !dark_at(since, since + half / 2));
+        assert!(dark_at(since, since + half) && dark_at(since, since + half * 2 - half / 9));
+        assert!(!dark_at(since, since + half * 2));
+        assert_eq!(next_change(since, since + half / 2), since + half);
+        assert_eq!(next_change(since, since + half), since + half * 2);
+    }
+
+    /// The worker goes on blinking after the end, with nothing arriving and nobody asking. Without a clock (less motion is
+    /// asked for) the end is one picture, as before.
+    #[test]
+    fn the_worker_blinks_a_piece_after_its_end() {
+        let source: Arc<dyn ItemSource> = Arc::new(One("b.ans", blinking_piece()));
+        let since = Some(Instant::now());
+        let modem = Modem::start(
+            &Readers::default(),
+            Arc::clone(&source),
+            0,
+            STAGE,
+            28_800,
+            since,
+        );
+        until(|| modem.take().filter(|frame| frame.done));
+        let mut seen = std::collections::HashSet::new();
+        while seen.len() < 2 {
+            seen.insert(first_pixel(&until(|| modem.take())));
+        }
+        assert!(seen.contains(&[255, 255, 255]) && seen.contains(&[0, 0, 0]));
+        let still = Modem::start(&Readers::default(), source, 0, STAGE, 28_800, None);
+        let end = until(|| still.take().filter(|frame| frame.done));
+        assert_eq!(first_pixel(&end), [255, 255, 255]);
+        std::thread::sleep(blaze_decode::blaze_ansi::BLINK_HALF * 3);
+        assert!(still.take().is_none(), "it stands still");
+    }
+
     /// The worker plays a piece to its end, draws it once more when asked, and starts over.
     #[test]
     fn the_worker_plays_a_piece_to_its_end() {
         let source: Arc<dyn ItemSource> = Arc::new(One("a.ans", piece(25)));
-        let modem = Modem::start(&Readers::default(), source, 0, STAGE, 28_800);
+        let modem = Modem::start(&Readers::default(), source, 0, STAGE, 28_800, None);
         // 73 bytes take a fortieth of a second.
         let last = until(|| modem.take().filter(|frame| frame.done));
         assert_eq!((last.width, last.height), (640, 400));
@@ -763,7 +910,7 @@ mod tests {
         });
         let source: Arc<dyn ItemSource> = slow.clone();
         let readers = Readers::default();
-        let play = |item| Modem::start(&readers, Arc::clone(&source), item, STAGE, 28_800);
+        let play = |item| Modem::start(&readers, Arc::clone(&source), item, STAGE, 28_800, None);
         // Two are being read, and that's all this place gets. Six more wait.
         let modems: Vec<Modem> = (0..8).map(play).collect();
         until(|| (slow.reads.load(Ordering::SeqCst) == 2).then_some(()));
@@ -787,7 +934,7 @@ mod tests {
     #[test]
     fn the_worker_pauses_and_says_what_it_cant_play() {
         let source: Arc<dyn ItemSource> = Arc::new(One("a.ans", piece(25)));
-        let modem = Modem::start(&Readers::default(), source, 0, STAGE, 2_400);
+        let modem = Modem::start(&Readers::default(), source, 0, STAGE, 2_400, None);
         modem.set_paused(true);
         let first = until(|| modem.take());
         assert!(!first.done);
@@ -801,11 +948,11 @@ mod tests {
         let mut xbin = blaze_decode::blaze_ansi::xbin_header(2, 1, 16, 0);
         xbin.extend(b"a\x07b\x07");
         let memory: Arc<dyn ItemSource> = Arc::new(One("a.xb", xbin));
-        let modem = Modem::start(&Readers::default(), memory, 0, STAGE, 2_400);
+        let modem = Modem::start(&Readers::default(), memory, 0, STAGE, 2_400, None);
         until(|| modem.failed().then_some(()));
         assert!(modem.take().is_none());
         let nowhere: Arc<dyn ItemSource> = Arc::new(One("a.ans", Vec::new()));
-        let modem = Modem::start(&Readers::default(), nowhere, 0, STAGE, 2_400);
+        let modem = Modem::start(&Readers::default(), nowhere, 0, STAGE, 2_400, None);
         until(|| modem.failed().then_some(()));
     }
 }

@@ -24,7 +24,7 @@ Not for the site yet, as it isn't in a release. All three systems have it.
 - **Open With** lists Blaze for text files on the Mac. It doesn't make itself the default.
 - **HTML** shows its source. Open in Web Browser is in View > Text and in the right-click menu.
 - **.nfo and FILE_ID.DIZ** are drawn in the letters of a DOS screen, and can still be selected and searched. A ZIP's card shows its FILE_ID.DIZ above the names, where the window has room for at least four of its rows.
-- **Scene art:** .ans, .ice, .xb, .idf, .tnd, and .bin or .adf when that's what they are. They count as photos. P plays a piece made of codes as it arrived by modem, at 2,400, 14,400 or 28,800 baud (the
+- **Scene art:** .ans, .ice, .xb, .idf, .tnd, and .bin or .adf when that's what they are. They count as photos. P plays a piece made of codes as it arrived by modem, at 2,400, 14,400, 28,800 or 56,000 baud (the
   speed keys). It never starts by itself.
 - **What shows:** documents always. Code and data in a folder that's mostly text. The captions of photos (0001.png with 0001.txt), subtitles of films and other sidecars only under Other Files.
 - **The menu of kinds** takes the place of Viewable Files, All Files and the filter by type in the file browser. A check lists a kind, an eye lets the viewer stop on it, Option-click (Alt+click on Windows and Linux) lists only that kind. The eyes are the

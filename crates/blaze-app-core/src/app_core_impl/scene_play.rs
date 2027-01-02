@@ -89,9 +89,14 @@ impl AppCore {
         };
         let baud = BAUDS[self.scene_baud()];
         let source = Arc::clone(&self.source);
+        // Blinking text blinks on the screen as it does in the still picture, unless less motion was asked for.
+        let blinking = (!self.scene_art.reduce_motion).then(Instant::now);
+        let readers = &self.scene_art.readers;
         self.scene_art.play = Some(Playing {
             item,
-            modem: Modem::start(&self.scene_art.readers, source, item, stage, baud),
+            modem: Modem::start(readers, source, item, stage, baud, blinking),
+            blinking,
+            blinks: false,
             paused: false,
             done: false,
             showing: false,
@@ -154,7 +159,7 @@ impl AppCore {
         if let Some(frame) = play.modem.take() {
             let play = self.scene_art.play.as_mut()?;
             let first = !play.showing;
-            (play.showing, play.done) = (true, frame.done);
+            (play.showing, play.done, play.blinks) = (true, frame.done, frame.blinks);
             if first {
                 // The screen's picture has a shape of its own: nothing is zoomed or moved, and
                 // a long piece's room and place no longer apply. The scale and the turn stay
@@ -177,7 +182,14 @@ impl AppCore {
             self.draw();
         }
         let play = self.scene_art.play.as_ref()?;
-        (!play.paused && !play.done).then_some(now + self.frame_interval)
+        if !play.paused && !play.done {
+            return Some(now + self.frame_interval);
+        }
+        // Paused or at its end, a piece with blinking text gets a new picture when that goes or comes. The worker draws it right then, so
+        // the tick comes a moment after, and once more when it's there.
+        let since = play.blinking.filter(|_| play.blinks)?;
+        let after = Duration::from_millis(4);
+        Some(crate::scene_play::next_change(since, Instant::now()) + after)
     }
 
     /// Ends the playing. The still picture comes back when the screen's picture is up and
@@ -407,6 +419,61 @@ mod tests {
         assert!(!core.motion_playing(), "and the toolbar offers Play again");
     }
 
+    /// A piece with blinking text goes on blinking on its screen: while it's played, while it's paused, and at its end
+    /// until Esc. The tick comes back for each change, and the pictures it puts up have the text and don't, in turn. With
+    /// less motion asked for, the end is one picture and the tick asks for nothing more.
+    #[test]
+    fn a_played_piece_blinks_to_its_end_and_after() {
+        use blaze_decode::blaze_ansi::sauce;
+        let blinking = || {
+            let mut file = b"\x1b[5;1;37m\xdb\x1b[0m\x1b[25;80Hx".to_vec();
+            file.push(0x1A);
+            file.extend(sauce::record(sauce::CHARACTER, 1, [80, 25], 0b10010, ""));
+            file
+        };
+        let (mut core, shown) = core_showing("b.ans", blinking());
+        core.scene_art.baud = Some(2);
+        core.dispatch_action(Action::PlayPause);
+        until(&mut core, played_out);
+        let at_the_end = shown.0.lock().unwrap().len();
+        let next = core.tick_scene_play(core.now);
+        assert!(next.is_some(), "it comes back for the next change");
+        // Both kinds of picture come up: the first row with the block, and without it.
+        let both = |shown: &Shown, from: usize| {
+            let pictures = shown.0.lock().unwrap();
+            let rows: Vec<bool> = pictures[from..].iter().map(|(_, lit)| lit[0]).collect();
+            rows.contains(&true) && rows.contains(&false)
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !both(&shown, at_the_end.saturating_sub(1)) {
+            assert!(Instant::now() < deadline, "it never blinked");
+            core.now = Instant::now();
+            let now = core.now;
+            core.tick_scene_play(now);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(core.scene_art_playing() && !core.motion_playing());
+
+        let (mut core, _shown) = core_showing("b.ans", blinking());
+        core.set_reduce_motion(true);
+        core.scene_art.baud = Some(2);
+        core.dispatch_action(Action::PlayPause);
+        until(&mut core, played_out);
+        assert_eq!(core.tick_scene_play(core.now), None, "it stands still");
+    }
+
+    /// The speed keys go up to 56,000 and no further.
+    #[test]
+    fn the_speed_keys_reach_the_fastest_modem() {
+        let (mut core, _shown) = core_showing("a.ans", piece(25));
+        core.scene_art.baud = Some(2);
+        core.dispatch_action(Action::PlayPause);
+        core.dispatch_action(Action::SpeedFaster);
+        assert_eq!(said(&core), Some("56,000 baud"));
+        core.dispatch_action(Action::SpeedFaster);
+        assert_eq!(said(&core), Some("56,000 baud"));
+    }
+
     /// P again at the end plays it once more, from an empty screen.
     #[test]
     fn p_at_the_end_plays_it_once_more() {
@@ -462,11 +529,18 @@ mod tests {
             (Some(1), Some("14,400 baud"))
         );
         core.dispatch_action(Action::SpeedFaster);
-        core.dispatch_action(Action::SpeedFaster);
         assert_eq!(
             (core.scene_art.baud, said(&core)),
             (Some(2), Some("28,800 baud"))
         );
+        // The fastest one, and no further.
+        core.dispatch_action(Action::SpeedFaster);
+        core.dispatch_action(Action::SpeedFaster);
+        assert_eq!(
+            (core.scene_art.baud, said(&core)),
+            (Some(3), Some("56,000 baud"))
+        );
+        core.dispatch_action(Action::SpeedSlower);
         core.dispatch_action(Action::SpeedSlower);
         core.dispatch_action(Action::SpeedSlower);
         core.dispatch_action(Action::SpeedSlower);
