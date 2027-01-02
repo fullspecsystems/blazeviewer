@@ -8699,6 +8699,8 @@ mod ffi {
         fn book_has_picture(&mut self, link: &str) -> u8;
         fn book_picture(&mut self, link: &str) -> Vec<u8>;
         fn book_turn(&mut self, on: bool) -> bool;
+        // The book's page is a photo, and these are the arrows and the line below it, as JSON. "": it isn't.
+        fn book_photo_ways(&self) -> String;
         fn page_begins(&self) -> i64;
         fn text_page_folder(&self) -> String;
         // 0: the file only has its source, which is on the screen, 1, or not, 2.

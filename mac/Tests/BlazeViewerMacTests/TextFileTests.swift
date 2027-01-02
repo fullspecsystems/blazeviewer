@@ -846,6 +846,13 @@ import XCTest
         window.contentView = nil
     }
 
+    func testTheArrowsCanBeReadOnAnyBackground() {
+        for (page, white) in [(0.0, true), (0.12, true), (0.5, true), (0.8, false), (1.0, false)] {
+            let ink = BookBar.ink(on: CGColor(srgbRed: page, green: page, blue: page, alpha: 1))
+            XCTAssertEqual(ink.whiteComponent, white ? 1 : 0, "\(page)")
+        }
+    }
+
     func testTheLineBetweenTheArrows() {
         let line = CGRect(x: 62, y: 36, width: 396, height: 4)
         let of = { (part: Int, parts: Int) in BookWays.places(.init(title: "", part: part, parts: parts, back: true, next: true), line) }

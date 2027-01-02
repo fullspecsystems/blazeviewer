@@ -459,6 +459,9 @@ final class CoreModel {
     private(set) var textPageNumber: UInt64 = 0
     /// For a file with more than one side: its picture or page, its formatted text, its source.
     private(set) var fileSides: FileSides?
+    /// The book's page is a photo, and this is what the arrows below it say.
+    private(set) var bookWays: BookWays.What?
+    @ObservationIgnored private var bookWaysSaid = ""
     @ObservationIgnored private(set) lazy var markdown = MarkdownView(source: text)
     @ObservationIgnored weak var textFile: TextFileView?
     @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
@@ -474,6 +477,12 @@ final class CoreModel {
 
     /// Where a text begins: below the toolbar, and below the field that looks for words and the switch to the source, so that they cover none.
     var textTop: CGFloat { glassTopInsetPoints + (textFinder.shown || fileSides != nil ? 48 : 0) }
+
+    /// An arrow below a book's photo was clicked.
+    func turnBook(_ on: Bool) {
+        _ = core.book_turn(on)
+        kick()
+    }
 
     /// The switch between them was clicked.
     func show(_ side: FileSides.Side) {
@@ -4117,6 +4126,11 @@ final class CoreModel {
         }
         let sides = FileSides(core.text_sides())
         if sides != fileSides { fileSides = sides }
+        let ways = core.book_photo_ways().toString()
+        if ways != bookWaysSaid {
+            bookWaysSaid = ways
+            bookWays = try? JSONDecoder().decode(BookWays.What.self, from: Data(ways.utf8))
+        }
         let page = core.text_page_number()
         if page != textPageNumber {
             textPageNumber = page
