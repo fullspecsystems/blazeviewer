@@ -377,6 +377,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   Check `examples/nav_bench.rs` in `blaze-app-core`. Its counting renderer acknowledges a slot without a display,
   and `peak_mb()` samples RSS once at the end on Unix. Use the host for presentation timing and a high-water
   measurement for peak memory. Compare tick cost separately from the time spent sleeping between ticks. (2026-12-26.)
+- **The tests' own count of memory doesn't see what FFmpeg takes, or any other C library.** `test_memory` in
+  `blaze-app-core` counts what goes through Rust's allocator, which is what the attack tests print as "peak". FFmpeg's
+  pictures come from the system directly, so most of what a film takes isn't in that number. For those, run a small
+  program that does only that one thing under `/usr/bin/time -l` and read "maximum resident set size", once with an
+  ordinary file for what the program takes by itself. A Flash file of 394 bytes took 2.3 GB that way, found by
+  fuzzing and not by an attack test. (2027-01-02.)
 
 ## Builds
 

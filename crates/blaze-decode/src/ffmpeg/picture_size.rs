@@ -11,6 +11,14 @@
 //!   changes on the way, too: such a picture isn't decoded.
 //!
 //! Nobody makes a decoder's context for pictures any other way: a test looks through this folder for it.
+//!
+//! **What's left, and why.** Before any of this, FFmpeg's own look at a file (`avformat_find_stream_info`) decodes the
+//! first picture with a decoder of its own where the container doesn't say the size, as in Flash. That decoder takes
+//! what the picture says, up to FFmpeg's own 268 million pixels: 250 to 450 MB for some hundredths of a second, from
+//! a file of 300 bytes (measured with FFmpeg 8.1.4). Our limit can't be handed to it: the options of that call go by
+//! the streams that are there when it begins, and Flash, MPEG and transport streams make theirs while they're read.
+//! It's bounded and soon over, and every way around it adds code to the door that every film goes through, so it
+//! stays as it is (the team lead's decision, 2027-01-02).
 
 use ffmpeg_next as ff;
 
