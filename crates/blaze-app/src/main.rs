@@ -2393,6 +2393,7 @@ impl App {
                 }
                 #[cfg(windows)]
                 browse_pane::Event::AwayDrive(root) => self.ask_about_away(root),
+                browse_pane::Event::ConnectListed => self.connect_listed(),
                 event => browse_pane::apply(&mut self.core, event),
             }
         }
@@ -2414,6 +2415,10 @@ impl App {
         let drives = browse_places::drives_version();
         if self.told_own_drives.replace(drives) != Some(drives) {
             self.core.browse_may_offer_in(browse_places::own_drives());
+            // A pin on a network drive that isn't connected is gray (task #432).
+            if let Some(shares) = browse_places::shares() {
+                self.core.browse_drives_are(shares);
+            }
             // A share that the file manager has connected, on Linux, shows up now and not at the next move of the mouse (task #432).
             if browse_pane::kind() == Some(browse_pane::Kind::Egui) {
                 self.browse_egui.places_changed();
@@ -6241,6 +6246,7 @@ impl App {
                         d.hold(viewer);
                     }
                     self.dialog = dlg;
+                    self.network_sheet_opened();
                 }
             }
             DialogRequest::Loading { message, progress } => {

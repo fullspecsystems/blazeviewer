@@ -1229,6 +1229,44 @@ fn a_drive_without_a_card_says_so() {
     );
 }
 
+/// Connect is offered only after the server has refused. A folder that's for somebody else, on a server that has let people in, isn't a matter of signing in,
+/// and neither is one of this computer.
+#[test]
+fn a_server_that_refuses_isnt_a_folder_that_isnt_allowed() {
+    use crate::browse_folder::server_refused;
+    let refused = |path: &str, code: i32, share_opens: bool| {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let lists = |share: &Path| {
+            asked.borrow_mut().push(share.to_path_buf());
+            share_opens
+        };
+        let error = std::io::Error::from_raw_os_error(code);
+        let is = server_refused(Path::new(path), &error, lists);
+        (is, asked.into_inner())
+    };
+    let share = vec![PathBuf::from(r"\\attic\photos\")];
+    let private = r"\\attic\photos\private";
+    assert_eq!(refused(private, 5, false), (true, share.clone()));
+    assert_eq!(refused(private, 5, true), (false, share));
+    // The share itself, and a wrong name or password, say it at once.
+    for (path, code) in [(r"\\attic\photos", 5), (private, 1326), (private, 86)] {
+        assert_eq!(refused(path, code, true), (true, Vec::new()), "{path}");
+    }
+    // Nobody's rights: it's off, it has no such share, there's no such folder.
+    for code in [53, 67, 2, 3, 1231] {
+        assert_eq!(refused(private, code, false), (false, Vec::new()), "{code}");
+    }
+    for path in [r"C:\Windows\CSC", r"\\?\C:\x", r"P:\private"] {
+        assert_eq!(refused(path, 5, false), (false, Vec::new()), "{path}");
+    }
+    let without_a_number = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    assert!(!server_refused(
+        Path::new(private),
+        &without_a_number,
+        |_| false
+    ));
+}
+
 /// Somebody goes to another folder of what's open and clicks a photo there. The list went along with the photo into the next folder only if they had never left (found with
 /// the folders in archives, 2026-12-31).
 #[test]

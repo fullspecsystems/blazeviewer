@@ -559,6 +559,7 @@ impl AppCore {
     /// Read the folder again.
     pub(super) fn browse_reads_again(&mut self) {
         self.browse.stale = true;
+        self.browse.trouble_before = self.browse.says_trouble();
         self.browse.trouble = None;
         self.read_for_browse();
         self.emit_panels_changed();
@@ -918,6 +919,7 @@ impl AppCore {
             None => crate::browse_folder::all_open(&b.together),
         };
         (b.listing, b.reading, b.trouble) = (None, None, None);
+        b.trouble_before = None;
         b.parts.clear();
         b.stale = true;
     }
@@ -1110,6 +1112,7 @@ impl AppCore {
             b.nested_gone = all.saturating_sub(there);
         }
         self.browse.trouble = read.as_ref().err().copied();
+        self.browse.trouble_before = None;
         self.browse.listing = read.ok();
         if !self.browse.stale {
             self.checks_go_with_their_files();
@@ -1262,12 +1265,18 @@ impl AppCore {
         let (empty, offers_all_files) =
             self.browse_empty_words(rows.map_or(0, |r| r.entries.len()));
         // A folder that can't be read because its network drive isn't connected.
+        let trouble = b.says_trouble();
         let unread = match &b.place {
-            Place::Folder(folder) if b.trouble.is_some() => Some(folder),
+            Place::Folder(folder) if trouble.is_some() => Some(folder),
             _ => None,
         };
         let away = unread.and_then(|folder| self.browse_away(folder));
         let away_folder = unread.filter(|_| away.is_some());
+        // Or because its server has refused.
+        let refused = unread.filter(|_| trouble == Some(Trouble::NotLetIn));
+        let refused = refused.and_then(|folder| {
+            crate::network_place::Place::of_windows_path(&folder.to_string_lossy())
+        });
         View {
             all_files: self.all_files(),
             empty,
@@ -1292,16 +1301,22 @@ impl AppCore {
             title: self.browse_title(),
             checks: self.selection.changes(),
             reading: b.reading.is_some() && b.listing.is_none(),
-            trouble: match b.trouble {
+            trouble: match trouble {
                 _ if away.is_some() => away.map(|away| away.words()),
                 Some(Trouble::Gone) if b.is_nested() => {
                     Some("None of them is there anymore".into())
                 }
-                Some(t) => Some(t.words().to_string()),
+                Some(t) => Some(match &refused {
+                    Some(place) => super::browse_shares::not_let_in(place),
+                    None => t.words().to_string(),
+                }),
                 None => self.nothing_checked_words(),
             },
-            connect: away_folder.and_then(|folder| self.browse_away_address(folder)),
-            not_allowed: b.trouble == Some(Trouble::NotAllowed) && away_folder.is_none(),
+            connect: match away_folder {
+                Some(folder) => self.browse_away_address(folder),
+                None => refused.map(|place| place.to_keep()),
+            },
+            not_allowed: trouble == Some(Trouble::NotAllowed) && away_folder.is_none(),
             can_go_back: b.back.iter().rev().any(|stop| self.leads_elsewhere(stop)),
             can_go_forward: b
                 .forward

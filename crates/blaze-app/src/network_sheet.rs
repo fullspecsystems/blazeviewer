@@ -9,9 +9,9 @@ use std::path::PathBuf;
 /// What it's about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum About {
-    /// A mapped drive that's away. `at`: where it is, as Windows remembers it.
+    /// A mapped drive that's away. `at`: where it is, as Windows remembers it. Without a `root`: a share that has no letter, such as one that was typed.
     #[cfg_attr(not(windows), allow(dead_code))]
-    Drive { root: PathBuf, at: String },
+    Drive { root: Option<PathBuf>, at: String },
     /// An address that somebody types.
     #[cfg_attr(windows, allow(dead_code))]
     Address,
@@ -19,6 +19,10 @@ pub enum About {
 
 pub struct Sheet {
     pub about: About,
+    /// Connect at once: somebody has read already that it isn't connected, and pressed the button beside that.
+    pub starts: bool,
+    /// The folder that they'd like to see, in the drive.
+    pub goes_to: Option<PathBuf>,
     /// The system is at it, which can take most of a minute.
     busy: bool,
     /// Why it didn't work: a short sentence, and what to do about it.
@@ -39,10 +43,22 @@ impl Sheet {
     pub fn new(about: About) -> Self {
         Self {
             about,
+            starts: false,
+            goes_to: None,
             busy: false,
             trouble: None,
             input: String::new(),
             take_focus: true,
+        }
+    }
+
+    /// For the folder in Browse's list, which has said what's wrong. `address`: what the field has in it, where the sheet has one.
+    pub fn for_the_list(about: About, folder: PathBuf, address: String) -> Self {
+        Self {
+            starts: true,
+            goes_to: Some(folder),
+            input: address,
+            ..Self::new(about)
         }
     }
 
@@ -193,7 +209,7 @@ mod tests {
 
     fn away() -> Sheet {
         Sheet::new(About::Drive {
-            root: PathBuf::from("P:\\"),
+            root: Some(PathBuf::from("P:\\")),
             at: r"\\attic\photos".into(),
         })
     }
@@ -224,7 +240,7 @@ mod tests {
     #[test]
     fn a_drive_that_cant_be_found_is_called_by_its_own_name() {
         let mut sheet = Sheet::new(About::Drive {
-            root: PathBuf::from("P:\\"),
+            root: Some(PathBuf::from("P:\\")),
             at: r"\\attic@8123\DavWWWRoot\photos".into(),
         });
         sheet.failed(Refused::NoShare);

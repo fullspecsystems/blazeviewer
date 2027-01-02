@@ -17,9 +17,12 @@ with any pre-release suffix carried only by the tag.
   the name and password. Blaze never sees them, and keeps no list of servers. A folder that you've pinned on such a drive stays in the sidebar
   while the drive is away, in gray, and Connect brings it back.
 - **Map Network Drive**, on Windows. The last row under This PC in the file browser's sidebar and the Go menu open Windows' own dialog, and the file browser goes
-  to the new drive. A mapped drive that isn't connected stays in the sidebar in gray. Click it to connect it again.
+  to the new drive. A mapped drive that isn't connected stays in the sidebar in gray, and so does a folder on it that you've pinned. Click it to connect the
+  drive again. If you type the address of a shared folder, such as \\server\share, and its server wants you to sign in, the list has a Connect button, and Windows
+  asks for the name and password.
 - **Connect to Server**, on Linux. The last row under Drives and the Go menu take an address, such as smb://server/share, and hand it to your file manager,
-  which connects and asks for the password. In GNOME and desktops related to it, a share that's connected is then listed among the drives.
+  which connects and asks for the password. In GNOME and desktops related to it, a share that's connected is then listed among the drives, and a folder that you've
+  pinned on one turns gray while it isn't connected.
 - **Text files.** Blaze opens documents, program code, logs and data, as fast as it opens photos. Even a log of many
   gigabytes is there at once. Code has colors for more than 200 languages, in a light and a dark theme, on the same
   background as your photos. You can select and copy, but not edit. Settings has a Text tab for the font, its size, line

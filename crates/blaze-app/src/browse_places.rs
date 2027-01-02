@@ -47,6 +47,19 @@ pub fn address_of(root: &std::path::Path) -> Option<String> {
     platform::address_of(root)
 }
 
+/// Where the network drives lead, for the core, which knows by it that a pinned folder is on one that isn't connected (task #432). `None` until that has been looked
+/// at: nobody says before then that something is away.
+pub fn shares() -> Option<blaze_app_core::app_core_impl::browse_shares::Drives> {
+    platform::shares()
+}
+
+/// What a pinned folder is called. A share of GNOME's file manager has a folder that's called for the program, not for people.
+pub fn pin_name(pin: &std::path::Path) -> String {
+    let named = share(pin).map(|share| share.name);
+    let named = named.or_else(|| Some(pin.file_name()?.to_string_lossy().into_owned()));
+    named.unwrap_or_else(|| pin.display().to_string())
+}
+
 /// The drives there are, with what's known of the mapped ones: a connected one is called what its share is, and one that's only remembered is in the list as well, as
 /// away. `roots`: every letter that's taken, so a stick with a remembered drive's letter stays a stick. `leads_to`: where a connected one leads.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -224,6 +237,10 @@ mod platform {
         super::with_mapped(listed, &roots, leads_to, &survey::remembered())
     }
 
+    pub fn shares() -> Option<blaze_app_core::app_core_impl::browse_shares::Drives> {
+        survey::shares()
+    }
+
     pub fn address_of(root: &std::path::Path) -> Option<String> {
         let root = root.to_string_lossy();
         let all = survey::remembered();
@@ -292,6 +309,20 @@ mod platform {
         pub fn leads_to(root: &str) -> Option<String> {
             let s = SURVEY.lock().ok()?;
             s.as_ref()?.leads.get(root).cloned()
+        }
+
+        pub fn shares() -> Option<blaze_app_core::app_core_impl::browse_shares::Drives> {
+            let s = SURVEY.lock().ok()?;
+            // Its first look makes it 1, as there's always a drive.
+            let s = s.as_ref().filter(|s| s.version > 0)?;
+            let drive = |(root, at): (&String, &String)| (root.into(), at.clone());
+            Some(blaze_app_core::app_core_impl::browse_shares::Drives {
+                connected: s.leads.iter().map(drive).collect(),
+                remembered: (s.remembered.iter().map(|d| (&d.root, &d.at)))
+                    .map(drive)
+                    .collect(),
+                taken: s.kinds.keys().map(Into::into).collect(),
+            })
         }
 
         pub fn remembered() -> Vec<Mapped> {
@@ -440,6 +471,23 @@ mod platform {
         shares::version()
     }
 
+    pub fn shares() -> Option<blaze_app_core::app_core_impl::browse_shares::Drives> {
+        let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+        let found = match super::shares_folder(&mounts) {
+            Some(_) => shares::found()?,
+            // Nothing that connects to shares is running.
+            None => Vec::new(),
+        };
+        let connected = found.into_iter().filter_map(|share| {
+            let at = super::share_address(&share.path)?;
+            Some((share.path, at))
+        });
+        Some(blaze_app_core::app_core_impl::browse_shares::Drives {
+            connected: connected.collect(),
+            ..Default::default()
+        })
+    }
+
     /// The mounts are read as they are, which asks no drive.
     pub fn drives() -> Vec<Place> {
         let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
@@ -482,6 +530,12 @@ mod platform {
             }
         }
 
+        /// As they were at the last look. None: there hasn't been one.
+        pub fn found() -> Option<Vec<Place>> {
+            let s = SHARES.lock().ok()?;
+            (s.version > 0).then(|| s.found.clone())
+        }
+
         /// As they were at the last look. The next one begins now, if that's a while ago.
         pub fn connected(folder: Option<PathBuf>) -> Vec<Place> {
             let Ok(mut s) = SHARES.lock() else {
@@ -503,7 +557,8 @@ mod platform {
                 return;
             };
             (s.asking, s.asked) = (false, Some(Instant::now()));
-            if s.found != found {
+            // The first look is news, also when there's nothing.
+            if s.found != found || s.version == 0 {
                 s.found = found;
                 s.version += 1;
                 drop(s);
@@ -607,6 +662,34 @@ fn share(path: &std::path::Path) -> Option<Place> {
         path: path.to_path_buf(),
         kind: Kind::Network,
     })
+}
+
+/// Where such a folder leads, such as `smb://attic/photos`. Who signed in there isn't in it. `None`: it isn't known how to connect it again.
+#[cfg_attr(windows, allow(dead_code))]
+fn share_address(path: &std::path::Path) -> Option<String> {
+    let (kind, rest) = path.file_name()?.to_str()?.split_once(':')?;
+    let value = |key: &str| {
+        let mut all = rest.split(',').filter_map(|part| part.split_once('='));
+        all.find(|(k, _)| *k == key).map(|(_, v)| v)
+    };
+    let (protocol, host, folders) = match kind {
+        "smb-share" => ("smb", value("server")?, format!("/{}", value("share")?)),
+        "sftp" | "ftp" => (kind, value("host")?, String::new()),
+        "dav" => {
+            let protocol = if value("ssl") == Some("true") {
+                "davs"
+            } else {
+                "dav"
+            };
+            let folders = value("prefix").unwrap_or_default();
+            let folders = folders.replace("%2F", "/").replace("%2f", "/");
+            (protocol, value("host")?, folders)
+        }
+        _ => return None,
+    };
+    let port = value("port").map(|port| format!(":{port}"));
+    let port = port.unwrap_or_default();
+    Some(format!("{protocol}://{host}{port}{folders}"))
 }
 
 /// The drives in a mount table: the file system, and what's mounted where removable and network drives go.
@@ -741,6 +824,63 @@ XDG_TEMPLATES_DIR="$HOME/Templates"
             assert_eq!(got.as_ref().map(|p| p.name.as_str()), name, "{at}");
             assert!(got.is_none_or(|p| p.kind == Kind::Network && p.path == folder.join(at)));
         }
+    }
+
+    /// What a pinned folder on a share keeps, so that Blaze can connect it again: the way there, and not who went.
+    #[test]
+    fn a_share_of_the_file_manager_says_where_it_leads() {
+        for (at, address) in [
+            (
+                "smb-share:server=attic,share=photos",
+                Some("smb://attic/photos"),
+            ),
+            (
+                "smb-share:port=4450,server=attic.local,share=my%20photos,user=robin",
+                Some("smb://attic.local:4450/my%20photos"),
+            ),
+            (
+                "sftp:host=attic,port=2222,user=robin",
+                Some("sftp://attic:2222"),
+            ),
+            (
+                "dav:host=attic,port=8123,ssl=false,prefix=%2Fphotos%2FMay%202024",
+                Some("dav://attic:8123/photos/May%202024"),
+            ),
+            ("dav:host=attic,ssl=true", Some("davs://attic")),
+            ("mtp:host=Some_Phone", None),
+            ("smb-share:server=attic", None),
+            ("photos", None),
+        ] {
+            let got = share_address(&Path::new("/run/user/1000/gvfs").join(at));
+            assert_eq!(got.as_deref(), address, "{at}");
+            #[cfg(target_os = "linux")]
+            if let Some(got) = got {
+                let place = blaze_app_core::network_place::read(&got).unwrap();
+                assert_eq!(place.to_keep(), got);
+            }
+        }
+        let share = "/run/user/1000/gvfs/smb-share:server=attic,share=photos";
+        assert_eq!(pin_name(Path::new(share)), "photos on attic");
+        assert_eq!(pin_name(&Path::new(share).join("May")), "May");
+        assert_eq!(pin_name(Path::new("/")), "/");
+    }
+
+    /// Windows' drives are known after the survey's first look, and this computer has one at least.
+    #[cfg(windows)]
+    #[test]
+    fn the_survey_tells_which_letters_are_taken() {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let known = loop {
+            drives();
+            if let Some(known) = shares() {
+                break known;
+            }
+            assert!(std::time::Instant::now() < end, "no look at the drives");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(known.taken.contains(&PathBuf::from("C:\\")));
+        let whole = |drives: &[(PathBuf, String)]| drives.iter().all(|(_, at)| !at.is_empty());
+        assert!(whole(&known.connected) && whole(&known.remembered));
     }
 
     /// A mapped drive is called what its share is, and keeps its name and its place when it's away (task #432). Until now it was gone from the sidebar then.

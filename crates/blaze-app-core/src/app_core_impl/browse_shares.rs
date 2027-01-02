@@ -16,7 +16,9 @@ pub struct PinnedShare {
 /// A folder on a network drive that isn't connected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AwayShare {
-    /// The drive's name.
+    /// The drive.
+    pub at: PathBuf,
+    /// Its name.
     pub name: String,
     pub server: String,
     /// To connect it again.
@@ -30,25 +32,58 @@ impl AwayShare {
     }
 }
 
-/// The network drives that are connected, as the host has last said.
+/// The drives, as a host has read them.
+#[derive(Default)]
+pub struct Drives {
+    /// Each network drive with what the system says it's connected to, in whatever form that is: `//robin@attic.local/photos`, for example.
+    pub connected: Vec<(PathBuf, String)>,
+    /// Windows: the ones that it knows and hasn't connected.
+    pub remembered: Vec<(PathBuf, String)>,
+    /// Windows: every letter that's in use. A USB stick can have got the one of a network drive.
+    pub taken: Vec<PathBuf>,
+}
+
+/// The network drives, as the host has last said. None of this is kept but for [`PinnedShare`].
 #[derive(Default)]
 pub struct Shares {
-    here: Option<Vec<PinnedShare>>,
+    known: Option<Known>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Known {
+    here: Vec<PinnedShare>,
+    remembered: Vec<PinnedShare>,
+    taken: Vec<PathBuf>,
 }
 
 impl AppCore {
-    /// A host has read the drives. Each network drive with what the system says it's connected to, in whatever form that is: `//robin@attic.local/photos`, for example.
-    pub fn browse_shares_are(&mut self, drives: Vec<(PathBuf, String)>) {
-        let here = drives.into_iter().filter_map(|(at, from)| {
-            let from = network_place::read(&from).ok()?.to_keep();
-            Some(PinnedShare { at, from })
+    /// A host has read the drives, and its system doesn't remember those that aren't connected.
+    pub fn browse_shares_are(&mut self, connected: Vec<(PathBuf, String)>) {
+        self.browse_drives_are(Drives {
+            connected,
+            ..Default::default()
         });
-        let here = Some(here.collect::<Vec<_>>());
-        if self.browse_shares.here == here {
+    }
+
+    /// A host has read the drives.
+    pub fn browse_drives_are(&mut self, drives: Drives) {
+        let shares = |drives: Vec<(PathBuf, String)>| {
+            let read = drives.into_iter().filter_map(|(at, from)| {
+                let from = network_place::read(&from).ok()?.to_keep();
+                Some(PinnedShare { at, from })
+            });
+            read.collect::<Vec<_>>()
+        };
+        let known = Some(Known {
+            here: shares(drives.connected),
+            remembered: shares(drives.remembered),
+            taken: drives.taken,
+        });
+        if self.browse_shares.known == known {
             return;
         }
         let waits = self.browse_view().connect.is_some();
-        self.browse_shares.here = here;
+        self.browse_shares.known = known;
         self.keep_pinned_shares();
         // The one that somebody is looking at is back.
         if waits && self.browse_view().connect.is_none() {
@@ -61,12 +96,13 @@ impl AppCore {
     pub(super) fn keep_pinned_shares(&mut self) {
         let pins = &self.settings.pinned_folders;
         let pinned = |share: &PinnedShare| pins.iter().any(|pin| pin.starts_with(&share.at));
-        let here = self.browse_shares.here.iter().flatten();
+        let known = self.browse_shares.known.iter();
+        let here = known.clone().flat_map(|k| &k.here);
         let mut keep: Vec<PinnedShare> = here.filter(|s| pinned(s)).cloned().collect();
-        // One that's away is known from before.
+        // One that's away is known to the system, or from before.
         let before = &self.settings.pinned_shares;
-        let away = before.iter().filter(|s| pinned(s));
-        for share in away {
+        let away = known.flat_map(|k| &k.remembered).chain(before);
+        for share in away.filter(|s| pinned(s)) {
             if !keep.iter().any(|k| k.at == share.at) {
                 keep.push(share.clone());
             }
@@ -82,16 +118,23 @@ impl AppCore {
 
     /// Whether this folder is on a network drive that's known and isn't connected. Nobody is asked for it.
     pub fn browse_away(&self, folder: &Path) -> Option<AwayShare> {
-        let here = self.browse_shares.here.as_ref()?;
-        if here.iter().any(|s| folder.starts_with(&s.at)) {
+        let known = self.browse_shares.known.as_ref()?;
+        let here = known.here.iter().map(|s| &s.at);
+        if here.chain(&known.taken).any(|at| folder.starts_with(at)) {
             return None;
         }
-        let mut known = self.settings.pinned_shares.iter();
-        let share = known.find(|s| folder.starts_with(&s.at))?;
+        let mut away = known.remembered.iter().chain(&self.settings.pinned_shares);
+        let share = away.find(|s| folder.starts_with(&s.at))?;
         let place = network_place::read(&share.from).ok()?;
+        // A letter is no name: the drive is called what it leads to, as in the sidebar.
+        let name = match share.at.file_name() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => place.last_folder().unwrap_or(place.server_name()).into(),
+        };
         Some(AwayShare {
-            name: crate::fs_tree::display_name(&share.at),
-            server: place.server,
+            at: share.at.clone(),
+            name,
+            server: place.server_name().to_string(),
             address: share.from.clone(),
         })
     }
@@ -99,12 +142,17 @@ impl AppCore {
     /// The address with the folders in the share, so that Browse is in the very folder afterwards.
     pub fn browse_away_address(&self, folder: &Path) -> Option<String> {
         let away = self.browse_away(folder)?;
-        let share = (self.settings.pinned_shares.iter()).find(|s| folder.starts_with(&s.at))?;
-        let inside = folder.strip_prefix(&share.at).ok()?;
+        let inside = folder.strip_prefix(&away.at).ok()?;
         let mut place = network_place::read(&away.address).ok()?;
         place.go_into(inside.iter().map(|f| f.to_string_lossy().into_owned()));
         Some(place.to_keep())
     }
+}
+
+/// What the list says of a server that has refused. Its button is Connect.
+pub(super) fn not_let_in(place: &network_place::Place) -> String {
+    let (title, _) = network_place::Refused::NotLetIn.says(place);
+    format!("{title}\nYou may need to sign in.")
 }
 
 #[cfg(test)]
@@ -170,6 +218,7 @@ mod tests {
         core.browse_to(trip.clone());
         settle(&mut core);
         let view = core.browse_view();
+        let words = view.trouble.clone();
         assert!(view
             .trouble
             .unwrap()
@@ -178,12 +227,90 @@ mod tests {
             view.connect.as_deref(),
             Some("smb://attic.local/photos/trip")
         );
+        // A press on the button gives the window the focus back, and the folder is read again at that moment. The words and the button stay (Armin, 2027-01-02:
+        // Connect did nothing).
+        core.browse_refresh();
+        assert!(core.browse.reading.is_some());
+        let again = core.browse_view();
+        assert_eq!((again.trouble, again.connect), (words, view.connect));
+        settle(&mut core);
+        assert!(core.browse_view().connect.is_some());
+        // Another folder doesn't say what was wrong with the last one.
+        core.browse_to(dir.path().to_path_buf());
+        assert!(core.browse.reading.is_some());
+        let other = core.browse_view();
+        assert_eq!((other.trouble, other.connect), (None, None));
+        core.browse_to(trip.clone());
+        settle(&mut core);
         std::fs::create_dir_all(&trip).unwrap();
         std::fs::write(trip.join("a.jpg"), b"x").unwrap();
         core.browse_shares_are(vec![(drive, "//attic.local/photos".into())]);
         settle(&mut core);
         let view = core.browse_view();
         assert_eq!((view.trouble, view.connect, view.rows), (None, None, 1));
+    }
+
+    /// A drive of Windows has a letter and no name, and Windows itself remembers where it leads.
+    #[cfg(windows)]
+    #[test]
+    fn a_letter_that_windows_remembers() {
+        let (root, trip) = (PathBuf::from("P:\\"), PathBuf::from(r"P:\2024\May"));
+        let at = (root.clone(), r"\\attic@8123\DavWWWRoot\photos".to_string());
+        let drives = |connected: bool, remembered: bool, taken: bool| Drives {
+            connected: connected.then(|| at.clone()).into_iter().collect(),
+            remembered: remembered.then(|| at.clone()).into_iter().collect(),
+            taken: taken.then(|| root.clone()).into_iter().collect(),
+        };
+        let mut core = test_core();
+        core.browse_drives_are(drives(false, true, false));
+        let away = core.browse_away(&trip).unwrap();
+        assert_eq!((&*away.name, &*away.server), ("photos", "attic"));
+        assert_eq!(away.at, root);
+        let address = core.browse_away_address(&trip).unwrap();
+        let place = network_place::read(&address).unwrap();
+        assert_eq!(
+            place.for_windows(),
+            r"\\attic@8123\DavWWWRoot\photos\2024\May"
+        );
+        assert!(core.settings.pinned_shares.is_empty(), "nothing is pinned");
+        // With a pin it's known for good, also when Windows forgets it.
+        core.browse_pin(&trip, None);
+        assert_eq!(core.settings.pinned_shares.len(), 1);
+        core.browse_drives_are(drives(false, false, false));
+        assert_eq!(core.browse_away(&trip), Some(away));
+        // A stick has got the letter, and its folders are nobody else's.
+        core.browse_drives_are(drives(false, true, true));
+        assert_eq!(core.browse_away(&trip), None);
+        assert_eq!(core.settings.pinned_shares.len(), 1);
+        core.browse_drives_are(drives(true, true, true));
+        assert_eq!(core.browse_away(&trip), None);
+        core.browse_unpin(&trip);
+        assert!(core.settings.pinned_shares.is_empty());
+    }
+
+    /// The server doesn't know who somebody is: the list says so, and its button has the address, in which nobody is named.
+    #[test]
+    fn a_server_that_has_refused_has_the_button() {
+        use crate::browse_folder::Trouble;
+        let mut core = test_core();
+        core.show_browse(true);
+        let on = |path: &str, trouble: Trouble, core: &mut AppCore| {
+            core.browse.place = crate::browse::Place::Folder(PathBuf::from(path));
+            (core.browse.reading, core.browse.trouble) = (None, Some(trouble));
+            let view = core.browse_view();
+            (view.trouble.unwrap(), view.connect, view.not_allowed)
+        };
+        let share = r"\\attic@8123\photos\May 2024";
+        let (words, connect, not_allowed) = on(share, Trouble::NotLetIn, &mut core);
+        assert!(words.starts_with("“attic” didn't let you in\n"), "{words}");
+        assert_eq!(
+            connect.as_deref(),
+            Some("smb://attic%408123/photos/May%202024")
+        );
+        assert!(!not_allowed);
+        // A folder that isn't for everybody, on a server that has let somebody in.
+        let (words, connect, _) = on(share, Trouble::NotAllowed, &mut core);
+        assert!(words.contains("allowed") && connect.is_none(), "{words}");
     }
 
     #[test]

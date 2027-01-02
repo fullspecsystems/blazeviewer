@@ -153,6 +153,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   goes round the lock, so a test that posts reports a fault that nobody can cause by hand. Test what's
   behind a question with real input. (Hit 2026-12-31.)
 
+- **A button works in one build and not in another, always:** look at which window was in front before looking at the builds. A press gives the window the focus, and
+  some things happen just then, such as Browse reading its folder again. Here the debug build's console was in front, so its window got no focus from the test's
+  press, and the button worked. In the release build it never did, which looked like a fault of the optimizer and was one of ours. A test that presses a button does it
+  once with the window in front, and with a tenth of a second between down and up, as a hand does. (Hit 2027-01-02.)
+
 ## Updates (Velopack)
 
 - **Update.exe `apply` ends every process running from the install folder** before it swaps files, other

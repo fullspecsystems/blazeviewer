@@ -915,7 +915,7 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
             let about = match kind {
                 DialogKind::ConnectServer => About::Address,
                 _ => About::Drive {
-                    root: "P:\\".into(),
+                    root: Some("P:\\".into()),
                     at: sample(r"\\attic\photos"),
                 },
             };

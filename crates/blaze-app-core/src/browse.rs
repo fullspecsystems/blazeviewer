@@ -445,6 +445,8 @@ pub struct Browse {
     /// One was opened or closed since the folder was read.
     pub(crate) opened: bool,
     pub(crate) trouble: Option<Trouble>,
+    /// What was wrong the last time, while the folder is read again ([`Self::says_trouble`]).
+    pub(crate) trouble_before: Option<Trouble>,
     /// Sizes and dates of all files of a listing that came without them, and which that is.
     pub(crate) known: Option<Known>,
     /// Those on their way, and the files they're about.
@@ -632,6 +634,13 @@ impl Browse {
         self.arranging() || self.reading.is_some() || self.asking.is_some()
     }
 
+    /// Why there's nothing to list. While the folder is read again, that's what was wrong before: a press on the button under the words gives the window the focus,
+    /// the folder is read again for that, and the button has to be there still when the mouse lets go (Armin, 2027-01-02).
+    pub(crate) fn says_trouble(&self) -> Option<Trouble> {
+        let before = self.trouble_before.filter(|_| self.reading.is_some());
+        self.trouble.or(before)
+    }
+
     /// Whether the rows are being made.
     pub(crate) fn arranging(&self) -> bool {
         self.asked != self.answered
@@ -687,6 +696,7 @@ impl Browse {
         self.picks.one(None);
         self.picks_wanted = Some(stop.picks).filter(|p| !p.is_empty());
         (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
+        self.trouble_before = None;
         (self.known, self.asking, self.waits_at) = (None, None, None);
         (self.open, self.parts, self.opened) = (stop.open, Parts::new(), false);
         self.nested_for.clear();

@@ -282,6 +282,8 @@ pub enum Event {
     /// A mapped drive that isn't connected, by its root. The shell's: it says so, and offers to connect it.
     #[cfg_attr(not(windows), allow(dead_code))]
     AwayDrive(PathBuf),
+    /// Connect, under the words of a list whose folder is on another computer. The shell's.
+    ConnectListed,
     Pin(PathBuf),
     Unpin(PathBuf),
     /// The pane's right edge was dragged to this width, in points. The window's, not the core's.
@@ -578,7 +580,40 @@ pub fn apply(core: &mut AppCore, event: Event) {
             core.dispatch_action(blaze_app_core::Action::ConnectToServer);
         }
         // The shell's.
-        Event::Width(_) | Event::AwayDrive(_) => {}
+        Event::Width(_) | Event::AwayDrive(_) | Event::ConnectListed => {}
+    }
+}
+
+/// The button under what's said instead of rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnderWords {
+    /// The folder has files that Blaze doesn't list.
+    ShowAllFiles,
+    /// Its network drive isn't connected, or its server has refused (task #432).
+    Connect,
+}
+
+impl UnderWords {
+    pub fn of(view: &blaze_app_core::browse::View) -> Option<Self> {
+        let reads = view.reading || view.trouble.is_some();
+        match view.connect {
+            Some(_) => Some(Self::Connect),
+            None => (view.offers_all_files && !reads).then_some(Self::ShowAllFiles),
+        }
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::ShowAllFiles => "Show all files",
+            Self::Connect => "Connect",
+        }
+    }
+
+    pub fn event(self) -> Event {
+        match self {
+            Self::ShowAllFiles => Event::AllFiles(true),
+            Self::Connect => Event::ConnectListed,
+        }
     }
 }
 
@@ -650,6 +685,24 @@ pub fn explorer_kb(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_empty_list_has_the_button_that_helps() {
+        use super::{Event, UnderWords};
+        let mut view = blaze_app_core::browse::View::default();
+        assert_eq!(UnderWords::of(&view), None);
+        view.offers_all_files = true;
+        let all = UnderWords::of(&view).unwrap();
+        assert!(all.words() == "Show all files" && matches!(all.event(), Event::AllFiles(true)));
+        view.reading = true;
+        assert_eq!(UnderWords::of(&view), None, "nobody knows yet what's in it");
+        view.reading = false;
+        view.trouble = Some("\u{201c}photos\u{201d} isn't connected".into());
+        assert_eq!(UnderWords::of(&view), None);
+        view.connect = Some("smb://attic/photos".into());
+        let connect = UnderWords::of(&view).unwrap();
+        assert!(connect.words() == "Connect" && matches!(connect.event(), Event::ConnectListed));
+    }
+
     /// The line between Browse and the picture goes with the pointer from where it was taken, and never makes the pane too narrow. (Linux had none at all until
     /// 2026-12-30.)
     #[test]
@@ -799,8 +852,12 @@ pub fn path_pieces<'a>(
         if !text.starts_with(trimmed) || end <= from {
             return None;
         }
-        // After the separator before it; a drive is its letter and colon.
-        let begin = trimmed.rfind(['\\', '/']).map_or(0, |i| i + 1).max(from);
+        // After the separator before it; a drive is its letter and colon. A share has its server in front, as in its name ([`blaze_app_core::crumbs`]).
+        let share = ranges.is_empty() && trimmed.starts_with(r"\\");
+        let begin = match share {
+            true => 0,
+            false => trimmed.rfind(['\\', '/']).map_or(0, |i| i + 1).max(from),
+        };
         if begin >= end {
             return None;
         }
@@ -827,6 +884,17 @@ mod path_pieces_tests {
         assert_eq!(text, r"C:\Users\jd\Holiday photos");
         let names: Vec<&str> = ranges.iter().map(|r| &text[r.clone()]).collect();
         assert_eq!(names, ["C:", "Users", "jd", "Holiday photos"]);
+    }
+
+    /// The bar had room for the server's name, and nothing in it (Armin, 2027-01-02).
+    #[test]
+    fn a_share_has_its_server_in_front() {
+        let steps = [r"\\attic\photos\", r"\\attic\photos\2024"];
+        let (text, ranges) = path_pieces(steps.iter().map(Path::new)).unwrap();
+        let names: Vec<&str> = ranges.iter().map(|r| &text[r.clone()]).collect();
+        assert_eq!(names, [r"\\attic\photos", "2024"]);
+        let (text, ranges) = path_pieces([Path::new(r"\\attic\photos\")]).unwrap();
+        assert_eq!(&text[ranges[0].clone()], r"\\attic\photos");
     }
 
     #[test]

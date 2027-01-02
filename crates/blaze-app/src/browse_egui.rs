@@ -1148,19 +1148,16 @@ fn sidebar(
             if !pins.is_empty() {
                 section(ui, p, "Pinned");
                 for pin in &pins {
-                    let name = pin.file_name().map_or_else(
-                        || pin.display().to_string(),
-                        |n| n.to_string_lossy().into_owned(),
-                    );
-                    let resp = side_row(
-                        ui,
-                        p,
-                        Icon::Pin,
-                        &name,
-                        0.0,
-                        here.as_ref() == Some(pin),
-                        None,
-                    );
+                    let name = browse_places::pin_name(pin);
+                    let on = here.as_ref() == Some(pin);
+                    let resp = ui.scope(|ui| {
+                        // Gray: its network drive isn't connected.
+                        if core.browse_away(pin).is_some() {
+                            ui.multiply_opacity(0.5);
+                        }
+                        side_row(ui, p, Icon::Pin, &name, 0.0, on, None)
+                    });
+                    let resp = resp.inner;
                     place_clicked(&resp.row, pin, here.as_ref() == Some(pin), events);
                     pin_menu(&resp.row, pin, true, events);
                 }
@@ -1794,11 +1791,10 @@ fn beside_the_rows(
             ui.vertical_centered(|ui| {
                 ui.weak(why);
                 ui.add_space(8.0);
-                if view.trouble.is_none()
-                    && view.offers_all_files
-                    && ui.button("Show all files").clicked()
-                {
-                    events.push(Event::AllFiles(true));
+                if let Some(button) = browse_pane::UnderWords::of(view) {
+                    if ui.button(button.words()).clicked() {
+                        events.push(button.event());
+                    }
                 }
             });
         });

@@ -107,10 +107,20 @@ impl Tree {
             s.viewing_eye = viewing_eye;
             moved
         });
+        // A pin whose network drive isn't connected is gray (task #432).
+        let away = core.browse_pins().iter();
+        let away: Vec<PathBuf> = away
+            .filter(|pin| core.browse_away(pin).is_some())
+            .cloned()
+            .collect();
+        let others = SHARED.with(|s| {
+            let was = std::mem::replace(&mut s.borrow_mut().pins_away, away.clone());
+            was != away
+        });
         // How many are checked, for the Checked row's menu.
         let checked = core.browse_checked();
         SHARED.with(|s| s.borrow_mut().checked_files = checked.count);
-        if moved_eye {
+        if moved_eye || others {
             // SAFETY: repaint our own control.
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
@@ -178,9 +188,7 @@ impl Tree {
         if !pins.is_empty() {
             let header = add(None, "Pinned", NO_ICON, true, Node::Pinned);
             for pin in pins {
-                let name = pin
-                    .file_name()
-                    .map_or_else(|| pin.display().to_string(), |n| n.to_string_lossy().into());
+                let name = crate::browse_places::pin_name(pin);
                 add(
                     Some(header),
                     &name,
@@ -873,7 +881,7 @@ unsafe fn tree_proc_body(
     DefSubclassProc(h, msg, wp, lp)
 }
 
-/// The tree's own drawing: the way up, "Pinned" and a drive that isn't connected in grey.
+/// The tree's own drawing: the way up, "Pinned", and a drive that isn't connected with the pins on it, in grey.
 pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
     let cd = &mut *(lp.0 as *mut NMTVCUSTOMDRAW);
     match cd.nmcd.dwDrawStage.0 {
@@ -888,7 +896,11 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
             // Headings are dim; This PC is a row of its own, as in Explorer.
             let heading = matches!(&node, Some(Node::Heading(title)) if *title != "This PC");
             let contrast = SHARED.with(|s| s.borrow().contrast_text);
-            let dim = matches!(node, Some(Node::Up | Node::Pinned | Node::Away(_)));
+            let dim = match &node {
+                Some(Node::Up | Node::Pinned | Node::Away(_)) => true,
+                Some(Node::Pin(pin)) => SHARED.with(|s| s.borrow().pins_away.contains(pin)),
+                _ => false,
+            };
             if contrast.is_none() && (heading || dim) {
                 let dark = SHARED.with(|s| s.borrow().dark);
                 cd.clrText = super::rgb(if dark {

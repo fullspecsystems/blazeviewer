@@ -418,6 +418,8 @@ pub(crate) enum Trouble {
     Unreadable,
     /// A card reader without a card, or a disc drive without a disc. Windows gives those a letter all the time.
     NoDisk,
+    /// The server that it's on has refused, and somebody can sign in there (task #432). Only Windows opens such a path by itself.
+    NotLetIn,
 }
 
 impl Trouble {
@@ -427,6 +429,7 @@ impl Trouble {
             Trouble::NotAllowed => "Blaze isn’t allowed to look in this folder",
             Trouble::Unreadable => "This folder can’t be read",
             Trouble::NoDisk => "There’s no card or disk in this drive",
+            Trouble::NotLetIn => "The server didn’t let you in",
         }
     }
 }
@@ -441,6 +444,30 @@ pub(crate) fn why(e: &std::io::Error, windows: bool) -> Trouble {
         (_, ErrorKind::PermissionDenied) => Trouble::NotAllowed,
         _ => Trouble::Unreadable,
     }
+}
+
+/// Whether it's the server that has refused, and not only this folder: `\\attic\photos\private` isn't for everybody whom the server lets in. `lists`: whether a
+/// folder can be listed. It's asked for the share itself, and only after the refusal.
+pub(crate) fn server_refused(
+    folder: &Path,
+    e: &std::io::Error,
+    lists: impl Fn(&Path) -> bool,
+) -> bool {
+    use crate::network_place::{Place, Refused};
+    /// Somebody is signed in, or the server lets everybody in, and this one thing isn't theirs.
+    const ACCESS_DENIED: i32 = 5;
+    let Some(code) = e.raw_os_error() else {
+        return false;
+    };
+    let refused = u32::try_from(code).ok().and_then(Refused::of_windows);
+    if refused != Some(Refused::NotLetIn) {
+        return false;
+    }
+    let Some(place) = Place::of_windows_path(&folder.to_string_lossy()) else {
+        return false;
+    };
+    let share = Path::new(&place.share_for_windows()).to_path_buf();
+    code != ACCESS_DENIED || place.inside().is_empty() || !lists(&share)
 }
 
 /// How many rows `folder` would have, for the number beside it in the list of the folder above. Nobody has opened it, so it's listed and
@@ -466,8 +493,13 @@ fn read_as(folder: &Path, shown: Shown, off: &AtomicBool, looks: bool) -> Read {
     // The Recycle Bin is Windows' to show, even when somebody types its path: it lists as empty (JD, 2026-12-31).
     let entries = match crate::folder_tree::is_recycle_bin(folder) {
         true => Vec::new(),
-        false => crate::folder_list::list(folder, off)
-            .map_err(|e| why(&e, cfg!(target_os = "windows")))?,
+        false => crate::folder_list::list(folder, off).map_err(|e| {
+            let lists = |share: &Path| std::fs::read_dir(share).is_ok();
+            match cfg!(windows) && server_refused(folder, &e, lists) {
+                true => Trouble::NotLetIn,
+                false => why(&e, cfg!(windows)),
+            }
+        })?,
     };
     let mut entries = entries;
     if looks {

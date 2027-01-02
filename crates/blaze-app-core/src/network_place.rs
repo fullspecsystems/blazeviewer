@@ -56,6 +56,7 @@ pub struct Place {
     pub protocol: Protocol,
     /// Only for the system's question, and for no list.
     user: Option<String>,
+    /// With `@8123` or `@SSL@8443` at its end for a web server that Windows has as a network drive: that's its name there.
     pub server: String,
     port: Option<u16>,
     /// The share and the folders in it. None: the system asks which share.
@@ -128,6 +129,8 @@ pub fn read(text: &str) -> Result<Place, Wrong> {
         false => decoded(text),
     };
     let (user, host) = match host.rsplit_once('@') {
+        // What comes after this @ is a port, and nobody's name is before it.
+        Some(_) if text.starts_with(r"\\") && without_web_port(host).is_some() => (None, host),
         Some((user, host)) => (user.split(':').next().and_then(name), host),
         None => (None, host),
     };
@@ -142,7 +145,8 @@ pub fn read(text: &str) -> Result<Place, Wrong> {
     let of_a_name = |c: char| c.is_alphanumeric() || "-._ ()'".contains(c);
     let bare = server.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
     let is_number = bare.is_some_and(|s| s.parse::<std::net::Ipv6Addr>().is_ok());
-    let is_name = server.chars().all(of_a_name) && server.contains(char::is_alphanumeric);
+    let bare_name = without_web_port(&server).unwrap_or(&server);
+    let is_name = bare_name.chars().all(of_a_name) && bare_name.contains(char::is_alphanumeric);
     if server.trim() != server || !(is_number || is_name) {
         return Err(Wrong::NoServer);
     }
@@ -163,7 +167,33 @@ pub fn read(text: &str) -> Result<Place, Wrong> {
     })
 }
 
+/// `attic` of `attic@8123` and of `attic@SSL@8443`, as Windows writes a web server with its port. `None`: it has none.
+fn without_web_port(host: &str) -> Option<&str> {
+    let (name, more) = host.split_once('@')?;
+    let port = |part: &str| part.eq_ignore_ascii_case("ssl") || part.parse::<u16>().is_ok();
+    more.split('@').all(port).then_some(name)
+}
+
 impl Place {
+    /// The place of a path such as `\\attic\photos\2024`, also in Windows' long form, `\\?\UNC\attic\photos\2024`. `None`: it isn't on a server.
+    pub fn of_windows_path(path: &str) -> Option<Place> {
+        const LONG: &str = r"\\?\UNC\";
+        let begins = path.get(..LONG.len());
+        let plain = match begins.is_some_and(|b| b.eq_ignore_ascii_case(LONG)) {
+            true => format!(r"\\{}", &path[LONG.len()..]),
+            false => path.to_string(),
+        };
+        // These two are this computer's own.
+        let own = plain.starts_with(r"\\?\") || plain.starts_with(r"\\.\");
+        let place = (plain.starts_with(r"\\") && !own).then(|| read(&plain).ok())??;
+        place.share().is_some().then_some(place)
+    }
+
+    /// What people call the server.
+    pub fn server_name(&self) -> &str {
+        without_web_port(&self.server).unwrap_or(&self.server)
+    }
+
     /// For the system, which shows the user's name in its question.
     pub fn address(&self) -> String {
         self.written(self.user.as_deref(), &self.folders)
@@ -184,6 +214,11 @@ impl Place {
         self.folders.first().map(String::as_str)
     }
 
+    /// What a drive that leads there is called.
+    pub fn last_folder(&self) -> Option<&str> {
+        self.folders.last().map(String::as_str)
+    }
+
     /// Further into the share.
     pub fn go_into(&mut self, folders: impl Iterator<Item = String>) {
         self.folders.extend(folders);
@@ -194,10 +229,23 @@ impl Place {
         self.folders.get(1..).unwrap_or_default()
     }
 
-    /// `\\attic\photos\2024`, as Windows writes it. It has no place for a port.
+    /// `\\attic\photos\2024`, as Windows writes it. It has no place for a port, except for a web server's.
     pub fn for_windows(&self) -> String {
+        self.path(&self.folders)
+    }
+
+    /// `\\attic\photos\`, for the share alone. What's shared on a web server is a folder at its top, which Windows calls `DavWWWRoot`: nobody can connect to all of it.
+    pub fn share_for_windows(&self) -> String {
+        let top = self
+            .share()
+            .is_some_and(|s| s.eq_ignore_ascii_case("DavWWWRoot"));
+        let share = if top { 2 } else { 1 };
+        self.path(&self.folders[..self.folders.len().min(share)]) + r"\"
+    }
+
+    fn path(&self, folders: &[String]) -> String {
         let mut path = format!(r"\\{}", self.server);
-        for folder in &self.folders {
+        for folder in folders {
             path.push('\\');
             path.push_str(folder);
         }
@@ -270,7 +318,7 @@ impl Refused {
             true => "this Mac",
             false => "this computer",
         };
-        let server = &place.server;
+        let server = place.server_name();
         let share = place.share().unwrap_or_default();
         match self {
             Refused::Unreachable => (
@@ -400,6 +448,84 @@ mod tests {
     }
 
     #[test]
+    fn a_share_is_what_windows_connects_to() {
+        for (text, share) in [
+            (r"\\attic\photos\2024\May", r"\\attic\photos\"),
+            (r"\\attic\photos", r"\\attic\photos\"),
+            (
+                r"\\attic@8123\DavWWWRoot\photos\May",
+                r"\\attic@8123\DavWWWRoot\photos\",
+            ),
+            (r"\\attic@SSL\davwwwroot", r"\\attic@SSL\davwwwroot\"),
+            (r"\\attic@8123\photos\May", r"\\attic@8123\photos\"),
+        ] {
+            assert_eq!(read(text).unwrap().share_for_windows(), share);
+        }
+    }
+
+    /// Windows writes a web server's port after an `@`, where every other address has a name before it.
+    #[test]
+    fn a_port_after_an_at_is_only_in_windows_own_form() {
+        for (text, name) in [
+            (r"\\attic@8123\DavWWWRoot\photos\May 2024", "attic"),
+            (r"\\attic.local@SSL@8443\photos", "attic.local"),
+            (r"\\attic@ssl\photos", "attic"),
+        ] {
+            let place = read(text).unwrap();
+            assert_eq!((place.server_name(), &place.user), (name, &None), "{text}");
+            assert_eq!(place.for_windows(), text);
+            // And so it is after it was kept.
+            let again = read(&place.to_keep()).unwrap();
+            assert_eq!(again.for_windows(), text, "{}", place.to_keep());
+            assert!(again == place);
+            let (title, _) = Refused::NotLetIn.says(&place);
+            assert!(
+                title.contains(&format!("\u{201c}{name}\u{201d}")),
+                "{title}"
+            );
+        }
+        for (text, user, server) in [
+            (r"\\robin@attic\photos", "robin", "attic"),
+            ("smb://robin@8123/photos", "robin", "8123"),
+            ("robin@8123/photos", "robin", "8123"),
+        ] {
+            let place = read(text).unwrap();
+            let who = place.user.as_deref();
+            assert_eq!((who, &*place.server), (Some(user), server), "{text}");
+            assert!(!place.to_keep().contains("robin"));
+        }
+        for text in [r"\\@8123\photos", "smb://%408123/x", "smb://attic%40x/y"] {
+            assert_eq!(kept(text), Err(Wrong::NoServer), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_path_of_windows_says_whether_its_on_a_server() {
+        let of = |path: &str| Place::of_windows_path(path).map(|p| p.to_keep());
+        let want = Some("smb://attic/photos/2024".to_string());
+        assert_eq!(of(r"\\attic\photos\2024"), want);
+        assert_eq!(of(r"\\?\UNC\attic\photos\2024"), want);
+        assert_eq!(of(r"\\?\unc\attic\photos\2024\"), want);
+        assert_eq!(of(r"\\a\b"), Some("smb://a/b".into()));
+        assert_eq!(of(r"\\ö\ü"), Some("smb://%C3%B6/%C3%BC".into()));
+        for path in [
+            r"C:\photos\2024",
+            r"\\?\C:\photos\2024",
+            r"\\.\PhysicalDrive0",
+            r"\\?\Volume{1}\x",
+            r"\\attic",
+            r"\\attic\",
+            r"\photos\2024\May",
+            "/home/robin/photos",
+            r"\\",
+            "ä\u{20ac}\u{20ac}ä",
+            "",
+        ] {
+            assert_eq!(of(path), None, "{path}");
+        }
+    }
+
+    #[test]
     fn a_name_is_for_the_system_and_a_password_for_nobody() {
         let place = read("smb://robin:se%40cret@attic/photos/2024/may").unwrap();
         assert_eq!(place.address(), "smb://robin@attic/photos/2024/may");
@@ -482,7 +608,8 @@ mod tests {
     proptest! {
         #[test]
         fn any_text_is_read_without_a_fall(text in "\\PC{0,60}") {
-            _ = is_address(&text);
+            _ = (is_address(&text), Place::of_windows_path(&text));
+            _ = Place::of_windows_path(&format!(r"\\{text}"));
             if let Ok(place) = read(&text) {
                 // What's kept reads as the same place, and as often as somebody likes.
                 let again = read(&place.to_keep()).unwrap();

@@ -4,6 +4,7 @@
 //! Connecting can stand still for most of a minute, so each time it has a thread of its own. Nobody can call it off there. Somebody who has closed our sheet has changed
 //! their mind, though, so an answer that comes later leads nowhere ([`Network::sheet_is`]).
 
+use crate::network_sheet::{About, Sheet};
 use blaze_app_core::network_place::Refused;
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -110,7 +111,7 @@ pub fn name(at: &str, root: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub struct Mapped {
-    /// `P:\`
+    /// `P:\`. Empty: it has no letter.
     pub root: String,
     /// `\\attic\photos`
     pub at: String,
@@ -229,9 +230,13 @@ mod system {
         let letter = HSTRING::from(drive.root.trim_end_matches('\\'));
         let at = HSTRING::from(&drive.at);
         let user = user_of(&letter).map(HSTRING::from);
+        let letter_or_none = match letter.is_empty() {
+            true => PWSTR::null(),
+            false => PWSTR(letter.as_ptr().cast_mut()),
+        };
         let to = NETRESOURCEW {
             dwType: RESOURCETYPE_DISK,
-            lpLocalName: PWSTR(letter.as_ptr().cast_mut()),
+            lpLocalName: letter_or_none,
             lpRemoteName: PWSTR(at.as_ptr().cast_mut()),
             ..Default::default()
         };
@@ -241,7 +246,8 @@ mod system {
         let said = unsafe {
             WNetAddConnection3W(Some(owner), &to, PCWSTR::null(), user, CONNECT_INTERACTIVE)
         };
-        answer(said.0, Some(PathBuf::from(&drive.root)))
+        let root = (!drive.root.is_empty()).then(|| PathBuf::from(&drive.root));
+        answer(said.0, root)
     }
 
     /// The name somebody signed in with, from Windows' notes on this drive. Only for Windows.
@@ -330,7 +336,7 @@ impl crate::App {
                 .ask(false, self.wake.clone(), move || dialog(owner));
         }
         #[cfg(not(windows))]
-        self.open_network_sheet(crate::network_sheet::About::Address);
+        self.open_network_sheet(Sheet::new(About::Address));
     }
 
     /// A mapped drive that isn't connected was clicked.
@@ -338,19 +344,57 @@ impl crate::App {
     pub(crate) fn ask_about_away(&mut self, root: PathBuf) {
         // It can have come back since the click.
         match crate::browse_places::address_of(&root) {
-            Some(at) => self.open_network_sheet(crate::network_sheet::About::Drive { root, at }),
+            Some(at) => {
+                let root = Some(root);
+                self.open_network_sheet(Sheet::new(About::Drive { root, at }));
+            }
             None => self.core.browse_to(root),
         }
     }
 
-    fn open_network_sheet(&mut self, about: crate::network_sheet::About) {
-        use crate::dialog::DialogKind;
-        let kind = match about {
-            crate::network_sheet::About::Drive { .. } => DialogKind::NetworkDrive,
-            crate::network_sheet::About::Address => DialogKind::ConnectServer,
+    /// Connect, in the list of a folder that's on another computer: its drive isn't connected, or its server has refused.
+    pub(crate) fn connect_listed(&mut self) {
+        let view = self.core.browse_view();
+        let (Some(folder), Some(address)) = (view.folder, view.connect) else {
+            return;
         };
-        self.network_sheet = Some(crate::network_sheet::Sheet::new(about));
+        #[cfg(windows)]
+        let about = {
+            let drive = self.core.browse_away(&folder);
+            let of = drive.as_ref().map_or(&address, |drive| &drive.address);
+            let Ok(place) = blaze_app_core::network_place::read(of) else {
+                return;
+            };
+            About::Drive {
+                // What's mapped can be a folder in a share, and without a letter Windows connects to the share itself.
+                at: match drive {
+                    Some(_) => place.for_windows(),
+                    None => place.share_for_windows(),
+                },
+                root: drive.map(|drive| drive.at),
+            }
+        };
+        #[cfg(not(windows))]
+        let about = About::Address;
+        self.open_network_sheet(Sheet::for_the_list(about, folder, address));
+    }
+
+    fn open_network_sheet(&mut self, sheet: Sheet) {
+        use crate::dialog::DialogKind;
+        let kind = match sheet.about {
+            About::Drive { .. } => DialogKind::NetworkDrive,
+            About::Address => DialogKind::ConnectServer,
+        };
+        self.network_sheet = Some(sheet);
         self.open_dialog(kind);
+    }
+
+    /// Our sheet has its window now. One that somebody has pressed Connect for already goes on by itself.
+    pub(crate) fn network_sheet_opened(&mut self) {
+        let sheet = self.dialog.as_mut().and_then(|d| d.network());
+        if sheet.is_some_and(|sheet| std::mem::take(&mut sheet.starts)) {
+            self.network_connect();
+        }
     }
 
     /// Connect, in our sheet.
@@ -366,12 +410,11 @@ impl crate::App {
         // What's wrong with an address, the sheet says.
         let place = sheet.place();
         #[cfg(windows)]
-        if let (Some(owner), crate::network_sheet::About::Drive { root, at }, Ok(_)) =
-            (owner, &sheet.about, &place)
-        {
+        if let (Some(owner), About::Drive { root, at }, Ok(_)) = (owner, &sheet.about, &place) {
+            let root = root.as_ref().map(|root| root.to_string_lossy());
             let drive = Mapped {
-                root: root.to_string_lossy().into_owned(),
-                at: at.clone(),
+                root: root.unwrap_or_default().into_owned(),
+                at: at.trim_end_matches('\\').to_string(),
             };
             sheet.connects();
             let ask = move || connect(owner, &drive);
@@ -407,11 +450,13 @@ impl crate::App {
         match answer {
             Answer::Connected(root) => {
                 crate::browse_places::drives_changed();
+                let sheet = self.dialog.as_mut().and_then(|d| d.network());
+                let goes_to = sheet.and_then(|sheet| sheet.goes_to.take());
                 if open {
                     self.close_dialog();
                 }
                 // There's something to look at now.
-                if let Some(root) = root {
+                if let Some(root) = goes_to.or(root) {
                     if !self.core.browse_on_screen() {
                         self.core.toggle_browse();
                     }
