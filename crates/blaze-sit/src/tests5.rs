@@ -507,3 +507,95 @@ fn folders_in_folders_end_at_the_limits() {
     assert_eq!(archive.entries.len(), 5);
     assert!(archive.cut_short);
 }
+
+/// Counts what a listing reads.
+struct Counted<R> {
+    inner: R,
+    read: u64,
+}
+
+impl<R: std::io::Read> std::io::Read for Counted<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(buffer)?;
+        self.read += count as u64;
+        Ok(count)
+    }
+}
+
+impl<R: std::io::Seek> std::io::Seek for Counted<R> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
+
+/// Entries that begin every 48 bytes, each saying that its header is 65,000 bytes long, so that every header lies over
+/// the next thousand. Each byte of the archive was read a thousand times and more, and with names as long as the headers
+/// a megabyte of archive took gigabytes of memory (found by a reviewer who attacked the reader, 2027-01-01).
+#[test]
+fn headers_that_lie_over_each_other_end_the_listing() {
+    let made = |entries: usize, name: u16| {
+        let mut bytes =
+            b"StuffIt (c)1997-2001 Aladdin Systems, Inc., http://www.aladdinsys.com/StuffIt/\r\n"
+                .to_vec();
+        bytes.resize(100, 0);
+        bytes[88..92].copy_from_slice(&100u32.to_be_bytes());
+        for n in 0..entries {
+            let mut entry = [0u8; 48];
+            entry[..4].fill(0xA5);
+            entry[4] = 1;
+            entry[6..8].copy_from_slice(&65_000u16.to_be_bytes());
+            let next = if n + 1 == entries {
+                0
+            } else {
+                100 + 48 * (n + 1) as u32
+            };
+            entry[22..26].copy_from_slice(&next.to_be_bytes());
+            entry[30..32].copy_from_slice(&name.to_be_bytes());
+            bytes.extend(entry);
+        }
+        bytes.extend(vec![0; 66_000]);
+        bytes
+    };
+    for name in [10u16, 60_000] {
+        let bytes = made(3000, name);
+        let mut file = Counted {
+            inner: Cursor::new(&bytes),
+            read: 0,
+        };
+        let archive = list(&mut file, &Limits::default()).unwrap();
+        assert!(archive.cut_short, "names of {name}");
+        assert!(
+            archive.entries.len() <= 1,
+            "names of {name}: {} entries",
+            archive.entries.len()
+        );
+        assert!(
+            file.read <= bytes.len() as u64,
+            "names of {name}: {} bytes read of an archive of {}",
+            file.read,
+            bytes.len()
+        );
+        let names: usize = archive.entries.iter().map(|e| e.name.len()).sum();
+        assert!(
+            names <= 1024,
+            "names of {name}: {names} bytes of names kept"
+        );
+    }
+    // Entries that lie side by side are all listed, however many: what's read is no more than what's there.
+    let many: Vec<Piece> = (0..2000)
+        .map(|_| file(b"one of many", b"TEXT", b"x", b""))
+        .collect();
+    let bytes = five(&many);
+    let mut counted = Counted {
+        inner: Cursor::new(&bytes),
+        read: 0,
+    };
+    let archive = list(&mut counted, &Limits::default()).unwrap();
+    assert_eq!((archive.entries.len(), archive.cut_short), (2000, false));
+    assert!(
+        counted.read <= 6 * bytes.len() as u64,
+        "{} bytes read of {}",
+        counted.read,
+        bytes.len()
+    );
+}
