@@ -29,6 +29,13 @@ pub(crate) fn looks_like_pict(bytes: &[u8]) -> bool {
     blaze_pict::looks_like_pict(bytes)
 }
 
+/// Whether the first few kilobytes of a file are a PICT's, for whoever looks into a file whose name says nothing before
+/// listing it as a picture: old Macs left most PICT files without an ending. It asks for more than the decoder does of a file
+/// that nothing else knows, so that bytes which only look like a beginning aren't shown as a picture that can't be drawn.
+pub fn begins_as_pict(sample: &[u8]) -> bool {
+    blaze_pict::begins_as_pict(sample)
+}
+
 /// The most pixels an embedded picture may have. It's shrunk into the PICT's own picture anyway.
 const MOST_EMBEDDED: u64 = 64_000_000;
 

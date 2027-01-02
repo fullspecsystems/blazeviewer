@@ -4853,6 +4853,8 @@ final class CoreModel {
                 "dxf", "dwg", "pdf",
                 // Brother P-touch labels.
                 "lbx",
+                // The old Macs' pictures (#457).
+                "pict", "pct",
                 // Archives (#30 zip/7z, #102 tar family). The panel matches on the
                 // FINAL extension, so `.tar.gz` needs the bare `gz` entry; a picked
                 // bare `photo.jpg.gz` is refused cleanly by the classifier. UTTypes

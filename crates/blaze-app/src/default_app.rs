@@ -95,7 +95,7 @@ mod win {
     /// path (like a media player) instead of one process per file — which the single-instance
     /// election then reuses. Images and videos get it; archives do not (a multi-select of
     /// `.zip`s has no meaningful playlist and would decode zip bytes as images).
-    fn progids() -> [(&'static [&'static str], String, String, bool); 8] {
+    fn progids() -> [(&'static [&'static str], String, String, bool); 9] {
         [
             (
                 IMAGE_EXTS,
@@ -143,6 +143,12 @@ mod win {
                 LABEL_EXTS,
                 format!("{APP_IDENT}.Label"),
                 format!("{APP_NAME} P-touch Label"),
+                true,
+            ),
+            (
+                PICT_EXTS,
+                format!("{APP_IDENT}.Pict"),
+                format!("{APP_NAME} PICT Image"),
                 true,
             ),
         ]
@@ -242,6 +248,10 @@ mod win {
     const DRAWING_EXTS: &[&str] = &[".dxf", ".dwg"];
     /// Brother P-touch labels → the `<APP_IDENT>.Label` ProgId. Open-With candidacy only: P-touch Editor owns `.lbx`.
     const LABEL_EXTS: &[&str] = &[".lbx"];
+    /// The old Macs' pictures (task #457) → the `<APP_IDENT>.Pict` ProgId. Open-With candidacy only, never the default, as
+    /// for everything but the usual images. Windows has nothing of its own for them, so most PCs have no program for these
+    /// files at all. Not in [`IMAGE_EXTS`], which mirrors the installer's list.
+    const PICT_EXTS: &[&str] = &[".pict", ".pct"];
 
     /// An owned `HKEY` that always closes (registry handles leak silently otherwise).
     struct Key(HKEY);
@@ -578,6 +588,31 @@ mod win {
                 .iter()
                 .any(|(exts, progid, _, _)| exts.contains(&".pdf")
                     && progid == &format!("{APP_IDENT}.PDF")));
+        }
+
+        /// The old Macs' pictures are offered under Open with and in the Open dialog, by a ProgId of their own, and no ending
+        /// is claimed by two of our ProgIds: the later one would win without a word.
+        #[test]
+        fn pict_is_an_open_with_candidate_and_a_picker_type() {
+            for ext in ["pict", "pct"] {
+                assert!(crate::IMAGE_FILTER_EXTS.contains(&ext), "{ext}");
+                let dotted = format!(".{ext}");
+                let ours: Vec<_> = progids()
+                    .into_iter()
+                    .filter(|(exts, ..)| exts.contains(&dotted.as_str()))
+                    .map(|(_, progid, ..)| progid)
+                    .collect();
+                assert_eq!(ours, [format!("{APP_IDENT}.Pict")], "{ext}");
+            }
+            let mut seen = BTreeSet::new();
+            for (exts, progid, ..) in progids() {
+                for ext in exts {
+                    assert!(
+                        seen.insert(*ext),
+                        "{ext} is claimed twice, the second time by {progid}"
+                    );
+                }
+            }
         }
 
         /// 0.11.2 made Blaze one of .7z's programs. An update has to take that back, in the file type

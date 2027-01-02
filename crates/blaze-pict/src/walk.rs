@@ -129,6 +129,52 @@ pub fn looks_like_pict(bytes: &[u8]) -> bool {
     start(bytes).is_some()
 }
 
+/// Whether the beginning of a file is a PICT's, for a file whose name says nothing: old Macs left most PICT files without
+/// an ending. It asks for more than [`looks_like_pict`], as whoever goes by this shows the file as a picture. A picture of
+/// version 2 has to go on with its header, and one of version 1 with its clip, which QuickDraw wrote first into every picture
+/// it recorded. A few kilobytes of the file are enough.
+pub fn begins_as_pict(sample: &[u8]) -> bool {
+    let Some(start) = start(sample) else {
+        return false;
+    };
+    let mut cur = Cursor {
+        data: sample,
+        pos: start.at,
+    };
+    // (What the header says after its own number differs from one program to the next.)
+    if start.version == 2 {
+        return cur.u16() == Some(0x0C00) && cur.skip(24).is_some();
+    }
+    // The clip, after nothing but comments and commands that do nothing.
+    for _ in 0..4 {
+        match cur.u8() {
+            Some(0x00) => {}
+            Some(0xA0) => {
+                if cur.skip(2).is_none() {
+                    return false;
+                }
+            }
+            Some(0xA1) => {
+                let long = |cur: &mut Cursor| {
+                    cur.skip(2)?;
+                    let size = cur.u16()?;
+                    cur.skip(size.into())
+                };
+                if long(&mut cur).is_none() {
+                    return false;
+                }
+            }
+            Some(0x01) => {
+                let clip = |cur: &mut Cursor| Some((cur.u16()?, cur.rect()?));
+                return clip(&mut cur)
+                    .is_some_and(|(size, r)| size >= 10 && r.top <= r.bottom && r.left <= r.right);
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Reads a PICT and draws what can be drawn of it. `decode` is asked for each picture in another format that's in it, and may
 /// say no. Text isn't drawn: for that there's [`read_with`].
 pub fn read(

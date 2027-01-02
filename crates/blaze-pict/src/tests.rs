@@ -1,8 +1,8 @@
 //! Made-up pictures, as the real ones stay out of the repository.
 
 use crate::{
-    looks_like_pict, read, read_with, Decoded, Embedded, Error, Host, Letters, Limits, Picture,
-    Text,
+    begins_as_pict, looks_like_pict, read, read_with, Decoded, Embedded, Error, Host, Letters,
+    Limits, Picture, Text,
 };
 
 fn rect(top: i16, left: i16, bottom: i16, right: i16) -> Vec<u8> {
@@ -149,6 +149,53 @@ fn a_bitmap_of_one_bit_is_black_where_its_bits_are_set() {
         );
         assert!(!p.notes.incomplete(), "{:?}", p.notes);
     }
+}
+
+/// For a file whose name says nothing, the beginning has to say more: a picture of version 2 goes on with its header, and one
+/// of version 1 with its clip, after nothing but comments. Bytes that only happen to have the version's two bytes in the right
+/// place aren't one.
+#[test]
+fn a_file_without_a_telling_name_has_to_begin_as_a_pict_does() {
+    let clip = [vec![0, 10], rect(0, 0, 2, 16)].concat();
+    for file in [true, false] {
+        assert!(begins_as_pict(&one_bit(2, file)));
+        // Version 1 with its clip: at once, and after a comment of each kind.
+        let with_clip = Pict::new(1, [0, 0, 2, 16], file)
+            .op(0x01, &clip)
+            .op(0x90, &bitmap_16_by_2([0, 0, 2, 16]));
+        assert!(begins_as_pict(&with_clip.end()));
+        let after_comments = Pict::new(1, [0, 0, 2, 16], file)
+            .op(0xA0, &[0, 130])
+            .op(0xA1, &[0, 100, 0, 3, 1, 2, 3])
+            .op(0x00, &[])
+            .op(0x01, &clip);
+        assert!(begins_as_pict(&after_comments.end()));
+        // It's a PICT all the same, for whoever knows by its name that it is one, but not for a name that says nothing.
+        let no_clip = one_bit(1, file);
+        assert!(looks_like_pict(&no_clip) && !begins_as_pict(&no_clip));
+    }
+    // A clip whose size can't be, and a version 2 that goes on with something else.
+    let bad_clip = Pict::new(1, [0, 0, 2, 16], true).op(0x01, &[0, 4, 0, 0, 0, 0, 0, 2, 0, 16]);
+    assert!(!begins_as_pict(&bad_clip.end()));
+    let mut other = one_bit(2, true);
+    other[512 + 14] = 0x0D;
+    assert!(!begins_as_pict(&other));
+    assert!(
+        !begins_as_pict(b"")
+            && !begins_as_pict(&[0u8; 4096])
+            && !begins_as_pict(b"#!/bin/sh\necho hello\n")
+    );
+    // Cut off before its clip: nobody can tell.
+    assert!(!begins_as_pict(&after_cut()));
+}
+
+/// A picture of version 1 that ends in the middle of a long comment, as a sample of a file's beginning can.
+fn after_cut() -> Vec<u8> {
+    let mut comment = vec![0, 100, 0x20, 0];
+    comment.extend([7u8; 0x2000]);
+    let mut bytes = Pict::new(1, [0, 0, 2, 16], true).op(0xA1, &comment).end();
+    bytes.truncate(4096);
+    bytes
 }
 
 /// A scan of 144 to the inch: the frame at the beginning says 8 by 1 points, and the first command says that the picture's own
@@ -1631,6 +1678,22 @@ fn real_files_survive_damage() {
     }
     files.sort();
     assert!(!files.is_empty());
+    // And each of them is known by its first 8 KB, as a file without an ending has to be. (One of the collection isn't a PICT.)
+    let known = |path: &std::path::PathBuf| {
+        let whole = std::fs::read(path).unwrap();
+        begins_as_pict(&whole[..whole.len().min(8192)])
+    };
+    let unknown: Vec<_> = files
+        .iter()
+        .filter(|path| !known(path))
+        .filter_map(|p| p.file_name())
+        .collect();
+    eprintln!(
+        "{} of {} aren't known by their beginnings: {unknown:?}",
+        unknown.len(),
+        files.len()
+    );
+    assert!(unknown.len() <= 1, "{unknown:?}");
     let limits = Limits {
         max_pixels: 2_000_000,
         max_work: 8_000_000,

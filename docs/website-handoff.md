@@ -316,7 +316,9 @@ Folder, Undo, deleting or moving files.
 
 Not for the site yet, as it isn't in a release, and drawings are still to come.
 
-- `.pict` and `.pct` files open like any picture on all three systems, with Copy and Export. Old Macs left most PICT files without an ending. The decoder knows those by how they begin, but the app doesn't list or open a file without an ending yet, so don't promise that.
+- `.pict` and `.pct` files open like any picture on all three systems, with Copy and Export.
+- The Open dialogs list them on all three systems. On the Mac, Finder offers Blaze under Open With for `.pict`, `.pct` and files of the type PICT, never as the default: Preview keeps that, though it shows many of them blank.
+- Old Macs left most PICT files without an ending. Blaze knows such a file by how it begins, once somebody hands it over: opened by itself, dropped on Blaze, or stopped at in Browse with All Files on. From then on it's one of its folder's pictures for as long as Blaze runs. A folder full of them isn't searched on its own, as listing a folder opens no files. (It comes with the texts without an ending, so it's behind the same switch until those are released.)
 - Blaze reads them with its own reader everywhere. On the Mac that's a difference to see: Preview and Quick Look show many old PICT files as a blank white page.
 - What's drawn: bitmaps of every depth, pictures in another format inside a PICT (JPEG, PNG, TIFF, and QuickTime's unpacked ones), and drawings: lines, rectangles, ovals, arcs, polygons and regions, with their patterns and colours, cut to the clip's shape. A scan is shown at its own resolution. Drawings look as they did on a Mac's screen, at 72 points to the inch and without smoothing.
 - Text is drawn in the font the picture names where the computer has it (Times, Helvetica, Courier, Geneva and Monaco on a Mac), and in one of its kind where not. The first Macs' screen fonts, such as Chicago, exist nowhere now as they were, so a label can be a little wider or narrower than it was. It begins where it did.

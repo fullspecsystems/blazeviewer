@@ -185,7 +185,7 @@ mod pict;
 /// The DOS font and character set, for whoever draws text in them: `blaze_ansi::Font::vga16()`
 /// has the glyphs, `blaze_ansi::cp437::from_char` the way from a letter to its code.
 pub use blaze_ansi;
-pub use pict::PictInfo;
+pub use pict::{begins_as_pict, PictInfo};
 pub use scene::{
     force_scene_look, is_scene_extension, is_scene_file, record_says_art, scene_info, scene_look,
     scene_playback, scene_text, scene_text_and_words, set_scene_look, text_is_art, ForcedSceneLook,

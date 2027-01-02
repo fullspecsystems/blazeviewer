@@ -133,6 +133,9 @@
 				<string>public.svg-image</string>
 				<string>com.truevision.tga-image</string>
 				<string>public.camera-raw-image</string>
+				<!-- The old Macs' pictures (task #457): .pict, .pct, and files with the type PICT. Blaze reads
+				     them itself, as the system shows many of them blank. -->
+				<string>com.apple.pict</string>
 			</array>
 		</dict>
 		<dict>

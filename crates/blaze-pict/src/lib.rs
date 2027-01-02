@@ -39,7 +39,7 @@ mod words;
 #[cfg(test)]
 mod tests;
 
-pub use walk::{looks_like_pict, read, read_with};
+pub use walk::{begins_as_pict, looks_like_pict, read, read_with};
 
 /// What a file may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
