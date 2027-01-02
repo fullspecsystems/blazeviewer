@@ -51,10 +51,11 @@ TEST_PKGS="-p blaze-app -p blaze-app-core -p blaze-ansi -p blaze-fonts -p blaze-
 FEATURES="blaze-app/ffvideo,blaze-app/livephoto,blaze-app/libheif,blaze-app/linux-pdf"
 
 # A container-only target dir (cached volume) keeps it off the host's macOS `target/`; the shared
+# (BLAZE_LINUX_TARGET=folder puts it there, for a Mac whose own drive is full.)
 # cargo registry volume is read-mostly. APPIMAGE_EXTRACT_AND_RUN isn't needed (no packaging here).
 "$ENGINE" run --rm --platform "$PLATFORM" \
   -v "$PWD":/src -w /src \
-  -v "blazeviewer-target-2204-$ARCH:/cargo-target" \
+  -v "${BLAZE_LINUX_TARGET:-blazeviewer-target-2204-$ARCH}:/cargo-target" \
   -v "blazeviewer-cargo-registry:/opt/cargo/registry" \
   -e CARGO_TARGET_DIR=/cargo-target \
   -e CARGO_INCREMENTAL=0 \
