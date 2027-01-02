@@ -11,6 +11,7 @@ use blaze_source::ItemSource;
 use super::epub::{Epub, Zipped};
 use super::fb2::{self, Fb2};
 use super::html::Place;
+use super::kindle::Kindle;
 use super::{decode, Book, Container, Got, Trouble, Volume};
 use crate::text_file::markdown::Page;
 use crate::text_file::session::{Input, MOST_INSIDE};
@@ -25,7 +26,7 @@ pub(super) type Opened = Box<dyn Volume>;
 /// Opens it by what's in it. What it's called says only that it's a book.
 pub(super) fn open_book(mut file: Box<dyn File>) -> Result<Opened, Trouble> {
     let mut head = Vec::new();
-    let read = file.by_ref().take(4).read_to_end(&mut head);
+    let read = file.by_ref().take(68).read_to_end(&mut head);
     read.and_then(|_| file.rewind())
         .map_err(|_| Trouble::Damaged)?;
     if head.starts_with(b"PK") {
@@ -37,6 +38,14 @@ pub(super) fn open_book(mut file: Box<dyn File>) -> Result<Opened, Trouble> {
             Some(name) => fictionbook(zip.read(name, fb2::MOST).ok_or(Trouble::Damaged)?),
             None => Ok(Box::new(Epub::open(zip)?)),
         };
+    }
+    // A Palm database says what it holds, and every other one than a book is refused there.
+    let palm = [&b"BOOKMOBI"[..], b"TEXtREAd", b"appl"];
+    if head
+        .get(60..)
+        .is_some_and(|kind| palm.iter().any(|p| kind.starts_with(p)))
+    {
+        return Ok(Box::new(Kindle::open(file)?));
     }
     let mut bytes = Vec::new();
     let read = file.take(fb2::MOST as u64 + 1).read_to_end(&mut bytes);

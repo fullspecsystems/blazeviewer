@@ -558,7 +558,7 @@ fn is_picture(name: &str) -> bool {
 }
 
 /// The style sheets that a chapter names in its head.
-fn style_sheets(html: &str) -> Vec<String> {
+pub(super) fn style_sheets(html: &str) -> Vec<String> {
     use html5gum::{Token, Tokenizer};
     let head = html.find("<body").unwrap_or(html.len().min(64 << 10));
     let head = &html[..html.floor_char_boundary(head)];

@@ -352,7 +352,7 @@ fn a_little_of_the_style_sheet_counts() {
     assert_eq!(italic, "whispermore");
 }
 
-/// `BOOKS=folder`: every EPUB in there, with numbers only. No title and no word of any is printed.
+/// `BOOKS=folder`: every book in there, with numbers only. No title and no word of any is printed.
 #[test]
 #[ignore = "a measurement, for books that aren't in the repository"]
 fn count_the_books_of_a_folder() {
@@ -362,11 +362,16 @@ fn count_the_books_of_a_folder() {
         .flatten()
         .map(|f| f.path());
     for (n, path) in all
-        .filter(|p| p.extension().is_some_and(|e| e == "epub") && p.is_file())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(crate::text_file::names::is_book)
+                && p.is_file()
+        })
         .enumerate()
     {
         let begun = Instant::now();
-        let mut epub = match open_bytes(std::fs::read(&path).unwrap()) {
+        let mut epub = match shelf::open_book(Box::new(std::fs::File::open(&path).unwrap())) {
             Ok(epub) => epub,
             Err(why) => {
                 println!("book {n}: {why:?}");
@@ -378,7 +383,7 @@ fn count_the_books_of_a_folder() {
             (Default::default(), 0, 0, 0, 0);
         let (mut unread, mut dead, mut links, mut pictures, mut lost) = (0, 0, 0, 0, 0);
         let mut italic = 0;
-        for part in 0..epub.book.parts.len() {
+        for part in 0..epub.book().parts.len() {
             let begun = Instant::now();
             let Some((chapter, _)) = epub.chapter(part) else {
                 unread += 1;
@@ -397,12 +402,13 @@ fn count_the_books_of_a_folder() {
                     words += run.text.split_whitespace().count();
                     italic += usize::from(run.italic);
                     links += usize::from(!run.link.is_empty());
-                    if let Some((part, name)) = epub
-                        .place(&run.link)
-                        .filter(|(p, n)| *p == part && !n.is_empty())
+                    if let Some((to, name)) = run
+                        .link
+                        .strip_prefix(INSIDE)
+                        .and_then(|l| l.split_once('#'))
                     {
-                        let _ = part;
-                        dead += usize::from(!chapter.places.contains_key(&name));
+                        let here = to == part.to_string() && !name.is_empty();
+                        dead += usize::from(here && !chapter.places.contains_key(name));
                     }
                     if run.picture.starts_with(INSIDE) {
                         pictures += 1;
@@ -411,12 +417,14 @@ fn count_the_books_of_a_folder() {
                 }
             }
         }
-        let b = &epub.book;
+        let b = epub.book();
         let (parts, lines) = (b.parts.len(), b.contents.len());
         let leads = b.contents.iter().filter(|l| l.part.is_some()).count();
         println!(
-            "book {n}: opened in {opened:.1?}, {parts} parts, {lines} lines of contents ({leads} lead somewhere), {pages} pages, {blocks} blocks (most {longest}), {words} words, {italic} italic, {links} links ({dead} dead), {pictures} pictures ({lost} lost), {unread} unread, slowest {slowest:.1?}, cover {}, fixed {}",
-            b.cover.is_some(), b.fixed
+            "book {n} ({}): opened in {opened:.1?}, {parts} parts, {lines} lines of contents ({leads} lead somewhere), {pages} pages, {blocks} blocks (most {longest}), {words} words, {italic} italic, {links} links ({dead} dead), {pictures} pictures ({lost} lost), {unread} unread, slowest {slowest:.1?}, cover {}, fixed {}",
+            b.format,
+            b.cover.is_some(),
+            b.fixed
         );
     }
 }

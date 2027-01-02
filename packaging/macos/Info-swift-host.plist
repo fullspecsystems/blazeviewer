@@ -375,7 +375,7 @@
 		<dict>
 			<!-- macOS has no type for these, so they're claimed by extension, as .scad is. -->
 			<key>CFBundleTypeName</key>
-			<string>FictionBook</string>
+			<string>Ebook</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -386,6 +386,9 @@
 			<array>
 				<string>fb2</string>
 				<string>fbz</string>
+				<string>mobi</string>
+				<string>azw</string>
+				<string>azw3</string>
 			</array>
 		</dict>
 		<dict>

@@ -7,6 +7,7 @@ pub mod cover;
 pub mod epub;
 pub mod fb2;
 pub mod html;
+pub mod kindle;
 pub mod shelf;
 pub mod style;
 
@@ -28,6 +29,8 @@ pub enum Trouble {
     NoBook,
     Damaged,
     TooLarge,
+    /// It's packed in a way that Blaze doesn't know.
+    Unknown,
 }
 
 /// What a book is, without its text.
