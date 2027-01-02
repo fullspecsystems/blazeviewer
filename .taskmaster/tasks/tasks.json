@@ -1766,7 +1766,7 @@
         "status": "review",
         "priority": "medium",
         "dependencies": [],
-        "details": "Owner decision 2026-12-22: Mac first, honest labels elsewhere, decide the rest once real users ask. Not part of 0.9.1. Keep the embedded preview for browsing and use the system decoder (CIRAWFilter or ImageIO) when parked, for zoom and 1:1, on a worker with the RAM budget. Canon and Fuji portraits lie sideways until the full decode lands: fix the preview's orientation on every platform with this. **JD, 2027-01-01 (through Rach): in 0.13 if it ends up being fairly small, and otherwise it keeps its place.** The sideways Canon and Fuji portraits are mended with #459 in any case. **Built on 2027-01-01,** and small: Image I/O develops a RAW by itself once it's told the file's type (`imageio::develop_raw`). Checked on a Sony a7 III, Nikon, Fuji X100VI, Canon R50, iPhone 12 Pro and DJI. For the other systems, imagepipe's white is corrected and its curve is lighter (`raw.rs`), from Rachula's work. Average distance from the camera's own picture (Delta E 1976): Sony 11.8 before, 2.3 on the Mac and 4.1 elsewhere. Canon portraits are turned by the tag in `CMT1`, Fuji's by the preview's own.",
+        "details": "Owner decision 2026-12-22: Mac first, honest labels elsewhere, decide the rest once real users ask. Not part of 0.9.1. Keep the embedded preview for browsing and use the system decoder (CIRAWFilter or ImageIO) when parked, for zoom and 1:1, on a worker with the RAM budget. Canon and Fuji portraits lie sideways until the full decode lands: fix the preview's orientation on every platform with this. **JD, 2027-01-01 (through Rach): in 0.13 if it ends up being fairly small, and otherwise it keeps its place.** The sideways Canon and Fuji portraits are mended with #459 in any case. **Built on 2027-01-01,** and small: Image I/O develops a RAW by itself once it's told the file's type (`imageio::develop_raw`). Checked on a Sony a7 III, Nikon, Fuji X100VI, Canon R50, iPhone 12 Pro and DJI. For the other systems, imagepipe's white is corrected and its curve is lighter (`raw.rs`), from Rachula's work. Average distance from the camera's own picture (Delta E 1976): Sony 11.8 before, 2.3 on the Mac and 4.1 elsewhere. Canon portraits are turned by the tag in `CMT1`, Fuji's by the preview's own. RAW from cameras after about 2018 on Windows and Linux is put off by the owner (2027-01-01), as it's hard for them to test.",
         "testStrategy": "One file each from a recent Canon, Nikon, Sony, Fuji and iPhone ProRAW: right way up at once, sharper on zoom, right dimensions in Details. Compare time to first picture with today. A camera the system doesn't know still shows its preview, labelled."
       },
       {
@@ -3237,9 +3237,10 @@
         "title": "StuffIt archives (.sit)",
         "description": "JD asked on 2026-12-31 whether Blaze opens them. It doesn't. Two crates in Rust read the classic format: stuffit 0.4.2 (MIT or Apache-2.0) and sit-rs 0.3.0 (Apache-2.0). To check first: which compression methods they read, how they behave with damaged files, and their size. Files in there have a resource fork as well, many old names have no ending, and pictures of that time are often PICT, which Blaze can't show. .sitx is another, closed format.",
         "status": "pending",
-        "priority": "low",
+        "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
       },
       {
         "id": 424,
@@ -3371,7 +3372,7 @@
         "title": "Browse: get to a network drive that isn't connected yet",
         "description": "The owner's idea, decided on 2026-12-31: all four parts below are built after 0.12 is out, the servers nearby included. A share that's connected is in the sidebar among the drives already, with its own symbol. There's no way to connect one from Blaze. Passwords stay the system's business: Blaze never asks for one, sees one or keeps one, and there's no list of servers used (privacy). A share can be pinned like any folder.",
         "status": "pending",
-        "priority": "medium",
+        "priority": "high",
         "dependencies": [],
         "subtasks": [
           {
@@ -3398,7 +3399,8 @@
             "description": "Finder's Network folder lists them by Bonjour. macOS asks for permission to use the local network for that, so nothing is searched until somebody opens it. Comes last of the four.",
             "status": "pending"
           }
-        ]
+        ],
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
       },
       {
         "id": 433,
@@ -3511,10 +3513,11 @@
         "id": 445,
         "title": "Update all dependencies at the start of the next version",
         "description": "Checked on 2027-01-01 before 0.12.0: no published security report needed a newer crate, and FFmpeg 8.1.4, libheif 1.23.7 and libde265 1.1.3 were the newest. Left for a quiet moment with the full tests on every system: cargo update (about 270 compatible updates, several in parsers such as zune-jpeg, exr, image-webp, sevenz-rust2 and zip), Sparkle 2.11.2 (its sign_update is a new program, so macOS asks the owner once for the key), dav1d 1.6.0 (then scripts/patches/blaze-dav1d-emu-edge.patch goes), velopack 1.x instead of 0.0.70 (which brings zip 0.6.6), and the accesskit and egui releases that replace zbus 4. egui's AccessKit 0.16 doesn't give Windows the level of a heading, so Narrator's H finds none on a Markdown page (#173). Look at that again after the update.",
-        "status": "pending",
-        "priority": "medium",
+        "status": "in-progress",
+        "priority": "high",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
       },
       {
         "id": 446,
@@ -3539,11 +3542,12 @@
         "title": "RTF files as formatted text",
         "description": "JD, 2027-01-01, for the backlog with low priority. In the text files plan under \"Later: RTF\", after Markdown (#173), as both need the same formatted page. Embedded objects are never opened, and Word files stay out of scope. No parser has been tried for it.",
         "status": "pending",
-        "priority": "low",
+        "priority": "medium",
         "dependencies": [
           173
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
       },
       {
         "id": 449,
@@ -3603,49 +3607,54 @@
         "title": "Find in a text: match case and regular expressions",
         "description": "The owner, 2027-01-01: \"having a regex option in search (and maybe a case-sensitive option) might be a nice touch, if a nerdy one\". After the first version with text. Two small buttons at the end of the field, Aa and .*, with names for a screen reader and a tip, on until Blaze closes. Whole words are left out, \\b does that. Match case leaves out the other spellings in `text_file/find.rs`. For patterns (Giz): the `regex` crate can't run away. A match stays within a line and under a limit, because parts are joined by the longest match. Patterns are made of the file's own bytes, which is easy for UTF-8 and one-byte encodings and hard for UTF-16 and Shift JIS, where the option is dimmed at first. An unfinished pattern says so quietly and keeps the places from before. One that matches nothing at all (a*) has no places. What's looked for is kept nowhere. The owner wants the style of Advanced Rename (\"we also have regular expression supported in the advanced rename dialog. So this would be somewhat consistent if we use the same style\"). Both use the same crate already. Take over `rename_signs.rs`: the pattern's colours and its words for an unfinished one. Rename tells capitals apart unless a pattern begins with (?i), and plain text there doesn't: decided by the owner: in Find an Aa button decides for both, off at first, the pattern has Advanced Rename's colours, and Rename gets the same button later. For \\w, \\d and . to mean the same, patterns for UTF-8 files need Unicode on.",
         "status": "pending",
-        "priority": "low",
+        "priority": "medium",
         "dependencies": [
           173
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
       },
       {
         "id": 455,
         "title": "Web addresses in the Text tab can be clicked",
         "description": "The owner's idea, 2027-01-01, \"detect phone numbers (or websites) and make them clickable\". For every kind of file: a photo of a poster, a screenshot, a piece of ANSI art. Markdown pages find bare addresses already (`text_file/markdown.rs`, `addresses`), so the same rule can serve here. Nothing is looked up before somebody clicks, and the whole address is seen before it opens: it comes from a stranger's file, or from text recognition that may have misread it. Phone numbers stay text that can be copied, in Giz's view and mine: the ones in old ANSI art are BBS numbers of the 1990s, and many belong to somebody else by now. The owner hasn't answered that yet.",
         "status": "pending",
-        "priority": "low",
+        "priority": "medium",
         "dependencies": [
           173
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
       },
       {
         "id": 456,
         "title": "RealMedia files (.rm, .rmvb, .ra)",
         "description": "The owner, 2027-01-01, for the backlog with low priority: old drives are where people find them, .rmvb above all. Rach looked at what's there, by the names in the libraries; nobody has decoded or played one yet. The Mac's FFmpeg has the container, RealVideo 1 to 4 and 6, and RealAudio 1, 2, Cook, SIPR and Lossless, so the Mac may mostly need the file types. The Windows build is a list of what's allowed (`scripts/setup-libheif.ps1`) and has neither the demuxer nor the decoders: measure what they add to the download first. The Linux libraries have to be looked at. This replaces what the audio plan says about RealAudio (`audio-plan.md`, \"out\"), and `audio_corpus_tests.rs` expects that `obscure/realaudio_14k4.ra` isn't a file type of Blaze's: both change with it. `.ram` is only a text with an address on the web, and Blaze fetches nothing, so it stays out unless there's a reason. Rach found samples from public test collections the same day: 17 files, and Homebrew's FFmpeg decodes all of them, a few with errors. Blaze's own FFmpeg build hasn't been tried. They're kept outside the repository, as most have no clear licence, so the tests here need files that we make ourselves. `Identity::RealVideo` in `identify.rs` means a real video, not this format: give it another name then.",
         "status": "pending",
-        "priority": "low",
+        "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
       },
       {
         "id": 457,
         "title": "Apple PICT pictures (.pict, .pct)",
         "description": "The owner, 2027-01-01, for the backlog with low priority. Blaze should read old drives (#423 is about StuffIt archives, where many pictures are PICT). The system's `sips` on macOS 27 lists `com.apple.pict`; nobody has opened one with it, and older versions of macOS have to be tried. From memory and to be checked: a PICT is a list of QuickDraw's drawing commands, with vectors, bitmaps or both, often with a JPEG in it, and a file begins with 512 bytes that say nothing. FFmpeg's decoder reads only the bitmaps, as far as we know. Windows and Linux have nothing for it, so drawings there need a reader of our own, with the usual limits for files from strangers. Many old files have no ending, only the Mac's type `PICT`. **The system can't be trusted with it** (Rach, the same day, with 81 files from public test collections on macOS 27.2): `sips` draws 28 as a blank white page without an error, and 4 fail. The other 49 show something, which nobody has compared with what they should look like. FFmpeg gives a picture for 27, and 6 of those are blank in `sips`. In two of the blank ones that were looked into there's a whole JPEG that can be cut out. So a reader of our own may be worth it on the Mac, too. There's a small crate `pict` (0.1.1), not tried. The samples are kept outside the repository, as most have no clear licence: the tests here need files that we make ourselves.",
         "status": "pending",
-        "priority": "low",
+        "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
       },
       {
         "id": 458,
         "title": "Flash video files (.flv)",
         "description": "The owner, 2027-01-01, for the backlog beside #456: old downloads from YouTube are the main use. Flash programs (.swf) are out of scope, by the owner's decision. By the names in the libraries, the Mac's FFmpeg has the container and the decoders for Sorenson Spark, VP6 and Flash Screen Video; nobody has played a file yet. The Windows build (`scripts/setup-libheif.ps1`) has neither, so add them together with the ones for RealMedia and measure the size once. To test, from memory: older downloads have Sorenson Spark with MP3, later ones H.264 with AAC. `.f4v` is really MP4 and may come nearly for free. FFmpeg can make test files of our own.",
         "status": "pending",
-        "priority": "low",
+        "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
       },
       {
         "id": 459,
@@ -3674,11 +3683,11 @@
         "title": "Ebooks: EPUB, FB2, MOBI and AZW",
         "description": "JD, 2027-01-01 (through Giz), for after the text files are released: \"I think I would do EPUB FB2 Mobi AZW and probably stop there. [...] we would just use our own styling, probably use the same styling we do for Markdown files. The point of Blaze isn't really to provide a premium reading experience, but just to be able to get a quick overview of any kind of file, basically.\"",
         "status": "pending",
-        "priority": "low",
+        "priority": "medium",
         "dependencies": [
           173
         ],
-        "details": "EPUB first: a ZIP with XHTML and pictures. FB2 is one XML file, MOBI and AZW3 are Palm databases with HTML in them, compressed in ways of their own. No web engine, no scripts, and nothing is fetched. The book's markup becomes the blocks of a Markdown page, which both hosts can draw. A locked book is never unlocked: Blaze says that its store has locked it. No KFX. An `.epub` mustn't show as an archive. Chapters one at a time, with limits as for archives. To settle in the plan: books with fixed pages (comics, picture books), whether a book is a document in View > Show, and its cover as the small picture. That the page isn't remembered after Blaze quits is Giz's reading, not asked yet. Test books: outside the repository beside the text corpus, with a manifest of source, licence and what each tests; JD gives some of their own, which stay private. Sources found by Giz: Project Gutenberg, Standard Ebooks, w3c/epub-tests, IDPF/epub3-samples. None for FB2 yet. Worth knowing (Rach): many Kindle files hold the old format and the newer KF8 in one, so take the newer part. A Palm database can be any program and ends in `.prc` as well: its type is in bytes 60 to 67. An `encryption.xml` alone doesn't mean that a book is locked, as obfuscated fonts come with one. Some EPUBs on a Mac are folders and no ZIP files.",
+        "details": "EPUB first: a ZIP with XHTML and pictures. FB2 is one XML file, MOBI and AZW3 are Palm databases with HTML in them, compressed in ways of their own. No web engine, no scripts, and nothing is fetched. The book's markup becomes the blocks of a Markdown page, which both hosts can draw. A locked book is never unlocked: Blaze says that its store has locked it. No KFX. An `.epub` mustn't show as an archive. Chapters one at a time, with limits as for archives. To settle in the plan: books with fixed pages (comics, picture books), whether a book is a document in View > Show, and its cover as the small picture. That the page isn't remembered after Blaze quits is Giz's reading, not asked yet. Test books: outside the repository beside the text corpus, with a manifest of source, licence and what each tests; JD gives some of their own, which stay private. Sources found by Giz: Project Gutenberg, Standard Ebooks, w3c/epub-tests, IDPF/epub3-samples. None for FB2 yet. Worth knowing (Rach): many Kindle files hold the old format and the newer KF8 in one, so take the newer part. A Palm database can be any program and ends in `.prc` as well: its type is in bytes 60 to 67. An `encryption.xml` alone doesn't mean that a book is locked, as obfuscated fonts come with one. Some EPUBs on a Mac are folders and no ZIP files. **In 0.13** (the owner, 2027-01-01, in the evening).",
         "testStrategy": "Many pictures, one very large picture, tables, footnotes, a long table of contents, Japanese from top to bottom, Arabic or Hebrew, fixed pages, a huge book, a broken one and a locked one. Going past a huge book never stalls the next file."
       },
       {
@@ -3688,6 +3697,16 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": []
+      },
+      {
+        "id": 463,
+        "title": "Mac: the window's title disappears for a moment, and the toolbar jumps",
+        "description": "The owner sees it often on the laptop, and it blocks 0.13 (2027-01-01: \"one of the most annoying and worst bugs\"). It never happened in the test Mac, in 66 tries.",
+        "details": "What's known is in browse-plan.md, \"The title that blinked\". The toolbar in the owner's recording is the one that `titleVisibility = .hidden` gives. Next: the owner's exact steps, and a run with the second logger (`scripts/mac-title-log.m`), which hooks `setTitleVisibility:`.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
