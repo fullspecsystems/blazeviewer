@@ -72,7 +72,7 @@ impl AppCore {
     }
 
     /// Moves a page that's taller than the window by nearly the window's height. `false`: its end is in sight already, or all of it is.
-    fn pans_a_window(&mut self, on: bool) -> bool {
+    pub(super) fn pans_a_window(&mut self, on: bool) -> bool {
         let Some((iw, ih, sw, sh)) = self.screen_and_image() else {
             return false;
         };

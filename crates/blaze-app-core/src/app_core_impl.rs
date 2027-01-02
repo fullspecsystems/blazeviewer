@@ -22,6 +22,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 pub mod book;
+pub mod book_photo;
 mod browse;
 pub mod browse_address;
 pub(crate) mod browse_ahead;
@@ -1078,6 +1079,7 @@ impl AppCore {
                     // While Browse has the keys, nothing meant for a row there reaches the photo.
                     _ if self.browse_key(key, mods, repeat) => {}
                     _ if self.text_key(key, mods, repeat) => {}
+                    _ if self.book_photo_key(key, mods) => {}
                     _ if self.pdf_page_key(key, mods, repeat) => {}
                     // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick, Enter =
                     // Export…) comes first.

@@ -47,7 +47,7 @@ pub struct TextViewing {
     places: HashMap<usize, u64>,
     /// The same for a book: which of its parts, and which page of that.
     book_places: HashMap<usize, (usize, usize)>,
-    places_of: u64,
+    pub(super) places_of: u64,
     /// Another number whenever there's something else to draw.
     seq: u64,
     /// Room in the window: lines, and columns without the one for line numbers.
@@ -68,6 +68,10 @@ pub struct TextViewing {
     pub(super) turning: Option<usize>,
     pub(super) moves: Vec<super::text_forms::PageMove>,
     pub(super) glide: super::page_glide::PageGlide,
+    /// The item of a book whose page is becoming a photo, or an ordinary one again.
+    pub(super) turns: Option<usize>,
+    /// How high the bar with a book's arrows is below its photo, in pixels.
+    pub(super) book_bar: u32,
     /// How many pages were made.
     pub(super) pages: u64,
     pub(super) page_selected: bool,
@@ -383,13 +387,18 @@ impl AppCore {
     pub(super) fn tick_text_file(&mut self, now: Instant) -> Option<Instant> {
         let of = self.content_gen;
         let item = self.displayed_item.filter(|_| self.text_presented());
-        if self.open_text().map(|o| (o.item, o.of)) != item.map(|i| (i, of)) {
+        let stays = self.book_stays_open();
+        if !stays && self.open_text().map(|o| (o.item, o.of)) != item.map(|i| (i, of)) {
             self.close_text();
             if let Some(item) = item {
                 self.open_text_file(item);
             }
             self.text_changed();
             self.emit_panels_changed();
+            self.follow_book_bar();
+        }
+        if self.book_shows_a_photo() {
+            return self.tick_book().then(|| now + Duration::from_millis(2));
         }
         if self.held_nav().is_none() {
             let open = self.text_view.open.as_ref()?;

@@ -2346,7 +2346,7 @@ impl App {
         if self.told_own_drives.replace(drives) != Some(drives) {
             self.core.browse_may_offer_in(browse_places::own_drives());
         }
-        if self.content_insets_px() != self.core.content_insets {
+        if self.content_insets_px() != self.core.host_insets() {
             self.refresh_chrome_inset();
         }
         // The egui pane's field for a name opens when the core says somebody wants to type one (task #360); the native
@@ -2538,7 +2538,7 @@ impl App {
     /// swap the plan calls for. No-op when the inset is unchanged (the common settings edit).
     fn refresh_chrome_inset(&mut self) {
         let insets = self.content_insets_px();
-        if self.core.content_insets != insets {
+        if self.core.host_insets() != insets {
             self.core.set_content_insets(insets);
             // Re-push the current view so the renderer rebuilds the photo quad against the new
             // content region (the setter only stores the inset; `render` reuses the cached
@@ -3750,7 +3750,7 @@ impl App {
         // for the new size/DPI/mode before the redraw below picks up the new geometry — keeps the
         // photo below the in-client chrome.
         let insets = self.content_insets_px();
-        if insets != self.core.content_insets {
+        if insets != self.core.host_insets() {
             // Browse's width goes with the window's: the photo is fitted again to the room it leaves (task #260), which
             // the resize above measured with the old insets.
             self.core.set_content_insets(insets);

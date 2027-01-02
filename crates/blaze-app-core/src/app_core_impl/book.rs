@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use super::text_file::Open;
 use super::*;
 use crate::book::html::Place as Spot;
+use crate::book::photo::Photo;
 use crate::book::shelf::{Came, Shelf};
 use crate::book::{Book, Trouble, INSIDE};
 use crate::text_file::markdown::{Block, Kind, Leads, Page, Ways};
@@ -87,6 +88,10 @@ pub(super) struct Reading {
     pictures: HashMap<String, Option<Arc<Vec<u8>>>>,
     wanted: Vec<String>,
     fetching: Option<(Off, Receiver<Fetched>)>,
+    /// This part is only a picture.
+    photo: Option<Photo>,
+    /// And that's on the screen as a photo.
+    pub(super) shown: Option<super::book_photo::Shown>,
 }
 
 impl Reading {
@@ -107,6 +112,8 @@ impl Reading {
             pictures: HashMap::new(),
             wanted: Vec::new(),
             fetching: None,
+            photo: None,
+            shown: None,
         }
     }
 }
@@ -141,17 +148,21 @@ impl Reading {
     }
 
     /// The page with the ways on at its end, for whoever reads with a mouse.
-    fn with_ways_on(&self, page: &Arc<Page>) -> Arc<Page> {
+    /// `None`: it's all on this page.
+    pub(super) fn ways(&self) -> Option<Ways> {
         let (back, next) = self.ways_on();
-        if !back && !next {
-            return Arc::clone(page);
-        }
-        let ways = Ways {
+        (back || next).then(|| Ways {
             title: self.title(),
             part: self.part + 1,
             parts: self.book.as_ref().map_or(1, |b| b.parts.len()),
             back,
             next,
+        })
+    }
+
+    fn with_ways_on(&self, page: &Arc<Page>) -> Arc<Page> {
+        let Some(ways) = self.ways() else {
+            return Arc::clone(page);
         };
         let mut page = Page::clone(page);
         page.blocks.push(Block {
@@ -368,7 +379,7 @@ impl AppCore {
         None
     }
 
-    fn reading_mut(&mut self) -> Option<&mut Reading> {
+    pub(super) fn reading_mut(&mut self) -> Option<&mut Reading> {
         self.text_view.open.as_mut()?.reading.as_mut()
     }
 
@@ -507,6 +518,7 @@ impl AppCore {
         };
         (reading.part, reading.pages, reading.places) = (came.part, came.pages, came.places);
         (reading.first, reading.last) = (false, false);
+        reading.photo = came.photo;
         self.show_book_page(page, begins);
     }
 
@@ -536,6 +548,8 @@ impl AppCore {
         self.text_changed();
         self.go_on_reading(false);
         self.emit_panels_changed();
+        let photo = self.reading().and_then(|r| r.photo.clone());
+        self.book_page_is(photo);
     }
 
     /// One picture after the other, as the host asks for them.

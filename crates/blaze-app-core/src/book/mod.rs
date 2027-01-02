@@ -16,6 +16,7 @@ pub mod html;
 pub mod kindle;
 #[cfg(test)]
 mod limits_tests;
+pub mod photo;
 pub mod shelf;
 pub mod style;
 

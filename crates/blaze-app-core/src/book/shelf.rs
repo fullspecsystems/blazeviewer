@@ -12,6 +12,7 @@ use super::epub::{Epub, Zipped};
 use super::fb2::{self, Fb2};
 use super::html::{Chapter, Place};
 use super::kindle::Kindle;
+use super::photo::Photo;
 use super::{decode, Book, Container, Got, Trouble, Volume};
 use crate::text_file::markdown::{Block, Kind, Page, Run};
 use crate::text_file::session::{Input, MOST_INSIDE};
@@ -77,6 +78,8 @@ pub struct Came {
     pub part: usize,
     pub pages: Vec<Arc<Page>>,
     pub places: HashMap<String, Place>,
+    /// It's only a picture, and that's shown as a photo.
+    pub photo: Option<Photo>,
 }
 
 fn open(input: &Input, off: &AtomicBool) -> Option<Box<dyn File>> {
@@ -180,11 +183,18 @@ impl Shelf {
             }
         }
         super::headings::from_contents(&mut chapter, &volume.book().contents, part);
+        let photo = super::photo::only_picture(&chapter).and_then(|link| {
+            Some(Photo {
+                name: super::decode_name(link),
+                bytes: Arc::new(volume.picture(link, MOST_IN_A_PICTURE)?),
+            })
+        });
         Ok(Came {
             book,
             part,
             pages: chapter.pages.into_iter().map(Arc::new).collect(),
             places: chapter.places,
+            photo,
         })
     }
 }

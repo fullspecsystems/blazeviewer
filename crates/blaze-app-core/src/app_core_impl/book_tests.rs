@@ -1,5 +1,7 @@
 use super::super::text_file::tests::{byte_files, Bench};
 use super::*;
+use crate::text_file::names::TextKind;
+use crate::LibraryItemKind;
 
 /// One of Rachula's made-up books.
 fn book(name: &str) -> Vec<u8> {
@@ -319,14 +321,9 @@ fn a_fictionbook_opens_too() {
     let bytes = std::fs::read(format!("{folder}everything.fb2")).unwrap();
     let mut b = byte_files(&[("a.fb2", &bytes)]);
     assert_eq!(b.core.book_says().as_deref(), Some("Part 1 of 5"));
-    let cover = b.core.text_page().unwrap().blocks[0].words[0]
-        .picture
-        .clone();
-    assert!(b.core.book_picture(&cover).is_none());
-    b.settle();
-    assert!(b.core.book_picture(&cover).unwrap().is_some());
+    assert!(shows(&mut b).is_some(), "its cover is a photo");
     b.core.book_turn(true);
-    b.settle();
+    shows(&mut b);
     assert!(page(&b.core).starts_with("Chapter\n"), "{}", page(&b.core));
 }
 
@@ -460,4 +457,77 @@ fn a_novel_with_a_cover_is_no_comic() {
             |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginArchiveOpen { .. });
         assert!(!b.core.effects.iter().any(opens));
     }
+}
+
+/// Like [`Bench::settle`], with the picture that the decoder has for the item on the screen.
+fn shows(b: &mut Bench) -> Option<[u8; 3]> {
+    b.settle();
+    if b.core.text_view.turns.is_some() {
+        // No window draws here, so the frame is there as soon as it's asked for.
+        b.core.presented_epoch = Some(b.core.content_epoch);
+        b.settle();
+    }
+    let item = b.core.displayed_item?;
+    let image = crate::engine::decode_item(b.core.source.as_ref(), item, None, false).ok()?;
+    (!b.core.item_is_text(item)).then(|| [image.pixels[0], image.pixels[1], image.pixels[2]])
+}
+
+/// "A page that's only a picture behaves like a photo", by the page and not by the book.
+#[test]
+fn a_page_thats_only_a_picture_is_a_photo() {
+    let (red, blue) = ([200, 0, 0], [0, 0, 200]);
+    let words = "Somebody has written all of these words, and they're more than a dozen, so this is no picture";
+    let file = made_of(&[Ok(red), Err(words), Ok(blue), Ok(red)]);
+    let mut b = byte_files(&[("a.epub", &file), ("b.txt", b"words")]);
+    assert_eq!(shows(&mut b), Some(red), "the cover");
+    assert!(b.core.book_shows_a_photo() && !b.core.text_presented());
+    assert_eq!(
+        (b.core.text_page_number(), b.core.text_page().is_none()),
+        (0, true)
+    );
+    let ways = b.core.book_photo_ways().unwrap();
+    assert_eq!(
+        (ways.part, ways.parts, ways.back, ways.next),
+        (1, 4, false, true)
+    );
+    assert!(
+        b.core.content_insets.bottom > 0,
+        "the arrows have their room"
+    );
+    assert_eq!(b.core.host_insets().bottom, 0);
+    // For everybody else the file is the book that it was.
+    assert_eq!(
+        crate::video::file_kind(b.core.source.as_ref(), 0),
+        LibraryItemKind::Text(TextKind::Document)
+    );
+    assert!(crate::video::is_book(b.core.source.as_ref(), 0));
+    b.key(BlazeKey::PageDown);
+    assert_eq!(shows(&mut b), None);
+    assert!(page(&b.core).starts_with("Somebody has written"));
+    assert_eq!(
+        (b.core.content_insets.bottom, b.core.book_photo_ways()),
+        (0, None)
+    );
+    // On a page of words the host knows when its end is there.
+    assert!(b.core.book_turn(true));
+    assert_eq!(shows(&mut b), Some(blue));
+    b.key(BlazeKey::PageDown);
+    assert_eq!(shows(&mut b), Some(red), "from a photo to a photo");
+    let ways = b.core.book_photo_ways().unwrap();
+    assert_eq!((ways.part, ways.next), (4, false));
+    b.key(BlazeKey::PageUp);
+    assert_eq!(shows(&mut b), Some(blue));
+    // Another file, and back: it's where it was.
+    b.core.mark_resolved(1);
+    b.settle();
+    assert_eq!(
+        (b.texts(), b.core.content_insets.bottom),
+        (vec!["words".to_string()], 0)
+    );
+    let path = b.folder().join("a.epub");
+    assert!(!crate::book::photo::is_on(&path), "nothing is left of it");
+    b.core.mark_resolved(0);
+    assert_eq!(shows(&mut b), Some(blue));
+    drop(b);
+    assert!(!crate::book::photo::is_on(&path));
 }
