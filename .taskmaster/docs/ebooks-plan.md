@@ -200,6 +200,7 @@ On Buzz in `../blaze-text-corpus/books`, beside the repository.
 - **`crates/blaze-app-core/src/book/`** reads the books: `epub.rs`, `fb2.rs` and `kindle.rs`, each behind `Volume`. All of them give HTML to `html.rs`, which makes the blocks that Markdown's page has. `shelf.rs` opens a book by what's in it, on a worker, and keeps it open. `cover.rs` makes the small picture.
 - **`app_core_impl/book.rs`** is the book on the screen. It's a text file to the rest of Blaze, with a chapter as its page and the chapter's words as its text. So Find, Copy, D and a screen reader work without knowing about books.
 - **The hosts** ask for four things more than with Markdown: where a page begins (`page_begins`), to go on past its end (`book_turn`), a picture's bytes (`book_picture`), and a link to a block (`Leads::Block`).
+- **Headings from the contents** (`headings.rs`) for a chapter that has none of its own: a short paragraph that the contents lead to, with the same words. Old MOBI files go from 0 to exactly the number of lines in their contents.
 - **A line at the end of each page** has "‹ Back", "Part 2 of 12" and "Next ›", for whoever reads with a mouse. That wasn't in the plan.
 
 **Checked:** every made-up book does what the manifest says. *Alice* as MOBI 6 and KF8 has the words of its EPUB in the same order. The owner's own books were only counted: no part unread, no dead link within a part, no picture missing, 1 to 41 ms to open. `BOOKS=folder` with `count_the_books_of_a_folder` does that again.
@@ -209,6 +210,5 @@ On Buzz in `../blaze-text-corpus/books`, beside the repository.
 - **P for the contents, and a comic's pages:** waits for the owner's word. The contents are read already (`Book::contents`).
 - **An `.epub` that is a folder.** A ZIP with an `.fb2` in it (`.fb2.zip`) is an archive, and the book opens in there.
 - **HUFF/CDIC** has no sample, so those say that Blaze doesn't know how they're packed.
-- **Headings** for books that have none, from their contents.
 - **Fuzzing** before the release: the HTML reader, the Palm records, the tables of a KF8, and FB2.
 - **Windows and Linux** in the real window. So far only the tests have seen a book there.

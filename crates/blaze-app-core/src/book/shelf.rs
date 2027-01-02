@@ -129,7 +129,8 @@ impl Shelf {
         }
         let volume = shelf.as_mut().ok_or(Trouble::Damaged)?;
         // One that can't be read has nothing in it, and the book goes on after it.
-        let (chapter, _) = volume.chapter(part).unwrap_or_default();
+        let (mut chapter, _) = volume.chapter(part).unwrap_or_default();
+        super::headings::from_contents(&mut chapter, &volume.book().contents, part);
         Ok(Came {
             book,
             part,

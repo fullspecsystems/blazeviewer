@@ -4,7 +4,7 @@ use std::time::Instant;
 use super::epub::{Epub, Zipped};
 use super::html::Chapter;
 use super::*;
-use crate::text_file::markdown::Block;
+use crate::text_file::markdown::{Block, Kind};
 
 type Opened = Epub<Zipped<Cursor<Vec<u8>>>>;
 
@@ -382,13 +382,20 @@ fn count_the_books_of_a_folder() {
         let (mut slowest, mut longest, mut pages, mut blocks, mut words) =
             (Default::default(), 0, 0, 0, 0);
         let (mut unread, mut dead, mut links, mut pictures, mut lost) = (0, 0, 0, 0, 0);
-        let mut italic = 0;
+        let (mut italic, mut own, mut all_titles) = (0, 0, 0);
         for part in 0..epub.book().parts.len() {
             let begun = Instant::now();
-            let Some((chapter, _)) = epub.chapter(part) else {
+            let Some((mut chapter, _)) = epub.chapter(part) else {
                 unread += 1;
                 continue;
             };
+            let titles = |c: &Chapter| {
+                let blocks = c.pages.iter().flat_map(|p| &p.blocks);
+                blocks.filter(|b| b.kind == Kind::Heading).count()
+            };
+            own += titles(&chapter);
+            headings::from_contents(&mut chapter, &epub.book().contents, part);
+            all_titles += titles(&chapter);
             slowest = begun.elapsed().max(slowest);
             pages += chapter.pages.len();
             for page in &chapter.pages {
@@ -421,7 +428,7 @@ fn count_the_books_of_a_folder() {
         let (parts, lines) = (b.parts.len(), b.contents.len());
         let leads = b.contents.iter().filter(|l| l.part.is_some()).count();
         println!(
-            "book {n} ({}): opened in {opened:.1?}, {parts} parts, {lines} lines of contents ({leads} lead somewhere), {pages} pages, {blocks} blocks (most {longest}), {words} words, {italic} italic, {links} links ({dead} dead), {pictures} pictures ({lost} lost), {unread} unread, slowest {slowest:.1?}, cover {}, fixed {}",
+            "book {n} ({}): opened in {opened:.1?}, {parts} parts, {lines} lines of contents ({leads} lead somewhere), {pages} pages, {blocks} blocks (most {longest}), {words} words, {italic} italic, {own} headings of its own and {all_titles} in all, {links} links ({dead} dead), {pictures} pictures ({lost} lost), {unread} unread, slowest {slowest:.1?}, cover {}, fixed {}",
             b.format,
             b.cover.is_some(),
             b.fixed

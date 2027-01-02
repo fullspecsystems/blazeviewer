@@ -6,6 +6,7 @@
 pub mod cover;
 pub mod epub;
 pub mod fb2;
+pub mod headings;
 pub mod html;
 pub mod kindle;
 pub mod shelf;
