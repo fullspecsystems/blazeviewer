@@ -17,6 +17,7 @@ pub mod pattern;
 pub mod pretty;
 pub mod proven;
 pub mod rows;
+pub mod rtf;
 pub mod session;
 pub mod shown;
 pub mod theme;

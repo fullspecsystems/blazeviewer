@@ -4,6 +4,7 @@
 //!   other. The source comes first, and for a file that a program has squeezed into a few endless lines the formatted one.
 //! - **XML, SVG and CSS** in the same way, and only where they're squeezed: a tidy file has nothing to gain (`text_file/pretty.rs`).
 //! - **Markdown** as a page. The host draws it with its system's own letters, and the page comes first.
+//! - **RTF** in the same way (`text_file/rtf.rs`, task #448).
 //! - **Drawings**, an `.svg` or a `.scad`: the picture, and the source that somebody wrote. The picture comes first, and for the viewer the
 //!   file is one or the other (`text_file/drawing.rs`).
 //! - **Art** (task #173): an `.nfo`, `.diz` or `.asc` with colour codes, or with a record that says it's a picture for a text screen. Its other
@@ -15,6 +16,7 @@ use super::*;
 use crate::text_file::json::{self, Broken};
 use crate::text_file::markdown::{self, Leads, Page};
 use crate::text_file::pretty;
+use crate::text_file::rtf;
 use crate::text_file::session::{Asking, Input, Session, Trouble, Window};
 use crate::text_file::view::View;
 
@@ -32,6 +34,7 @@ pub(super) enum Form {
     Markup,
     Css,
     Markdown,
+    Rtf,
     /// A picture for a text screen that has a text's ending.
     Art,
 }
@@ -44,6 +47,7 @@ pub(super) struct Opens {
     markup: Option<bool>,
     css: Option<bool>,
     markdown: Option<bool>,
+    rtf: Option<bool>,
     art: Option<bool>,
 }
 
@@ -54,6 +58,7 @@ impl Opens {
             Form::Markup => &mut self.markup,
             Form::Css => &mut self.css,
             Form::Markdown => &mut self.markdown,
+            Form::Rtf => &mut self.rtf,
             Form::Art => &mut self.art,
         }
     }
@@ -63,7 +68,7 @@ impl Opens {
         self.of(form).unwrap_or(match form {
             Form::Json | Form::Markup | Form::Css => squeezed,
             Form::JsonLines => false,
-            Form::Markdown | Form::Art => true,
+            Form::Markdown | Form::Rtf | Form::Art => true,
         })
     }
 
@@ -121,6 +126,8 @@ impl Form {
         let is = |all: &[&str]| all.iter().any(|e| e.eq_ignore_ascii_case(ending));
         if is(&["md", "markdown", "mdown", "mkd", "mkdn"]) {
             Some(Form::Markdown)
+        } else if is(&["rtf"]) {
+            Some(Form::Rtf)
         } else if is(&["json", "geojson", "topojson", "webmanifest", "har", "ipynb"]) {
             Some(Form::Json)
         } else if is(&["jsonl", "ndjson"]) {
@@ -140,7 +147,7 @@ impl Form {
             Form::Json => Some(pretty::Kind::Json),
             Form::Markup => Some(pretty::Kind::Markup),
             Form::Css => Some(pretty::Kind::Css),
-            Form::JsonLines | Form::Markdown | Form::Art => None,
+            Form::JsonLines | Form::Markdown | Form::Rtf | Form::Art => None,
         }
     }
 }
@@ -196,6 +203,9 @@ fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
     if form == Form::Markdown {
         return markdown::page(&text).map(Made::Page).ok_or(Not::TooMuch);
     }
+    if form == Form::Rtf {
+        return rtf::page(&text).map(Made::Page).ok_or(Not::TooMuch);
+    }
     if form == Form::Art {
         return Err(Not::Unread); // never asked for: its picture isn't made from the text
     }
@@ -248,7 +258,7 @@ impl AppCore {
     fn text_form(&self) -> Option<Form> {
         let form = Form::of(self.source.name(self.open_text()?.item));
         form.filter(|f| match f {
-            Form::Markdown => self.text_view.draws_pages,
+            Form::Markdown | Form::Rtf => self.text_view.draws_pages,
             // Only one that a look has found to be art. Most files with these endings are plain text.
             Form::Art => self.text_on_screen_is_art(),
             // A tidy one would look nearly the same.
@@ -298,7 +308,7 @@ impl AppCore {
             return sides(true, squeezed, now, true);
         }
         let page = match self.text_form()? {
-            Form::Markdown => true,
+            Form::Markdown | Form::Rtf => true,
             Form::Art => return sides(true, false, Side::Source, true),
             _ => false,
         };

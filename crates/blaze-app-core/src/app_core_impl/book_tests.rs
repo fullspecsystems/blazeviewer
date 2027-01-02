@@ -211,3 +211,22 @@ fn a_fictionbook_opens_too() {
     b.settle();
     assert!(page(&b.core).starts_with("Chapter\n"), "{}", page(&b.core));
 }
+
+/// RTF goes the way of Markdown: its page comes first, and the source is one click away.
+#[test]
+fn an_rtf_is_a_page_with_a_source() {
+    use super::super::text_forms::Side;
+    let text = r"{\rtf1\ansi\pard\b Dear\b0  reader\par And goodbye\par}";
+    let mut b = byte_files(&[("a.rtf", text.as_bytes())]);
+    assert_eq!(
+        words(b.core.text_page().unwrap()),
+        "Dear reader\nAnd goodbye\n"
+    );
+    assert_eq!(
+        b.core.text_sides().map(|s| (s.preview, s.now)),
+        Some((true, Side::Preview))
+    );
+    b.core.show_side(Side::Source);
+    b.settle();
+    assert!(b.texts()[0].starts_with("{\\rtf1"));
+}

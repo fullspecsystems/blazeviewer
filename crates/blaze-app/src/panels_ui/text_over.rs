@@ -87,6 +87,8 @@ const SAID: f32 = 74.0;
 const BUTTON: f32 = 24.0;
 const PAD: f32 = 6.0;
 const GAP: f32 = 4.0;
+/// The buttons for how it looks.
+const WAYS: f32 = 2.0 * (BUTTON + GAP);
 /// What's beside the field's words.
 const REST: f32 = SAID + 5.0 * BUTTON + 6.0 * GAP + 2.0 * PAD;
 
@@ -96,6 +98,8 @@ struct Parts {
     field: f32,
     /// "3 of 41". Nothing where there's no room for it, as beside Browse and Details in a small window.
     said: f32,
+    /// Whether the two buttons for how it looks have their place. What was chosen counts also without them.
+    ways: bool,
     right: f32,
 }
 
@@ -104,20 +108,29 @@ impl Parts {
     fn between(left: f32, right: f32) -> Parts {
         const LEAST: f32 = 80.0;
         let left = left + super::EDGE / 2.0;
-        let (said, rest) = if right - left < LEAST + REST {
-            (0.0, REST - SAID - GAP)
+        let room = right - left - LEAST;
+        let (said, ways, rest) = if room >= REST {
+            (SAID, true, REST)
+        } else if room >= REST - SAID - GAP {
+            (0.0, true, REST - SAID - GAP)
         } else {
-            (SAID, REST)
+            (0.0, false, REST - SAID - GAP - WAYS)
         };
         let field = (right - left - rest).clamp(LEAST, FIELD);
         // What's at the left is a window of its own on Windows, and would hide the words. A panel at the right only loses its edge.
         let right = right.max(left + field + rest);
-        Parts { field, said, right }
+        Parts {
+            field,
+            said,
+            ways,
+            right,
+        }
     }
 
     fn left(&self) -> f32 {
         let said = if self.said > 0.0 { 0.0 } else { SAID + GAP };
-        self.right - REST + said - self.field
+        let ways = if self.ways { 0.0 } else { WAYS };
+        self.right - REST + said + ways - self.field
     }
 }
 
@@ -182,7 +195,9 @@ pub(super) fn find(
                 if let Some(wrong) = field.wrong {
                     r = r.on_hover_text(wrong);
                 }
-                ways(ui, p, field.how, actions);
+                if parts.ways {
+                    ways(ui, p, field.how, actions);
+                }
                 let said = if parts.said > 0.0 {
                     let size = egui::vec2(parts.said, BUTTON);
                     let (place, said) = ui.allocate_exact_size(size, egui::Sense::hover());
