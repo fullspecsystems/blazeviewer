@@ -354,8 +354,8 @@ pub(super) fn is_old_film(ctx: &ff::format::context::Input) -> bool {
             .is_some_and(|s| is_old_codec(codec_display_name(s.parameters().id())))
 }
 
-/// Said instead of FFmpeg's "Decoder not found". Our FFmpeg for Windows has no H.264, as Windows decodes that itself, but Windows can't read
-/// what's around it in a Flash file.
+/// Said instead of FFmpeg's "Decoder not found". Flash files can hold codecs that our small FFmpeg for Windows doesn't have. Of those, Windows'
+/// own H.264 is asked first ([`super::picture_decoder`]).
 pub(super) fn why_no_decoder(
     ctx: &ff::format::context::Input,
     codec: ff::codec::Id,

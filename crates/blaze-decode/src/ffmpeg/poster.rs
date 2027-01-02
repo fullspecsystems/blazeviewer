@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use super::convert::FrameConverter;
 use super::io::FfInput;
+use super::picture_decoder::PictureDecoder;
 use super::probe::{fit_dims, video_facts, VideoFacts};
 use crate::poster_walk::{walk_poster, Best, PosterBackend, ScanOutcome, SeekError};
 use crate::video::{
@@ -85,7 +86,7 @@ pub(super) fn decoder_for(
     ctx: &mut ff::format::context::Input,
     facts: &VideoFacts,
     purpose: DecodePurpose,
-) -> Result<(ff::decoder::Video, Option<super::hw::HwSession>), DecodeError> {
+) -> Result<(PictureDecoder, Option<super::hw::HwSession>), DecodeError> {
     let index = facts.index;
     let corrupt = |e: String| DecodeError::Corrupt(e);
     let params = ctx
@@ -94,8 +95,9 @@ pub(super) fn decoder_for(
         .ok_or_else(|| DecodeError::Corrupt("video stream vanished".into()))?
         .parameters();
     let codec_id = params.id();
-    if let Some(why) = super::probe::why_no_decoder(ctx, codec_id) {
-        return Err(corrupt(why));
+    if ff::decoder::find(codec_id).is_none() {
+        let decoder = PictureDecoder::without_ffmpeg(ctx, index).map_err(corrupt)?;
+        return Ok((decoder, None));
     }
     let mut cctx = ff::codec::context::Context::from_parameters(params)
         .map_err(|e| corrupt(format!("FFmpeg decoder: {e}")))?;
@@ -129,7 +131,7 @@ pub(super) fn decoder_for(
         ctx.decoder().video()
     };
     match open(cctx, hw.is_some()) {
-        Ok(d) => Ok((d, hw)),
+        Ok(d) => Ok((PictureDecoder::ffmpeg(d), hw)),
         // A rare HW-attached open failure: drop the device and retry pure software
         // (mirrors the playback reader — belt-and-suspenders, not the usual path).
         Err(_) if hw.is_some() => {
@@ -142,7 +144,7 @@ pub(super) fn decoder_for(
             let d = ff::codec::context::Context::from_parameters(params)
                 .and_then(|c| open(c, false))
                 .map_err(|e| corrupt(format!("FFmpeg decoder: {e}")))?;
-            Ok((d, hw))
+            Ok((PictureDecoder::ffmpeg(d), hw))
         }
         Err(e) => Err(corrupt(format!("FFmpeg decoder: {e}"))),
     }
@@ -153,7 +155,7 @@ pub(super) fn decoder_for(
 /// **in place** — no reopen, unlike the Windows MF reader).
 struct PosterWalk<'a> {
     opened: FfInput<'a>,
-    decoder: ff::decoder::Video,
+    decoder: PictureDecoder,
     /// Hardware decode device, kept alive for the decoder's lifetime (`None` in
     /// software). Declared after `decoder` so it drops after it.
     _hw: Option<super::hw::HwSession>,

@@ -245,8 +245,8 @@ string(APPEND OPTIONS " --enable-decoder=ape,wavpack,tta,mpc7,mpc8,tak,shorten,s
 '@
 # Old films (tasks #456 and #458): Flash (.flv with Sorenson or VP6) and RealMedia (.rm, .rmvb, .ra),
 # which Windows has nothing for. Measured on ARM64 MSVC, 2027-01-01: avcodec 2.55 -> 3.61 MB, avformat
-# 619 -> 656 KB, +374 KB compressed. All of them are FFmpeg's own and LGPL. H.264 isn't among them, so a
-# newer .flv has no decoder here. Flash Screen Video isn't either: it needs zlib, which this build lacks.
+# 619 -> 656 KB, +374 KB compressed. All of them are FFmpeg's own and LGPL. H.264 isn't among them:
+# for a newer .flv, Blaze asks Windows' own. Flash Screen Video isn't either, as it needs zlib, which this build lacks.
 $ffOld = @'
 # --- Blaze Viewer tasks #456 and #458: Flash and RealMedia ----------------
 string(APPEND OPTIONS " --enable-demuxer=flv,rm"

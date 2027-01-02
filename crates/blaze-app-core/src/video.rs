@@ -131,7 +131,7 @@ pub enum VideoContainer {
 }
 
 /// Whether this build plays the films and songs that only FFmpeg reads: .flv, .rm, .rmvb and .ra. Without FFmpeg, they stay with the files
-/// that can't be shown. The small FFmpeg for Windows has the old decoders, but none for H.264, which newer .flv files hold.
+/// that can't be shown. The small FFmpeg for Windows has the old decoders. H.264, which newer .flv files hold, is decoded by Windows.
 pub(crate) const OLD_FILMS: bool = cfg!(any(
     all(feature = "ffvideo", not(windows)),
     all(feature = "ffprobe", windows)

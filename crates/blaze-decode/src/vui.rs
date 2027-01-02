@@ -25,6 +25,20 @@ pub(crate) struct StreamColor {
     pub full_range: Option<bool>,
 }
 
+/// The rest of what an H.264 stream says about its pictures, for a film with no decoder that reads it (task #458).
+#[cfg_attr(not(all(windows, feature = "ffmpeg")), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct H264Facts {
+    /// As shown, without the edge that only fills the last blocks.
+    pub width: u32,
+    pub height: u32,
+    /// The shape of a pixel, if it's given.
+    pub pixel: Option<(i32, i32)>,
+    pub color: StreamColor,
+    /// Whether its colors are at half the size (4:2:0) with 8 bits each, the only kind Windows' decoder has.
+    pub windows_can: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Codec {
     Hevc,
@@ -46,8 +60,15 @@ pub(crate) fn from_annex_b(codec: Codec, bytes: &[u8]) -> Option<StreamColor> {
     let mut r = Bits::new(&rbsp);
     match codec {
         Codec::Hevc => hevc_sps(&mut r),
-        Codec::H264 => h264_sps(&mut r),
+        Codec::H264 => h264_sps(&mut r).map(|facts| facts.color),
     }
+}
+
+/// All of it, of the first SPS in an Annex B byte stream.
+#[cfg_attr(not(all(windows, feature = "ffmpeg")), allow(dead_code))]
+pub(crate) fn h264_facts(bytes: &[u8]) -> Option<H264Facts> {
+    let sps = annex_b_nals(bytes).find(|nal| nal.len() > 1 && nal[0] & 0x1f == 7)?;
+    h264_sps(&mut Bits::new(&unescape(&sps[1..])))
 }
 
 /// NAL unit payloads between `00 00 01` start codes (a four-byte `00 00 00 01` leaves its extra
@@ -322,16 +343,16 @@ fn h264_scaling_list(r: &mut Bits, size: usize) -> Option<()> {
     Some(())
 }
 
-fn h264_sps(r: &mut Bits) -> Option<StreamColor> {
+fn h264_sps(r: &mut Bits) -> Option<H264Facts> {
     let profile_idc = r.u(8)?;
     r.skip(16)?; // constraint flags, level_idc
     r.ue_max(31)?; // seq_parameter_set_id
-    let mut bit_depth = 8;
+    let (mut bit_depth, mut chroma_format_idc) = (8, 1);
     if matches!(
         profile_idc,
         100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
     ) {
-        let chroma_format_idc = r.ue_max(3)?;
+        chroma_format_idc = r.ue_max(3)?;
         if chroma_format_idc == 3 {
             r.skip(1)?; // separate_colour_plane_flag
         }
@@ -366,36 +387,74 @@ fn h264_sps(r: &mut Bits) -> Option<StreamColor> {
     }
     r.ue()?; // max_num_ref_frames
     r.skip(1)?; // gaps_in_frame_num_value_allowed_flag
-    r.ue()?; // pic_width_in_mbs_minus1
-    r.ue()?; // pic_height_in_map_units_minus1
-    if !r.bit()? {
+    let width = (r.ue_max(1 << 12)? + 1) * 16; // pic_width_in_mbs_minus1
+    let rows = (r.ue_max(1 << 12)? + 1) * 16; // pic_height_in_map_units_minus1
+    let fields = if r.bit()? {
+        1
+    } else {
         r.skip(1)?; // frame_mbs_only_flag = 0: mb_adaptive_frame_field_flag
-    }
+        2
+    };
+    let height = rows * fields;
     r.skip(1)?; // direct_8x8_inference_flag
+    let (mut across, mut down) = (0, 0);
     if r.bit()? {
-        // frame cropping offsets
-        for _ in 0..4 {
-            r.ue()?;
-        }
+        // frame cropping offsets: left, right, top, bottom, counted in the steps of the colors
+        let step = |halved| if halved { 2 } else { 1 };
+        let mut cut = |step: u32| {
+            let both = r.ue_max(1 << 16)? + r.ue_max(1 << 16)?;
+            Some(both * step)
+        };
+        across = cut(step(matches!(chroma_format_idc, 1 | 2)))?;
+        down = cut(step(chroma_format_idc == 1) * fields)?;
     }
     let mut color = StreamColor {
         bit_depth: bit_depth as u8,
         ..StreamColor::default()
     };
-    if r.bit()? {
-        vui_colour(r, &mut color);
-    }
-    Some(color)
+    let pixel = match r.bit()? {
+        true => vui_colour(r, &mut color),
+        false => None,
+    };
+    Some(H264Facts {
+        width: width.checked_sub(across).filter(|&n| n > 0)?,
+        height: height.checked_sub(down).filter(|&n| n > 0)?,
+        pixel,
+        color,
+        windows_can: bit_depth == 8 && chroma_format_idc == 1,
+    })
 }
 
 /// The start of `vui_parameters()`, common to both codecs (Annex E): aspect ratio, overscan,
 /// then the video signal type with its colour description. Stops there; a truncated VUI keeps
-/// whatever it read.
-fn vui_colour(r: &mut Bits, color: &mut StreamColor) {
+/// whatever it read. Gives the shape of a pixel.
+fn vui_colour(r: &mut Bits, color: &mut StreamColor) -> Option<(i32, i32)> {
+    /// `aspect_ratio_idc` 1 to 16 (Table E-1).
+    const SHAPES: [(i32, i32); 16] = [
+        (1, 1),
+        (12, 11),
+        (10, 11),
+        (16, 11),
+        (40, 33),
+        (24, 11),
+        (20, 11),
+        (32, 11),
+        (80, 33),
+        (18, 11),
+        (15, 11),
+        (64, 33),
+        (160, 99),
+        (4, 3),
+        (3, 2),
+        (2, 1),
+    ];
+    let mut pixel = None;
     let mut read = || -> Option<()> {
-        if r.bit()? && r.u(8)? == 255 {
-            // aspect_ratio_idc = Extended_SAR: sar_width, sar_height
-            r.skip(32)?;
+        if r.bit()? {
+            pixel = match r.u(8)? {
+                255 => Some((r.u(16)? as i32, r.u(16)? as i32)), // Extended_SAR
+                n => SHAPES.get((n as usize).wrapping_sub(1)).copied(),
+            };
         }
         if r.bit()? {
             r.skip(1)?; // overscan_appropriate_flag
@@ -416,6 +475,7 @@ fn vui_colour(r: &mut Bits, color: &mut StreamColor) {
         Some(())
     };
     let _ = read();
+    pixel.filter(|&(across, down)| across > 0 && down > 0)
 }
 
 #[cfg(test)]
@@ -703,6 +763,35 @@ mod tests {
             from_annex_b(Codec::H264, &w.nal(&[0x67])),
             Some(color(12, Some(9), Some(18), Some(9), Some(true)))
         );
+        let facts = h264_facts(&w.nal(&[0x67])).unwrap();
+        assert_eq!(
+            (facts.width, facts.height),
+            (1920, 1080),
+            "two fields, 8 off"
+        );
+        assert_eq!(facts.pixel, Some((4, 3)));
+        assert!(!facts.windows_can);
+    }
+
+    /// 640 x 360 is 23 blocks high, and the last one is cut in half.
+    #[test]
+    fn h264_says_how_big_a_picture_is_and_what_shape_its_pixels_have() {
+        let film = |down: u32, shape: u32| {
+            let mut w = Writer::default();
+            w.u(8, 77).u(8, 0).u(8, 30).ue(0).ue(0).ue(2); // Main, poc type 2
+            w.ue(1).flag(false).ue(39).ue(22).flag(true).flag(true);
+            w.flag(true).ue(0).ue(0).ue(0).ue(down);
+            w.flag(true).flag(true).u(8, shape).flag(false).flag(false);
+            h264_facts(&w.nal(&[0x67]))
+        };
+        let facts = film(4, 2).unwrap();
+        assert_eq!((facts.width, facts.height), (640, 360));
+        assert_eq!(facts.pixel, Some((12, 11)));
+        assert!(facts.windows_can);
+        assert_eq!(film(0, 0).unwrap().height, 368);
+        assert_eq!(film(0, 0).unwrap().pixel, None, "not said");
+        assert_eq!(film(0, 17).unwrap().pixel, None, "no such shape");
+        assert_eq!(film(184, 1), None, "nothing is left of it");
     }
 
     /// Counts beyond the spec's limits are malformed, so a hostile stream can't spin the parser
