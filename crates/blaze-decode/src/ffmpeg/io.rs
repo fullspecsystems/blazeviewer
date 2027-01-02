@@ -671,9 +671,23 @@ impl<'a> FfInput<'a> {
     /// Avoid doing a full playback fill at every discarded search position.
     #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
     pub fn seek_playback(&mut self, stream: i32, target: i64, budget: Duration) -> i32 {
-        match self.seek_back(stream, target, budget) {
-            0.. => 0,
+        let rc = match self.seek_back(stream, target, budget) {
+            0.. => return 0,
             _ => self.seek_within(stream, target, i64::MAX, budget),
+        };
+        if rc >= 0 || ff::Error::from(rc) == ff::Error::Exit {
+            return rc;
+        }
+        // FFmpeg doesn't find some places in a RealMedia file with several qualities. From its beginning every place can be reached: what comes before is decoded and
+        // dropped, as after a landing that's far too early.
+        let start = match usize::try_from(stream) {
+            Ok(stream) => self.ctx().stream(stream).map(|s| s.start_time()),
+            Err(_) => Some(unsafe { (*self.ctx_ptr()).start_time }),
+        };
+        let start = start.filter(|t| *t != ffi::AV_NOPTS_VALUE).unwrap_or(0);
+        match self.seek_within(stream, start, i64::MAX, budget) {
+            0.. => 0,
+            _ => rc,
         }
     }
 

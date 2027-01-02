@@ -3290,7 +3290,8 @@ mod tests {
             });
             s.set_speed(4.0, Instant::now());
             let (begins, mut pictures, mut at) = (Instant::now(), 0, Duration::ZERO);
-            while begins.elapsed() < Duration::from_secs(6)
+            let most = std::env::var("FOR").ok().and_then(|s| s.parse().ok());
+            while begins.elapsed() < Duration::from_secs(most.unwrap_or(6))
                 && !matches!(
                     s.state(),
                     VideoSessionState::Ended | VideoSessionState::Failed

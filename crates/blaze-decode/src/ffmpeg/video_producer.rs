@@ -630,7 +630,8 @@ impl Reader {
             OP_DEADLINE,
         );
         if rc < 0 {
-            return Err(format!("video seek failed: {}", ff::Error::from(rc)));
+            eprintln!("[blaze-video] seek failed: {}", ff::Error::from(rc));
+            return Err("Blaze can't jump to that place in this video".into());
         }
         super::hw::flush_video(&mut self.decoder);
         if let Some(el) = &mut self.layer {
@@ -1979,6 +1980,64 @@ mod dovi_tests {
             supports_p010: p010,
             deinterlace: true,
             decoder: crate::DecoderPreference::Auto,
+        }
+    }
+
+    /// Where pictures and sound land after jumps, in each film of a folder: `OLD_FILMS=folder`.
+    #[cfg(feature = "ffvideo")]
+    #[test]
+    #[ignore = "set OLD_FILMS to a folder with films"]
+    fn jumps_in_the_films_of_a_folder() {
+        let folder = std::env::var_os("OLD_FILMS").unwrap();
+        let mut films: Vec<_> = (std::fs::read_dir(folder).unwrap())
+            .map(|f| f.unwrap().path())
+            .collect();
+        films.sort();
+        for film in films {
+            let name = film.file_name().unwrap().to_string_lossy().into_owned();
+            let input = VideoInput::Path(film);
+            let never = Arc::new(AtomicBool::new(false));
+            let Ok((mut reader, about)) = Reader::open(&input, None, never, opts(false, false))
+            else {
+                println!("{name}: not a film");
+                continue;
+            };
+            let long = about.duration.unwrap_or_default().as_secs_f64();
+            let mut sound = crate::FfAudioDecoder::open(&input).ok();
+            for part in [0.1, 0.9, 0.3, 0.8, 0.5, 0.7, 0.05, 0.95, 0.6] {
+                let to = Duration::from_secs_f64(long * part);
+                let begun = Instant::now();
+                let target = reader.target_units(to);
+                let (mut first, mut count, mut at) = (None, 0, None);
+                let went = reader.seek(reader.seek_starts(target).0);
+                while let Ok(Some((units, _))) = reader.read_frame() {
+                    (first, count, at) = (first.or(Some(units)), count + 1, Some(units));
+                    if units >= target {
+                        break;
+                    }
+                }
+                let (zero, one) = (
+                    reader.target_units(Duration::ZERO),
+                    reader.facts.duration_to_pts(Duration::from_secs(1)),
+                );
+                let secs =
+                    |units: Option<i64>| units.map_or(-1.0, |u| (u - zero) as f64 / one as f64);
+                let heard = sound.as_mut().map(|s| match s.seek(to) {
+                    Ok(_) => format!(
+                        "{:.2} ({} samples)",
+                        s.position().as_secs_f64(),
+                        s.read(480).map_or(0, |s| s.len())
+                    ),
+                    Err(e) => format!("{e:?}"),
+                });
+                println!(
+                    "{name}: to {:.1}: {went:?}, from {:.1} in {count} pictures to {:.1}, {} ms, sound {heard:?}",
+                    to.as_secs_f64(),
+                    secs(first),
+                    secs(at),
+                    begun.elapsed().as_millis(),
+                );
+            }
         }
     }
 
