@@ -222,6 +222,7 @@ pub struct FfAudioDecoder {
     start_time: Option<i64>,
     packet: ff::Packet,
     eof_sent: bool,
+    damage: super::Damage,
     at_eof: bool,
     /// Interleaved samples decoded but not yet handed out.
     pending: Vec<f32>,
@@ -500,6 +501,7 @@ impl FfAudioDecoder {
             start_time,
             packet: ff::Packet::empty(),
             eof_sent: false,
+            damage: super::Damage::default(),
             at_eof: false,
             pending: Vec::new(),
             scratch: Vec::new(),
@@ -699,6 +701,7 @@ impl FfAudioDecoder {
             let mut decoded = ff::frame::Audio::empty();
             if self.decoder.receive_frame(&mut decoded).is_ok() {
                 stuck = 0; // the decoder is alive (this frame may be discarded)
+                self.damage.came = true;
                 self.absorb(&decoded)?;
                 continue;
             }
@@ -711,8 +714,17 @@ impl FfAudioDecoder {
                     "audio stream produced no frame (corrupt input?)".into(),
                 ));
             }
-            match super::read_into_reused(&mut self.packet, self.input.ctx()) {
+            let read = match super::read_into_reused(&mut self.packet, self.input.ctx()) {
+                Err(e) => match self.damage.ends(&e) {
+                    Some(false) => continue,
+                    Some(true) => Err(ff::Error::Eof),
+                    None => Err(e),
+                },
+                ok => ok,
+            };
+            match read {
                 Ok(()) => {
+                    self.damage.misses = 0;
                     if self.packet.stream() == self.index {
                         stuck += 1;
                         let _ = self.decoder.send_packet(&self.packet); // bad packet → skip

@@ -130,7 +130,8 @@ fn frame_at_inner(
                     let _ = decoder.send_packet(&packet); // a corrupt packet is skipped
                 }
             }
-            Err(ff::Error::Eof) => {
+            // A film that breaks off has its last picture before that.
+            Err(ff::Error::Eof | ff::Error::InvalidData) => {
                 let _ = decoder.send_eof();
                 eof_sent = true;
             }

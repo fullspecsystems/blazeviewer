@@ -36,6 +36,28 @@
 
 use ffmpeg_next as ff;
 
+/// What a film that's damaged or breaks off still gives. FFmpeg says "invalid data" there, and the last seconds that were decoded already never showed (Giz,
+/// 2027-01-02). Other errors stay errors: a drive that's gone isn't the end of a film.
+#[derive(Debug, Default)]
+struct Damage {
+    /// Something has come out of it, so it's a film or a song that can be read.
+    came: bool,
+    /// Reads without a packet, one after the other.
+    misses: u32,
+}
+
+impl Damage {
+    /// A damaged place can have more behind it. After so many reads it's the end.
+    const MOST: u32 = 64;
+
+    /// `Some(false)`: read on. `Some(true)`: that's the end. `None`: it's another error, or nothing has come yet.
+    fn ends(&mut self, error: &ffmpeg_next::Error) -> Option<bool> {
+        let damaged = matches!(error, ffmpeg_next::Error::InvalidData) && self.came;
+        self.misses += u32::from(damaged);
+        damaged.then_some(self.misses > Self::MOST)
+    }
+}
+
 /// `av_read_frame` into a **reused** packet without leaking the previous
 /// payload (the 2026-07-24 OOM, task #135). FFmpeg's contract: the destination
 /// "must not contain data that needs to be freed" — the caller unrefs between

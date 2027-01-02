@@ -143,6 +143,7 @@ struct Reader {
     packet: ff::Packet,
     /// `send_eof` delivered — the decoder is draining its B-frame tail.
     eof_sent: bool,
+    damage: super::Damage,
     /// EndOfStream published; only a SeekTo revives reads.
     parked: bool,
     /// First-published-frame PTS (stream units) — the session-relative zero.
@@ -325,6 +326,7 @@ impl Reader {
             hdr_peak,
             packet: ff::Packet::empty(),
             eof_sent: false,
+            damage: super::Damage::default(),
             parked: false,
             origin: None,
             last_ts: 0,
@@ -534,8 +536,17 @@ impl Reader {
             } else {
                 super::read_into_reused(&mut self.packet, self.input.ctx())
             };
+            let read_result = match read_result {
+                Err(e) => match self.damage.ends(&e) {
+                    Some(false) => continue,
+                    Some(true) => Err(ff::Error::Eof),
+                    None => Err(e),
+                },
+                ok => ok,
+            };
             match read_result {
                 Ok(()) => {
+                    self.damage.misses = 0;
                     if let Some(el) = &mut self.layer {
                         if Some(self.packet.stream()) == el.index {
                             el.feed(Some(&self.packet));
@@ -601,6 +612,7 @@ impl Reader {
                 self.last_ts.saturating_add(step)
             });
         self.last_ts = v;
+        self.damage.came = true;
         v
     }
 
@@ -1968,6 +1980,30 @@ mod dovi_tests {
             deinterlace: true,
             decoder: crate::DecoderPreference::Auto,
         }
+    }
+
+    /// FFmpeg calls the cut "invalid data". All that came before it is shown, and then it's the end.
+    #[cfg(feature = "ffvideo")]
+    #[test]
+    fn a_film_that_breaks_off_plays_up_to_there() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/video/breaks-off.rm");
+        let input = VideoInput::Path(path);
+        let never = Arc::new(AtomicBool::new(false));
+        let (mut reader, _) = Reader::open(&input, None, never, opts(false, false)).unwrap();
+        let mut pictures = 0;
+        while reader.read_frame().unwrap().is_some() {
+            pictures += 1;
+            assert!(pictures < 100);
+        }
+        assert!((18..30).contains(&pictures), "{pictures}");
+        let mut sound = crate::FfAudioDecoder::open(&input).unwrap();
+        let mut count = 0;
+        while !sound.at_eof() {
+            count += sound.read(4096).unwrap().len();
+        }
+        let long = count as f32 / f32::from(sound.channels()) / sound.rate() as f32;
+        assert!((1.0..2.0).contains(&long), "{long} s");
     }
 
     // With one picture left in the 30-frame HEVC fixture, VideoToolbox
