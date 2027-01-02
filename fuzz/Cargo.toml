@@ -12,6 +12,11 @@ edition = "2021"
 [package.metadata]
 cargo-fuzz = true
 
+[features]
+# Films through FFmpeg (`film_open`). Behind a feature, as it needs FFmpeg's libraries where this is built, which the
+# other targets don't: `FUZZ_FEATURES=films scripts/fuzz.sh film_open`.
+films = ["blaze-decode/ffvideo"]
+
 [dependencies]
 blaze-pattern = { path = "../crates/blaze-pattern" }
 libfuzzer-sys = "0.4"
@@ -197,6 +202,14 @@ bench = false
 [[bin]]
 name = "text_page"
 path = "fuzz_targets/text_page.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "film_open"
+path = "fuzz_targets/film_open.rs"
+required-features = ["films"]
 test = false
 doc = false
 bench = false

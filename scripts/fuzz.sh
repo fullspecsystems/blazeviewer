@@ -21,8 +21,11 @@ export RUSTFLAGS="-Cpasses=sancov-module -Cllvm-args=-sanitizer-coverage-level=4
 case $host in
 *-apple-*) RUSTFLAGS+=" -Clink-arg=-Wl,-undefined,dynamic_lookup" ;;
 esac
+# A target behind a feature of the crate names it in FUZZ_FEATURES (`films` for `film_open`, which needs FFmpeg), and
+# FUZZ_RUSTFLAGS adds flags for it, such as where its libraries are at run time.
+RUSTFLAGS+="${FUZZ_RUSTFLAGS:+ $FUZZ_RUSTFLAGS}"
 # CARGO_TARGET_DIR can lead to another drive.
-cargo +nightly build --release --locked --target "$host" --bin "$target"
+cargo +nightly build --release --locked --target "$host" --bin "$target" ${FUZZ_FEATURES:+--features "$FUZZ_FEATURES"}
 program="${CARGO_TARGET_DIR:-target}/$host/release/$target"
 
 mkdir -p "corpus/$target" "artifacts/$target"
