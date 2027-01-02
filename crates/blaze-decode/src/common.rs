@@ -396,6 +396,29 @@ pub(crate) fn downscale_to_fit(
     h: u32,
     fit: FitBox,
 ) -> Result<(Vec<u8>, u32, u32), DecodeError> {
+    downscale(pixels, w, h, fit, true)
+}
+
+/// [`downscale_to_fit`] for a picture in which nothing is transparent: every pixel's alpha is 255. For such a picture
+/// the resizer's first step, a copy of all of it with each colour multiplied by its alpha, changes nothing and takes the
+/// picture's memory once more: 244 MB beside the 244 MB of a picture of 64 million pixels. The pixels that come out are
+/// the same, byte for byte. The caller has to know that it's opaque, as this doesn't look.
+pub(crate) fn downscale_opaque_to_fit(
+    pixels: Vec<u8>,
+    w: u32,
+    h: u32,
+    fit: FitBox,
+) -> Result<(Vec<u8>, u32, u32), DecodeError> {
+    downscale(pixels, w, h, fit, false)
+}
+
+fn downscale(
+    pixels: Vec<u8>,
+    w: u32,
+    h: u32,
+    fit: FitBox,
+    has_alpha: bool,
+) -> Result<(Vec<u8>, u32, u32), DecodeError> {
     let scale = (fit.max_width as f64 / w as f64)
         .min(fit.max_height as f64 / h as f64)
         .min(1.0);
@@ -411,7 +434,9 @@ pub(crate) fn downscale_to_fit(
     let src = Image::from_vec_u8(w, h, pixels, PixelType::U8x4)
         .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
     let mut dst = Image::new(tw, th, PixelType::U8x4);
-    let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    let opts = ResizeOptions::new()
+        .resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3))
+        .use_alpha(has_alpha);
     Resizer::new()
         .resize(&src, &mut dst, &opts)
         .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
@@ -421,6 +446,53 @@ pub(crate) fn downscale_to_fit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture without transparency comes out the same, byte for byte, whether the resizer first multiplies its
+    /// colours by their alpha or not. Only the first takes the picture's memory twice.
+    #[test]
+    fn an_opaque_picture_is_made_smaller_the_same_either_way() {
+        // Stripes, a checkerboard of single pixels, thin lines and noise: what shows a difference if there is one.
+        let (w, h) = (1003u32, 701u32);
+        let mut seed = 0x9E37_79B9u32;
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let value = match (x / 250, y / 350) {
+                    (0, _) => ((x + y) % 2 * 255) as u8,
+                    (1, _) => {
+                        if x % 7 == 0 || y % 11 == 0 {
+                            0
+                        } else {
+                            255
+                        }
+                    }
+                    (2, 0) => (seed >> 24) as u8,
+                    _ => (x % 256) as u8,
+                };
+                pixels.extend([
+                    value,
+                    value.wrapping_add((seed >> 16) as u8 & 31),
+                    255 - value,
+                    255,
+                ]);
+            }
+        }
+        for (fw, fh) in [(500, 500), (256, 256), (97, 700), (1000, 100), (2000, 2000)] {
+            let fit = FitBox {
+                max_width: fw,
+                max_height: fh,
+            };
+            let with = downscale_to_fit(pixels.clone(), w, h, fit).unwrap();
+            let without = downscale_opaque_to_fit(pixels.clone(), w, h, fit).unwrap();
+            assert_eq!((with.1, with.2), (without.1, without.2), "{fw} by {fh}");
+            assert!(with.0 == without.0, "{fw} by {fh}: the pixels differ");
+            assert!(
+                with.0.chunks_exact(4).all(|pixel| pixel[3] == 255),
+                "{fw} by {fh}: still opaque"
+            );
+        }
+    }
 
     #[test]
     fn downscale_to_fit_leaves_fitting_images_untouched() {
