@@ -266,6 +266,45 @@ fn what_cant_be_shown_says_why() {
     );
 }
 
+/// A text that its archive can't hand over says why in the archive's own terms. In the test Mac a locked page of a
+/// StuffIt archive read "The system doesn't allow it.", and one packed in a way that isn't read would have said "The
+/// drive reported an error." (Fabio, 2027-01-02): the words went by the kind of the error alone.
+#[test]
+fn what_an_archive_cant_hand_over_says_why() {
+    const LOCKED: &[u8] =
+        include_bytes!("../../../blaze-source/tests/fixtures/stuffit/says-locked.sit");
+    const PACKED: &[u8] =
+        include_bytes!("../../../blaze-source/tests/fixtures/stuffit/method-9.sit");
+    const DAMAGED: &[u8] =
+        include_bytes!("../../../blaze-source/tests/fixtures/stuffit/wrong-checksum.sit");
+    for (archive, says) in [
+        (LOCKED, "This file is locked with a password"),
+        (
+            PACKED,
+            "This file is packed in a way that Blaze doesn't read",
+        ),
+        (DAMAGED, "This file is damaged in its archive"),
+    ] {
+        let on = force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Notebook.sit");
+        std::fs::write(&path, archive).unwrap();
+        let opened = crate::scan::open_archive(&path, None).expect("it opens, with one page");
+        assert_eq!(opened.source.len(), 1);
+        let mut core = test_core();
+        core.native_toast = true;
+        core.draws_text_pages();
+        core.source = opened.source;
+        core.playlist = Playlist::new(1, 0);
+        core.text_resize(10.0, 60);
+        core.mark_resolved(0);
+        let mut bench = Bench { core, _on: on, dir };
+        bench.settle();
+        assert!(bench.core.text_frame().is_none());
+        assert_eq!(bench.core.text_trouble().map(|words| words.0), Some(says));
+    }
+}
+
 /// Viewing leaves nothing behind (privacy): no file in the folder, and no settings saved for it.
 #[test]
 fn viewing_a_text_file_writes_nothing_to_disk() {

@@ -86,6 +86,21 @@ impl ArchiveKind {
             kind => format!("{} Archive", kind.name()),
         }
     }
+
+    /// [`title`](Self::title) for the file at `path`. A `.hqx` is a BinHex file, whatever is in it: a StuffIt archive, or
+    /// one picture that somebody mailed, which a card called "StuffIt Archive" (seen in the test Mac, 2027-01-02).
+    pub fn title_at(self, path: &Path) -> String {
+        match self.is_binhex(path) {
+            true => "BinHex File".into(),
+            false => self.title(),
+        }
+    }
+
+    /// Whether the file at `path`, which is of this kind, is BinHex by its name.
+    pub fn is_binhex(self, path: &Path) -> bool {
+        let ending = path.extension().and_then(|e| e.to_str());
+        self == ArchiveKind::StuffIt && ending.is_some_and(|e| e.eq_ignore_ascii_case("hqx"))
+    }
 }
 
 /// Classify `path` as an archive we open as a playlist, or `None`.
