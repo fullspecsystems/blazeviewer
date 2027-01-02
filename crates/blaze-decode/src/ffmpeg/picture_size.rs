@@ -68,7 +68,7 @@ pub(crate) fn hold(context: &mut ff::codec::context::Context, codec: ff::codec::
     unsafe { (*context.as_mut_ptr()).max_pixels = most_pixels(codec) as i64 };
 }
 
-#[cfg(all(test, feature = "ffvideo"))]
+#[cfg(all(test, any(feature = "ffvideo", all(windows, feature = "ffprobe"))))]
 mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::mpsc::channel;

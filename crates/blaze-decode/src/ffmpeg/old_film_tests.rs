@@ -103,6 +103,30 @@ fn film_with_h264(mp4: &str) -> Vec<u8> {
     flash(&all)
 }
 
+/// The header of a film in H.264 whose pictures have so many blocks of 16 pixels, as Flash and MP4 keep it.
+fn h264_header(across: u32, down: u32) -> Vec<u8> {
+    let mut bits = Bits::default();
+    // A number in the form that H.264 writes most of them: as many zeros as it has digits after the first.
+    let number = |bits: &mut Bits, n: u32| bits.put(n + 1, 63 - 2 * (n + 1).leading_zeros());
+    bits.put(0x67, 8);
+    bits.put(66, 8); // Baseline
+    bits.put(0, 8);
+    bits.put(62, 8); // the highest level there is
+    for n in [0, 0, 2, 1] {
+        number(&mut bits, n);
+    }
+    bits.put(0, 1);
+    number(&mut bits, across - 1);
+    number(&mut bits, down - 1);
+    bits.put(0b11001, 5); // no fields, nothing cut off, and the end
+    let pictures = [0x68, 0xce, 0x38, 0x80];
+    let mut header = vec![1, 66, 0, 62, 0xff, 0xe1, 0, bits.0.len() as u8];
+    header.extend(bits.0);
+    header.extend([1, 0, pictures.len() as u8]);
+    header.extend(pictures);
+    header
+}
+
 /// Flash can hold codecs that came after it, which neither our FFmpeg nor what we ask of Windows covers.
 fn film_with_vp9() -> Vec<u8> {
     let begin = b"vp09\x01\x00\x00\x00\x00\x0a\x80\x01\x01\x01\x00\x00".to_vec();
@@ -337,6 +361,24 @@ fn a_flash_film_with_h264_looks_as_it_does_in_an_mp4() {
         eprintln!("{name}: {} x {}, {off:?} off", mp4.width, mp4.height);
         assert!(off.unwrap() <= 6, "{name}: {off:?}");
     }
+}
+
+/// H.264 of Windows' own decoder is held to the same size as FFmpeg's ([`super::picture_size`]), and the person watching gets the same words.
+#[test]
+fn a_flash_film_with_h264_can_be_too_large() {
+    let says = super::picture_size::TOO_LARGE;
+    let header = [&[0, 0, 0, 0][..], &h264_header(1_186, 513)].concat(); // 18,976 by 8,208
+    let input = packed("huge.flv", flash(&[(0, 0x17, header)]));
+    let poster = ff_decode_video_poster(&input, None, &AtomicBool::new(false));
+    let Err(crate::DecodeError::Corrupt(why)) = poster else {
+        panic!("it's too large");
+    };
+    assert_eq!(why, says);
+    let events = played(input);
+    assert!(
+        matches!(events.last(), Some(VideoProducerEvent::Failed { error, .. }) if error == says),
+        "{events:?}"
+    );
 }
 
 /// Our FFmpeg for Windows doesn't have every decoder. Somebody with such a film gets that in words, and not "Decoder not found".
