@@ -21,6 +21,8 @@ members = [
     # Scene art (task #173): ANSI, BinaryText and XBIN files into a grid, and the grid into a picture.
     "crates/blaze-ansi",
     "crates/blaze-pict",
+    "crates/blaze-oldmac",
+    "crates/blaze-sit",
     "crates/blaze-source",
     "crates/blaze-dvd",
     "crates/blaze-tags",

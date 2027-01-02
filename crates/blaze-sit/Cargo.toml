@@ -1,0 +1,13 @@
+[package]
+name = "blaze-sit"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Blaze Viewer's reader for StuffIt archives (task #423), the classic Mac's way of packing files: lists what's in one without unpacking anything, and unpacks one fork of one file at a time. Pure: it opens no file itself, has no unsafe code, and counts whatever a stranger's archive makes it do."
+
+[dependencies]
+blaze-oldmac = { path = "../blaze-oldmac" }
+
+[dev-dependencies]
+proptest = "1"

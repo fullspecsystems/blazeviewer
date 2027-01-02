@@ -319,6 +319,13 @@ Brian Cassidy and Frederic Cambus, `licenses/libansilove-LICENSE.txt`). The same
 themselves. What was compared, and what was left out for want of any statement (the Amiga fonts), is in
 `crates/blaze-ansi/src/fonts/README.md`.
 
+## StuffIt's code tables — Apache-2.0
+
+StuffIt's method 13 has five ready-made sets of code lengths built in, and a fixed code for writing a set down. Every
+reader of such archives needs the same numbers. Ours are embedded as data in `crates/blaze-sit/src/tables13.rs` (task #423)
+and were taken from [sit-algos](https://codeberg.org/cyco/sit-rs) 0.3.0 (Apache-2.0, `licenses/apache-2.0.txt`). The decoder
+that uses them is our own.
+
 ## Sparkle (macOS auto-update) — MIT
 
 Embedded as `Sparkle.framework` in `Blaze Viewer.app/Contents/Frameworks` (task #65). **macOS

@@ -1131,6 +1131,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "blaze-oldmac"
+version = "0.1.0"
+
+[[package]]
 name = "blaze-pattern"
 version = "0.1.0"
 dependencies = [
@@ -1181,6 +1185,14 @@ dependencies = [
  "pollster",
  "wgpu",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "blaze-sit"
+version = "0.1.0"
+dependencies = [
+ "blaze-oldmac",
+ "proptest",
 ]
 
 [[package]]
