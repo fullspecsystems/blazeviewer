@@ -32,7 +32,7 @@ Not for the site yet, as it isn't in a release. All three systems have it.
 - **Flash video and RealMedia:** .flv, .rm, .rmvb and .ra on all three systems. One that holds only sound plays as a song. On Windows, Flash's Screen Video, a rare format for recorded screens, doesn't play yet, and Blaze says so in a sentence. It plays on the Mac and Linux. Never .swf, and not .ram, which is only a link. Not every RealMedia file with several qualities inside plays.
 - **MPEG videos on Windows** (MPEG-1 and MPEG-2 in `.mpg`, `.mpeg` and `.avi`) play with FFmpeg now, as Windows' own reader never answers for some of them. So they are deinterlaced, too,
   and the setting is called **Deinterlace DVDs and MPEG videos automatically** (Settings > Video). It was "Deinterlace DVDs automatically". `.ts`, `.m2ts` and `.mkv` still play with Windows.
-- **The still picture of an interlaced video** and a copied frame are deinterlaced on all three, whatever the setting says.
+- **The still picture of an interlaced video** is deinterlaced on all three, whatever the setting says. A copied frame follows the setting, as the picture on screen does.
 - **ANSI art** can be exported as a picture, and its dots stay even.
 - **VoiceOver on the Mac** reads a text on past the window, as Narrator does on Windows.
 - **Web addresses** in the Text tab are links, in what was read from a photo and in captions. A click opens the browser, and nothing is looked up before that.

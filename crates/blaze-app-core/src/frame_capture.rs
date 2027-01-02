@@ -59,9 +59,11 @@ pub enum FrameSource {
     Page(u32),
     /// A video at `at` on its playback timeline. `input` is the session's exact input when
     /// it has one (archive bytes already in RAM); otherwise it is resolved from the item.
+    /// `deinterlace`: whether it's being played like that.
     Video {
         input: Option<VideoInput>,
         at: Duration,
+        deinterlace: bool,
     },
     /// A Live Photo's motion movie at `at`; `shown` (the frame on screen, motion-sized) is
     /// the fallback if the movie can't be decoded at full size.
@@ -337,16 +339,20 @@ pub fn capture(
 ) -> Result<DecodedImage, DecodeError> {
     match frame {
         FrameSource::Still | FrameSource::Page(_) => still(source, item, cancel),
-        FrameSource::Video { input, at } => {
+        FrameSource::Video {
+            input,
+            at,
+            deinterlace,
+        } => {
             let input = match input {
                 Some(i) => i.clone(),
                 None => video_input(source, item)?,
             };
-            video_frame_at(&input, *at, cancel)
+            video_frame_at(&input, *at, *deinterlace, cancel)
         }
         FrameSource::LiveMotion { movie, at, shown } => {
             let movie = VideoInput::Path(movie.clone());
-            video_frame_at(&movie, *at, cancel).or_else(|e| {
+            video_frame_at(&movie, *at, false, cancel).or_else(|e| {
                 eprintln!(
                     "frame capture: full-size motion frame failed ({e}); using the shown one"
                 );
@@ -431,6 +437,7 @@ pub fn video_input(source: &dyn ItemSource, item: usize) -> Result<VideoInput, D
 fn video_frame_at(
     input: &VideoInput,
     at: Duration,
+    deinterlace: bool,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
     // Windows: Media Foundation, the decoder playback uses. The replay seeks to the
@@ -442,7 +449,7 @@ fn video_frame_at(
         // the same timeline, and Dolby Vision's RPU colours.
         #[cfg(feature = "ffprobe")]
         if matches!(input, VideoInput::Dvd(_)) || blaze_decode::ff_header_route(input) {
-            return blaze_decode::ff_decode_frame_at(input, at, cancel);
+            return blaze_decode::ff_decode_frame_at(input, at, deinterlace, cancel);
         }
         let thumb = blaze_decode::FitBox {
             max_width: 64,
@@ -466,7 +473,7 @@ fn video_frame_at(
     }
     #[cfg(all(not(windows), feature = "ffvideo"))]
     {
-        return blaze_decode::ff_decode_frame_at(input, at, cancel);
+        return blaze_decode::ff_decode_frame_at(input, at, deinterlace, cancel);
     }
     #[allow(unreachable_code)]
     Err(DecodeError::Unsupported)
@@ -539,12 +546,14 @@ mod tests {
         let v = FrameSource::Video {
             input: None,
             at: Duration::from_millis(83_250),
+            deinterlace: true,
         };
         assert_eq!(v.key(), FrameKey::Video { millis: 83_250 });
         assert_eq!(v.name_suffix(), "-0h01m23s");
         let long = FrameSource::Video {
             input: None,
             at: Duration::from_secs(2 * 3600 + 5 * 60 + 9),
+            deinterlace: true,
         };
         assert_eq!(long.name_suffix(), "-2h05m09s");
         let shown = Box::new(rgba8_image(
@@ -611,6 +620,7 @@ mod tests {
         let frame = FrameSource::Video {
             input: None,
             at: Duration::from_secs_f64(20.0 / 30.0),
+            deinterlace: true,
         };
         let img = capture(&source, 0, &frame, &AtomicBool::new(false)).unwrap();
         let mean = img.pixels.chunks_exact(4).map(|p| p[0] as f32).sum::<f32>()
@@ -632,6 +642,7 @@ mod tests {
             let frame = FrameSource::Video {
                 input: None,
                 at: Duration::from_secs_f64(f64::from(n) / 30.0),
+                deinterlace: true,
             };
             let img = capture(&source, 0, &frame, &AtomicBool::new(false))
                 .unwrap_or_else(|e| panic!("frame {n}: {e}"));
@@ -664,7 +675,12 @@ fn a_frame_of_an_old_film() {
         "/../blaze-decode/tests/fixtures/video/red.flv"
     );
     let input = VideoInput::Path(film.into());
-    let frame = video_frame_at(&input, Duration::from_millis(500), &AtomicBool::new(false));
+    let frame = video_frame_at(
+        &input,
+        Duration::from_millis(500),
+        true,
+        &AtomicBool::new(false),
+    );
     let frame = frame.unwrap();
     assert_eq!((frame.width, frame.height), (32, 32));
     assert!(frame.pixels[0] > 220 && frame.pixels[1] < 40);

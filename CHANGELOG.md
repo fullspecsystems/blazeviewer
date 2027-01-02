@@ -111,8 +111,8 @@ with any pre-release suffix carried only by the tag.
 - A specially made video can no longer take gigabytes of memory by saying that its picture is enormous. Its card says that the picture is
   too large for Blaze.
 - Windows: some .mpg, .mpeg and .avi videos never appeared, and Blaze then took seconds to close. They play now, and interlaced ones play smoothly.
-- The picture of an interlaced video before you play it, and a frame that you copy from it, no longer have jagged edges, also from a DVD. Copying a frame
-  from an AVI could give the one before it.
+- The picture of an interlaced video before you play it, and a frame that you copy from it, no longer have jagged edges, also from a DVD. With deinterlacing
+  turned off, a copied frame is as it is on screen. Copying a frame from an AVI could give the one before it.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
 - The thumbnail strip no longer downloads photos from OneDrive or iCloud Drive that you haven't looked at. They have a cloud there
