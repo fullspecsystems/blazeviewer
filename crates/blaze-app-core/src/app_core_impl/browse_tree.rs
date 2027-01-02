@@ -327,11 +327,13 @@ impl AppCore {
         }
     }
 
-    /// Whether folders are still being read for it, and since when.
-    pub(super) fn browse_tree_waits(&self) -> Option<Instant> {
-        let io = &self.browse.tree.as_ref()?.io;
-        let waits = !io.pending.is_empty() || !io.waiting.is_empty();
-        io.asked.filter(|_| waits)
+    /// Whether folders are still to be read for it, and when a drive was last asked. `None`: nobody could ask yet.
+    pub(super) fn browse_tree_waits(&self) -> (bool, Option<Instant>) {
+        let Some(tree) = &self.browse.tree else {
+            return (false, None);
+        };
+        let waits = !tree.io.pending.is_empty() || !tree.io.waiting.is_empty();
+        (waits, tree.io.asked.filter(|_| waits))
     }
 }
 

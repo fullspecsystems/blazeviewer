@@ -360,6 +360,97 @@ mod tests {
         }
     }
 
+    /// Ctrl+F and what's typed after it. The app draws the field up to three times before it lets a key through
+    /// (`App::panels_catch_up`), since egui shows a new window only from its second frame on. So it must have the keys by then,
+    /// with everything in it selected, also when it was open before and had the keys as it closed.
+    #[test]
+    fn the_field_is_ready_for_what_is_typed_after_ctrl_f() {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|s| s.animation_time = 0.0);
+        blaze_ui::install_fonts(&ctx);
+        let frame = |field: Option<&FindField>, typed: &[&str]| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000., 700.),
+                )),
+                events: typed.iter().map(|&t| egui::Event::Text(t.into())).collect(),
+                ..Default::default()
+            };
+            let mut actions = Vec::new();
+            let _ = ctx.run(input, |ctx| {
+                if let Some(field) = field {
+                    let at = (0., egui::pos2(988., 72.));
+                    find(ctx, &Palette::new(true), 230, at, field, &mut actions);
+                }
+            });
+            actions
+        };
+        let mut field = FindField {
+            words: "two".into(),
+            said: "1 of 3".into(),
+            finds: true,
+            focused: true,
+            anew: true,
+        };
+        for again in [false, true] {
+            for n in 0..3 {
+                field.anew = n == 0;
+                assert!(frame(Some(&field), &[]).is_empty(), "{n}, again: {again}");
+            }
+            let heard = frame(Some(&field), &["m", "a"]);
+            assert!(
+                matches!(&heard[..], [PanelAction::TextFind(words)] if words == "ma"),
+                "again: {again}"
+            );
+            // It closes, and another frame is drawn without it.
+            assert!(frame(None, &[]).is_empty());
+        }
+    }
+
+    /// Edit > Select All and Copy, chosen with the mouse while somebody types in the field, are about its words and not about the
+    /// page (Codex, 2027-01-01).
+    #[test]
+    fn the_edit_menu_is_about_the_field_while_it_has_the_keys() {
+        use crate::search_keys::for_a_field;
+        use blaze_app_core::action::Action;
+        let field = FindField {
+            words: "two".into(),
+            said: "1 of 3".into(),
+            finds: true,
+            focused: true,
+            anew: false,
+        };
+        let all = for_a_field(Action::SelectAll).expect("it's the field's");
+        let copy = for_a_field(Action::Copy).expect("it's the field's");
+        assert!(
+            for_a_field(Action::Undo).is_none(),
+            "it names what it undoes"
+        );
+        let typed = vec![egui::Event::Text("x".into())];
+        let (_, actions) = run_find(
+            &field,
+            1000.,
+            vec![vec![], vec![], vec![all.clone()], typed],
+        );
+        let heard = |a: &PanelAction| matches!(a, PanelAction::TextFind(words) if words == "x");
+        assert!(
+            actions.iter().any(heard),
+            "what's typed takes the place of all"
+        );
+        let (ctx, _) = run_find(&field, 1000., vec![vec![], vec![], vec![all]]);
+        let input = egui::RawInput {
+            screen_rect: Some(ctx.screen_rect()),
+            events: vec![copy],
+            ..Default::default()
+        };
+        let at = (0., egui::pos2(988., 72.));
+        let out = ctx.run(input, |ctx| {
+            find(ctx, &Palette::new(true), 230, at, &field, &mut Vec::new())
+        });
+        assert_eq!(out.platform_output.copied_text, "two");
+    }
+
     #[test]
     fn what_is_typed_and_clicked_in_the_field_is_heard() {
         let field = FindField {

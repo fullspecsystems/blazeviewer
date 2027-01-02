@@ -152,6 +152,20 @@ struct Coming {
     made: Receiver<Result<Made, Not>>,
 }
 
+#[cfg(test)]
+impl Pictures {
+    /// As if it was being read, and has come.
+    pub fn comes(&mut self, file: usize, made: Result<Made, Not>, scale: f32) {
+        let (give, receive) = std::sync::mpsc::channel();
+        give.send(made).unwrap();
+        self.coming = Some(Coming {
+            file,
+            scale,
+            made: receive,
+        });
+    }
+}
+
 /// All pictures of one page.
 #[derive(Default)]
 pub struct Pictures {
@@ -232,9 +246,18 @@ impl Pictures {
                 return None;
             }
         };
+        // The window went to another screen while it was being read. What was drawn for the last one has the wrong size, so it's read again
+        // rather than shown for a moment.
+        if made.drawn && scale != self.scale {
+            (file.drawn, file.stale) = (true, true);
+            if !matches!(file.state, State::Here(_)) {
+                file.state = State::New;
+            }
+            return None;
+        }
         let other = file.size != Some(made.size);
         (file.size, file.drawn, file.enough) = (Some(made.size), made.drawn, 0);
-        file.stale = made.drawn && scale != self.scale;
+        file.stale = false;
         Some(Ok((n, made, other)))
     }
 
@@ -499,17 +522,6 @@ mod tests {
         }
     }
 
-    /// As if it was being read, and has come.
-    fn come(pictures: &mut Pictures, file: usize, made: Result<Made, Not>, scale: f32) {
-        let (give, receive) = std::sync::mpsc::channel();
-        give.send(made).unwrap();
-        pictures.coming = Some(Coming {
-            file,
-            scale,
-            made: receive,
-        });
-    }
-
     #[test]
     fn the_nearest_one_comes_first_and_far_ones_not_at_all() {
         let mut pictures = all(&[State::New; 40]);
@@ -602,7 +614,7 @@ mod tests {
         let mut pictures = Pictures::new(places);
         assert_eq!((pictures.places.len(), pictures.files.len()), (300, 2));
         assert_eq!(pictures.wanted(&(0..2_000), MOST), [0, 1]);
-        come(&mut pictures, 1, Ok(red(40, 20)), 0.0);
+        pictures.comes(1, Ok(red(40, 20)), 0.0);
         let (n, made, other) = pictures.take().unwrap().unwrap();
         pictures.keep(n, made, &[]);
         assert!(other && n == 1);
@@ -628,7 +640,7 @@ mod tests {
             });
             (all, asked)
         };
-        come(&mut pictures, 0, Ok(red(1600, 400)), 0.0);
+        pictures.comes(0, Ok(red(1600, 400)), 0.0);
         let (n, made, _) = pictures.take().unwrap().unwrap();
         let (now, asked) = widths(&pictures, [100.0, 300.5, 900.0]);
         assert_eq!((now.as_slice(), asked), (&[(0, 301)][..], vec![0, 1]));
@@ -643,14 +655,14 @@ mod tests {
         assert_eq!(pictures.wanted(&screen, MOST), [0]);
         assert_eq!(pictures.files[0].state, here, "it stays until then");
         // All of it has come, and it can't get any better.
-        come(&mut pictures, 0, Ok(red(1600, 400)), 0.0);
+        pictures.comes(0, Ok(red(1600, 400)), 0.0);
         let (n, made, other) = pictures.take().unwrap().unwrap();
         assert!(!other);
         pictures.files[0].stale = false;
         assert_eq!(pictures.keep(n, made, &[(0, 900)]).pixels, (1600, 400));
         assert!(widths(&pictures, [1600.0; 3]).0.is_empty());
         // Or the file is gone by now.
-        come(&mut pictures, 0, Err(Not::Shown), 0.0);
+        pictures.comes(0, Err(Not::Shown), 0.0);
         assert!(pictures.take().is_none());
         assert!(matches!(pictures.files[0].state, State::Here(_)));
     }
@@ -665,7 +677,7 @@ mod tests {
         };
         pictures.at_scale(1.0);
         for (n, made) in [(0, drawing(30)), (1, red(30, 30))] {
-            come(&mut pictures, n, Ok(made), 1.0);
+            pictures.comes(n, Ok(made), 1.0);
             let (n, made, _) = pictures.take().unwrap().unwrap();
             pictures.keep(n, made, &[(n, 30)]);
         }
@@ -674,12 +686,19 @@ mod tests {
         pictures.at_scale(2.0);
         assert_eq!(pictures.wanted(&(0..100), MOST), [0]);
         pictures.files[0].stale = false;
-        // The window was moved on while it was being read.
-        pictures.at_scale(1.5);
-        pictures.files[0].stale = false;
-        come(&mut pictures, 0, Ok(drawing(60)), 2.0);
-        let (_, _, other) = pictures.take().unwrap().unwrap();
-        assert!(other && pictures.files[0].stale);
+        // The window was moved on while it was being read. Nobody sees the one for the screen before, also when it's the first.
+        for state in [State::Here(90 * 90 * 4), State::Asked] {
+            (pictures.files[0].state, pictures.files[0].stale) = (state, false);
+            let size = pictures.files[0].size;
+            pictures.at_scale(1.5);
+            pictures.comes(0, Ok(drawing(60)), 2.0);
+            assert_eq!(pictures.take(), None);
+            assert_eq!(pictures.files[0].size, size);
+            assert_eq!(pictures.wanted(&(0..100), MOST), [0]);
+            pictures.comes(0, Ok(drawing(45)), 1.5);
+            assert!(pictures.take().unwrap().unwrap().2);
+            pictures.files[0].size = size;
+        }
     }
 
     #[test]
@@ -695,7 +714,7 @@ mod tests {
     #[test]
     fn one_that_waits_is_read_when_somebody_asks() {
         let mut pictures = all(&[State::Asked; 2]);
-        come(&mut pictures, 0, Err(Not::Here), 1.0);
+        pictures.comes(0, Err(Not::Here), 1.0);
         assert_eq!(pictures.take(), Some(Err(Not::Here)));
         assert_eq!((pictures.waiting(0), pictures.waiting(1)), (Some(0), None));
         assert!(pictures.wanted(&(0..1000), MOST).is_empty());

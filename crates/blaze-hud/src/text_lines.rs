@@ -300,6 +300,7 @@ impl TextFont {
                 line: 24.0,
                 width: 100.0,
                 side: Side::Begin,
+                ligatures: true,
             };
             font.flow("a", &[kind], &[], of);
         }
@@ -350,11 +351,7 @@ impl TextFont {
         let family = self.family.clone();
         let mut plain = Attrs::new().family(Family::Name(&family));
         if !ligatures {
-            let mut off = FontFeatures::new();
-            off.disable(FeatureTag::STANDARD_LIGATURES)
-                .disable(FeatureTag::CONTEXTUAL_LIGATURES)
-                .disable(FeatureTag::CONTEXTUAL_ALTERNATES);
-            plain = plain.font_features(off);
+            plain = plain.font_features(signs_apart());
         }
         let mut attrs = all_of(text, &plain);
         for s in styles.iter().filter(|s| s.from < s.to) {
@@ -404,6 +401,15 @@ impl TextFont {
             ink,
         })
     }
+}
+
+/// Without ligatures. Most fonts for code join their signs by `calt`.
+fn signs_apart() -> FontFeatures {
+    let mut off = FontFeatures::new();
+    off.disable(FeatureTag::STANDARD_LIGATURES)
+        .disable(FeatureTag::CONTEXTUAL_LIGATURES)
+        .disable(FeatureTag::CONTEXTUAL_ALTERNATES);
+    off
 }
 
 /// Where a letter goes in a line that begins at `begin`.

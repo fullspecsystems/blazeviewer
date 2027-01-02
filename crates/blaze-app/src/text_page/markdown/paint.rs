@@ -521,6 +521,7 @@ fn address(
         line: (px * 1.35).round(),
         width: room,
         side: Side::Begin,
+        ligatures: true,
     };
     let flow = font.font.flow(&text, &[], &[], of);
     let size = vec2(flow.width().ceil() + 2.0 * pad, flow.height + pad);

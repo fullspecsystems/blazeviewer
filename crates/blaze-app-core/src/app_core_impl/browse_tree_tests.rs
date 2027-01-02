@@ -24,7 +24,7 @@ fn wait(core: &mut AppCore) {
     let end = Instant::now() + Duration::from_secs(10);
     loop {
         settle(core);
-        if core.browse_tree_waits().is_none() {
+        if !core.browse_tree_waits().0 {
             return;
         }
         assert!(Instant::now() < end, "still reading: {:?}", drawn(core));
@@ -327,4 +327,35 @@ fn dragged_widths_and_shown_columns_are_kept() {
         ),
         (Some(413.0), Some(180.0), Some(columns))
     );
+}
+
+/// Both threads for the drive are at work when the tree wants to be read. It waited without saying so, and nobody looked again until the
+/// next key or mouse move (Armin, 2027-01-01).
+#[test]
+fn a_tree_that_gets_no_thread_says_that_it_waits() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip", 0);
+    wait(&mut core);
+    core.browse.tree = None;
+    let (go, stop) = std::sync::mpsc::channel::<()>();
+    let stop = Arc::new(std::sync::Mutex::new(stop));
+    for _ in 0..crate::readers::Readers::IN_ONE_PLACE {
+        let stop = Arc::clone(&stop);
+        let place = crate::readers::Place::to_list(&root.join("home"));
+        let begun = core.tree_readers.run_now(place, move || {
+            let _ = stop.lock().unwrap().recv();
+        });
+        assert!(begun);
+    }
+    core.tick();
+    assert_eq!(drawn(&core), ["home"]);
+    assert_eq!(core.browse_tree_waits(), (true, None));
+    let again = core.tick_browse(core.now).expect("it looks again");
+    assert!(
+        again > core.now + core.frame_interval,
+        "but not with every frame"
+    );
+    drop(go);
+    wait(&mut core);
+    assert_eq!(drawn(&core), ["home", "  other", "  trip*", "    in"]);
 }

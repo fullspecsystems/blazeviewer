@@ -1208,6 +1208,7 @@ impl AppCore {
         }
         let watch = self.tick_browse_watch();
         // Whoever waits for a drive that takes long doesn't look with every frame.
+        let (tree_waits, tree_asked) = self.browse_tree_waits();
         let (b, tiles) = (&self.browse, &self.browse.tiles);
         let drives = [
             b.reading.as_ref().map(|r| r.asked),
@@ -1221,12 +1222,12 @@ impl AppCore {
             b.looking.as_ref().map(|_| self.now),
             b.lands.as_ref().map(|l| l.1),
             b.ahead.as_ref().and_then(|a| a.waits()),
-            self.browse_tree_waits(),
+            tree_asked,
         ];
         let soon = b.arranging() || tiles.working();
         let soon = soon || drives.iter().flatten().any(|&asked| now < asked + SOON);
         let next = if soon { self.frame_interval } else { LATER };
-        let waiting = soon || drives.iter().any(Option::is_some);
+        let waiting = soon || tree_waits || drives.iter().any(Option::is_some);
         let next = waiting.then(|| now + next);
         let typing = self.tick_browse_typing();
         // A folder that's added up again after a while.

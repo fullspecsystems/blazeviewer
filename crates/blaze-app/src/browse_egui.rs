@@ -549,10 +549,18 @@ fn filter(
         let width = ui.available_width() - 2.0 * PAD - 16.0 - beside;
         let field =
             blaze_ui::text_field(ui, &mut state.filter, "Filter by name").desired_width(width);
-        let resp = ui.add(field);
+        let mut shown = field.show(ui);
         if std::mem::take(&mut state.focus_filter) {
-            resp.request_focus();
+            shown.response.request_focus();
+            // All of it selected, as in the native pane.
+            let all = egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(state.filter.chars().count()),
+            );
+            shown.state.cursor.set_char_range(Some(all));
+            shown.state.store(ui.ctx(), shown.response.id);
         }
+        let resp = shown.response;
         state.filter_focused = resp.has_focus();
         if resp.changed() {
             events.push(Event::Filter(state.filter.clone()));
@@ -2520,6 +2528,26 @@ mod tests {
         b.core.uncheck_all_files();
         b.frames();
         assert!(!has(&b.texts(), "2 checked"), "gone after Uncheck All");
+    }
+
+    /// Ctrl+F selects what's in the filter, as in the native pane, and what's typed after it takes its place.
+    #[test]
+    fn ctrl_f_selects_what_is_in_the_filter() {
+        let mut b = Bench::new(3);
+        b.frames();
+        // Typed, the keys given away, and asked for again. Once more while it has them.
+        for (words, leaves) in [("pic", true), ("ma", false), ("x", false)] {
+            b.state.focus_filter = true;
+            b.frame(Vec::new());
+            assert!(b.state.filter_focused, "the filter has the keys");
+            b.frame(vec![egui::Event::Text(words.into())]);
+            assert_eq!(b.state.filter, words);
+            if leaves {
+                b.ctx.memory_mut(|m| m.stop_text_input());
+                b.frames();
+                assert!(!b.state.filter_focused);
+            }
+        }
     }
 
     #[test]

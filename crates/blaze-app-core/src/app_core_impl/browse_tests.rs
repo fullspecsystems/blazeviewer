@@ -44,7 +44,7 @@ pub(in crate::app_core_impl) fn settle(core: &mut AppCore) {
         let pending = core.browse_view().pending || core.pool.has_work();
         let names = core.browse.names.as_ref();
         let names = names.is_some_and(|n| n.coming_since().is_some());
-        pending || counts || names || core.browse_tree_waits().is_some()
+        pending || counts || names || core.browse_tree_waits().0
     };
     while busy(core) {
         assert!(
@@ -56,7 +56,7 @@ pub(in crate::app_core_impl) fn settle(core: &mut AppCore) {
             core.browse.asking.is_some(),
             core.pool.has_work(),
             core.browse.counts.asking.is_some(),
-            core.browse_tree_waits().is_some(),
+            core.browse_tree_waits().0,
             core.tree_readers.threads(),
         );
         std::thread::sleep(Duration::from_micros(200));

@@ -117,6 +117,11 @@ impl EguiOverlay {
         self.state.on_window_event(window, event)
     }
 
+    /// An event for the field that has the keys, in the next frame.
+    pub fn give(&mut self, event: egui::Event) {
+        self.state.egui_input_mut().events.push(event);
+    }
+
     /// Use the clipboard already connected to this window's Wayland display.
     #[cfg(target_os = "linux")]
     pub fn set_clipboard_text(&mut self, text: String) {

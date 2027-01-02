@@ -2033,7 +2033,10 @@ pub fn menu_bar_spec(
                 ),
                 item(
                     MenuAction::Selection(Action::SelectAll),
-                    &l(all_label(browse_keys), Action::SelectAll),
+                    &l(
+                        all_label(browse_keys || !text_menu::is_photo(text)),
+                        Action::SelectAll,
+                    ),
                     s.compare_pin_enabled,
                 ),
                 // While Browse has the keys: the checked files it lists become its selection (task #361).

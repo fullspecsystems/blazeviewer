@@ -169,6 +169,14 @@ impl App {
         self.text_page.as_ref()?.read()
     }
 
+    /// The fingers that are down began on another text, or on something else before a text came. They do nothing to what's there now.
+    pub(crate) fn fingers_are_astray(&self) -> bool {
+        let Some(page) = &self.text_page else {
+            return false;
+        };
+        (self.touch.on_text || page.is_shown()) && !page.has_fingers(&self.core)
+    }
+
     /// The keys aren't Browse's or those of a field, so a screen reader is in the text.
     pub(crate) fn text_has_keys(&self) -> bool {
         !self.browse_has_keys() && !self.types_in_a_field()
@@ -295,6 +303,7 @@ impl App {
             self.browse_lets_go();
         }
         self.text_find.focused = on;
+        self.unseen.expects();
         self.allow_ime();
         self.overlay_dirty = true;
         if let Some(window) = &self.window {
@@ -356,6 +365,9 @@ impl App {
     }
 
     pub(crate) fn find_next(&mut self, back: bool) {
+        if let Some(page) = self.text_page.as_mut() {
+            page.finds_again();
+        }
         looker(&mut self.text_page, &mut self.core).next(back);
     }
 

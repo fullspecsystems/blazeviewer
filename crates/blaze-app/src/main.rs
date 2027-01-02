@@ -143,6 +143,7 @@ mod video_audio;
 // Reader → PCM → WASAPI); the video_audio.rs Windows imp is a thin front over it.
 #[cfg(windows)]
 mod stream_resample;
+mod unseen;
 mod waits;
 #[cfg(windows)]
 mod wasapi_audio;
@@ -505,6 +506,9 @@ struct TouchState {
     /// The opening contact landed on a folder-tree row, so this gesture is a tree
     /// click — never a photo tap, and never half of a double-tap.
     tree_hit: bool,
+    /// The opening contact landed on a text. While another file is there, the gesture does nothing
+    /// (`App::fingers_are_astray`).
+    on_text: bool,
     /// Recent positions of the primary contact, for the lift velocity estimate. Trimmed by
     /// [`TOUCH_FLING_WINDOW`] when read, capped by length as it grows.
     samples: Vec<(Instant, (f64, f64))>,
@@ -881,6 +885,8 @@ struct App {
     /// timed egui repaint. When clear and a panel is open, the retained texture is reused
     /// (a nav frame costs no egui work — the hot-path contract).
     overlay_dirty: bool,
+    /// A press the panels haven't drawn a frame with, for the key right after it.
+    unseen: unseen::Unseen,
     /// Whether an egui panel texture is currently handed to the renderer (so the compositor
     /// draws it). Tracks the last `set_egui_overlay(Some/None)` so we only re-hand on a
     /// visibility edge, not every frame.
@@ -1641,6 +1647,7 @@ impl App {
             left_pane_edge: None,
             inspector_edge: None,
             overlay_dirty: false,
+            unseen: Default::default(),
             door_sig: None,
             song_place: None,
             transcript_follows: true,
@@ -2122,6 +2129,7 @@ impl App {
                 if kind == browse_pane::Kind::Egui && self.core.browse_view().has_keys =>
             {
                 self.browse_egui.focus_filter = true;
+                self.unseen.expects();
                 self.browse_redraw();
                 true
             }
@@ -2373,17 +2381,39 @@ impl App {
         self.refresh_browse_menu();
     }
 
-    /// Edit ▸ Check All by the photo, Select All while Browse or a text field has the keys (the owner, 2026-12-30). muda
+    /// Edit ▸ Check All by the photo, Select All by a text and while Browse or a field has the keys (the owner, 2026-12-30). muda
     /// has no hook for a menu that's about to open, so it's kept in step as the keys move.
     fn refresh_all_label(&mut self) {
         let rows_or_text =
-            self.browse_keys() || self.types_in_a_field() || self.browse_filter_typing();
+            self.browse_keys() || self.a_field_has_the_keys() || self.text_is_shown();
         if self.all_label_shown != Some(rows_or_text) {
             if let Some(items) = &self.selection_items {
                 items.set_all_label(&self.core.keymap, rows_or_text);
                 self.all_label_shown = Some(rows_or_text);
             }
         }
+    }
+
+    /// Somebody types in a field that the overlay draws: Find's, the transcript's search or one of Browse's as egui draws it.
+    fn a_field_has_the_keys(&self) -> bool {
+        self.types_in_a_field() || self.browse_filter_typing()
+    }
+
+    /// Select All and Copy from the menu go to the field that somebody types in. Whether this was one of them.
+    fn field_hears(&mut self, action: Action) -> bool {
+        // A press that the panels haven't heard of can have moved the keys.
+        if self.unseen.waits() {
+            self.panels_catch_up();
+        }
+        let Some(event) = search_keys::for_a_field(action).filter(|_| self.a_field_has_the_keys())
+        else {
+            return false;
+        };
+        if let Some(overlay) = self.egui_overlay.as_mut() {
+            overlay.give(event);
+        }
+        self.browse_redraw();
+        true
     }
 
     /// The native menu's items that go with Browse, when they've changed: with either pane (no native menu on Linux).
@@ -2686,6 +2716,7 @@ impl App {
             return;
         }
         self.search.focused = on;
+        self.unseen.expects();
         if on {
             self.text_find.focused = false;
             self.browse_lets_go();
@@ -3042,6 +3073,7 @@ impl App {
             self.core.metrics.record("overlay", t0.elapsed());
             self.last_overlay_render = Some(now);
             self.overlay_dirty = false;
+            self.unseen.drawn();
             if let Some(w) = self.window.as_ref() {
                 w.request_redraw();
             }
@@ -3067,6 +3099,29 @@ impl App {
             .flatten()
             .min()
             .filter(|&at| at > now)
+    }
+
+    /// Draws the panels now, before a key that came right after a press they haven't heard of yet ([`unseen`]): so they've said
+    /// who has the keys. Not floored to the display's rate as in [`Self::update_overlay`], which doesn't matter for this one key.
+    fn panels_catch_up(&mut self) {
+        // A field may say only in the next frame that it has the keys.
+        for _ in 0..3 {
+            if !self.overlay_visible() {
+                break;
+            }
+            let now = Instant::now();
+            self.overlay_dirty = false;
+            self.render_overlay_frame();
+            self.last_overlay_render = Some(now);
+            self.browse_events();
+            let again = (self.egui_overlay.as_ref()).and_then(|o| o.repaint_at());
+            if !self.overlay_dirty && again.is_none_or(|at| at > now) {
+                break;
+            }
+        }
+        self.unseen.drawn();
+        // What the last one changed is drawn in the next turn.
+        self.overlay_dirty = true;
     }
 
     /// Render one egui frame of the open panels into the overlay's offscreen texture and
@@ -4692,6 +4747,9 @@ impl App {
     /// the menu and the keyboard share one dispatcher, so they can never drift. The
     /// id→`MenuAction` mapping is the pure, unit-tested `menu::action_for`.
     fn dispatch_menu(&mut self, action: MenuAction) {
+        if self.field_hears(action.to_action()) {
+            return;
+        }
         // Everything but what the shell does itself goes to the core as the menu's, which asks Browse first, as the Mac's
         // menus do: File ▸ Delete deleted the photo on screen while a folder was selected in Browse (Armin, 2026-12-30).
         if !menu::shell_runs(action) {
@@ -6548,6 +6606,9 @@ impl ApplicationHandler for App {
         if let WindowEvent::CursorMoved { position, .. } = &event {
             self.last_cursor_moved = Some(*position);
         }
+        if self.unseen.before(&event) {
+            self.panels_catch_up();
+        }
         // A click in Browse's native pane waits in its queue for the app's next turn; a key pressed after it goes after it,
         // or Enter would open what was chosen before the click (task #260).
         #[cfg(windows)]
@@ -6685,6 +6746,7 @@ impl ApplicationHandler for App {
             }
             if (panel_open && pointer) || track {
                 let resp = ov.on_window_event(&win, &event);
+                self.unseen.hears(&event);
                 if resp.repaint {
                     self.overlay_dirty = true;
                 }
@@ -7250,8 +7312,9 @@ impl ApplicationHandler for App {
                                     self.core.cancel_pan_inertia();
                                     self.core.cancel_zoom_inertia();
                                     if let Some(page) = self.text_page.as_mut() {
-                                        page.stop();
+                                        page.finger_down();
                                     }
+                                    self.touch.on_text = self.text_is_shown();
                                     self.touch.samples.clear();
                                     self.touch.samples.push((now, loc));
                                     self.touch.started = Some(now);
@@ -7327,7 +7390,9 @@ impl ApplicationHandler for App {
                             self.touch.slipped = true;
                         }
 
-                        if self.touch.multi {
+                        if self.fingers_are_astray() {
+                            // Another file has come meanwhile, and it isn't what somebody holds.
+                        } else if self.touch.multi {
                             // Sample the separation every move, not only when it clears the
                             // pinch threshold below, so the release velocity has a history
                             // even for a fast flick that never lingers.
@@ -7470,12 +7535,17 @@ impl ApplicationHandler for App {
                             // Preserve panel-owned contacts across the reset: they are
                             // still down, and forgetting them would let their lift fall
                             // through to the photo path.
+                            let astray = self.fingers_are_astray();
                             let keep = std::mem::take(&mut self.touch.overlay_ids);
                             self.touch = TouchState::default();
                             self.touch.overlay_ids = keep;
                             self.core.dragging = false;
                             self.core.refresh_cursor();
-                            if let Some(page) = self.text_page.as_mut().filter(|p| p.is_shown()) {
+                            if astray {
+                                touch_diag("up, over another file than it went down on");
+                            } else if let Some(page) =
+                                self.text_page.as_mut().filter(|p| p.is_shown())
+                            {
                                 // A text goes on moving, and has nothing else for fingers.
                                 if fling {
                                     page.throw(vx, vy, now);

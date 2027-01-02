@@ -196,6 +196,16 @@ fn a_page_has_headings_and_links() {
         data: None,
     };
     assert_eq!(spoken.asked(&press), Some(Asked::Follow(3)));
+    // A picture that isn't here comes first, whatever its link.
+    let mut spoken = spoken;
+    spoken.parts[1].lines[1].what = What::Waits(7);
+    assert_eq!(spoken.asked(&press), Some(Asked::Fetch(7)));
+    let tree = Tree::new(tree_of(&spoken), true);
+    let node = tree.state().node_by_id(link).unwrap();
+    assert_eq!(
+        (node.role(), node.name()),
+        (Role::Link, Some("the plan".into()))
+    );
 }
 
 struct Counts(Vec<&'static str>);
@@ -245,7 +255,10 @@ fn scrolling_does_not_keep_the_reader_busy() {
     );
     assert!(reader.has(Some(spoken(&three_lines()))));
     assert!(!reader.has(Some(spoken(&three_lines()))), "nothing new");
+    let [now, source] = [1, 2].map(|side| ("notes.txt".to_string(), side));
+    assert!(reader.is_of(&now) && !reader.is_of(&source));
     assert!(reader.stop() && !reader.stop());
+    assert!(!reader.is_of(&now));
 }
 
 /// What's before and after the window can be read too, but not a whole log.

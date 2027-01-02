@@ -4,7 +4,7 @@ use cosmic_text::{
     Align, Attrs, Family, Hinting, Metrics, ShapeLine, Shaping, Style, Weight, Wrap,
 };
 
-use super::{all_of, cells, in_one_piece, place, Line, TextFont};
+use super::{all_of, cells, in_one_piece, place, signs_apart, Line, TextFont};
 
 /// The engine compares each word with every kind of letters there is. So what's longer than this, or has more kinds, is wrapped in parts,
 /// of which each begins a line.
@@ -55,6 +55,8 @@ pub struct Manner {
     pub line: f32,
     pub width: f32,
     pub side: Side,
+    /// Signs such as `->` are drawn as one, if the font for code can.
+    pub ligatures: bool,
 }
 
 /// One line of it, as it's wrapped.
@@ -203,7 +205,11 @@ impl TextFont {
             let family = Family::Name(if even { &code } else { &reading });
             let style = if italic { Style::Italic } else { Style::Normal };
             let attrs = Attrs::new().family(family).weight(Weight(weight));
-            attrs.style(style).metrics(Metrics::new(px, px))
+            let attrs = attrs.style(style).metrics(Metrics::new(px, px));
+            match even && !of.ligatures {
+                true => attrs.font_features(signs_apart()),
+                false => attrs,
+            }
         };
         let plain = attrs(of.weight, false, of.even, of.px);
         let mut list = all_of(text, &plain);
@@ -278,6 +284,7 @@ mod tests {
         line: 30.0,
         width: 200.0,
         side: Side::Begin,
+        ligatures: true,
     };
 
     fn font() -> TextFont {
@@ -476,5 +483,31 @@ mod tests {
         let flow = font().flow("12", &[], &[], right);
         let (left, end) = flow.rows[0].line.parts(0, 2)[0];
         assert!(left > 150.0 && (end - 200.0).abs() < 1.0, "{left} to {end}");
+    }
+
+    /// The setting for a text's letters is for the code of a Markdown page as well (Codex, 2027-01-01).
+    #[cfg(windows)]
+    #[test]
+    fn signs_stay_apart_in_code_if_somebody_wants_that() {
+        let Some(mut font) = TextFont::open_for_pages("Cascadia Code") else {
+            return;
+        };
+        if font.family() != "Cascadia Code" {
+            return eprintln!("no Cascadia Code here: skipped");
+        }
+        let text = "a -> b != c";
+        let mut letters = |even, ligatures| {
+            let of = Manner {
+                width: 900.0,
+                even,
+                ligatures,
+                ..PLAIN
+            };
+            let flow = font.flow(text, &[], &[], of);
+            let glyphs = flow.rows[0].line.glyphs.iter();
+            glyphs.map(|g| g.key.glyph_id).collect::<Vec<_>>()
+        };
+        assert_ne!(letters(true, true), letters(true, false));
+        assert_eq!(letters(false, true), letters(false, false), "the words");
     }
 }

@@ -22,7 +22,7 @@ pub fn bench(text: &str, width: f32, height: f32) -> Option<Bench> {
     };
     let sheet = Sheet::of(&markdown::page(text).unwrap());
     let area = Rect::from_min_max(pos2(0.0, 40.0), pos2(width, 40.0 + height));
-    let look = Look::new(area, 2.0, 15.0, 1);
+    let look = Look::new(area, 2.0, 15.0, (1, true));
     let page = Markdown {
         number: 1,
         pictures: Pictures::new(sheet.all_pictures()),
@@ -392,7 +392,7 @@ fn how_long_a_long_page_takes() {
         eprintln!("{} KB, {} pieces", text.len() / 1024, sheet.pieces.len());
         now = clock("into pieces", now);
         let area = Rect::from_min_max(pos2(0.0, 40.0), pos2(1600.0, 1240.0));
-        let look = Look::new(area, 2.0, 15.0, 1);
+        let look = Look::new(area, 2.0, 15.0, (1, true));
         let guesses = lay::guesses(&sheet, &look);
         now = clock("heights", now);
         drop((sheet, guesses));
@@ -468,4 +468,33 @@ fn what_was_found_stays_selected() {
     let mut lines = parts.iter().flat_map(|p| &p.lines);
     let line = lines.find(|l| l.key == key).unwrap();
     assert!(line.text[from as usize..].starts_with("left"));
+}
+
+/// A picture is read again when it's drawn larger, or on another screen. Its room on the page stays the same, and the page showed the old one until something else drew it
+/// (Codex, 2027-01-01).
+#[test]
+fn a_sharper_picture_of_the_same_size_is_drawn_at_once() {
+    let Some(mut b) = bench("![A cat](cat.png)", 1600.0, 900.0) else {
+        return;
+    };
+    for first in [true, false] {
+        b.page.pictures.comes(0, Ok(Made::red_pixel()), 2.0);
+        b.page.dirty = false;
+        let come = b.page.come_now().expect("it has come");
+        assert_eq!(come.2, first, "whether its size is another one");
+        assert!(b.page.dirty);
+    }
+    b.page.dirty = false;
+    assert!(b.page.come_now().is_none() && !b.page.dirty);
+}
+
+/// Another setting for ligatures is another look, so what's placed already is placed again.
+#[test]
+fn the_page_is_placed_again_without_ligatures() {
+    let area = Rect::from_min_max(pos2(0.0, 40.0), pos2(1600.0, 1240.0));
+    let [with, without] = [true, false].map(|on| Look::new(area, 2.0, 15.0, (1, on)));
+    assert_ne!(with, without);
+    let sheet = Sheet::of(&markdown::page("```\na -> b\n```").unwrap());
+    let joins = |look: Look| look.manner(&sheet.pieces[0]).ligatures;
+    assert_eq!((joins(with), joins(without)), (true, false));
 }

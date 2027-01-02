@@ -185,11 +185,15 @@ pub struct TextPage {
     /// The page as it's drawn now, for the mouse. `None`: no text file is on the screen.
     drawn: Option<(Seen, Frame, Place)>,
     sideways: f32,
+    /// What was found and is selected, as a row of the file and the bytes of it. The page has gone sideways to this one already.
+    found: Option<(u64, u32, u32)>,
     held: Option<Held>,
     /// The mouse is on the scroll bar.
     hot: bool,
     /// The last press: when, where, and which one of a double or triple click it was.
     clicked: Option<(Instant, (f32, f32), u32)>,
+    /// A finger is down that began on this text. On the next one it does nothing.
+    fingers: bool,
     /// Thrown with a finger: pixels a second, as of this moment.
     glides: Option<((f32, f32), Instant)>,
     /// How far two fingers have gone apart since the last change of size.
@@ -203,6 +207,17 @@ pub struct TextPage {
     /// [`Window::head`], as the page is drawn.
     head: f32,
     reader: access::Reader,
+}
+
+impl Side {
+    /// The one that the core has now. `None`: another text opens with the next turn of the loop.
+    fn now(core: &AppCore) -> Option<Side> {
+        Some(Side {
+            of: core.text_page_of()?,
+            page: core.text_page_number(),
+            source: core.text_shows_source(),
+        })
+    }
 }
 
 /// A file, and which side of it: its page, or what's in it.
@@ -258,9 +273,11 @@ impl TextPage {
             size: (1, 1),
             drawn: None,
             sideways: 0.0,
+            found: None,
             held: None,
             hot: false,
             clicked: None,
+            fingers: false,
             glides: None,
             spread: 1.0,
             said: None,
@@ -301,18 +318,14 @@ impl TextPage {
             };
         }
         // Another text is there now, and opens with the next turn of the loop. What can be drawn until then is the one before it.
-        let Some(of) = core.text_page_of() else {
+        let Some(side) = Side::now(core) else {
             return Followed {
                 shown: was,
                 changed: false,
                 legible: self.legible,
             };
         };
-        let side = Side {
-            of,
-            page: core.text_page_number(),
-            source: core.text_shows_source(),
-        };
+        let of = side.of;
         if self.touched.replace(side) != Some(side) {
             // What somebody began in the one before ends there.
             self.let_go();
@@ -360,7 +373,7 @@ impl TextPage {
                 }
             }
         }
-        let seen = Seen {
+        let mut seen = Seen {
             seq: core.text_seq(),
             page,
             scale: window.scale,
@@ -405,8 +418,11 @@ impl TextPage {
             underline: 1.0,
             plain: false,
         });
-        let place = Place::new(page, window.scale, cell, set, frame.off, self.sideways);
-        self.sideways = place.sideways;
+        let mut place = Place::new(page, window.scale, cell, set, frame.off, self.sideways);
+        if let Some(to) = self.goes_to_found(&frame, &place) {
+            place.sideways = to;
+        }
+        (self.sideways, seen.sideways) = (place.sideways, place.sideways);
         let Some(renderer) = core.renderer.as_ref() else {
             return Followed::default();
         };
@@ -426,6 +442,30 @@ impl TextPage {
             changed: true,
             legible: self.legible,
         }
+    }
+
+    /// How far to the side the page goes for the word that was found. Only once for each one, as somebody may scroll away from it then.
+    fn goes_to_found(&mut self, frame: &Frame, place: &Place) -> Option<f32> {
+        let (line, (from, to)) = frame.lines.iter().find_map(|line| {
+            let here = line.selected.filter(|s| line.found.contains(s))?;
+            Some((line, here))
+        })?;
+        let found = Some((line.row, line.from + from, line.from + to));
+        // What's under somebody's mouse is seen already.
+        if self.found == found || self.held.is_some() {
+            return None;
+        }
+        self.found = found;
+        let font = &mut self.fonts.now()?.font;
+        let parts = row(font, &mut self.lines, line, place.cell).parts(from, to);
+        let begin = parts.iter().map(|p| p.0).reduce(f32::min)?;
+        let end = parts.iter().map(|p| p.1).reduce(f32::max)?;
+        Some(place.sideways_to(begin, end))
+    }
+
+    /// Somebody wants to see what was found, also when it's the one that they have scrolled away from.
+    pub fn finds_again(&mut self) {
+        self.found = None;
     }
 
     /// The same for a Markdown page.
@@ -844,8 +884,8 @@ impl TextPage {
     fn let_go(&mut self) {
         self.cancel();
         self.stop();
-        (self.touched, self.clicked) = (None, None);
-        (self.spread, self.sideways) = (1.0, 0.0);
+        (self.touched, self.clicked, self.found) = (None, None, None);
+        (self.spread, self.sideways, self.fingers) = (1.0, 0.0, false);
     }
 
     /// What a key has asked of a Markdown page, at once.
@@ -902,9 +942,22 @@ impl TextPage {
         Some(next)
     }
 
+    /// The first finger has gone down, on this text or beside it.
+    pub fn finger_down(&mut self) {
+        self.stop();
+        self.fingers = self.is_shown();
+    }
+
+    /// What the fingers do is for this text. They began on it, and it's still there.
+    pub fn has_fingers(&self, core: &AppCore) -> bool {
+        self.fingers && self.touched.is_some() && self.touched == Side::now(core)
+    }
+
     /// A finger has let go of the page while it moved, so many pixels a second.
     pub fn throw(&mut self, x: f32, y: f32, now: Instant) {
-        self.glides = Some(((x, y), now));
+        if self.fingers {
+            self.glides = Some(((x, y), now));
+        }
     }
 
     /// A finger or the mouse is down: it stays where it is.
@@ -1029,7 +1082,10 @@ impl Draws<'_> {
         let end = self.place.left - (2.0 * cell.width).round();
         let begin = (end - row.width).round();
         let colour = self.ink.numbers;
+        // They stay while the text is scrolled sideways, so where that goes out of sight isn't where they do.
+        let clip = std::mem::replace(&mut self.clip, self.place.page);
         self.letters(mesh, &row, (begin, self.place.top(n)), &|_| colour);
+        self.clip = clip;
     }
 
     fn line(&mut self, mesh: &mut Mesh, n: usize, line: &Drawn) {

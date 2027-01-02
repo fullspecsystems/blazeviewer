@@ -37,13 +37,13 @@ pub struct Look {
     pub code: f32,
     pub left: f32,
     pub width: f32,
-    /// The font's number.
-    font: u32,
+    /// The font's number, and whether it joins signs such as `->` in code.
+    font: (u32, bool),
 }
 
 impl Look {
     /// `size`: of the letters, in points.
-    pub fn new(page: Rect, scale: f32, size: f32, font: u32) -> Look {
+    pub fn new(page: Rect, scale: f32, size: f32, font: (u32, bool)) -> Look {
         let size = (size * scale).round().max(1.0);
         let room = page.width() - 2.0 * AROUND.0 * scale;
         let width = room.min(WIDEST * size).max(4.0 * size).round();
@@ -97,6 +97,7 @@ impl Look {
             line: line.round(),
             width: 0.0,
             side: Side::Begin,
+            ligatures: self.font.1,
         }
     }
 

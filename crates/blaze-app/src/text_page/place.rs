@@ -143,6 +143,23 @@ impl Place {
         self.left - self.sideways
     }
 
+    /// How far to the side the page has to be for somebody to see what's between these two places of a line. It stays where it is if that's
+    /// seen already, and the beginning of the lines is best.
+    pub fn sideways_to(&self, from: f32, to: f32) -> f32 {
+        let end = self.page.right() - SPACE.x * self.scale;
+        let begin = self.begin();
+        if begin + from >= self.left && begin + to <= end {
+            return self.sideways;
+        }
+        let room = (end - self.left).max(1.0);
+        if to <= room {
+            return 0.0;
+        }
+        let some_before = from - room / 3.0;
+        let way = some_before.max(to - room).min(from);
+        way.clamp(0.0, self.most_sideways).round()
+    }
+
     /// The line at this height, and which of `lines` it is. Above the text it's before the first, and below it after the last.
     pub fn line_at(&self, y: f32, lines: usize) -> Result<usize, bool> {
         let n = ((y - self.first) / self.cell.height).floor();
@@ -339,6 +356,36 @@ mod tests {
         assert_eq!(most(page(), 80, false), 0.0, "it fits");
         assert_eq!(most(page(), 120, false), 0.0, "so does a wider one");
         assert_eq!(most(page(), 200, false), 56.0 + 3000.0 + 56.0 - 2400.0);
+    }
+
+    /// What was found in a long line is brought into sight, with something before it, and no farther than it has to be (Codex, 2027-01-01).
+    #[test]
+    fn a_place_far_to_the_right_is_brought_into_sight() {
+        let set = Set {
+            margin: 5,
+            widest: 1000,
+            ..Set::default()
+        };
+        let at = |sideways| Place::new(page(), 2.0, CELL, set, 0.0, sideways);
+        // The text begins at 91, and there's room for 2253 pixels of it.
+        assert_eq!(at(0.0).sideways_to(100.0, 200.0), 0.0, "it's seen");
+        assert_eq!(at(50.0).sideways_to(100.0, 200.0), 50.0, "it still is");
+        assert_eq!(at(900.0).sideways_to(100.0, 200.0), 0.0);
+        let far = at(0.0).sideways_to(6000.0, 6090.0);
+        assert_eq!(far, 6000.0 - 751.0);
+        assert_eq!(at(far).sideways_to(6000.0, 6090.0), far);
+        assert_eq!(at(far).sideways_to(6500.0, 6590.0), far, "the next one");
+        // What's longer than the page is seen from its beginning on.
+        assert_eq!(at(0.0).sideways_to(3000.0, 9000.0), 3000.0);
+        let most = at(0.0).most_sideways;
+        assert_eq!(at(0.0).sideways_to(14_990.0, 15_000.0), most);
+        let wrapped = Set {
+            wraps: true,
+            widest: 100,
+            ..set
+        };
+        let still = Place::new(page(), 2.0, CELL, wrapped, 0.0, 0.0);
+        assert_eq!(still.sideways_to(2400.0, 2500.0), 0.0);
     }
 
     /// Line numbers stay, and without them nothing is cut before the window's edge.
