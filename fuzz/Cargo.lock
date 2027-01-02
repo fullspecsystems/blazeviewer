@@ -249,6 +249,7 @@ dependencies = [
  "blaze-decode",
  "blaze-mesh",
  "blaze-pattern",
+ "blaze-pict",
  "blaze-source",
  "blaze-tags",
  "libfuzzer-sys",
@@ -298,6 +299,10 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
 ]
+
+[[package]]
+name = "blaze-pict"
+version = "0.1.0"
 
 [[package]]
 name = "blaze-source"
