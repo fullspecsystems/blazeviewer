@@ -19,12 +19,15 @@ struct FileSides: Equatable {
     let now: Side
     /// The preview is a picture, and not a page.
     let picture: Bool
+    /// A RAW photo: the camera's picture, and the one that Blaze develops (task #459).
+    let raw: Bool
 
     /// The core's number for them. 0: the file has only one side, which is no reason for a switch.
     init?(_ number: UInt8) {
         guard let now = Side(rawValue: number >> 4) else { return nil }
         self.now = now
         picture = number & 4 != 0
+        raw = number & 8 != 0
         all = [number & 1 != 0 ? .preview : nil, number & 2 != 0 ? .formatted : nil, .source].compactMap { $0 }
     }
 
@@ -32,7 +35,7 @@ struct FileSides: Equatable {
         switch side {
         case .preview: "Preview"
         case .formatted: "Formatted"
-        case .source: "Source"
+        case .source: raw ? "RAW" : "Source"
         }
     }
 
@@ -40,7 +43,7 @@ struct FileSides: Equatable {
         switch side {
         case .preview: picture ? "photo" : "doc.richtext"
         case .formatted: "list.bullet.indent"
-        case .source: "chevron.left.forwardslash.chevron.right"
+        case .source: raw ? "camera.aperture" : "chevron.left.forwardslash.chevron.right"
         }
     }
 }
@@ -122,8 +125,8 @@ struct SourceSwitchLayer: View {
         }
     }
 
-    /// Whether it's there without the pointer: it has room of its own. Also while the text is still on its way.
-    static func stays(_ sides: FileSides, text: Bool) -> Bool { sides.now != .preview || text }
+    /// Whether it's there without the pointer: it has room of its own. Also while the text is still on its way. Both sides of a RAW photo are pictures.
+    static func stays(_ sides: FileSides, text: Bool) -> Bool { !sides.raw && (sides.now != .preview || text) }
 
     /// How wide the window has to be for the switch in the middle and Find in the corner.
     static func besideFind(_ sides: FileSides?) -> CGFloat { sides?.all.count == 3 ? 1340 : 1100 }

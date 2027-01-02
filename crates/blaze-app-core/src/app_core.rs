@@ -460,6 +460,15 @@ pub struct ZoomInertia {
     pub last: Option<Instant>,
 }
 
+/// RAW photos have two pictures (task #459).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RawPhotos {
+    /// Those that were decoded before this look generation show the other one.
+    pub stills: u64,
+    /// Somebody knows that Blaze can't develop all of them. Once is enough for each time that they're wanted.
+    pub told: bool,
+}
+
 pub struct AppCore {
     /// The injected wall-clock "now" for this event/tick — **the core never calls
     /// `Instant::now()`** (NS0 5.5 / Phase 0.3). The shell stamps it at each event-loop entry
@@ -1049,6 +1058,7 @@ pub struct AppCore {
     pub text_view: crate::app_core_impl::text_file::TextViewing,
     /// The piece of scene art on the screen (task #173, phase 7).
     pub scene_art: crate::scene_art::State,
+    pub raw: RawPhotos,
     /// Whether what's in the viewer is still in its folder, asked when Blaze comes to the front.
     pub still_there: crate::app_core_impl::still_there::StillThere,
     /// The in-flight tree-io worker (the settled `read_dir` derivation, or a Go

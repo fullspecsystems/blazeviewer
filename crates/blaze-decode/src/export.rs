@@ -203,7 +203,7 @@ fn export_named_inner(
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
     if crate::raw::is_raw_extension(&ext) {
-        let img = crate::RawPreviewDecoder.decode(&full_res(bytes))?;
+        let img = crate::RawDecoder(&ext).decode(&full_res(bytes))?;
         return Ok(from_decoded(img, "raw"));
     }
     if ext == "pdf" {

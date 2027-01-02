@@ -364,7 +364,10 @@ pub use mf_video::{decode_live_motion, decode_live_motion_streaming};
 #[cfg(windows)]
 pub use mf_video_producer::run_video_producer;
 pub use psd::PsdDecoder;
-pub use raw::{is_raw_extension, RawPreviewDecoder};
+pub use raw::{
+    develop_ourselves, force_raw_look, is_raw_extension, raw_look, set_raw_look, RawDecoder,
+    RawLook, RAW_PREVIEW,
+};
 pub use svg::SvgDecoder;
 pub use tracks::{
     AudioFormat, AvGroup, MediaBackend, MediaTrack, MediaTrackCatalog, SidecarOrigin,
@@ -935,7 +938,7 @@ fn decode_named_bytes_inner(
     // or arbitrary text by a magic sniff, so route them by extension; everything
     // else sniffs by content.
     if raw::is_raw_extension(&ext) {
-        return RawPreviewDecoder.decode(&req);
+        return RawDecoder(&ext).decode(&req);
     }
     if ext == "pdf" {
         return pdf::decode(bytes, fit);

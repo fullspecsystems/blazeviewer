@@ -18,7 +18,7 @@
 //! **extended-linear-sRGB** float context. HLG uses the same BT.2100
 //! conversion as the video and PNG paths.
 
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void, CStr};
 
 use crate::isobmff::{colr_transfer, is_hdr_transfer, isobmff_brand};
 use crate::{common, ColorTransform, DecodeError, DecodeRequest, DecodedImage, ImageDecoder};
@@ -70,7 +70,25 @@ pub(crate) fn decode_sdr_p3(
     req: &DecodeRequest,
     codec: &'static str,
 ) -> Result<DecodedImage, DecodeError> {
-    let (rgba, w, h, orient) = unsafe { imageio_decode_rgba8_p3(req.bytes) }
+    decode_sdr_p3_as(req, codec, None)
+}
+
+/// A RAW photo, developed by the system (#250). `kind` is its type's identifier: most are TIFFs on the outside, and without a hint the system takes one for that and hands
+/// over its thumbnail.
+pub(crate) fn develop_raw(
+    req: &DecodeRequest,
+    codec: &'static str,
+    kind: &CStr,
+) -> Result<DecodedImage, DecodeError> {
+    decode_sdr_p3_as(req, codec, Some(kind))
+}
+
+fn decode_sdr_p3_as(
+    req: &DecodeRequest,
+    codec: &'static str,
+    kind: Option<&CStr>,
+) -> Result<DecodedImage, DecodeError> {
+    let (rgba, w, h, orient) = unsafe { imageio_decode_rgba8_p3(req.bytes, kind) }
         .ok_or_else(|| DecodeError::Corrupt("Image I/O: decode failed".into()))?;
     let mut img = common::finalize_oriented(rgba, w, h, orient, codec, req.fit, false)?;
     img.color = ColorTransform::from_cicp(12, 13, 0, true);
@@ -122,12 +140,28 @@ const CF_NUMBER_FLOAT64_TYPE: isize = 6;
 extern "C" {
     fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, length: isize) -> CFDataRef;
     fn CFRelease(cf: CFTypeRef);
+    fn CFStringCreateWithCString(
+        allocator: CFTypeRef,
+        text: *const c_char,
+        encoding: u32,
+    ) -> CFStringRef;
+    fn CFDictionaryCreate(
+        allocator: CFTypeRef,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        count: isize,
+        key_calls: *const c_void,
+        value_calls: *const c_void,
+    ) -> CFDictionaryRef;
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFDictionaryGetValue(dict: CFDictionaryRef, key: *const c_void) -> *const c_void;
     fn CFNumberGetValue(number: *const c_void, the_type: isize, value: *mut c_void) -> bool;
 }
 
 #[link(name = "ImageIO", kind = "framework")]
 extern "C" {
+    static kCGImageSourceTypeIdentifierHint: CFStringRef;
     static kCGImagePropertyOrientation: CFStringRef;
     static kCGImagePropertyPixelWidth: CFStringRef;
     static kCGImagePropertyPixelHeight: CFStringRef;
@@ -197,7 +231,8 @@ extern "C" {
 /// transform and EXIF, which `CGImageSourceCreateImageAtIndex` does NOT bake in).
 /// Caller owns the image and must `CGImageRelease` it. `None` if Image I/O can't
 /// open or decode the bytes.
-unsafe fn create_cgimage(bytes: &[u8]) -> Option<(CGImageRef, u32)> {
+/// `kind`: what it is, where the bytes alone mislead ([`develop_raw`]).
+unsafe fn create_cgimage(bytes: &[u8], kind: Option<&CStr>) -> Option<(CGImageRef, u32)> {
     if bytes.is_empty() {
         return None;
     }
@@ -207,7 +242,11 @@ unsafe fn create_cgimage(bytes: &[u8]) -> Option<(CGImageRef, u32)> {
     if data.is_null() {
         return None;
     }
-    let src = CGImageSourceCreateWithData(data, std::ptr::null());
+    let hint = kind.map_or(std::ptr::null(), |kind| hint(kind));
+    let src = CGImageSourceCreateWithData(data, hint);
+    if !hint.is_null() {
+        CFRelease(hint);
+    }
     if src.is_null() {
         CFRelease(data);
         return None;
@@ -220,6 +259,26 @@ unsafe fn create_cgimage(bytes: &[u8]) -> Option<(CGImageRef, u32)> {
         return None;
     }
     Some((img, orientation))
+}
+
+/// Options that say what kind of file it is. Null if they can't be made.
+unsafe fn hint(kind: &CStr) -> CFDictionaryRef {
+    const UTF8: u32 = 0x0800_0100;
+    let kind = CFStringCreateWithCString(std::ptr::null(), kind.as_ptr(), UTF8);
+    if kind.is_null() {
+        return std::ptr::null();
+    }
+    let (keys, values) = ([kCGImageSourceTypeIdentifierHint], [kind]);
+    let made = CFDictionaryCreate(
+        std::ptr::null(),
+        keys.as_ptr(),
+        values.as_ptr(),
+        1,
+        &raw const kCFTypeDictionaryKeyCallBacks,
+        &raw const kCFTypeDictionaryValueCallBacks,
+    );
+    CFRelease(kind);
+    made
 }
 
 /// Read `kCGImagePropertyOrientation` (1..=8) from the source's metadata; 1 (upright)
@@ -358,8 +417,11 @@ pub(crate) unsafe fn draw_p3(
 
 /// Decode to **Display-P3 8-bit RGBA** (top-down), plus the source orientation.
 /// Returns `None` on any failure. `unsafe` because it drives CoreGraphics.
-unsafe fn imageio_decode_rgba8_p3(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32, u32)> {
-    let (img, orientation) = create_cgimage(bytes)?;
+unsafe fn imageio_decode_rgba8_p3(
+    bytes: &[u8],
+    kind: Option<&CStr>,
+) -> Option<(Vec<u8>, u32, u32, u32)> {
+    let (img, orientation) = create_cgimage(bytes, kind)?;
     let result = draw_cgimage_p3(img).map(|(buf, w, h)| (buf, w, h, orientation));
     CGImageRelease(img);
     result
@@ -371,7 +433,7 @@ unsafe fn imageio_decode_rgba8_p3(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32, u3
 /// Keep HLG encoded through the draw and apply the shared luminance gain.
 /// `unsafe` because it drives CoreGraphics.
 unsafe fn imageio_decode_hdr(bytes: &[u8]) -> Option<(Vec<f32>, u32, u32, u32)> {
-    let (img, orientation) = create_cgimage(bytes)?;
+    let (img, orientation) = create_cgimage(bytes, None)?;
     let result = (|| {
         let w = CGImageGetWidth(img);
         let h = CGImageGetHeight(img);
@@ -627,7 +689,7 @@ fn drop_x(samples: blaze_encode::Samples) -> blaze_encode::Samples {
 
 unsafe fn export_draw(bytes: &[u8]) -> Option<ExportDraw> {
     use blaze_encode::Channels;
-    let (img, orientation) = create_cgimage(bytes)?;
+    let (img, orientation) = create_cgimage(bytes, None)?;
     let result = (|| {
         let w = CGImageGetWidth(img);
         let h = CGImageGetHeight(img);

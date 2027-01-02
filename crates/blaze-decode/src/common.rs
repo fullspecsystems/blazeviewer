@@ -58,16 +58,14 @@ pub fn exif_orientation(bytes: &[u8]) -> u32 {
 /// returns 1 and the photo shows sideways. `fields()` yields primary IFD first, so
 /// the first Orientation found is the most authoritative.
 pub(crate) fn read_orientation(bytes: &[u8]) -> u32 {
-    if let Some(exif) = read_exif(bytes) {
-        for field in exif.fields() {
-            if field.tag == exif::Tag::Orientation {
-                if let Some(v) = field.value.get_uint(0) {
-                    return v;
-                }
-            }
-        }
-    }
-    1
+    orientation_said(bytes).unwrap_or(1)
+}
+
+/// The same, or `None` if the file doesn't say it.
+pub(crate) fn orientation_said(bytes: &[u8]) -> Option<u32> {
+    let exif = read_exif(bytes)?;
+    let mut all = exif.fields().filter(|f| f.tag == exif::Tag::Orientation);
+    all.find_map(|f| f.value.get_uint(0))
 }
 
 /// Turn a freshly decoded full-res RGBA8 buffer into a `DecodedImage`: apply EXIF

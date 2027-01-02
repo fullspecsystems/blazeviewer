@@ -1763,10 +1763,10 @@
         "id": 250,
         "title": "Mac: open RAW photos with Apple's own RAW support",
         "description": "Use the system's RAW decoder on Mac, which knows many more cameras than our libraries (about 2018 and older). On Windows and Linux, say plainly when what's on screen is the preview stored in the file.",
-        "status": "pending",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
-        "details": "Owner decision 2026-12-22: Mac first, honest labels elsewhere, decide the rest once real users ask. Not part of 0.9.1. Keep the embedded preview for browsing and use the system decoder (CIRAWFilter or ImageIO) when parked, for zoom and 1:1, on a worker with the RAM budget. Canon and Fuji portraits lie sideways until the full decode lands: fix the preview's orientation on every platform with this. **JD, 2027-01-01 (through Rach): in 0.13 if it ends up being fairly small, and otherwise it keeps its place.** The sideways Canon and Fuji portraits are mended with #459 in any case.",
+        "details": "Owner decision 2026-12-22: Mac first, honest labels elsewhere, decide the rest once real users ask. Not part of 0.9.1. Keep the embedded preview for browsing and use the system decoder (CIRAWFilter or ImageIO) when parked, for zoom and 1:1, on a worker with the RAM budget. Canon and Fuji portraits lie sideways until the full decode lands: fix the preview's orientation on every platform with this. **JD, 2027-01-01 (through Rach): in 0.13 if it ends up being fairly small, and otherwise it keeps its place.** The sideways Canon and Fuji portraits are mended with #459 in any case. **Built on 2027-01-01,** and small: Image I/O develops a RAW by itself once it's told the file's type (`imageio::develop_raw`). Checked on a Sony a7 III, Nikon, Fuji X100VI, Canon R50, iPhone 12 Pro and DJI. For the other systems, imagepipe's white is corrected and its curve is lighter (`raw.rs`), from Rachula's work. Average distance from the camera's own picture (Delta E 1976): Sony 11.8 before, 2.3 on the Mac and 4.1 elsewhere. Canon portraits are turned by the tag in `CMT1`, Fuji's by the preview's own.",
         "testStrategy": "One file each from a recent Canon, Nikon, Sony, Fuji and iPhone ProRAW: right way up at once, sharper on zoom, right dimensions in Details. Compare time to first picture with today. A camera the system doesn't know still shows its preview, labelled."
       },
       {
@@ -3651,10 +3651,10 @@
         "id": 459,
         "title": "RAW photos: a switch between the camera's preview and the developed RAW",
         "description": "JD, 2027-01-01 (through Rach), wanted in 0.13: a RAW opens with the camera's own JPEG, and then our developed version replaces it and often looks clearly worse. A switch like the one of the text view, Preview | RAW, and Blaze remembers which was used last. It starts on Preview, so a photo never gets worse while somebody looks at it, and nothing changes by itself.",
-        "status": "pending",
+        "status": "review",
         "priority": "high",
         "dependencies": [],
-        "details": "`blaze-decode/src/raw.rs`: today a full decode develops the RAW when the largest embedded JPEG is under 4,000 px (`PREVIEW_FULL_MIN`). On Preview that doesn't run at all, which also saves its seconds of work. Three things to settle on purpose: what happens on zooming in when the JPEG is small (Sony's 1,616 px; Rach's advice is to stay on Preview, and the label says what it is), what an export contains, as `export.rs` decodes through the same decoder, and that Canon and Fuji portraits no longer lie sideways (#250), since Preview is what people see first now. A mock-up isn't needed if it's the same switch in the same place. Applying Lightroom's edits from an `.xmp` is out of scope, by JD's decision.",
+        "details": "`blaze-decode/src/raw.rs`: today a full decode develops the RAW when the largest embedded JPEG is under 4,000 px (`PREVIEW_FULL_MIN`). On Preview that doesn't run at all, which also saves its seconds of work. Three things to settle on purpose: what happens on zooming in when the JPEG is small (Sony's 1,616 px; Rach's advice is to stay on Preview, and the label says what it is), what an export contains, as `export.rs` decodes through the same decoder, and that Canon and Fuji portraits no longer lie sideways (#250), since Preview is what people see first now. A mock-up isn't needed if it's the same switch in the same place. Applying Lightroom's edits from an `.xmp` is out of scope, by JD's decision. **Built on 2027-01-01:** `raw_look.rs` in the core and the switch of the text view in both hosts (`Sides::raw`). Preview is the camera's picture from 900 px on and final, so nothing is developed for it. RAW always develops, also where the preview is as large as the sensor. An export, Copy and Describe take the picture that the switch shows, which JD hasn't been asked about yet. A camera that can't be developed is said once. Details calls the camera's picture \"RAW preview\".",
         "testStrategy": "A RAW with a large preview and one with a small one, a portrait from a newer Canon and a Fuji: the right way up at once on every system, no change while somebody looks, and the switch is remembered. On Preview nothing is developed, also not ahead for neighbours. An export says and contains what was decided."
       },
       {
@@ -3666,7 +3666,7 @@
         "dependencies": [
           459
         ],
-        "details": "Other programs have something like it, and their users report that it sometimes fails badly, so it needs a check of its own result and a way back to the plain development. From the idea only: RawTherapee's code is GPL and isn't read for this.",
+        "details": "Other programs have something like it, and their users report that it sometimes fails badly, so it needs a check of its own result and a way back to the plain development. From the idea only: RawTherapee's code is GPL and isn't read for this. Measured by Rach on three files of one camera (Sony a7 III): ours is darker and has a pink cast, and green loses most, for example 146/146/138 in the camera's and 130/118/113 in ours. All alike, so look for a plain cause in how `imagepipe` is used (white balance, exposure, the camera's matrix) before matching anything.",
         "testStrategy": "Mean difference between the JPEG and the matched RAW at the JPEG's size, on a set of cameras, and a file where matching has to give up."
       },
       {

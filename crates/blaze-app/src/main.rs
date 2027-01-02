@@ -1438,6 +1438,7 @@ impl App {
             tree_readers: Default::default(),
             text_view: Default::default(),
             scene_art: Default::default(),
+            raw: Default::default(),
             still_there: Default::default(),
             tree_io: None,
             fs_tree: None,

@@ -243,6 +243,17 @@ impl AnsiArtLook {
     ];
 }
 
+/// Which picture of a RAW photo is shown (task #459): the one that was looked at last, for all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RawLook {
+    /// The one that the camera made and put in the file.
+    #[default]
+    Preview,
+    /// The one that Blaze develops from the sensor's data.
+    Developed,
+}
+
 /// Which backend generates AI image descriptions (task #44). `Auto` (the default)
 /// prefers Apple's on-device Foundation Models when the host reports it available
 /// (macOS 27+, Apple Intelligence on), else falls back to a configured local endpoint;
@@ -581,6 +592,8 @@ pub struct Settings {
     pub text_ligatures: bool,
     /// How ANSI art is drawn: as each file says, or always one way.
     pub ansi_art_look: AnsiArtLook,
+    /// Which picture of a RAW photo was looked at last.
+    pub raw_look: RawLook,
     /// Browse lists all files, and not only those that Blaze can show (the owner, 2026-12-30).
     pub browse_all_files: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -696,6 +709,7 @@ impl Default for Settings {
             text_wrap: AsFits::Automatic,
             text_ligatures: true,
             ansi_art_look: AnsiArtLook::AsFile,
+            raw_look: RawLook::Preview,
             browse_all_files: false,
             browse_sort: String::new(),
             browse_sort_reversed: false,

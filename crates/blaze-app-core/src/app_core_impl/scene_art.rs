@@ -324,17 +324,23 @@ impl AppCore {
         self.browse
             .tiles
             .refresh_where(crate::scene_art::is_art_name);
+        if self.redraw_stills(crate::scene_art::is_art_name) {
+            self.scene_art.stills_look = blaze_decode::look_generation();
+        }
+    }
+
+    /// Draw the pictures anew whose names are like this, in the viewer. Whether it has any.
+    pub(super) fn redraw_stills(&mut self, is_one: fn(&str) -> bool) -> bool {
         let source = Arc::clone(&self.source);
         let is_piece = |item: usize| {
             let kind = || crate::video::item_kind(source.as_ref(), item);
             item < source.len()
-                && crate::scene_art::is_art_name(source.name(item))
+                && is_one(source.name(item))
                 && kind() == crate::video::LibraryItemKind::Image
         };
         if !(0..source.len()).any(is_piece) {
-            return;
+            return false;
         }
-        self.scene_art.stills_look = blaze_decode::look_generation();
         self.pool.cancel_where(is_piece);
         self.pending_uploads.retain(|o| !is_piece(o.key.item));
         let on_screen = self.displayed_item.filter(|&item| is_piece(item));
@@ -357,6 +363,7 @@ impl AppCore {
             }
             None => self.request_prefetch(),
         }
+        true
     }
 
     /// A piece decoded before the look was last chosen: dropped when it arrives, as it may be

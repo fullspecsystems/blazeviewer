@@ -87,6 +87,7 @@ mod playback_speed;
 mod prefs;
 mod quick_sort;
 mod quit;
+mod raw_look;
 mod rename;
 pub mod rename_many;
 mod save_rotation;
@@ -482,6 +483,7 @@ impl AppCore {
             tree_readers: Default::default(),
             text_view: Default::default(),
             scene_art: Default::default(),
+            raw: Default::default(),
             still_there: Default::default(),
             fs_tree: None,
             fs_tree_io: None,
@@ -2044,6 +2046,7 @@ impl AppCore {
         }
         // The tools beside the picture (task #351): what those on screen may begin, and news of them.
         self.tick_tools(blazing);
+        self.tell_if_it_cant_be_developed();
         // Export mode's live preview (task #89 rung 3): ask for one once the screen settles,
         // land it on the GPU, and redraw when the side on screen changes.
         self.tick_export_preview();
@@ -3121,6 +3124,7 @@ impl AppCore {
             if outcome_stale(self.epoch, self.content_gen, &o)
                 || self.model_still_outdated(&o)
                 || self.scene_still_outdated(&o)
+                || self.raw_outdated(&o)
                 || self
                     .pool
                     .obsolete_document_failure(self.source.as_ref(), &o)
@@ -4904,6 +4908,7 @@ impl AppCore {
             !outcome_stale(self.epoch, self.content_gen, o)
                 && !self.model_still_outdated(o)
                 && !self.scene_still_outdated(o)
+                && !self.raw_outdated(o)
                 && !self.left_the_library(o.key.item)
                 && !self.pool.obsolete_document_failure(self.source.as_ref(), o)
         });

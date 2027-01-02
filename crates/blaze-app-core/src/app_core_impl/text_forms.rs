@@ -93,6 +93,8 @@ pub struct Sides {
     pub now: Side,
     /// Its preview is a picture, and not a page.
     pub picture: bool,
+    /// It's a RAW photo (task #459): the preview is the camera's picture, and the source is the one that Blaze develops.
+    pub raw: bool,
 }
 
 /// Where the keys go in a page, which the host scrolls.
@@ -263,8 +265,12 @@ impl AppCore {
                 formatted,
                 now,
                 picture,
+                raw: false,
             })
         };
+        if let Some(raw) = self.raw_sides() {
+            return Some(raw);
+        }
         if self.art_picture_on_screen() {
             return sides(true, false, Side::Preview, true);
         }
@@ -309,6 +315,12 @@ impl AppCore {
         let Some(sides) = self.text_sides().filter(|s| s.now != side) else {
             return;
         };
+        if sides.raw {
+            return self.show_raw_as(match side {
+                Side::Preview => crate::settings::RawLook::Preview,
+                _ => crate::settings::RawLook::Developed,
+            });
+        }
         if self.drawing_on_screen().is_none() {
             // The other one is still being made, and somebody wants the source after all.
             let making = self.open_text().is_some_and(|o| o.making.is_some());
@@ -420,6 +432,12 @@ impl AppCore {
 
     /// View > Text > Show Source. The next file of this kind opens in the same way, until Blaze quits.
     pub(super) fn toggle_text_source(&mut self) {
+        if let Some(raw) = self.raw_sides() {
+            return self.show_side(match raw.now {
+                Side::Preview => Side::Source,
+                _ => Side::Preview,
+            });
+        }
         // The picture of a text with colour codes goes back to its text, and the next one opens as text.
         if self.art_picture_on_screen() {
             self.text_view.opens.art = Some(false);

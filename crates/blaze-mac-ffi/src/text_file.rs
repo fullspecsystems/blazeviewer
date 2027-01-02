@@ -302,7 +302,8 @@ impl AppCoreHandle {
                 Side::Formatted => 2,
                 Side::Source => 3,
             };
-            u8::from(s.preview) | u8::from(s.formatted) << 1 | u8::from(s.picture) << 2 | now << 4
+            let what = u8::from(s.picture) << 2 | u8::from(s.raw) << 3;
+            u8::from(s.preview) | u8::from(s.formatted) << 1 | what | now << 4
         })
     }
 

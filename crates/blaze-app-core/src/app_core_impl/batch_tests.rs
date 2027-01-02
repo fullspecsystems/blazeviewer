@@ -22,7 +22,10 @@ pub(in crate::app_core_impl) struct Rig {
 /// `names` open as a deck, the first one on screen. Slot 1 moves to "keepers", slot 2 copies to
 /// "prints".
 pub(in crate::app_core_impl) fn rig(test: &str, names: &[&str]) -> Rig {
-    let dir = std::env::temp_dir().join(format!("blaze_batch_{test}_{}", std::process::id()));
+    // Two tests with one name ran side by side, and one took the other's files away (2027-01-01).
+    static RIGS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = RIGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("blaze_batch_{test}_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let photos = dir.join("photos");
     std::fs::create_dir_all(&photos).unwrap();

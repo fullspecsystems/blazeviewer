@@ -85,6 +85,8 @@ pub enum Icon {
     File,
     /// Settings ▸ Text tab (matches SF `doc.plaintext`).
     FileLines,
+    /// The picture that's developed from a RAW photo (SF has `camera.aperture`, and Free has no such one).
+    Camera,
     /// A file's source (matches SF `chevron.left.forwardslash.chevron.right`).
     Code,
     /// A text in tidy, indented lines (matches SF `list.bullet.indent`).
@@ -220,6 +222,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Check => glyph!("check"),
         Icon::File => glyph!("file"),
         Icon::FileLines => glyph!("file-lines"),
+        Icon::Camera => glyph!("camera"),
         Icon::Code => glyph!("code"),
         Icon::Indented => glyph!("bars-staggered"),
         Icon::Play => glyph!("play"),
@@ -529,6 +532,7 @@ mod tests {
             Icon::Keyboard,
             Icon::File,
             Icon::FileLines,
+            Icon::Camera,
             Icon::Code,
             Icon::Indented,
             Icon::Play,

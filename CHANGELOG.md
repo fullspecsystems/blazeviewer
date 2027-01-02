@@ -27,6 +27,9 @@ with any pre-release suffix carried only by the tag.
 - **What does this file say?** Press D on a text file for a short summary by the same AI model that describes photos. It's only
   made when you ask, even if photos are described automatically, and nothing of it is saved. For a long file it's about the
   beginning.
+- **RAW photos: the camera's picture, or the developed one.** A switch at the top, like the one for Preview and Source, goes
+  between them, and Blaze remembers which you used last. It starts with the camera's own picture, which no longer changes while
+  you look at it. Option-Command-U, or Ctrl+U on Windows and Linux, does the same.
 - **Captions.** When a picture has a text file with the same name, such as 0001.txt beside 0001.png, the Text tab shows
   it above the text found in the picture.
 - **FILE_ID.DIZ.** The card of an old ZIP shows the small picture made of text that came in it.
@@ -53,6 +56,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Developed RAW photos look much closer to the camera's own pictures. They were too dark and had a pink tint.
+- Mac: RAW photos from newer cameras can be developed, with the system's own RAW support.
+- RAW portraits from newer Canon and Fuji cameras stand upright.
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.

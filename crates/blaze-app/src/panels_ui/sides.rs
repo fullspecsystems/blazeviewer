@@ -27,8 +27,13 @@ impl SideSwitch {
             preview,
             formatted,
             picture,
+            raw,
             ..
         } = self.sides;
+        let (source, its) = match raw {
+            true => ("RAW", Icon::Camera),
+            false => ("Source", Icon::Code),
+        };
         let sign = if picture {
             Icon::Image
         } else {
@@ -37,7 +42,7 @@ impl SideSwitch {
         [
             preview.then_some((Side::Preview, "Preview", sign)),
             formatted.then_some((Side::Formatted, "Formatted", Icon::Indented)),
-            Some((Side::Source, "Source", Icon::Code)),
+            Some((Side::Source, source, its)),
         ]
         .into_iter()
         .flatten()
@@ -136,9 +141,9 @@ pub(super) fn switch(
     );
 }
 
-/// Whether the switch is there without the pointer, as it has room of its own. Also while the text is still on its way.
+/// Whether the switch is there without the pointer, as it has room of its own. Also while the text is still on its way. Both sides of a RAW photo are pictures.
 pub fn stays(sides: &Sides, text: bool) -> bool {
-    sides.now != Side::Preview || text
+    !sides.raw && (sides.now != Side::Preview || text)
 }
 
 /// When the pointer was last moved near the switch's place, and whether it's on the switch.
@@ -184,6 +189,7 @@ mod tests {
             formatted,
             now,
             picture,
+            raw: false,
         };
         SideSwitch {
             sides,
@@ -213,6 +219,27 @@ mod tests {
         let text = switch_of(true, true, Side::Source, true);
         let back = text.tip(Side::Preview, "Preview");
         assert_eq!(back, "Show Preview (Ctrl+U)");
+    }
+
+    /// A RAW photo has the camera's picture and the developed one (task #459). Neither has room for the switch beside it, so it goes with the pointer.
+    #[test]
+    fn a_raw_photo_has_its_own_words() {
+        for now in [Side::Preview, Side::Source] {
+            let mut photo = switch_of(true, false, now, true);
+            photo.sides.raw = true;
+            let labels: Vec<_> = photo.each().iter().map(|s| s.label).collect();
+            assert_eq!(labels, ["Preview", "RAW"]);
+            assert!(!stays(&photo.sides, false));
+            let (there, other) = match now {
+                Side::Preview => ("Preview", (Side::Source, "RAW")),
+                _ => ("RAW", (Side::Preview, "Preview")),
+            };
+            assert_eq!(
+                photo.tip(other.0, other.1),
+                format!("Show {} (Ctrl+U)", other.1)
+            );
+            assert_eq!(photo.tip(now, there), "");
+        }
     }
 
     /// In the middle of the picture, and only as far beside that as a panel makes it go. Beside the field for words it goes when there's no room for both.
