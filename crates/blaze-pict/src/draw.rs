@@ -235,9 +235,22 @@ pub(crate) fn line(
     Some(())
 }
 
+/// What a polygon hands over, row by row.
+pub(crate) enum Piece {
+    /// A row is gone through, and this is what finding its spans costs: each side in the row, and the sorting of where
+    /// they cross it. A file can put thousands of sides into every row while next to nothing of them shows.
+    Row(u64),
+    /// A span: its row, its first column and the one after its last.
+    Span(i32, i32, i32),
+}
+
 /// The inside of a polygon, by the rule that a point is inside when a line from it crosses the outline an odd number of
-/// times. The outline closes itself.
-pub(crate) fn polygon(points: &[(i32, i32)], seen: &Rect, sink: Sink) -> Option<()> {
+/// times. The outline closes itself. `None` from the sink stops the drawing.
+pub(crate) fn polygon(
+    points: &[(i32, i32)],
+    seen: &Rect,
+    sink: &mut dyn FnMut(Piece) -> Option<()>,
+) -> Option<()> {
     if points.len() < 3 {
         return Some(());
     }
@@ -267,6 +280,11 @@ pub(crate) fn polygon(points: &[(i32, i32)], seen: &Rect, sink: Sink) -> Option<
             next += 1;
         }
         live.retain(|&side| sides[side].1 > y);
+        // Sorting `n` crossings takes about `n` times the digits of `n`.
+        let n = live.len() as u64;
+        sink(Piece::Row(
+            n * (1 + u64::from(u64::BITS - n.leading_zeros())),
+        ))?;
         crossings.clear();
         let middle = f64::from(y) + 0.5;
         crossings.extend(live.iter().map(|&side| {
@@ -276,11 +294,11 @@ pub(crate) fn polygon(points: &[(i32, i32)], seen: &Rect, sink: Sink) -> Option<
         crossings.sort_unstable_by(f64::total_cmp);
         // Every pair is handed over, also one beside what can show: whoever takes them counts them.
         for pair in crossings.chunks_exact(2) {
-            sink(
+            sink(Piece::Span(
                 y,
                 (pair[0] - 0.5).ceil() as i32,
                 (pair[1] - 0.5).ceil() as i32,
-            )?;
+            ))?;
         }
     }
     Some(())

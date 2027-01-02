@@ -1757,6 +1757,48 @@ fn real_files_survive_damage() {
     );
 }
 
+/// A polygon's row costs what sorting its crossings costs, whatever shows of it. A zigzag of thousands of points from
+/// the top to the bottom and back has every side in every row: 50 of 16,000 points over a picture of 8,000 rows took
+/// ten seconds, as only the slivers they paint were counted (found by the attack tests, 2027-01-02).
+#[test]
+fn a_polygons_rows_cost_what_sorting_them_costs() {
+    let zigzag = |points: usize, across: i16, down: i16| {
+        let mut data = ((10 + points * 4) as u16).to_be_bytes().to_vec();
+        data.extend(rect(0, 0, down, across));
+        for n in 0..points {
+            let x = (n * across as usize / points) as i16;
+            data.extend(point(x, if n % 2 == 0 { 0 } else { down }));
+        }
+        data
+    };
+    // Two thousand sides in each of 400 rows.
+    let bytes = Pict::new(1, [0, 0, 400, 2000], true)
+        .op(0x71, &zigzag(2000, 2000, 400))
+        .end();
+    let limits = Limits {
+        max_work: 2_000_000,
+        ..Limits::default()
+    };
+    let p = read(&bytes, &limits, &mut no_decoder()).unwrap();
+    assert!(p.notes.cut_short, "{:?}", p.notes);
+    // Its first rows are drawn, and its last aren't.
+    let row_has_ink = |y: u32| (0..p.width).any(|x| pixel(&p, x, y) == BLACK);
+    assert!(row_has_ink(2) && !row_has_ink(p.height - 3));
+    // The same room is plenty for polygons of a few sides over all the rows: what they cost is what they paint.
+    let mut many = Pict::new(1, [0, 0, 400, 2000], true);
+    for n in 0..40i16 {
+        let mut star = 26u16.to_be_bytes().to_vec();
+        star.extend(rect(0, 0, 400, 2000));
+        for (x, y) in [(n, 0), (n + 40, 390), (n + 80, 10), (n + 120, 399)] {
+            star.extend(point(x, y));
+        }
+        many = many.op(0x71, &star);
+    }
+    let p = read(&many.end(), &limits, &mut no_decoder()).unwrap();
+    assert!(!p.notes.cut_short, "{:?}", p.notes);
+    assert_eq!(p.notes.drawn_shapes, 40);
+}
+
 /// A run of text costs what its letters' picture has, whether it shows or not. The host has drawn it by then, and that
 /// work is the file's doing: thousands of runs of huge letters beside the picture cost nothing, as only what shows was
 /// counted (found while repairing what the attack tests found, 2027-01-02).

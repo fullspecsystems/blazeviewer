@@ -1033,8 +1033,9 @@ impl<'l, 'd> Walk<'l, 'd> {
                                 bottom,
                                 ..Rect::default()
                             }))?;
-                            draw::polygon(&port.polygon, seen, &mut |y, a, b| {
-                                brush.span(&paint, y, a, b)
+                            draw::polygon(&port.polygon, seen, &mut |piece| match piece {
+                                draw::Piece::Row(cost) => brush.charge(cost),
+                                draw::Piece::Span(y, a, b) => brush.span(&paint, y, a, b),
                             })
                         }
                     }
