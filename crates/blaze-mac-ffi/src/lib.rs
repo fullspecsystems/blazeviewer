@@ -8699,6 +8699,9 @@ mod ffi {
         fn book_has_picture(&mut self, link: &str) -> u8;
         fn book_picture(&mut self, link: &str) -> Vec<u8>;
         fn book_turn(&mut self, on: bool) -> bool;
+        // The pieces of the line at the end of a book's page: what a part is called, and a click on it. Counted from 0.
+        fn book_part_says(&self, part: u32) -> String;
+        fn book_go_to(&mut self, part: u32);
         // The book's page is a photo, and these are the arrows and the line below it, as JSON. "": it isn't.
         fn book_photo_ways(&self) -> String;
         fn page_begins(&self) -> i64;

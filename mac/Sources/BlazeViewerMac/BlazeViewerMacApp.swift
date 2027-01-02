@@ -485,7 +485,7 @@ struct ContentView: View {
             }
             .overlay(alignment: .bottom) {
                 if let ways = model.bookWays {
-                    BookBar(ways: ways, page: model.videoLetterboxCGColor) { model.turnBook($0) }
+                    BookBar(ways: ways, page: model.videoLetterboxCGColor, model: model)
                         .frame(maxWidth: 520)
                         .frame(height: BookWays.height)
                         .padding(.horizontal, 28)
@@ -501,7 +501,7 @@ struct ContentView: View {
             .overlay(alignment: .topTrailing) {
                 if model.textVisible, model.textFinder.shown {
                     TextFinderView(finder: model.textFinder) { model.closeTextFinder() }
-                        .padding(.top, model.glassTopInsetPoints + edge)
+                        .padding(.top, model.controlsTop + edge)
                         // Left of Details, if that's there.
                         .padding(.trailing, selectedSignInset)
                         .ignoresSafeArea()

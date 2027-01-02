@@ -787,9 +787,9 @@ import XCTest
         let over = { (view: NSView) in text.cursor(at: text.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), from: view)) }
         XCTAssertEqual(over(ways.next), .pointingHand)
         XCTAssertEqual(over(ways.back), .arrow, "it leads nowhere")
-        XCTAssertEqual(over(ways), .arrow)
+        XCTAssertEqual(over(ways), .pointingHand, "each piece of the line leads to its part")
         XCTAssertNil(text.cursor(at: NSPoint(x: 100, y: 30)), "over words it's the text view's own")
-        XCTAssertEqual(ways.accessibilityLabel()?.hasSuffix("Part 1 of \(ways.what?.parts ?? 0)"), true)
+        XCTAssertEqual(ways.accessibilityValue() as? String, "Part 1 of \(ways.what?.parts ?? 0)")
         // A narrow window has a narrow line, and it's still at the end.
         page.frame.size.width = 380
         page.layoutSubtreeIfNeeded()
@@ -851,6 +851,49 @@ import XCTest
             let ink = BookBar.ink(on: CGColor(srgbRed: page, green: page, blue: page, alpha: 1))
             XCTAssertEqual(ink.whiteComponent, white ? 1 : 0, "\(page)")
         }
+    }
+
+    /// A click on a piece of the line goes to its part, and its name shows before that.
+    func testThePiecesOfTheLineLeadToTheirParts() throws {
+        let ways = BookWays()
+        ways.frame = CGRect(x: 0, y: 0, width: 520, height: BookWays.height)
+        ways.says = { "\($0 + 1). A name" }
+        for (parts, x, part) in [(12, 62, 0), (12, 64 + 33 * 4, 4), (12, 457, 11), (400, 62, 0), (400, 62 + 198, 200), (400, 457, 399)] as [(Int, CGFloat, Int)] {
+            ways.show(.init(title: "Here", part: 3, parts: parts, back: true, next: true), ink: .black)
+            for y in [38, 28, 48] as [CGFloat] { XCTAssertEqual(ways.part(at: NSPoint(x: x, y: y)) ?? -1, part, accuracy: 1, "\(x) \(y) of \(parts)") }
+            XCTAssertNil(ways.part(at: NSPoint(x: x, y: 20)), "the name is above it")
+            XCTAssertEqual(ways.cursor(at: NSPoint(x: x, y: 38)), .pointingHand)
+        }
+        XCTAssertEqual(ways.cursor(at: NSPoint(x: 260, y: 20)), .arrow)
+        ways.points(at: NSPoint(x: 460, y: 38))
+        XCTAssertEqual(ways.near, 399)
+        let words = { ways.subviews.compactMap { ($0 as? NSTextField)?.stringValue } }
+        XCTAssertTrue(words().contains("400. A name"))
+        ways.points(at: nil)
+        XCTAssertTrue(words().contains("Here"))
+        XCTAssertEqual(ways.accessibilityValue() as? String, "Part 3 of 400")
+        var went: [Bool] = []
+        ways.turn = { went.append($0) }
+        XCTAssertTrue(ways.accessibilityPerformIncrement() && ways.accessibilityPerformDecrement())
+        XCTAssertEqual(went, [true, false])
+        // In a book it's really another part.
+        let page = try book("everything")
+        let number = core.text_page_number()
+        XCTAssertEqual(page.ways?.says(1).hasPrefix("2. "), true, page.ways?.says(1) ?? "")
+        page.ways?.go(1)
+        try turned(page, from: number)
+        XCTAssertEqual(page.ways?.what?.part, 2)
+    }
+
+    /// A MacBook's notch covers the first line of a text in quick full screen, and nowhere else.
+    func testATextBeginsBelowTheNotch() {
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let notch = { CoreModel.notch(fullscreen: $0, window: $1, screen: screen, safe: $2) }
+        XCTAssertEqual(notch(true, screen, 32), 32)
+        XCTAssertEqual(notch(true, screen, 0), 0, "a screen without one")
+        XCTAssertEqual(notch(false, screen, 32), 0, "the system's own full screen begins below it")
+        XCTAssertEqual(notch(true, CGRect(x: 0, y: 0, width: 1470, height: 924), 32), 0)
+        XCTAssertEqual(CoreModel.notch(fullscreen: true, window: screen, screen: nil, safe: 32), 0)
     }
 
     func testTheLineBetweenTheArrows() {

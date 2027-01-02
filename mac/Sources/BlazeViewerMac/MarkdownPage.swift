@@ -245,6 +245,11 @@ struct MarkdownPage: NSViewRepresentable {
                 _ = self?.source.core.book_turn(on)
                 self?.source.kick()
             }
+            ways.go = { [weak self] part in
+                self?.source.core.book_go_to(UInt32(part))
+                self?.source.kick()
+            }
+            ways.says = { [weak self] in self?.source.core.book_part_says(UInt32($0)).toString() ?? "" }
             text.addSubview(ways)
             self.ways = ways
         }

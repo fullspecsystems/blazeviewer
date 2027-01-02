@@ -308,6 +308,14 @@ impl AppCoreHandle {
             .collect()
     }
 
+    pub(crate) fn book_part_says(&self, part: u32) -> String {
+        self.core.book_part_says(part as usize)
+    }
+
+    pub(crate) fn book_go_to(&mut self, part: u32) {
+        self.core.book_go_to(part as usize, "");
+    }
+
     pub(crate) fn book_photo_ways(&self) -> String {
         let ways = self.core.book_photo_ways();
         ways.map_or(String::new(), |w| w.json())

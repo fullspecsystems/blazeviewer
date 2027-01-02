@@ -476,11 +476,23 @@ final class CoreModel {
     }
 
     /// Where a text begins: below the toolbar, and below the field that looks for words and the switch to the source, so that they cover none.
-    var textTop: CGFloat { glassTopInsetPoints + (textFinder.shown || fileSides != nil ? 48 : 0) }
+    var textTop: CGFloat { controlsTop + (textFinder.shown || fileSides != nil ? 48 : 0) }
+
+    /// Where the switch and that field begin. Quick full screen goes up to the edge of the screen, and on a MacBook the notch covers the middle of the first line there. A
+    /// photo is left as it is, as the owner wants it, and a text begins below (2027-01-02).
+    var controlsTop: CGFloat { glassTopInsetPoints + notch }
+    private(set) var notch: CGFloat = 0
 
     /// An arrow below a book's photo was clicked.
     func turnBook(_ on: Bool) {
         _ = core.book_turn(on)
+        kick()
+    }
+
+    func nameInBook(of part: Int) -> String { core.book_part_says(UInt32(part)).toString() }
+
+    func goInBook(to part: Int) {
+        core.book_go_to(UInt32(part))
         kick()
     }
 
@@ -6574,6 +6586,12 @@ final class CoreModel {
         glassToolbar && !speedModeFullscreen && glassTopInsetPoints > 1
     }
 
+    /// How much of the window's top is behind the camera's housing. In the system's own full screen a window begins below it.
+    nonisolated static func notch(fullscreen: Bool, window: CGRect, screen: CGRect?, safe: CGFloat) -> CGFloat {
+        guard fullscreen, let screen, window.maxY > screen.maxY - safe else { return 0 }
+        return safe - (screen.maxY - window.maxY)
+    }
+
     /// Compute the glass bar's height from `contentLayoutRect` (the area below the titlebar +
     /// toolbar) and hand it to the renderer (px) + the scrim overlay (points). `0` when the
     /// spike is off or in speed mode.
@@ -6584,6 +6602,8 @@ final class CoreModel {
             pts = max(0, content.bounds.height - window.contentLayoutRect.height)
         }
         if abs(pts - glassTopInsetPoints) > 0.5 { glassTopInsetPoints = pts }
+        let hidden = Self.notch(fullscreen: speedModeFullscreen, window: window.frame, screen: window.screen?.frame, safe: window.screen?.safeAreaInsets.top ?? 0)
+        if hidden != notch { notch = hidden }
         let px = UInt32((pts * window.backingScaleFactor).rounded())
         guard px != lastContentTopInsetPx else { return }
         lastContentTopInsetPx = px
