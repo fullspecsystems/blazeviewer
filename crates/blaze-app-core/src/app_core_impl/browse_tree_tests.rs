@@ -337,6 +337,11 @@ fn a_tree_that_gets_no_thread_says_that_it_waits() {
     let mut core = viewing(&root, "home/trip", 0);
     wait(&mut core);
     core.browse.tree = None;
+    // The thread that has read the folder gives its answer first, and its place after that.
+    let end = Instant::now() + Duration::from_secs(10);
+    while core.tree_readers.threads() > 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let (go, stop) = std::sync::mpsc::channel::<()>();
     let stop = Arc::new(std::sync::Mutex::new(stop));
     for _ in 0..crate::readers::Readers::IN_ONE_PLACE {

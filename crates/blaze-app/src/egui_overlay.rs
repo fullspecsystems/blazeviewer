@@ -114,6 +114,28 @@ impl EguiOverlay {
         if let Some(access) = self.access.as_mut() {
             access.on_event(window, event);
         }
+        // A sign typed with the left Ctrl and Alt looks like a command to egui, which drops it, and the Polish ones on A, C, X and V would
+        // select, copy or cut. The AltGr key itself comes without the two.
+        if let winit::event::WindowEvent::KeyboardInput { event: key, .. } = event {
+            let held = self.state.egui_input().modifiers;
+            let mods = blaze_app_core::contract::Modifiers {
+                ctrl: held.ctrl,
+                alt: held.alt,
+                ..Default::default()
+            };
+            let printed = crate::blaze_key_winit::printed(key);
+            let typed = key.text.as_deref().filter(|_| key.state.is_pressed());
+            if let Some(typed) =
+                typed.filter(|t| crate::search_keys::types_with_alt_gr(mods, Some(t), printed))
+            {
+                let typed = typed.to_string();
+                self.give(egui::Event::Text(typed));
+                return egui_winit::EventResponse {
+                    consumed: true,
+                    repaint: true,
+                };
+            }
+        }
         self.state.on_window_event(window, event)
     }
 

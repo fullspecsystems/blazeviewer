@@ -67,6 +67,8 @@ with any pre-release suffix carried only by the tag.
   title in the menu bar could do nothing, or something else.
 - The thumbnail strip no longer downloads photos from OneDrive or iCloud Drive that you haven't looked at. They have a cloud there
   until you do.
+- Windows and Linux: a sign typed with AltGr, as on German and French keyboards, no longer counts as the bare key beside a photo.
+  AltGr+E, the euro, opened Export.
 - While a drive was busy, the folders beside the file browser could stay away until you pressed a key or moved the mouse.
 
 ## [0.12.1] - 2027-01-01
