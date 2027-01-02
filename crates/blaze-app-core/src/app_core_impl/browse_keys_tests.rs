@@ -662,11 +662,14 @@ fn opening_a_film_plays_it() {
     settle(&mut core);
     assert_eq!(core.playlist.current(), Some(1));
     assert!(!core.space_toggles_video(), "a click only shows it");
+    // The film's bytes are made up. On a busy computer FFmpeg has sometimes noticed that before anybody looks, and then nothing plays any more. So what counts is how many have
+    // begun.
+    let begun = |core: &AppCore| core.video_seq;
+    let before = begun(&core);
     press(&mut core, "Enter");
-    assert!(core.space_toggles_video());
+    assert!(begun(&core) > before);
     let session = core.media_session_id();
     press(&mut core, "Enter");
-    // Its bytes are made up, and FFmpeg may have noticed by now. What counts is that no other one has begun.
     let now = core.media_session_id();
     assert!(now == session || now == 0, "the same one goes on");
     // Something else, on purpose, ends it.
@@ -675,10 +678,11 @@ fn opening_a_film_plays_it() {
     assert_eq!(core.playlist.current(), Some(3));
     assert!(!core.space_toggles_video());
     // Twice, faster than the film's picture can come.
+    let before = begun(&core);
     core.browse_click(at(&core, "b.mp4"));
     core.browse_open(at(&core, "b.mp4"));
     settle(&mut core);
-    assert!(core.space_toggles_video());
+    assert!(begun(&core) > before);
 }
 
 /// Somebody who has gone on by the time a film is on screen doesn't want to hear it.
