@@ -3503,8 +3503,8 @@
       {
         "id": 444,
         "title": "A photo dragged to Finder or File Explorer leaves its .xmp and its Live Photo video behind",
-        "description": "Blaze's own move takes along what belongs to a photo and isn't in the list (All Files off). A drag out hands over exactly the rows, as Finder and File Explorer do with theirs, and since 2026-12-31 such a drag moves the files on the same drive. So the photo goes, and its .xmp, which has no row, stays behind without a word. Nothing is lost, and Finder's or Explorer's Undo brings the photo back. Before, the drag copied the photo alone. To decide: hand over the whole pair in the normal view, on the Mac and on Windows, and whether Copy does the same. Found by Fabio on 2027-01-01.",
-        "status": "pending",
+        "description": "Blaze's own move takes along what belongs to a photo and isn't in the list (All Files off). A drag out hands over exactly the rows, as Finder and File Explorer do with theirs, and since 2026-12-31 such a drag moves the files on the same drive. So the photo goes, and its .xmp, which has no row, stays behind without a word. Nothing is lost, and Finder's or Explorer's Undo brings the photo back. Before, the drag copied the photo alone. To decide: hand over the whole pair in the normal view, on the Mac and on Windows, and whether Copy does the same. Found by Fabio on 2027-01-01. **Decided on 2027-01-02:** it stays as it is, and only the photo goes. Move and Copy take the others along.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
@@ -3652,7 +3652,7 @@
       {
         "id": 458,
         "title": "Flash video files (.flv)",
-        "description": "The owner, 2027-01-01, for the backlog beside #456: old downloads from YouTube are the main use. Flash programs (.swf) are out of scope, by the owner's decision. By the names in the libraries, the Mac's FFmpeg has the container and the decoders for Sorenson Spark, VP6 and Flash Screen Video; nobody has played a file yet. The Windows build (`scripts/setup-libheif.ps1`) has neither, so add them together with the ones for RealMedia and measure the size once. To test, from memory: older downloads have Sorenson Spark with MP3, later ones H.264 with AAC. `.f4v` is really MP4 and may come nearly for free. FFmpeg can make test files of our own.",
+        "description": "The owner, 2027-01-01, for the backlog beside #456: old downloads from YouTube are the main use. Flash programs (.swf) are out of scope, by the owner's decision. By the names in the libraries, the Mac's FFmpeg has the container and the decoders for Sorenson Spark, VP6 and Flash Screen Video; nobody has played a file yet. The Windows build (`scripts/setup-libheif.ps1`) has neither, so add them together with the ones for RealMedia and measure the size once. To test, from memory: older downloads have Sorenson Spark with MP3, later ones H.264 with AAC. `.f4v` is really MP4 and may come nearly for free. FFmpeg can make test files of our own. **Decided on 2027-01-02:** H.264 in `.flv` may bring a decoder of its own on Windows. First it's tried to hand it to the one in Windows, in an MP4 in memory.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
@@ -3662,7 +3662,7 @@
       {
         "id": 459,
         "title": "RAW photos: a switch between the camera's preview and the developed RAW",
-        "description": "JD, 2027-01-01 (through Rach), wanted in 0.13: a RAW opens with the camera's own JPEG, and then our developed version replaces it and often looks clearly worse. A switch like the one of the text view, Preview | RAW, and Blaze remembers which was used last. It starts on Preview, so a photo never gets worse while somebody looks at it, and nothing changes by itself.",
+        "description": "JD, 2027-01-01 (through Rach), wanted in 0.13: a RAW opens with the camera's own JPEG, and then our developed version replaces it and often looks clearly worse. A switch like the one of the text view, Preview | RAW, and Blaze remembers which was used last. It starts on Preview, so a photo never gets worse while somebody looks at it, and nothing changes by itself. **Decided on 2027-01-02:** Export and Copy follow the switch: \"we'd want to export what we're looking at\".",
         "status": "review",
         "priority": "high",
         "dependencies": [],
@@ -3684,7 +3684,7 @@
       {
         "id": 461,
         "title": "Ebooks: EPUB, FB2, MOBI and AZW",
-        "description": "JD, 2027-01-01 (through Giz), for after the text files are released: \"I think I would do EPUB FB2 Mobi AZW and probably stop there. [...] we would just use our own styling, probably use the same styling we do for Markdown files. The point of Blaze isn't really to provide a premium reading experience, but just to be able to get a quick overview of any kind of file, basically.\"",
+        "description": "JD, 2027-01-01 (through Giz), for after the text files are released: \"I think I would do EPUB FB2 Mobi AZW and probably stop there. [...] we would just use our own styling, probably use the same styling we do for Markdown files. The point of Blaze isn't really to provide a premium reading experience, but just to be able to get a quick overview of any kind of file, basically.\" **Decided on 2027-01-02:** Blaze doesn't remember the page of a book after it's closed, as that would be a record of what somebody has read.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [
