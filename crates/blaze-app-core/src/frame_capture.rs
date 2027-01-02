@@ -654,3 +654,18 @@ mod tests {
         }
     }
 }
+
+/// Copy Frame takes an old film's picture from the decoder that plays it (task #458).
+#[cfg(all(test, windows, feature = "ffprobe"))]
+#[test]
+fn a_frame_of_an_old_film() {
+    let film = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../blaze-decode/tests/fixtures/video/red.flv"
+    );
+    let input = VideoInput::Path(film.into());
+    let frame = video_frame_at(&input, Duration::from_millis(500), &AtomicBool::new(false));
+    let frame = frame.unwrap();
+    assert_eq!((frame.width, frame.height), (32, 32));
+    assert!(frame.pixels[0] > 220 && frame.pixels[1] < 40);
+}
