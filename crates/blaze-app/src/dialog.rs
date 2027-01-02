@@ -4247,7 +4247,7 @@ fn video_tab(
                 p,
                 None,
                 if cfg!(windows) {
-                    "Deinterlace DVDs automatically"
+                    "Deinterlace DVDs and MPEG videos automatically"
                 } else {
                     "Deinterlace video automatically"
                 },
