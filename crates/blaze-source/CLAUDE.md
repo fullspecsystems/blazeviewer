@@ -56,6 +56,10 @@ extensions like `.tar.gz`, `.cbr`/`.cbz` comics).
   over, and a locked one or one packed in a way that isn't read is an item that says why in one sentence. Fixtures in
   `tests/fixtures/stuffit` are our own, made by a script. Real archives stay out of the repo. Fuzz: `sit_open`
   (through this door) and `sit` (the reader).
+- **An archive whose name says nothing (#423):** `archive_kind` goes by the ending, and then asks what the app has
+  found by a look into the file (`archives_known_by_a_look`, which `text_file::proven` in `blaze-app-core` answers
+  from memory). A `.bin` is the same through `RawBin`. So whoever opens an archive by its path needs no rule of
+  their own. Never add a second list of endings beside `archive_kind`.
 - **Privacy:** RAM-only — never extracted to disk, so the no-trace guarantee
   holds (`viewing_a_{zip,7z,tar,tar_gz,rar}_writes_nothing_to_disk`, the RAR one
   covering a decrypt). Errors surface in the egui `Message` dialog.

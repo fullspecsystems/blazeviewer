@@ -76,7 +76,9 @@ mod tar_source;
 
 #[cfg(feature = "fuzz-internals")]
 pub use disc_image::fuzz as disc_fuzz;
-pub use kind::{archive_kind, is_photo_library, photo_library_of, ArchiveKind};
+pub use kind::{
+    archive_kind, archives_known_by_a_look, is_photo_library, photo_library_of, ArchiveKind,
+};
 #[cfg(feature = "fuzz-internals")]
 pub use rar::fuzz as rar_fuzz;
 pub use rar::RarSource;
@@ -84,7 +86,7 @@ pub use rar::RarSource;
 pub use rar4::fuzz as rar4_fuzz;
 pub use raw_bin::{RawBin, RawSong};
 pub use stuffit::fuzz as stuffit_fuzz;
-pub use stuffit::SitSource;
+pub use stuffit::{begins_as_stuffit, SitSource};
 #[cfg(feature = "fuzz-internals")]
 pub use tar_source::fuzz;
 pub use tar_source::TarSource;

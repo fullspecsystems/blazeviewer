@@ -80,6 +80,12 @@ fn part(name: &str) -> String {
     }
 }
 
+/// Whether a file that begins with `head` is an archive that [`SitSource`] opens: by itself or inside MacBinary. For
+/// a look into a file whose name says nothing. It wants the first 160 bytes, and says no to fewer.
+pub fn begins_as_stuffit(head: &[u8]) -> bool {
+    blaze_sit::begins_as_archive(head)
+}
+
 /// A file's name with the ending its Mac type stands for, where its own ending is none that Blaze knows.
 fn by_type(
     name: String,
@@ -446,6 +452,9 @@ mod tests {
     const LOCKED: &[u8] = include_bytes!("../tests/fixtures/stuffit/says-locked.sit");
     const ONLY_A_RESOURCE_FORK: &[u8] =
         include_bytes!("../tests/fixtures/stuffit/resource-only.sit");
+    /// One picture of one dot, with the type `GIFf` and no ending: what `sit` below makes, as a file for the tests of
+    /// other crates.
+    const A_DOT: &[u8] = include_bytes!("../tests/fixtures/stuffit/a-dot.sit");
     /// `folders.sit` as the Mac's own `binhex` wrote it.
     const FOLDERS_IN_BINHEX: &[u8] = include_bytes!("../tests/fixtures/stuffit/folders.sit.hqx");
     /// A picture of one dot, with the type `GIFf` and no ending, as the Mac's own `binhex` wrote it.
@@ -827,6 +836,15 @@ mod tests {
         ));
         let (_folder, cut) = opened("cut.hqx", &FOLDERS_IN_BINHEX[..600]);
         assert!(matches!(cut, Err(OpenError::Corrupt(_))));
+    }
+
+    #[test]
+    fn the_fixture_with_a_picture_is_what_the_tests_make() {
+        assert_eq!(A_DOT, sit(&[file(b"Dot", b"GIFf", &DOT)]));
+        let (_folder, source) = opened("Dot.sit", A_DOT);
+        let source = source.unwrap();
+        assert_eq!(names(&source), ["Dot.gif"]);
+        assert_eq!(source.bytes(0).unwrap(), DOT);
     }
 
     #[test]

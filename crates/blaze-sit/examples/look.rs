@@ -61,6 +61,18 @@ fn main() {
             Some(inside) => blaze_sit::list_unwrapped(inside, &limits),
             None => blaze_sit::list(&mut file, &limits),
         };
+        // What a look at the first bytes says has to be what the listing finds: a file without an ending is taken for an
+        // archive by that look alone.
+        if unwrapped.is_none() {
+            let head = file.get_ref();
+            let begins = blaze_sit::begins_as_archive(&head[..head.len().min(160)]);
+            if begins != listed.is_ok() {
+                println!(
+                    "{name}\tBEGINS DIFFERS\tits first bytes say {begins}, the listing {}",
+                    listed.is_ok()
+                );
+            }
+        }
         let archive = match listed {
             Ok(archive) => archive,
             Err(e) => {
