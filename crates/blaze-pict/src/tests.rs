@@ -1756,3 +1756,59 @@ fn real_files_survive_damage() {
         files.len()
     );
 }
+
+/// A run of text costs what its letters' picture has, whether it shows or not. The host has drawn it by then, and that
+/// work is the file's doing: thousands of runs of huge letters beside the picture cost nothing, as only what shows was
+/// counted (found while repairing what the attack tests found, 2027-01-02).
+#[test]
+fn a_run_of_text_costs_its_letters_whether_they_show_or_not() {
+    /// Draws every run as a picture of a thousand by a thousand, and counts how often it's asked.
+    struct Large(u32);
+    impl Host for Large {
+        fn picture(&mut self, _: &Embedded) -> Option<Decoded> {
+            None
+        }
+        fn draws_text(&self) -> bool {
+            true
+        }
+        fn letters(&mut self, _: &Text) -> Option<Letters> {
+            self.0 += 1;
+            Some(Letters {
+                width: 1000,
+                height: 1000,
+                left: 0,
+                top: 0,
+                cover: vec![255; 1_000_000],
+            })
+        }
+    }
+    let far = |across: i16, down: i16| {
+        let mut pict = Pict::new(1, [0, 0, 8, 8], true).op(0x31, &rect(0, 0, 1, 1));
+        for _ in 0..500 {
+            let (op, data) = text_at(across, down, b"far away");
+            pict = pict.op(op, &data);
+        }
+        pict.end()
+    };
+    let limits = Limits {
+        max_work: 40_000_000,
+        ..Limits::default()
+    };
+    // Beside the picture, and in it: the same work for the host.
+    for (across, down) in [(20_000, 20_000), (0, 0)] {
+        let mut host = Large(0);
+        let p = read_with(&far(across, down), &limits, &mut host).unwrap();
+        assert!(p.notes.cut_short, "at {across}, {down}: {:?}", p.notes);
+        assert!(host.0 <= 11, "at {across}, {down}: asked {} times", host.0);
+    }
+    // A page of ordinary text is far from that: two thousand runs of sixty letters, as `Blocks` draws them.
+    let mut pict = Pict::new(1, [0, 0, 8, 8], true);
+    for _ in 0..2000 {
+        let (op, data) = text_at(0, 4, &[b'a'; 60]);
+        pict = pict.op(op, &data);
+    }
+    let mut host = Blocks::default();
+    let p = read_with(&pict.end(), &limits, &mut host).unwrap();
+    assert!(!p.notes.cut_short);
+    assert_eq!((p.notes.drawn_texts, host.asked.len()), (2000, 2000));
+}

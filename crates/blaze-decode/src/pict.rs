@@ -50,6 +50,11 @@ pub fn begins_as_pict(sample: &[u8]) -> bool {
     blaze_pict::begins_as_pict(sample)
 }
 
+/// The most that's kept of the letters drawn so far, in bytes, and the most letters: enough for the pictures of a
+/// folder that share a font and a size, which is what keeping them is for.
+const MOST_KEPT: usize = 32 << 20;
+const MOST_KEPT_LETTERS: usize = 8192;
+
 /// The most pixels an embedded picture may have. It's shrunk into the PICT's own picture anyway.
 const MOST_EMBEDDED: u64 = 64_000_000;
 
@@ -105,9 +110,43 @@ struct Type {
     drawn: cosmic_text::SwashCache,
     /// Whether this computer has a font of a name, for the names asked about so far.
     has: std::collections::HashMap<String, bool>,
+    /// How many letters `drawn` had when they were last counted.
+    counted: usize,
+}
+
+/// Forgets the letters kept so far once they take more than [`MOST_KEPT`] or are more than [`MOST_KEPT_LETTERS`]. They're
+/// kept for the whole run of the app, and a file decides how large its letters are and how many sizes it has: one of
+/// 46 KB left 999 MB behind. All of them go, as they're kept without an order, and the next run brings back what it
+/// needs. Counting them happens only after a run that added some, and the second limit keeps that short.
+fn forget_if_too_much(drawn: &mut cosmic_text::SwashCache, counted: &mut usize) {
+    let letters = drawn.image_cache.len();
+    if letters == *counted {
+        return;
+    }
+    let bytes = drawn
+        .image_cache
+        .values()
+        .flatten()
+        .map(|image| image.data.len());
+    if bytes.sum::<usize>() > MOST_KEPT || letters > MOST_KEPT_LETTERS {
+        *drawn = cosmic_text::SwashCache::new();
+    }
+    *counted = drawn.image_cache.len();
 }
 
 static TYPE: std::sync::Mutex<Option<Type>> = std::sync::Mutex::new(None);
+
+/// How much is kept of the letters drawn so far: bytes, and letters.
+#[cfg(test)]
+fn kept() -> (usize, usize) {
+    let kept = TYPE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(kept) = kept.as_ref() else {
+        return (0, 0);
+    };
+    let letters = &kept.drawn.image_cache;
+    let bytes = letters.values().flatten().map(|image| image.data.len());
+    (bytes.sum(), letters.len())
+}
 
 /// The kind of font an old Mac's font was, for a computer that doesn't have it.
 fn kind_of(font: &str) -> cosmic_text::Family<'static> {
@@ -146,10 +185,16 @@ fn letters(text: &blaze_pict::Text) -> Option<blaze_pict::Letters> {
         return None;
     }
     let mut kept = TYPE.lock().unwrap_or_else(|e| e.into_inner());
-    let Type { fonts, drawn, has } = kept.get_or_insert_with(|| Type {
+    let Type {
+        fonts,
+        drawn,
+        has,
+        counted,
+    } = kept.get_or_insert_with(|| Type {
         fonts: FontSystem::new(),
         drawn: SwashCache::new(),
         has: Default::default(),
+        counted: 0,
     });
     let here = match has.get(text.font) {
         Some(here) => *here,
@@ -221,6 +266,7 @@ fn letters(text: &blaze_pict::Text) -> Option<blaze_pict::Letters> {
             }
         },
     );
+    forget_if_too_much(drawn, counted);
     if text.underline {
         let thick = (size / 14.0).round().max(1.0) as i32;
         let under = baseline.round() as i32 + room + thick;
@@ -378,6 +424,31 @@ mod tests {
         // And something that only has the name is no picture of ours.
         let not = decode_named_bytes("notes.pict", b"just some text", None, false);
         assert!(matches!(not, Err(DecodeError::Unsupported)), "{not:?}");
+    }
+
+    /// The letters drawn for one picture are kept for the next run that has the same ones, and for the next picture.
+    /// What's kept has a limit: a file of 46 KB with runs at 2,000 points left 999 MB behind, for as long as the app
+    /// ran (found by the attack tests, 2027-01-02).
+    #[test]
+    fn the_letters_kept_have_a_limit() {
+        // 200 runs of eight letters, each run in a size of its own from 200 to 399 points, in a picture of 2,000 by 2,000.
+        let mut file = vec![0u8; 512];
+        file.extend([0, 0, 0, 0, 0, 0, 7, 208, 7, 208, 0x11, 0x01]);
+        for n in 0..200u16 {
+            file.extend([0x0D]);
+            file.extend((200 + n).to_be_bytes());
+            file.extend([0x28, 1, 144, 0, 10, 8]);
+            file.extend((0..8).map(|i| b'A' + ((n + i) % 26) as u8));
+        }
+        file.push(0xFF);
+        for _ in 0..2 {
+            let drawn = decode_named_bytes("sizes.pict", &file, None, false);
+            // On a computer without a single font nothing is drawn and nothing kept.
+            assert!(drawn.is_ok() || kept() == (0, 0));
+        }
+        let (bytes, letters) = kept();
+        assert!(bytes <= MOST_KEPT, "{} MB of letters are kept", bytes >> 20);
+        assert!(letters <= MOST_KEPT_LETTERS, "{letters} letters are kept");
     }
 
     /// Text is drawn in a font this computer has: dark letters where the run begins, and nothing missing. On a computer

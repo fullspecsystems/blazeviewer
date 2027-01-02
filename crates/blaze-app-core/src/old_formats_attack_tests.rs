@@ -439,48 +439,77 @@ fn attack_old_pict_05_bitmaps_of_a_huge_size_and_little_data() {
 }
 
 /// Text: the most runs a picture may have, each of the most letters, in sizes and fonts that change with every run, so
-/// that nothing drawn before is of use.
+/// that nothing drawn before is of use. And the same beside the picture, where nothing of it shows and all of it has
+/// to be drawn to find that out.
 #[test]
 #[ignore]
 fn attack_old_pict_06_text() {
     let mut over = Over::default();
-    let run = |pict: &mut Pict, n: usize, size: i16, letters: usize| {
+    // `beside`: far to the right of the picture and below it, where nothing of it shows.
+    let run = |pict: &mut Pict, n: usize, size: i16, letters: usize, beside: bool| {
         pict.add(0x0D, &size.to_be_bytes());
         pict.add(0x04, &[(n % 64) as u8]);
-        let mut text = point(0, (n % 4_000) as i16);
+        let mut text = match beside {
+            true => point(20_000, 20_000),
+            false => point(0, (n % 4_000) as i16),
+        };
         text.push(letters as u8);
         text.extend((0..letters).map(|i| 33 + ((n * 7 + i) % 90) as u8));
         pict.add(0x28, &text);
     };
-    for (runs, size, letters, what) in [
+    for (runs, size, letters, beside, what) in [
         (
             10_000usize,
             12i16,
             255usize,
+            false,
             "10,000 runs of 255 letters at 12 points",
         ),
         (
             10_000,
             0,
             255,
+            false,
             "10,000 runs of 255 letters, each in another size up to 400 points",
         ),
-        (2_000, 2_000, 8, "2,000 runs of 8 letters at 2,000 points"),
+        (
+            2_000,
+            2_000,
+            8,
+            false,
+            "2,000 runs of 8 letters at 2,000 points",
+        ),
         (
             10_000,
             -1,
             40,
+            false,
             "10,000 runs of 40 letters, each in another size up to 2,000 points",
         ),
+        (
+            10_000,
+            2_000,
+            8,
+            true,
+            "10,000 runs of 8 letters at 2,000 points beside the picture",
+        ),
+        (
+            10_000,
+            0,
+            255,
+            true,
+            "10,000 runs of 255 letters in sizes up to 400 points beside the picture",
+        ),
     ] {
-        let mut pict = Pict::new(4_000, 4_000);
+        // Something to draw, so that there's a picture also when all the text is beside it.
+        let mut pict = Pict::new(4_000, 4_000).op(0x31, &rect(0, 0, 10, 10));
         for n in 0..runs {
             let size = match size {
                 0 => 3 + (n % 398) as i16,
                 -1 => 3 + (n % 1_998) as i16,
                 size => size,
             };
-            run(&mut pict, n, size, letters);
+            run(&mut pict, n, size, letters, beside);
         }
         shown(&mut over, what, "a.pict", &pict.end());
     }
