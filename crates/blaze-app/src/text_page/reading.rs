@@ -10,7 +10,7 @@ use blaze_app_core::AppCore;
 use blaze_hud::text_lines::letters_of;
 use egui::Rect;
 
-use super::access::{area, lines, Asked, Read, Spoken, Spot, LONG, MORE};
+use super::access::{area, lines, Asked, Of, Read, Spoken, Spot, LONG, MORE};
 use super::place::Row;
 use super::{row, Followed, TextPage};
 
@@ -41,12 +41,18 @@ impl TextPage {
         }
     }
 
-    /// See [`Spoken::of`].
-    fn read_of(&self, core: &AppCore) -> Option<(String, u64)> {
-        let mut number = DefaultHasher::new();
-        (self.of?, core.text_sides().map(|s| s.now as u8)).hash(&mut number);
-        let name = core.source.name(core.displayed_item?).to_string();
-        Some((name, number.finish()))
+    fn read_of(&self, core: &AppCore) -> Option<Of> {
+        let number = |of: &dyn Fn(&mut DefaultHasher)| {
+            let mut number = DefaultHasher::new();
+            of(&mut number);
+            number.finish()
+        };
+        let text = (self.of?, core.text_sides().map(|s| s.now as u8));
+        Some(Of {
+            name: core.source.name(core.displayed_item?).to_string(),
+            file: number(&|n| text.hash(n)),
+            page: number(&|n| core.text_page_key().hash(n)),
+        })
     }
 
     fn spoken(&mut self, core: &AppCore) -> Option<Spoken> {
@@ -64,6 +70,7 @@ impl TextPage {
             page: Some(page),
             parts,
             chosen,
+            left: None,
         })
     }
 
