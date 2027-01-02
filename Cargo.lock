@@ -989,6 +989,7 @@ dependencies = [
  "blaze-encode",
  "blaze-mesh",
  "blaze-modules",
+ "blaze-pict",
  "blaze-tags",
  "bytemuck",
  "cc",
@@ -1155,6 +1156,13 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-image-io",
  "objc2-photos",
+]
+
+[[package]]
+name = "blaze-pict"
+version = "0.1.0"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]

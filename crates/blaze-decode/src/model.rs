@@ -28,6 +28,8 @@ pub struct ModelInfo {
     pub label: Option<crate::LabelInfo>,
     /// Set for scene art, which has none of the rest but `source_bytes` either (task #173).
     pub scene: Option<crate::SceneInfo>,
+    /// Set for a PICT, which is a picture like any other with one thing to say about it (task #457).
+    pub pict: Option<crate::PictInfo>,
 }
 
 #[derive(Debug)]
@@ -185,6 +187,7 @@ pub(crate) fn render_still(
         metadata: model.facts.metadata,
         label: None,
         scene: None,
+        pict: None,
     }));
     Ok(image)
 }
@@ -253,6 +256,7 @@ fn decode_thumbnail(
         metadata,
         label: None,
         scene: None,
+        pict: None,
     }));
     img.codec = codec;
     Ok(img)

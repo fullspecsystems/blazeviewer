@@ -86,6 +86,8 @@ impl AppCore {
                 false => (width, height),
             },
             own_size: self.view.mode == ScaleMode::Original,
+            // Whoever has fitted a long piece whole has chosen to see it whole, so it's played in that view.
+            whole: self.scene_art.whole == Some(item),
         };
         let baud = BAUDS[self.scene_baud()];
         let source = Arc::clone(&self.source);
@@ -460,6 +462,22 @@ mod tests {
         core.dispatch_action(Action::PlayPause);
         until(&mut core, played_out);
         assert_eq!(core.tick_scene_play(core.now), None, "it stands still");
+    }
+
+    /// A long piece that's fitted whole stays whole while it's played: every picture of its screen has the whole piece's shape.
+    #[test]
+    fn a_long_piece_fitted_whole_is_played_in_that_view() {
+        let (mut core, shown) = core_showing("a.ans", piece(200));
+        core.scene_art.baud = Some(3);
+        core.scene_art.whole = Some(0);
+        core.dispatch_action(Action::PlayPause);
+        until(&mut core, played_out);
+        let pictures = shown.0.lock().unwrap().clone();
+        // 640 by 3,200 in a window of 640 by 400: 80 by 400.
+        assert!(
+            pictures.iter().all(|(size, _)| *size == (80, 400)),
+            "{pictures:?}"
+        );
     }
 
     /// The speed keys go up to 56,000 and no further.

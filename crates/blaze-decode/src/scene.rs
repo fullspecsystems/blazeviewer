@@ -381,6 +381,7 @@ impl ScenePicture {
             metadata: Vec::new(),
             label: None,
             scene: Some(self.info()),
+            pict: None,
         }));
         Ok(img)
     }

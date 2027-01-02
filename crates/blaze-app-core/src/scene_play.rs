@@ -112,6 +112,17 @@ pub fn screen_at(
 pub struct Stage {
     pub window: (u32, u32),
     pub own_size: bool,
+    /// The piece is shown whole, though it's long: somebody asked for the fit. Then it's played whole as well.
+    pub whole: bool,
+}
+
+/// The screen for a piece on a stage ([`screen_at`], and whole if that's how it's shown).
+pub fn screen_on(size: (u32, u32), columns: u32, rows: u32, stage: Stage) -> Option<Screen> {
+    if stage.whole && !stage.own_size {
+        // Without columns nothing is long ([`crate::scene_art::long_room`]): it's fitted into the window like any picture.
+        return screen_at(size, 0, rows, stage.window, false);
+    }
+    screen_at(size, columns, rows, stage.window, stage.own_size)
 }
 
 /// One picture of the screen: RGBA, opaque.
@@ -155,6 +166,7 @@ impl Screening {
             Stage {
                 window,
                 own_size: false,
+                whole: false,
             },
             baud,
         )
@@ -164,8 +176,8 @@ impl Screening {
     pub fn on(playback: Playback, look: Look, stage: Stage, baud: u32) -> Option<Self> {
         let whole = playback.whole();
         let grid = &whole.grid;
-        let (size, window) = (whole.size(look), stage.window);
-        let screen = screen_at(size, grid.width(), grid.height(), window, stage.own_size)?;
+        let size = whole.size(look);
+        let screen = screen_on(size, grid.width(), grid.height(), stage)?;
         Some(Screening {
             playback,
             look,
@@ -493,6 +505,7 @@ mod tests {
     const STAGE: Stage = Stage {
         window: (640, 400),
         own_size: false,
+        whole: false,
     };
 
     /// A piece of `rows` rows of 80 columns, each a letter and a line break: three bytes a
@@ -780,6 +793,27 @@ mod tests {
 
     fn first_pixel(frame: &Frame) -> [u8; 3] {
         [frame.rgba[0], frame.rgba[1], frame.rgba[2]]
+    }
+
+    /// A long piece that somebody has fitted whole is played whole, in the view they chose. It went to the window's width for the
+    /// playing and back after it (seen in the real app, 2027-01-01).
+    #[test]
+    fn a_long_piece_thats_shown_whole_is_played_whole() {
+        let stage = |whole| Stage {
+            window: (2560, 1440),
+            own_size: false,
+            whole,
+        };
+        // 200 rows: nine windows tall at the window's width, where a row is 64 pixels and 22 of them fit.
+        let wide = screen_on((640, 3200), 80, 200, stage(false)).unwrap();
+        assert_eq!((wide.rows, wide.size), (22, (2560, 1408)));
+        let whole = screen_on((640, 3200), 80, 200, stage(true)).unwrap();
+        assert_eq!((whole.rows, whole.size), (200, (288, 1440)));
+        // A piece that isn't long is whole either way.
+        assert_eq!(
+            screen_on((640, 400), 80, 25, stage(false)),
+            screen_on((640, 400), 80, 25, stage(true))
+        );
     }
 
     /// 56,000 comes after 28,800. A real one was slower on the line, but it's the number people remember (the owner, 2027-01-01).

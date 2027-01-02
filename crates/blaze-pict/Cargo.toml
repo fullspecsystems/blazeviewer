@@ -1,0 +1,12 @@
+[package]
+name = "blaze-pict"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Blaze Viewer's reader for Apple PICT pictures (task #457): the bitmaps and embedded pictures of a QuickDraw picture drawn into one image. Pure: no I/O, no unsafe code, and limits for files from strangers."
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"

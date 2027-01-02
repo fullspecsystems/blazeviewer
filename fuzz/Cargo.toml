@@ -20,6 +20,8 @@ blaze-source = { path = "../crates/blaze-source", features = ["fuzz-internals"] 
 blaze-mesh = { path = "../crates/blaze-mesh" }
 # Scene art (task #173): the ANSI player, SAUCE and XBIN.
 blaze-ansi = { path = "../crates/blaze-ansi" }
+# Apple PICT (task #457).
+blaze-pict = { path = "../crates/blaze-pict" }
 blaze-tags = { path = "../crates/blaze-tags" }
 # Blaze's fork of pdftext (task #182), fuzzed directly: it is platform-independent.
 pdftext = { path = "../crates/blaze-decode/vendor/pdftext" }
@@ -149,6 +151,13 @@ bench = false
 [[bin]]
 name = "xbin"
 path = "fuzz_targets/xbin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pict"
+path = "fuzz_targets/pict.rs"
 test = false
 doc = false
 bench = false

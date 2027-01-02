@@ -186,6 +186,7 @@ pub(crate) fn decode_at_most(
         metadata: Vec::new(),
         label: Some(info),
         scene: None,
+        pict: None,
     }));
     Ok(img)
 }

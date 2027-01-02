@@ -759,7 +759,11 @@ impl AppCore {
                 parts.extend(self.text_size_in_line());
             } else if let Some(label) = label {
                 parts.push(crate::meta::label_size(label, true));
-            } else if let Some(model) = &meta.model {
+            } else if let Some(scene) = meta.model.as_ref().and_then(|m| m.scene.as_ref()) {
+                // Scene art is as large as its screen, in characters.
+                parts.push(format!("{}×{} characters", scene.columns, scene.rows));
+            } else if let Some(model) = meta.model.as_ref().filter(|m| m.pict.is_none()) {
+                // (A PICT is a picture like any other here: its size in pixels.)
                 parts.push(model.geometry.as_ref().map_or_else(
                     || "Embedded preview".to_string(),
                     |g| meta.model_dimensions(g, true),
