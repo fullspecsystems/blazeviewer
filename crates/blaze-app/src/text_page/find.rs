@@ -3,6 +3,7 @@
 
 use blaze_app_core::app_core_impl::text_file::TextSearch;
 use blaze_app_core::contract::Modifiers;
+use blaze_app_core::text_file::pattern::{self, How};
 use blaze_app_core::AppCore;
 use winit::keyboard::KeyCode;
 
@@ -17,10 +18,11 @@ pub enum Looker<'a> {
 }
 
 impl Looker<'_> {
-    fn look_for(&mut self, words: &str) {
+    fn look_for(&mut self, words: &str, how: How) {
         match self {
+            Looker::Text(core) if core.text_find_how() != how => core.set_text_find_how(how, words),
             Looker::Text(core) => core.text_find(words),
-            Looker::Page(page, font) => page.look_for(font, words),
+            Looker::Page(page, font) => page.look_for(font, words, how),
         }
     }
 
@@ -46,6 +48,8 @@ pub struct Finder {
     pub focused: bool,
     /// What somebody looks for. It stays for the next file, but nothing is looked for until the field is there again.
     pub words: String,
+    /// The two buttons beside it. They stay as they are until Blaze closes.
+    pub how: How,
     pub search: Option<TextSearch>,
     /// Ctrl+F again: all that's typed is selected, so that something else can be typed over it.
     pub anew: bool,
@@ -67,18 +71,29 @@ impl Finder {
     pub fn open(&mut self, mut text: Looker) {
         (self.shown, self.focused, self.anew) = (true, true, true);
         if !self.words.is_empty() {
-            text.look_for(&self.words);
+            text.look_for(&self.words, self.how);
         }
     }
 
     pub fn close(&mut self, mut text: Looker) {
         (self.shown, self.focused, self.search) = (false, false, None);
-        text.look_for("");
+        text.look_for("", self.how);
     }
 
     pub fn typed(&mut self, mut text: Looker, words: String) {
         self.words = words;
-        text.look_for(&self.words);
+        text.look_for(&self.words, self.how);
+    }
+
+    /// One of the two buttons.
+    pub fn looks(&mut self, mut text: Looker, how: How) {
+        self.how = how;
+        text.look_for(&self.words, how);
+    }
+
+    /// What's wrong with an expression that somebody is still typing.
+    pub fn wrong(&self) -> Option<&'static str> {
+        pattern::whats_wrong(&self.words, self.how)
     }
 
     /// The text has changed: the search may have come further, or this is another file, or its other side, which may still have what
@@ -87,7 +102,7 @@ impl Finder {
         let words = if self.shown { &self.words } else { "" };
         // Nothing happens when it's looked for already.
         if !words.is_empty() || text.search().is_some() {
-            text.look_for(words);
+            text.look_for(words, self.how);
         }
         if !self.shown {
             return false;
@@ -164,7 +179,7 @@ mod tests {
         let Some(mut b) = super::super::markdown::tests::bench(text, 900.0, 900.0) else {
             return;
         };
-        b.page.look_for(&mut b.font, "apple");
+        b.page.look_for(&mut b.font, "apple", Default::default());
         let mut finder = Finder {
             shown: true,
             words: "Orange".into(),
@@ -175,7 +190,7 @@ mod tests {
         assert!(!finder.follow(Looker::Page(&mut b.page, &mut b.font)));
         // Nothing is in the field now, or it was closed on the other side.
         for (shown, words) in [(true, ""), (false, "Orange")] {
-            b.page.look_for(&mut b.font, "apple");
+            b.page.look_for(&mut b.font, "apple", Default::default());
             (finder.shown, finder.words) = (shown, words.into());
             finder.follow(Looker::Page(&mut b.page, &mut b.font));
             assert_eq!(b.page.search(), None);

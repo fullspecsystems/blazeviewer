@@ -9,6 +9,7 @@ use blaze_app_core::app_core_impl::text_forms::PageMove;
 use blaze_app_core::settings::AsFits;
 use blaze_app_core::text_file::encoding::Encoding;
 use blaze_app_core::text_file::markdown::{self, Leads};
+use blaze_app_core::text_file::pattern::{self, How};
 use blaze_app_core::text_file::shown::Stands;
 use blaze_app_core::text_file::theme;
 
@@ -212,6 +213,34 @@ impl AppCoreHandle {
     pub(crate) fn text_find(&mut self, what: &str) {
         self.core.now = Instant::now();
         self.core.text_find(what);
+    }
+
+    /// 1: large and small letters aren't the same. 2: it's a regular expression.
+    pub(crate) fn text_find_how(&self) -> u8 {
+        let how = self.core.text_find_how();
+        how.capitals as u8 | (how.pattern as u8) << 1
+    }
+
+    pub(crate) fn set_text_find_how(&mut self, how: u8, what: &str) {
+        self.core.now = Instant::now();
+        let how = How {
+            capitals: how & 1 != 0,
+            pattern: how & 2 != 0,
+        };
+        self.core.set_text_find_how(how, what);
+    }
+
+    /// What's wrong with an expression that somebody is still typing, or nothing.
+    pub(crate) fn text_find_wrong(&self, what: &str) -> String {
+        self.core.text_find_wrong(what).unwrap_or_default().into()
+    }
+
+    /// Where it is in a text that the host has, such as a page: pairs of places in UTF-16.
+    pub(crate) fn text_places(&self, text: &str, what: &str, most: usize) -> Vec<u32> {
+        let places = pattern::places(text, what, self.core.text_find_how(), most);
+        let mut along = Along::of(text);
+        let each = places.into_iter().flat_map(|p| [p.start, p.end]);
+        each.map(|at| along.to(at as u32)).collect()
     }
 
     pub(crate) fn text_find_next(&mut self, back: bool) {

@@ -13,6 +13,7 @@ use crate::panels_ui::text_over::{FindField, HEAD};
 use crate::text_menu;
 use crate::App;
 use blaze_app_core::text_file::markdown::Leads;
+use blaze_app_core::text_file::pattern::How;
 use blaze_app_core::AppCore;
 
 /// Where the field in the corner looks for its words.
@@ -293,6 +294,8 @@ impl App {
             finds: finder.finds(),
             focused: finder.focused,
             anew: std::mem::take(&mut finder.anew),
+            how: finder.how,
+            wrong: finder.wrong(),
         })
     }
 
@@ -374,6 +377,12 @@ impl App {
     pub(crate) fn find_typed(&mut self, words: String) {
         let text = looker(&mut self.text_page, &mut self.core);
         self.text_find.typed(text, words);
+    }
+
+    /// One of the two buttons beside the field.
+    pub(crate) fn find_by(&mut self, how: How) {
+        let text = looker(&mut self.text_page, &mut self.core);
+        self.text_find.looks(text, how);
     }
 
     pub(crate) fn close_finder(&mut self) {

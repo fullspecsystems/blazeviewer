@@ -178,6 +178,8 @@ pub enum PanelAction {
         back: bool,
     },
     TextFindClose,
+    /// Whether capitals count, and whether it's an expression.
+    TextFindHow(blaze_app_core::text_file::pattern::How),
     /// A click on the switch between a file's sides (task #173).
     ShowSide(blaze_app_core::app_core_impl::text_forms::Side),
     /// Read the file's own subtitles, or what's heard.

@@ -273,12 +273,18 @@ struct MarkdownPage: NSViewRepresentable {
     // MARK: Looking for something. It stays off the pasteboard that programs share for it.
 
     func find(_ words: String) {
+        // Somebody is still typing an expression, and what was found before stays meanwhile.
+        guard source.findWrong(words).isEmpty else { return }
         looksFor = words
         guard let manager = text.layoutManager, let all = text.textStorage?.string as NSString? else { return }
         for key in [NSAttributedString.Key.backgroundColor, .foregroundColor] { manager.removeTemporaryAttribute(key, forCharacterRange: NSRange(location: 0, length: all.length)) }
         (found, at) = ([], nil)
         guard !words.isEmpty, let look else { return }
-        var from = 0
+        if source.findHow != 0 {
+            let places = Array(source.core.text_places(all as String, words, 10_000))
+            found = stride(from: 0, to: places.count - 1, by: 2).map { NSRange(location: Int(places[$0]), length: Int(places[$0 + 1] - places[$0])) }
+        }
+        var from = source.findHow == 0 ? 0 : all.length
         while from < all.length, found.count < 10_000 {
             let next = all.range(of: words, options: .caseInsensitive, range: NSRange(location: from, length: all.length - from))
             if next.length == 0 { break }

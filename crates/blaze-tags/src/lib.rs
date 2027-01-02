@@ -50,6 +50,19 @@ pub trait ReadAt {
     }
 }
 
+/// Lent for a while.
+impl<R: ReadAt + ?Sized> ReadAt for &mut R {
+    fn len(&self) -> u64 {
+        (**self).len()
+    }
+    fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+        (**self).read_at(at, buf)
+    }
+    fn is_empty(&self) -> bool {
+        (**self).is_empty()
+    }
+}
+
 impl ReadAt for &[u8] {
     fn len(&self) -> u64 {
         <[u8]>::len(self) as u64

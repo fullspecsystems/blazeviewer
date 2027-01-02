@@ -23,6 +23,7 @@ use super::find::{self, Finding, Needle};
 use super::grammar;
 use super::lines::{Lines, Mark};
 use super::paint::{self, Painted, Painter};
+use super::pattern::How;
 use super::rows::{Blocks, Row, Rows, Unit, BLOCK};
 use super::shown::{plain, shown, Shown};
 use super::wrap::breaks;
@@ -951,9 +952,9 @@ impl Session {
 
     /// Look for this text in the whole file, beginning at `at`. What's found is there at once, while the search goes on. `None`: the file's
     /// encoding doesn't even have its letters. Looking for something else ends the search before.
-    pub fn find(&mut self, what: &str, window: &Window, at: u64) -> Option<Finding> {
+    pub fn find(&mut self, what: &str, how: How, window: &Window, at: u64) -> Option<Finding> {
         self.finding = None;
-        let needle = Needle::new(what, window.encoding)?;
+        let needle = Needle::new(what, window.encoding, how)?;
         let found = Finding::default();
         let (tell, answer) = mpsc::channel();
         let off = Arc::<AtomicBool>::default();

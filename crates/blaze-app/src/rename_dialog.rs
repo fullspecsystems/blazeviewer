@@ -1391,7 +1391,7 @@ fn pattern_text(
 }
 
 /// A layouter for a text field that colours what `signs` finds in it (task #381: "syntax highlight regex like regexpal").
-fn signs_layouter(
+pub(crate) fn signs_layouter(
     p: &Palette,
     signs: impl Fn(&str) -> Signs + 'static,
 ) -> impl FnMut(&egui::Ui, &str, f32) -> Arc<egui::Galley> {

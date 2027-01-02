@@ -8648,6 +8648,10 @@ mod ffi {
         fn text_line_found(&self, line: usize) -> Vec<u32>;
         fn text_find(&mut self, what: &str);
         fn text_find_next(&mut self, back: bool);
+        fn text_find_how(&self) -> u8;
+        fn set_text_find_how(&mut self, how: u8, what: &str);
+        fn text_find_wrong(&self, what: &str) -> String;
+        fn text_places(&self, text: &str, what: &str, most: usize) -> Vec<u32>;
         fn text_search(&self) -> TextSearchFfi;
         // The menus: what the text on the screen does, and its encodings. Number 0 is Automatic.
         // A page that was made from the file, such as Markdown's. 0: there's none on the screen.

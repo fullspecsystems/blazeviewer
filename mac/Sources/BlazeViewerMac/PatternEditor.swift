@@ -99,6 +99,9 @@ final class PatternTextView: NSTextView {
     private static let typewriter = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize - 0.5, weight: .regular)
 
     weak var model: RenameModel?
+    /// For a field outside the rename window: its signs, and who hears that somebody types in it.
+    var signsOf: ((String) -> [RenameSpot])?
+    var hasKeys: ((Bool) -> Void)?
     var capsules = false
     var field = RenameModel.Field.pattern
     private(set) var paintedWith: [String] = []
@@ -198,7 +201,7 @@ final class PatternTextView: NSTextView {
         let all = NSRange(location: 0, length: (string as NSString).length)
         layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: all)
         layoutManager.removeTemporaryAttribute(.underlineStyle, forCharacterRange: all)
-        for spot in model?.signs(string, in: field) ?? [] where NSMaxRange(spot.range) <= all.length {
+        for spot in signsOf?(string) ?? model?.signs(string, in: field) ?? [] where NSMaxRange(spot.range) <= all.length {
             layoutManager.addTemporaryAttribute(.foregroundColor, value: RenameSpot.colour(sign: spot.number), forCharacterRange: spot.range)
             // A ( without its ) is underlined, too: red alone says nothing to somebody who doesn't see it.
             if spot.number == 8 {
@@ -326,7 +329,14 @@ final class PatternTextView: NSTextView {
     override func becomeFirstResponder() -> Bool {
         let yes = super.becomeFirstResponder()
         if yes { model?.editor = self }
+        if yes { hasKeys?(true) }
         enclosingScrollView?.noteFocusRingMaskChanged()
+        return yes
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let yes = super.resignFirstResponder()
+        if yes { hasKeys?(false) }
         return yes
     }
 

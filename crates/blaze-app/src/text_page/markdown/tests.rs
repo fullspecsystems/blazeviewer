@@ -186,7 +186,7 @@ fn words_are_found_in_all_of_the_page() {
     let Some(mut b) = bench(&long, 1600.0, 900.0) else {
         return;
     };
-    b.page.look_for(&mut b.font, "bold");
+    b.page.look_for(&mut b.font, "bold", Default::default());
     let found = b.page.search().unwrap();
     assert_eq!((found.at, found.count, found.more), (1, 2, false));
     b.page.find_next(&mut b.font, false);
@@ -196,9 +196,9 @@ fn words_are_found_in_all_of_the_page() {
     b.at("bold");
     b.page.find_next(&mut b.font, true);
     b.at("BOLD");
-    b.page.look_for(&mut b.font, "nowhere");
+    b.page.look_for(&mut b.font, "nowhere", Default::default());
     assert_eq!(b.page.search().unwrap().count, 0);
-    b.page.look_for(&mut b.font, "");
+    b.page.look_for(&mut b.font, "", Default::default());
     assert_eq!(b.page.search(), None);
 }
 
@@ -407,9 +407,9 @@ fn how_long_a_long_page_takes() {
         now = clock("a turn of the wheel", now);
         b.page.go_to_part(&mut b.font, 0.5);
         now = clock("to the middle", now);
-        b.page.look_for(&mut b.font, "bold");
+        b.page.look_for(&mut b.font, "bold", Default::default());
         now = clock("Find", now);
-        b.page.look_for(&mut b.font, "nowhere");
+        b.page.look_for(&mut b.font, "nowhere", Default::default());
         now = clock("Find without a match", now);
         b.page.go_to_part(&mut b.font, 1.0);
         clock("to the end", now);
@@ -457,12 +457,13 @@ fn what_was_found_stays_selected() {
     let Some(mut b) = bench(TEXT, 1600.0, 2400.0) else {
         return;
     };
-    b.page.look_for(&mut b.font, "bold");
-    b.page.look_for(&mut b.font, "bold words");
-    b.page.look_for(&mut b.font, "");
+    b.page.look_for(&mut b.font, "bold", Default::default());
+    b.page
+        .look_for(&mut b.font, "bold words", Default::default());
+    b.page.look_for(&mut b.font, "", Default::default());
     assert_eq!(b.page.copied().as_deref(), Some("bold words"));
     // A reader is there as well while the field is still open.
-    b.page.look_for(&mut b.font, "left");
+    b.page.look_for(&mut b.font, "left", Default::default());
     let (parts, chosen) = b.page.spoken(&mut b.font).unwrap();
     let ((key, from), _) = chosen.unwrap();
     let mut lines = parts.iter().flat_map(|p| &p.lines);

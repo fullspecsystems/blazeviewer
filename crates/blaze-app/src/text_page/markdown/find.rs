@@ -1,10 +1,39 @@
 //! Where words are in a Markdown page.
 
+use blaze_app_core::text_file::pattern::{self, How};
+
 use super::sheet::Sheet;
 use super::Spot;
 
 /// The most places that are kept of what somebody looks for.
 pub const MOST: usize = 10_000;
+
+/// The same with capitals that count, or for an expression. Nothing goes on from one paragraph to the next.
+pub fn places_by(sheet: &Sheet, words: &str, how: How) -> Vec<(Spot, Spot)> {
+    if how == How::default() {
+        return places(sheet, words);
+    }
+    // All of it as one text, and where each piece begins in there.
+    let (mut text, mut begins) = (String::new(), Vec::new());
+    for piece in &sheet.pieces {
+        if !piece.goes_on && !text.is_empty() {
+            text.push('\n');
+        }
+        begins.push(text.len());
+        text.push_str(&piece.text);
+    }
+    let spot = |at: usize, ends: bool| {
+        // Where one piece ends and the next begins, a place begins in the one after and ends in the one before.
+        let n = begins.partition_point(|b| if ends { *b < at } else { *b <= at });
+        let n = n.saturating_sub(1);
+        (n, (at - begins[n]) as u32)
+    };
+    let found = pattern::places(&text, words, how, MOST);
+    let both = found
+        .into_iter()
+        .map(|p| (spot(p.start, false), spot(p.end, true)));
+    both.collect()
+}
 
 fn small(c: char) -> char {
     match c.is_ascii() {
@@ -77,6 +106,26 @@ mod tests {
 
     fn sheet(text: &str) -> Sheet {
         Sheet::of(&markdown::page(text).unwrap())
+    }
+
+    #[test]
+    fn expressions_find_their_places_in_a_page() {
+        let sheet = sheet("Ferry *12* and ferry 7\n\nferry 31");
+        let by = |what, capitals, pattern| {
+            let found = places_by(&sheet, what, How { capitals, pattern });
+            let text = |((a, from), (b, to)): (Spot, Spot)| {
+                assert_eq!(a, b);
+                sheet.pieces[a].text[from as usize..to as usize].to_string()
+            };
+            found.into_iter().map(text).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            by(r"ferry \d+", false, true),
+            ["Ferry 12", "ferry 7", "ferry 31"]
+        );
+        assert_eq!(by(r"ferry \d+", true, true), ["ferry 7", "ferry 31"]);
+        assert_eq!(by("ferry", true, false), ["ferry", "ferry"]);
+        assert_eq!(by(r"7\s*ferry", false, true), [""; 0], "another paragraph");
     }
 
     #[test]

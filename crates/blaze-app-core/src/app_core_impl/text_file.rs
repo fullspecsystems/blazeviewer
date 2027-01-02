@@ -12,6 +12,7 @@ use crate::settings::AsFits;
 use crate::text_file::encoding::{Encoding, Known};
 use crate::text_file::find::{self, Finding};
 use crate::text_file::names::TextKind;
+use crate::text_file::pattern::{self, How};
 use crate::text_file::session::{Input, Session, Trouble};
 use crate::text_file::view::{Drawn, Frame, View};
 use crate::text_file::{size_near, SIZE};
@@ -39,6 +40,8 @@ pub struct TextSettings {
 #[derive(Default)]
 pub struct TextViewing {
     pub(super) open: Option<Open>,
+    /// How somebody looks for something.
+    how: How,
     pub(super) readers: crate::readers::Readers,
     /// The row on top of each file that somebody has left, for as long as the folder is open. Never written anywhere.
     places: HashMap<usize, u64>,
@@ -116,6 +119,7 @@ impl Pages {
 /// Somebody looks for something in the text.
 pub(super) struct Search {
     what: String,
+    how: How,
     /// `None`: it can't be in there.
     found: Option<Finding>,
     /// Where the search began: the top of the screen, or what was selected. The first one after it is shown by itself.
@@ -767,7 +771,12 @@ impl AppCore {
             open.view.show_found(None);
             return self.text_changed();
         }
-        if open.search.as_ref().is_some_and(|s| s.what == what) {
+        let how = self.text_view.how;
+        // Somebody is still typing it, and what was found before stays meanwhile.
+        if pattern::whats_wrong(what, how).is_some() {
+            return;
+        }
+        if (open.search.as_ref()).is_some_and(|s| (&*s.what, s.how) == (what, how)) {
             return;
         }
         let Some(window) = open.view.window() else {
@@ -783,10 +792,11 @@ impl AppCore {
             Some(before) => before.from,
             None => open.view.selected().map_or(open.view.top(), |s| s.0),
         };
-        let found = open.session.find(what, window, from);
+        let found = open.session.find(what, how, window, from);
         open.view.show_found(found.clone());
         open.search = Some(Search {
             what: what.to_string(),
+            how,
             found,
             from,
             at: None,
@@ -795,6 +805,22 @@ impl AppCore {
         self.text_changed();
         self.effects
             .push(contract::CoreEffect::SetWake(Some(self.now)));
+    }
+
+    /// How somebody looks for something, here and in a page. It stays so until Blaze closes.
+    pub fn text_find_how(&self) -> How {
+        self.text_view.how
+    }
+
+    /// What's wrong with an expression that somebody is still typing.
+    pub fn text_find_wrong(&self, what: &str) -> Option<&'static str> {
+        pattern::whats_wrong(what, self.text_view.how)
+    }
+
+    /// What's looked for now is looked for again that way.
+    pub fn set_text_find_how(&mut self, how: How, what: &str) {
+        self.text_view.how = how;
+        self.text_find(what);
     }
 
     /// Go to the next one, or back to the one before, around the end of the file.

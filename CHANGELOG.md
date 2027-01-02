@@ -27,6 +27,8 @@ with any pre-release suffix carried only by the tag.
 - **What does this file say?** Press D on a text file for a short summary by the same AI model that describes photos. It's only
   made when you ask, even if photos are described automatically, and nothing of it is saved. For a long file it's about the
   beginning.
+- **Find in text files** has two buttons: **Aa** for upper and lower case, and **.\*** for regular expressions, with the same colors
+  and signs as in Advanced Rename. Both stay on until you close Blaze.
 - **RAW photos: the camera's picture, or the developed one.** A switch at the top, like the one for Preview and Source, goes
   between them, and Blaze remembers which you used last. It starts with the camera's own picture, which no longer changes while
   you look at it. Option-Command-U, or Ctrl+U on Windows and Linux, does the same.

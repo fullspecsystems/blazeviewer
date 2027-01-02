@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use blaze_app_core::app_core_impl::text_file::TextSearch;
 use blaze_app_core::app_core_impl::text_forms::PageMove;
 use blaze_app_core::contract::{ClipboardPayload, CoreEffect};
+use blaze_app_core::text_file::pattern::{self, How};
 use blaze_app_core::AppCore;
 use blaze_hud::text_lines::word_at;
 use egui::{pos2, Pos2, Rect, TextureId};
@@ -55,6 +56,7 @@ struct Hover {
 #[derive(Default)]
 struct Find {
     words: String,
+    how: How,
     /// From and to, in the order of the page.
     found: Vec<(Spot, Spot)>,
     at: Option<usize>,
@@ -527,8 +529,11 @@ impl Markdown {
     // --- looking for something ---------------------------------------------------------------------------------------
 
     /// Look for these words, and go to the first one from the top of the window on. Nothing ends the search.
-    pub fn look_for(&mut self, font: &mut Opened, words: &str) {
-        if words == self.find.words {
+    pub fn look_for(&mut self, font: &mut Opened, words: &str, how: How) {
+        // Somebody is still typing an expression, and what was found before stays meanwhile.
+        if (words, how) == (&*self.find.words, self.find.how)
+            || pattern::whats_wrong(words, how).is_some()
+        {
             return;
         }
         // While somebody goes on typing, it stays at the place where they began.
@@ -541,7 +546,8 @@ impl Markdown {
         }
         self.find = Find {
             words: words.to_string(),
-            found: find::places(&self.sheet, words),
+            how,
+            found: find::places_by(&self.sheet, words, how),
             at: None,
         };
         self.dirty = true;

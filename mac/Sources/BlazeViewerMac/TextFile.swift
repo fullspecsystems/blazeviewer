@@ -780,6 +780,16 @@ final class TextTroubleView: NSView {
         moved()
     }
 
+    /// 1: capitals count. 2: it's a regular expression.
+    var findHow: UInt8 { core.text_find_how() }
+    func findWrong(_ what: String) -> String { core.text_find_wrong(what).toString() }
+
+    /// The same words, looked for in another way.
+    func find(_ what: String, how: UInt8) {
+        core.set_text_find_how(how, page == nil ? what : "")
+        find(what)
+    }
+
     /// On both sides of a page.
     func endSearch() {
         markdown?.find("")

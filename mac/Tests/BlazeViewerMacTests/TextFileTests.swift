@@ -181,6 +181,66 @@ import XCTest
         XCTAssertNil(source.search)
     }
 
+    /// The two buttons beside the field: capitals that count, and an expression, in the source and in a page.
+    func testTheTwoWaysOfLooking() throws {
+        defer { core.set_text_find_how(0, "") }
+        try open("server.log", "Ferry 12\nferry 7\nFERRY\n")
+        let finder = TextFinder(text: source)
+        view.changed = { finder.follow() }
+        finder.open()
+        finder.words = "ferry"
+        try settle { finder.search?.done == true }
+        XCTAssertEqual(finder.search?.count, 3)
+        finder.capitals = true
+        try settle { finder.search?.done == true }
+        XCTAssertEqual(finder.search?.count, 1)
+        finder.capitals = false
+        finder.pattern = true
+        finder.words = #"ferry \d+"#
+        try settle { finder.search?.done == true }
+        XCTAssertEqual(finder.search?.count, 2)
+        XCTAssertEqual(finder.wrong, "")
+        // Somebody goes on typing. It says what's missing, and what was found stays.
+        finder.words = #"ferry (\d+"#
+        try settle()
+        XCTAssertEqual(finder.wrong, "There's a ( without its ).")
+        XCTAssertEqual(finder.search?.count, 2)
+        finder.words = #"ferry (\d+)$"#
+        try settle { finder.search?.done == true }
+        XCTAssertEqual(finder.search?.count, 2)
+        // Another field begins as this one was left.
+        XCTAssertTrue(TextFinder(text: source).pattern)
+        XCTAssertEqual(Array(core.text_places("Größe 12\nx 3", #"\d+"#, 10)), [6, 8, 11, 12])
+    }
+
+    /// The field has its words, its colours and the keys.
+    func testTheFieldForTheWords() throws {
+        try open("a.txt", "one")
+        defer { core.set_text_find_how(0, "") }
+        let finder = TextFinder(text: source)
+        let host = NSHostingView(rootView: TextFinderView(finder: finder) {})
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        finder.open()
+        host.layoutSubtreeIfNeeded()
+        func field(_ view: NSView) -> PatternTextView? { view as? PatternTextView ?? view.subviews.lazy.compactMap { field($0) }.first }
+        let editor = try XCTUnwrap(field(host))
+        let end = Date().addingTimeInterval(5)
+        while !finder.typing, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(finder.typing, "it has the keys")
+        editor.insertText("a(b", replacementRange: editor.selectedRange())
+        XCTAssertEqual(finder.words, "a(b")
+        func red() -> Any? { editor.layoutManager?.temporaryAttribute(.underlineStyle, atCharacterIndex: 1, effectiveRange: nil) }
+        XCTAssertNil(red(), "it's only text")
+        finder.pattern = true
+        while red() == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertNotNil(red(), "the ( without its ) is marked")
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(finder.typing)
+        window.close()
+    }
+
     /// The menu says which encoding Blaze has found, and another one can be chosen.
     func testTheMenuOfEncodings() throws {
         try open("a.txt", "one")

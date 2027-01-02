@@ -1,9 +1,10 @@
 //! Looking for words in a file of any size. It's read a part at a time, from the place that's on the screen to the end and then from the
-//! beginning, so the nearest one comes first. Large and small letters are the same.
+//! beginning, so the nearest one comes first. Large and small letters are the same, unless somebody wants it otherwise.
 //!
 //! Nothing is decoded for it: the words are turned into the bytes that they'd have in the file's own encoding.
 
 use std::io;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -11,6 +12,7 @@ use blaze_tags::ReadAt;
 use regex::bytes::{Regex, RegexBuilder};
 
 use super::encoding::Encoding;
+use super::pattern::{self, How};
 use super::rows::{Pairs, Unit};
 
 /// So much is read at a time.
@@ -29,17 +31,36 @@ pub struct Needle {
     width: u64,
     /// Letters can have two bytes, and the second one of a letter can be the same as somebody's whole one.
     pairs: Option<Pairs>,
+    /// It's a regular expression, and what it finds stays in its line.
+    in_lines: bool,
+    /// One for an encoding whose bytes it can't be made of.
+    of_text: Option<(Encoding, regex::Regex)>,
 }
 
 impl Needle {
-    /// `None`: nothing to look for, or letters that this encoding doesn't have.
-    pub fn new(text: &str, encoding: Encoding) -> Option<Self> {
+    /// `None`: nothing to look for, letters that this encoding doesn't have, or an expression that isn't finished.
+    pub fn new(text: &str, encoding: Encoding, how: How) -> Option<Self> {
+        if how.pattern && !text.is_empty() {
+            let utf8 = encoding == Encoding::Utf8;
+            let whole = pattern::of_text(text, how).filter(|_| !utf8);
+            return Some(Needle {
+                pattern: pattern::of_bytes(if utf8 { text } else { "" }, how)?,
+                longest: 2 * pattern::FAR,
+                width: 1,
+                pairs: None,
+                in_lines: true,
+                of_text: match utf8 {
+                    true => None,
+                    false => Some((encoding, whole?)),
+                },
+            });
+        }
         let (mut pattern, mut longest) = (String::new(), 0);
         for c in text.chars().take(LONGEST) {
             let mut kinds: Vec<Vec<u8>> = Vec::new();
-            let all = std::iter::once(c.to_string())
-                .chain([c.to_lowercase().collect(), c.to_uppercase().collect()]);
-            for kind in all {
+            let others = [c.to_lowercase().collect(), c.to_uppercase().collect()];
+            let others = others.into_iter().filter(|_| !how.capitals);
+            for kind in std::iter::once(c.to_string()).chain(others) {
                 let bytes = encoding.encode(&kind).filter(|b| !kinds.contains(b));
                 kinds.extend(bytes);
             }
@@ -67,7 +88,23 @@ impl Needle {
             longest,
             width,
             pairs,
+            in_lines: false,
+            of_text: None,
         })
+    }
+
+    /// The next place in `part` from `from` on.
+    fn next(
+        &self,
+        part: &[u8],
+        at: u64,
+        from: usize,
+        line: &mut Option<usize>,
+    ) -> Option<Range<usize>> {
+        match self.in_lines {
+            true => pattern::next(&self.pattern, part, at, from, line),
+            false => self.pattern.find_at(part, from).map(|m| m.range()),
+        }
     }
 
     /// Where it is in `part`, which begins at `at` in the file. Only what begins from `begin` on and before `to`. `first`: where the text begins.
@@ -90,28 +127,29 @@ impl Needle {
         };
         let sure = certain.unwrap_or(part.len());
         let mut letter = sure;
-        while let Some(m) = self.pattern.find_at(part, from) {
-            let place = at + m.start() as u64;
+        let mut line = None;
+        while let Some(m) = self.next(part, at, from, &mut line) {
+            let place = at + m.start as u64;
             if place >= to {
                 break;
             }
             // In UTF-16, half of one letter with half of the next can look like another one.
             let mut torn = !(place - first).is_multiple_of(self.width);
             if let Some(pairs) = self.pairs {
-                while letter < m.start() {
+                while letter < m.start {
                     letter += pairs.letter(&part[letter..]);
                 }
                 // Up to the first certain place nobody knows. Showing one too many is better than missing one.
-                torn = letter != m.start() && m.start() >= sure;
+                torn = letter != m.start && m.start >= sure;
             }
             if torn {
-                from = m.start() + 1;
+                from = m.start + 1;
                 continue;
             }
-            if !found(place, at + m.end() as u64) {
+            if !found(place, at + m.end as u64) {
                 break;
             }
-            from = m.end();
+            from = m.end;
         }
         if let Some(pairs) = self.pairs {
             // The last letter before the end can go on after it.
@@ -133,8 +171,8 @@ impl Needle {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
     /// Where each one begins and ends, those after where somebody began to look and then those before it. Both in order.
-    after: Vec<(u64, u64)>,
-    before: Vec<(u64, u64)>,
+    pub(super) after: Vec<(u64, u64)>,
+    pub(super) before: Vec<(u64, u64)>,
     /// How much of the file has been looked through.
     pub covered: u64,
     /// All of it, or as much as anybody can want.
@@ -212,9 +250,25 @@ pub fn find(
     found: &Finding,
     off: &AtomicBool,
 ) -> io::Result<()> {
+    if let Some((encoding, pattern)) = &needle.of_text {
+        let start = start.clamp(first, file.len());
+        return pattern::find_in_lines(file, (*encoding, pattern), (first, start), found, off);
+    }
     let len = file.len();
     // The first round also has what begins before `start` and ends after it. It's in the second round by its beginning.
     let start = first + (start.clamp(first, len) - first) / needle.width * needle.width;
+    // An expression begins with the line, or it would find the rest of something.
+    let start = match needle.in_lines {
+        true => {
+            let from = start - (start - first).min(BEFORE);
+            let before = super::session::read(file, from, start)?;
+            let line = before.iter().rposition(|b| *b == b'\n');
+            line.map_or(if from == first { first } else { start }, |n| {
+                from + n as u64 + 1
+            })
+        }
+        false => start,
+    };
     for (from, to, after) in [(start, len, true), (first, start, false)] {
         let mut at = from;
         // Where a letter begins for certain, from the part before.
@@ -226,7 +280,14 @@ pub fn find(
             let end = (at + PART).min(to);
             // A little more, so that what lies across the edge is found as well. And where letters can have two bytes, a little from before,
             // to know where one begins.
-            let guessed = needle.pairs.map_or(at, |_| at - (at - first).min(BEFORE));
+            // An expression can ask what's before a place, too.
+            let looks_back = needle.pairs.is_some() || needle.in_lines;
+            let guessed = at
+                - if looks_back {
+                    (at - first).min(BEFORE)
+                } else {
+                    0
+                };
             let from = letter.unwrap_or(guessed);
             let to = (end + needle.longest as u64).min(len);
             let part = super::session::read(file, from, to)?;
@@ -261,7 +322,7 @@ mod tests {
 
     fn all(text: &[u8], what: &str, encoding: Encoding, start: u64) -> Found {
         let found = Finding::default();
-        let needle = Needle::new(what, encoding).expect("something to look for");
+        let needle = Needle::new(what, encoding, How::default()).expect("something to look for");
         find(
             &mut &text[..],
             0,
@@ -293,7 +354,7 @@ mod tests {
             [0, 8],
             "a dot is a dot"
         );
-        assert!(Needle::new("", Encoding::Utf8).is_none());
+        assert!(Needle::new("", Encoding::Utf8, How::default()).is_none());
     }
 
     #[test]
@@ -307,7 +368,7 @@ mod tests {
         }
         let text = Encoding::ShiftJis.encode("日本語のテキスト").unwrap();
         assert_eq!(places(&all(&text, "テキ", Encoding::ShiftJis, 0)), [8]);
-        assert!(Needle::new("日本", Encoding::Windows1252).is_none());
+        assert!(Needle::new("日本", Encoding::Windows1252, How::default()).is_none());
         // Half of one letter and half of the next aren't a letter: 4100 4200 has 0042 in the middle.
         let text = Encoding::Utf16Le.encode("\u{4241}\u{4342}").unwrap();
         assert!(all(&text, "\u{4242}", Encoding::Utf16Le, 0).is_empty());

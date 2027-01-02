@@ -3561,6 +3561,7 @@ impl App {
             A::TextFindFocus(on) => self.focus_finder(on),
             A::TextFindNext { back } => self.find_next(back),
             A::TextFindClose => self.close_finder(),
+            A::TextFindHow(how) => self.find_by(how),
             A::ShowSide(side) => self.core.show_side(side),
             A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),

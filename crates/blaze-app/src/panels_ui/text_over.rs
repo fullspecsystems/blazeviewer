@@ -1,5 +1,7 @@
 //! What's over the page of a text file (task #173): why there's no text on it, and the field to look for words.
 
+use blaze_app_core::rename_signs;
+use blaze_app_core::text_file::pattern::How;
 use blaze_app_core::text_file::theme;
 use blaze_ui::icon::Icon;
 use blaze_ui::Palette;
@@ -70,6 +72,9 @@ pub struct FindField {
     pub focused: bool,
     /// All that's typed gets selected.
     pub anew: bool,
+    pub how: How,
+    /// What's wrong with an expression that somebody is still typing.
+    pub wrong: Option<&'static str>,
 }
 
 /// How high the panel with the field is.
@@ -83,7 +88,7 @@ const BUTTON: f32 = 24.0;
 const PAD: f32 = 6.0;
 const GAP: f32 = 4.0;
 /// What's beside the field's words.
-const REST: f32 = SAID + 3.0 * BUTTON + 4.0 * GAP + 2.0 * PAD;
+const REST: f32 = SAID + 5.0 * BUTTON + 6.0 * GAP + 2.0 * PAD;
 
 /// What gets how much of the width.
 #[derive(Clone, Copy)]
@@ -150,8 +155,14 @@ pub(super) fn find(
             ui.horizontal(|ui| {
                 let mut words = field.words.clone();
                 let id = egui::Id::new("blaze_text_find_field");
+                // An expression has the colours that it has in Advanced Rename.
+                let signs = field.how.pattern;
+                let mut layouter = crate::rename_dialog::signs_layouter(p, move |t: &str| {
+                    rename_signs::find(t, signs)
+                });
                 let edit = blaze_ui::text_field(ui, &mut words, "Find")
                     .id(id)
+                    .layouter(&mut layouter)
                     .desired_width(parts.field - blaze_ui::FIELD_MARGIN.sum().x);
                 let mut shown = edit.show(ui);
                 let r = &shown.response;
@@ -167,12 +178,19 @@ pub(super) fn find(
                 if r.changed() {
                     actions.push(PanelAction::TextFind(words));
                 }
-                let r = shown.response;
+                let mut r = shown.response;
+                if let Some(wrong) = field.wrong {
+                    r = r.on_hover_text(wrong);
+                }
+                ways(ui, p, field.how, actions);
                 let said = if parts.said > 0.0 {
                     let size = egui::vec2(parts.said, BUTTON);
                     let (place, said) = ui.allocate_exact_size(size, egui::Sense::hover());
                     let small = FontId::new(12.0, FontFamily::Proportional);
-                    let text = super::galley(ui, &field.said, small, p.text_secondary, SAID);
+                    // Nothing new is found until the expression is finished.
+                    let dim = if field.wrong.is_some() { 0.45 } else { 1.0 };
+                    let colour = p.text_secondary.gamma_multiply(dim);
+                    let text = super::galley(ui, &field.said, small, colour, SAID);
                     let left = place.right() - GAP - text.size().x;
                     super::paint_vtext(ui, left, place.center().y, &text);
                     said
@@ -180,7 +198,8 @@ pub(super) fn find(
                     // A screen reader still gets it.
                     ui.interact(r.rect, ui.id().with("said"), egui::Sense::hover())
                 };
-                named(ui, said.id, Some(Role::Label), &field.said, None);
+                let said_aloud = field.wrong.unwrap_or(&field.said);
+                named(ui, said.id, Some(Role::Label), said_aloud, None);
                 say_aloud(ui.ctx(), said.id, field);
                 for (icon, label, finds, action) in [
                     (
@@ -240,6 +259,45 @@ pub(super) fn find(
             });
         },
     );
+}
+
+/// The two ways of looking. One that's on has the accent's colour and a ground, as on the Mac.
+fn ways(ui: &mut egui::Ui, p: &Palette, how: How, actions: &mut Vec<PanelAction>) {
+    let (mut capitals, mut pattern) = (how, how);
+    capitals.capitals ^= true;
+    pattern.pattern ^= true;
+    let ways = [
+        ("Aa", "Match case", how.capitals, capitals),
+        (".*", "Regular expression", how.pattern, pattern),
+    ];
+    for (sign, label, on, turned) in ways {
+        let size = egui::vec2(BUTTON, BUTTON);
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        named(ui, r.id, Some(Role::Button), label, None);
+        use egui::accesskit::Toggled;
+        let toggled = if on { Toggled::True } else { Toggled::False };
+        ui.ctx()
+            .accesskit_node_builder(r.id, |b| b.set_toggled(toggled));
+        if on {
+            ui.painter()
+                .rect_filled(rect, 5.0, p.accent.gamma_multiply(0.18));
+        }
+        let colour = match (on, r.hovered()) {
+            (true, _) => p.accent,
+            (false, true) => p.text,
+            (false, false) => p.text_secondary,
+        };
+        let family = match sign {
+            "Aa" => FontFamily::Proportional,
+            _ => FontFamily::Monospace,
+        };
+        let text = super::galley(ui, sign, FontId::new(12.5, family), colour, BUTTON);
+        let left = rect.center().x - text.size().x / 2.0;
+        super::paint_vtext(ui, left, rect.center().y, &text);
+        if r.on_hover_text(label).clicked() {
+            actions.push(PanelAction::TextFindHow(turned));
+        }
+    }
 }
 
 /// Narrator says how many were found whenever that's something else. It waits until nobody types for a moment, and doesn't say each step of a
@@ -308,6 +366,50 @@ mod tests {
         }
     }
 
+    /// The two buttons: each press turns one of them, and the field's words stay.
+    #[test]
+    fn the_two_ways_of_looking_are_pressed() {
+        let on = How {
+            capitals: true,
+            pattern: false,
+        };
+        for how in [How::default(), on] {
+            let field = FindField {
+                words: "a(b".into(),
+                said: "3 of 41".into(),
+                finds: true,
+                focused: false,
+                anew: false,
+                how,
+                wrong: None,
+            };
+            let parts = Parts::between(0., 1000. - 12.);
+            let first = parts.right - PAD - 3. * (BUTTON + GAP) - SAID - GAP - 2. * (BUTTON + GAP);
+            let mut heard = Vec::new();
+            for n in 0..2 {
+                let at = egui::pos2(
+                    first + GAP + BUTTON / 2. + n as f32 * (BUTTON + GAP),
+                    72. + FIND_HEIGHT / 2.,
+                );
+                let button = |pressed| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                let moved = egui::Event::PointerMoved(at);
+                let frames = vec![vec![], vec![moved], vec![button(true)], vec![button(false)]];
+                heard.extend(run_find(&field, 1000., frames).1);
+            }
+            let hows = heard.iter().filter_map(|a| match a {
+                PanelAction::TextFindHow(how) => Some((how.capitals, how.pattern)),
+                _ => None,
+            });
+            let hows: Vec<_> = hows.collect();
+            assert_eq!(hows, [(!how.capitals, false), (how.capitals, true)]);
+        }
+    }
+
     /// Runs the field through a frame for each batch of events.
     fn run_find(
         field: &FindField,
@@ -343,6 +445,8 @@ mod tests {
             finds: true,
             focused: false,
             anew: false,
+            how: How::default(),
+            wrong: None,
         };
         for wide in [1000., 420., 280., 219., 200.] {
             let (ctx, _) = run_find(&field, wide, vec![vec![], vec![]]);
@@ -392,6 +496,8 @@ mod tests {
             finds: true,
             focused: true,
             anew: true,
+            how: How::default(),
+            wrong: None,
         };
         for again in [false, true] {
             for n in 0..3 {
@@ -420,6 +526,8 @@ mod tests {
             finds: true,
             focused: true,
             anew: false,
+            how: How::default(),
+            wrong: None,
         };
         let all = for_a_field(Action::SelectAll).expect("it's the field's");
         let copy = for_a_field(Action::Copy).expect("it's the field's");
@@ -459,6 +567,8 @@ mod tests {
             finds: true,
             focused: true,
             anew: true,
+            how: How::default(),
+            wrong: None,
         };
         // Everything in it is selected, so what's typed takes its place.
         let typed = vec![vec![], vec![], vec![egui::Event::Text("x".into())]];
@@ -485,6 +595,8 @@ mod tests {
             let field = FindField {
                 finds,
                 anew: false,
+                how: How::default(),
+                wrong: None,
                 ..field.clone()
             };
             let moved = vec![egui::Event::PointerMoved(pos)];
@@ -545,6 +657,8 @@ mod tests {
                 finds: true,
                 focused: true,
                 anew: false,
+                how: How::default(),
+                wrong: None,
             };
             let photo = egui::Rect::from_min_max(egui::pos2(0., 60.), egui::pos2(1000., 700.));
             let mut update = None;
