@@ -440,6 +440,9 @@ impl AppCore {
         if dx == 0.0 && dy == 0.0 {
             return;
         }
+        if dy > 0.0 {
+            self.reads_on_after_the_end();
+        }
         // A drag or two-finger swipe over a ready 3D model turns it (task #153, owner D1); with
         // Shift held it slides the model instead, as in most 3D apps, and with Option (Alt) held
         // a sideways drag rolls it (the twist for a mouse) and up and down tips the model itself.
@@ -502,6 +505,9 @@ impl AppCore {
         // Pan wins when zoomed with horizontal overflow; vertical pan is untouched. Off a
         // video, a press with nothing to pan changes photos instead (`arrows.rs`).
         let (raw_px, py) = self.pan_held();
+        if py > 0.0 {
+            self.reads_on_after_the_end();
+        }
         let mut px = raw_px;
         if raw_px != 0.0
             && (self

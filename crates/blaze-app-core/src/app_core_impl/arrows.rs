@@ -51,6 +51,10 @@ impl AppCore {
         if self.arrows_turn_a_model() {
             return true;
         }
+        // Up from the end of a played piece leads back into it.
+        if action == Action::PanUp && self.scene_art_playing() {
+            return true;
+        }
         let sideways = matches!(action, Action::PanLeft | Action::PanRight);
         if sideways && self.audio_engaged() && !self.pannable_horizontally() {
             return true;

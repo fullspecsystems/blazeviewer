@@ -212,6 +212,29 @@ impl AppCore {
         }
     }
 
+    /// A long piece that was played to its end shows its last rows, and no others. Whoever scrolls up from there reads on in the whole piece:
+    /// its still picture comes back at the same place, its end (the owner, 2027-01-01). Returns whether it did.
+    pub(super) fn reads_on_after_the_end(&mut self) -> bool {
+        let Some(play) = self.scene_art.play.as_mut() else {
+            return false;
+        };
+        let size = self.meta_cache.get(&play.item).map(|m| (m.w, m.h));
+        let (Some(fit), Some(size)) = (self.fit, size) else {
+            return false;
+        };
+        if !(play.showing && play.done) || play.before.room.is_none() {
+            return false;
+        }
+        let (width, height) = self.content_insets.content(fit.max_width, fit.max_height);
+        play.before.zoom = 1.0;
+        let most = play
+            .before
+            .max_pan(size.0.max(1), size.1.max(1), width, height);
+        play.before.pan = [0.0, -most[1]];
+        self.stop_scene_play();
+        true
+    }
+
     /// Puts the still picture of a piece back where its screen was, with the view it had
     /// before. With another scale or turn by now, that view no longer fits, and the still is
     /// framed afresh.
@@ -600,6 +623,47 @@ mod tests {
         assert!(!core.long_art_on_screen());
         assert!(core.page_long_art(1.0), "the key is used up");
         assert!(core.scene_art_playing());
+    }
+
+    /// At its end, a long piece can be scrolled back, by the wheel whatever that does to photos, by a swipe and by the keys. It goes on from the
+    /// rows that were on the screen, which are its last ones. Down there's nothing more, and the screen stays.
+    #[test]
+    fn whoever_scrolls_up_at_the_end_reads_on_from_there() {
+        use crate::contract::{CoreEvent, Modifiers, ScrollDelta};
+        let ways: [fn(&mut AppCore); 5] = [
+            |core| core.handle(CoreEvent::Scroll(ScrollDelta::Lines { x: 0.0, y: 1.0 })),
+            |core| core.handle(CoreEvent::Scroll(ScrollDelta::Pixels { x: 0.0, y: 20.0 })),
+            |core| assert!(core.page_long_art(-1.0)),
+            |core| core.pan_by_pixels(0.0, 20.0),
+            |core| {
+                let (key, mods, repeat) =
+                    (crate::blaze_key::BlazeKey::ArrowUp, Modifiers::NONE, false);
+                core.handle(CoreEvent::KeyDown { key, mods, repeat });
+                core.apply_view_holds(core.now + Duration::from_millis(50));
+            },
+        ];
+        for (n, way) in ways.iter().enumerate() {
+            let (mut core, _) = core_showing("a.ans", piece(200));
+            alone_in_its_deck(&mut core);
+            core.nav_tip.image = Some((80, 400));
+            core.settings.scroll_action = crate::settings::ScrollAction::Zoom;
+            core.scene_art.baud = Some(2);
+            core.dispatch_action(Action::PlayPause);
+            until(&mut core, played_out);
+            assert!(
+                core.page_long_art(1.0) && core.scene_art_playing(),
+                "{n}: down"
+            );
+            way(&mut core);
+            assert!(
+                !core.scene_art_playing() && core.long_art_on_screen(),
+                "{n}"
+            );
+            // 3,200 pixels in a window of 400: it begins at 1,400 and ends at -1,400.
+            let at = core.view.pan[1];
+            assert!((-1400.0..-900.0).contains(&at), "{n}: near its end, {at}");
+            assert_eq!(core.view.zoom, 1.0, "{n}");
+        }
     }
 
     /// Whoever zooms, or goes to another item, ends the playing.

@@ -92,7 +92,8 @@ impl AppCore {
     pub(super) fn page_long_art(&mut self, pages: f32) -> bool {
         // A piece that's being played scrolls by itself. The keys are used up all the same:
         // they were this piece's a moment ago, and a folder isn't left by them now.
-        if self.scene_art_playing() {
+        // At its end, Page Up leads back into the whole piece.
+        if self.scene_art_playing() && !(pages < 0.0 && self.reads_on_after_the_end()) {
             return true;
         }
         if !self.long_art_on_screen() {
