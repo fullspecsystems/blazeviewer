@@ -768,6 +768,29 @@ final class BrowseTests: XCTestCase {
         }
     }
 
+    /// Wherever somebody clicks in the viewer's half, its keys are the viewer's again: on the photo, a book's arrows, the playback bar or a card (the owner, 2027-01-02).
+    func testAClickAnywhereInTheViewerTakesTheKeysFromBrowse() throws {
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        model.browse.toggle()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let canvas = MetalCanvasNSView(frame: NSRect(x: 400, y: 0, width: 500, height: 600))
+        window.contentView?.addSubview(canvas)
+        model.canvasView = canvas
+        let click = { (point: NSPoint, other: NSWindow?) -> Bool in
+            model.browse.takeKeys()
+            XCTAssertTrue(model.browse.state.hasKeys)
+            model.pressed(in: other ?? window, at: point)
+            return !model.browse.state.hasKeys
+        }
+        for (x, y, name) in [(650, 300, "the photo"), (450, 40, "an arrow of a book"), (880, 20, "the playback bar"), (650, 560, "the switch")] {
+            XCTAssertTrue(click(NSPoint(x: x, y: y), nil), name)
+        }
+        XCTAssertFalse(click(NSPoint(x: 200, y: 300), nil), "a row")
+        XCTAssertFalse(click(NSPoint(x: 401, y: 300), nil), "the edge between the two")
+        XCTAssertFalse(click(NSPoint(x: 650, y: 300), NSWindow()), "a popover, or another window")
+    }
+
     /// Whoever clicks a photo's row, a picture of the grid or a folder in the sidebar has left the filter, and types a name or a command there (Fabio, 2026-12-30).
     func testAClickInTheListLeavesTheFilter() throws {
         open("Iceland")

@@ -6658,8 +6658,8 @@ impl ApplicationHandler for App {
         {
             browse_native::click_beside();
         }
-        // A click on the picture gives the viewer the keys again (task #260), and only a click on the picture: not on the
-        // toolbar or a panel, whose buttons decide for themselves (`browse_gives_way_to`). The trash button deleted the
+        // A click in the viewer's half gives it the keys again (task #260), and only one there: not on the toolbar, whose
+        // buttons decide for themselves (`browse_gives_way_to`). The trash button deleted the
         // photo on screen while rows were selected in Browse, as the keys had gone before its command came (Armin).
         if matches!(
             event,
@@ -6683,13 +6683,11 @@ impl ApplicationHandler for App {
             } else {
                 PressPane::None
             };
-            let on_area = self.last_pointer.is_some_and(|(x, y)| {
-                self.egui_overlay.as_ref().is_some_and(|o| {
-                    o.physical_point_over_area(x, y) && !o.is_over_the_files_own(x, y)
-                })
+            let on_popup = self.last_pointer.is_some_and(|(x, y)| {
+                (self.egui_overlay.as_ref()).is_some_and(|o| o.is_over_popup(x, y))
             });
             let top = f64::from(self.core.content_insets.top);
-            if press_gives_the_photo_keys(self.last_pointer, top, on_area, pane) {
+            if press_gives_the_photo_keys(self.last_pointer, top, on_popup, pane) {
                 self.core.browse_take_keys(false);
             }
         }
@@ -8310,18 +8308,19 @@ enum PressPane {
 }
 
 /// Whether a press in the main window at `point` (physical pixels) is on the picture, and gives the photo the keys back
-/// from Browse (task #260). Not above `top`, the toolbar's and the menu bar's, nor over a panel or a popup (`on_area`):
-/// their buttons decide for themselves, and the trash button deleted the photo while rows were selected (Armin).
+/// from Browse (task #260). So does one on a panel, a card or the playback bar over it: each new button forgot that (the owner,
+/// 2027-01-02). Not above `top`, the toolbar's and the menu bar's, nor in a menu or another popup (`on_popup`): those decide for
+/// themselves, and the trash button deleted the photo while rows were selected (Armin).
 fn press_gives_the_photo_keys(
     point: Option<(f64, f64)>,
     top: f64,
-    on_area: bool,
+    on_popup: bool,
     pane: PressPane,
 ) -> bool {
     let Some((x, y)) = point else {
         return pane == PressPane::Native;
     };
-    if y < top || on_area {
+    if y < top || on_popup {
         return false;
     }
     match pane {
@@ -9887,7 +9886,7 @@ mod tests {
                     "{pane:?} {x}"
                 );
             }
-            // A panel or a popup over the picture.
+            // A menu over the picture.
             assert!(
                 !press_gives_the_photo_keys(Some((900.0, 400.0)), top, true, pane),
                 "{pane:?}"

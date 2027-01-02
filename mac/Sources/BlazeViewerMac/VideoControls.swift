@@ -31,10 +31,7 @@ struct VideoPlaybackRow: View {
 
     private func control(_ symbol: String, _ label: String, _ action: String,
                          size: CGFloat = 12, enabled: Bool = true) -> some View {
-        Button {
-            model.browse.leave()
-            model.menuAction(action)
-        } label: {
+        Button { model.menuAction(action) } label: {
             Image(systemName: symbol)
                 .font(.system(size: size))
                 .frame(width: 24, height: 26)

@@ -123,12 +123,13 @@ import SwiftUI
         title.font = .systemFont(ofSize: 14, weight: .semibold)
         names()
         title.toolTip = what.title.isEmpty ? nil : what.title
+        // Digits of their own width: with equal ones, a 1 has air on its left, and "4 of 15" looked off (the owner, 2027-01-02).
         let of = NSMutableAttributedString(
-            string: what.part.formatted(), attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .bold), .foregroundColor: ink])
+            string: what.part.formatted(), attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .bold), .foregroundColor: ink])
         of.append(
             NSAttributedString(
                 string: " of \(what.parts.formatted())",
-                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .regular), .foregroundColor: ink.withAlphaComponent(0.6)]))
+                attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .regular), .foregroundColor: ink.withAlphaComponent(0.6)]))
         let middle = NSMutableParagraphStyle()
         middle.alignment = .center
         of.addAttribute(.paragraphStyle, value: middle, range: NSRange(location: 0, length: of.length))

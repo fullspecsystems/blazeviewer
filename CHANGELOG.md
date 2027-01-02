@@ -88,7 +88,9 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - In the file browser, a click on another file shows it while a song or video is paused. It was only selected, as it still is while something plays.
-- After a click on the playback bar or the waveform's buttons, the keys belong to the viewer. They stayed with the file browser.
+- A click anywhere in the viewer gives it the keys, also one on the playback bar, a card or a panel. After some of them, they
+  stayed with the file browser.
+- The card for a video that can't be played is no longer called Error Displaying Image.
 - Developed RAW photos look much closer to the camera's own pictures. They were too dark and had a pink tint.
 - Mac: RAW photos from newer cameras can be developed, with the system's own RAW support.
 - RAW portraits from newer Canon and Fuji cameras stand upright.

@@ -485,7 +485,6 @@ final class CoreModel {
 
     /// An arrow below a book's photo was clicked.
     func turnBook(_ on: Bool) {
-        browse.leave()
         _ = core.book_turn(on)
         kick()
     }
@@ -493,14 +492,12 @@ final class CoreModel {
     func nameInBook(of part: Int) -> String { core.book_part_says(UInt32(part)).toString() }
 
     func goInBook(to part: Int) {
-        browse.leave()
         core.book_go_to(UInt32(part))
         kick()
     }
 
     /// The switch between them was clicked.
     func show(_ side: FileSides.Side) {
-        browse.leave()
         core.text_show_side(side.rawValue)
         kick()
     }
@@ -529,7 +526,7 @@ final class CoreModel {
     /// OpenSCAD file of values for other designs. The placeholder reads as a note then.
     private(set) var decodeIsInfo = false
     /// The title of that note ("Nothing to Show", or what the file is).
-    private(set) var decodeNoteTitle = ""
+    private(set) var decodeTitle = ""
     private(set) var pdfLocked = false
     /// The card on screen is about an Apple photo library.
     private(set) var photoLibraryHere = false
@@ -738,6 +735,7 @@ final class CoreModel {
     @ObservationIgnored var openSettingsAction: (() -> Void)?
 
     @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var focusObserver: NSObjectProtocol?
     /// Prints the `--metrics` report on quit (task #78) — see `init`.
     @ObservationIgnored private var metricsObserver: NSObjectProtocol?
@@ -1079,6 +1077,11 @@ final class CoreModel {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self else { return event }
             return forward(event)
+        }
+
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            self?.pressed(in: event.window, at: event.locationInWindow)
+            return event
         }
 
         // The focus-loss release net: held keys are cleared so nothing keeps blazing —
@@ -4164,7 +4167,7 @@ final class CoreModel {
             decodeError = decodeErr
             decodeErrorName = name
             decodeIsInfo = info
-            decodeNoteTitle = info ? core.current_note_title().toString() : ""
+            decodeTitle = core.current_failure_title().toString()
             pdfLocked = locked
             photoLibraryHere = info && core.photo_library_presented()
         }
@@ -6065,13 +6068,20 @@ final class CoreModel {
     }
 
     func scrubbingChanged(_ active: Bool) {
-        if active { browse.leave() } // as a click on the photo
         scrubChapterButtons = active ? chapterButtons : nil
         updateVideoBarHold()
     }
 
+    /// Somebody clicks, and nothing has heard it yet. Anywhere in the viewer's half it gives the viewer the keys: the photo, the playback bar, a book's arrows, a card or a panel.
+    /// One rule here, as each new button forgot it (the owner, 2027-01-02). The toolbar goes by a rule of its own ([`browse_gives_way_to`]).
+    func pressed(in window: NSWindow?, at point: NSPoint) {
+        guard browse.state.hasKeys, let canvas = canvasView, let window, window === canvas.window, !canvas.isInToolbar(point) else { return }
+        // The edge that Browse is made wider with isn't the viewer's.
+        let half = canvas.bounds.insetBy(dx: ResizeEdge.outside, dy: 0)
+        if half.contains(canvas.convert(point, from: nil)) { browse.leave() }
+    }
+
     func pickerOpenChanged(_ open: Bool) {
-        if open { browse.leave() }
         videoPickerOpen = open
         updateVideoBarHold()
     }

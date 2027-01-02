@@ -1786,8 +1786,15 @@ pub fn clean_decode_reason(e: &DecodeError) -> String {
         DecodeError::Corrupt(s) | DecodeError::NothingToShow(s) => s.clone(),
         other => other.to_string(),
     };
-    s.trim().trim_matches('"').trim().to_string()
+    let s = s.trim().trim_matches('"').trim();
+    if s.ends_with("decoded no frames") {
+        return NO_PICTURES.into();
+    }
+    s.to_string()
 }
+
+/// A film that FFmpeg or the system opens, and that gives no picture (Armin, 2027-01-02).
+const NO_PICTURES: &str = "Blaze found nothing in this video that it can show.";
 
 /// What the card for a photo library says (task #256). US English.
 #[cfg(not(target_os = "macos"))]
@@ -2076,6 +2083,16 @@ mod tests {
     use super::*;
 
     /// Windows ends the title at a NUL, and the "(2/20)" went with the rest (Armin, 2026-12-31).
+    #[test]
+    fn a_film_without_pictures_says_so_in_plain_words() {
+        for why in ["video decoded no frames", "replay decoded no frames"] {
+            let why = DecodeError::Corrupt(why.into());
+            assert_eq!(clean_decode_reason(&why), NO_PICTURES);
+        }
+        let other = DecodeError::Corrupt("\"No more bytes\"".into());
+        assert_eq!(clean_decode_reason(&other), "No more bytes");
+    }
+
     #[test]
     fn a_title_is_one_line() {
         assert_eq!(title_for("Trip/a\0b\n.jpg", 1, 20), "a b .jpg (2/20)");

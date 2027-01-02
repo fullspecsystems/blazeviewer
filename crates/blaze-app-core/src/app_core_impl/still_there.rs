@@ -530,6 +530,7 @@ mod tests {
         core.failed.insert(0);
         core.failed_reason.insert(0, "No codec for this".into());
         assert!(core.failure_presented());
+        assert_eq!(core.current_failure_title(), "Error Playing Video");
         core.say_why_it_wont_play(0, "Can't play this video", "No codec for this");
         assert_eq!(said(&mut core), None);
         core.say_why_it_wont_play(0, "Can't play this video", "Something else");

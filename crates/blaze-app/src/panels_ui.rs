@@ -477,6 +477,8 @@ pub struct FailureCard {
     pub reason: String,
     /// Not an error: a valid file with nothing to show. Drawn as a note, with this title.
     pub note: Option<&'static str>,
+    /// The card's title, if nothing better is known.
+    pub says: &'static str,
     /// A locked PDF, in a folder or an archive: the Unlock button, with this shortcut hint.
     pub unlock: Option<String>,
     /// A video Windows can't decode without a Microsoft Store extension: the Store page
@@ -492,6 +494,7 @@ impl FailureCard {
             note: core
                 .current_nothing_to_show()
                 .then(|| core.current_note_title()),
+            says: core.current_failure_title(),
             unlock: (core.locked_pdf_presented() && core.play_hint_kind() == 3)
                 .then(|| core.shortcut_for(Action::PlayPause)),
             store: core
@@ -504,10 +507,9 @@ impl FailureCard {
         if self.store.is_some() {
             return "Video Codec Needed";
         }
-        match (&self.unlock, self.note) {
-            (Some(_), _) => "Locked PDF",
-            (None, Some(title)) => title,
-            (None, None) => "Error Displaying Image",
+        match self.unlock {
+            Some(_) => "Locked PDF",
+            None => self.says,
         }
     }
 }
@@ -1479,7 +1481,7 @@ mod selection;
 pub mod sides;
 pub mod text_over;
 pub mod transcript;
-pub mod waveform;
+mod waveform;
 pub use date_pill::DatePill;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use playback::picker_popup;

@@ -175,20 +175,6 @@ impl EguiOverlay {
         self.ctx.layer_id_at(at).is_some_and(|l| l.id == panel)
     }
 
-    /// Whether a physical point of the window is on something that belongs to the viewer's file: its playback bar, the waveform's buttons, a book's arrows or the
-    /// switch to a file's source. A click there is one on the viewer, and gives it the keys.
-    pub fn is_over_the_files_own(&self, x: f64, y: f64) -> bool {
-        let ppp = self.ctx.pixels_per_point();
-        let at = egui::pos2(x as f32 / ppp, y as f32 / ppp);
-        let own = [
-            egui::Id::new("blaze_info_line"),
-            crate::panels_ui::book_bar::area(),
-            crate::panels_ui::sides::area(),
-        ];
-        let its = |id| own.contains(&id) || crate::panels_ui::waveform::buttons().contains(&id);
-        self.ctx.layer_id_at(at).is_some_and(|l| its(l.id))
-    }
-
     /// Where its menus, tooltips and other popups are, in physical pixels of the window: what's above the panels. The
     /// native Browse pane, a window of its own over the picture, leaves those places uncovered, or they'd be under it.
     #[cfg(windows)]

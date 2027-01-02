@@ -542,7 +542,7 @@ struct ContentView: View {
                         name: model.decodeErrorName,
                         reason: model.decodeError,
                         isInfo: model.decodeIsInfo,
-                        noteTitle: model.decodeNoteTitle,
+                        title: model.decodeTitle,
                         artwork: model.decodeIsInfo ? nil : model.fireArtwork(),
                         page: model.pdfLocked ? model.pdfPageArtwork() : nil,
                         padlock: model.pdfLocked ? model.padlockArtwork() : nil,

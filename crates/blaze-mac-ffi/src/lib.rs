@@ -3490,8 +3490,8 @@ impl AppCoreHandle {
         self.core.photo_library_presented()
     }
 
-    fn current_note_title(&self) -> String {
-        self.core.current_note_title().to_string()
+    fn current_failure_title(&self) -> String {
+        self.core.current_failure_title().to_string()
     }
 
     /// The displayed item's bare file name — the "can't display this image" placeholder
@@ -8628,7 +8628,7 @@ mod ffi {
         fn info_line_codec(&self) -> String;
         fn current_decode_error(&self) -> String;
         fn current_nothing_to_show(&self) -> bool;
-        fn current_note_title(&self) -> String;
+        fn current_failure_title(&self) -> String;
         fn photo_library_presented(&self) -> bool;
         fn current_file_name(&self) -> String;
         fn info_line_is_live(&self) -> bool;
