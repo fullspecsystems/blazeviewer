@@ -42,6 +42,13 @@ import AppKit
 
     override var isFlipped: Bool { true }
 
+    /// A hand where a click leads somewhere, and the plain arrow over the rest, as nothing here can be selected.
+    func cursor(at place: NSPoint) -> NSCursor {
+        [back, next].contains { $0.isEnabled && $0.frame.contains(place) } ? .pointingHand : .arrow
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+
     @objc private func pressed(_ arrow: BookArrow) { turn(arrow === next) }
 
     func show(_ what: What, ink: NSColor) {

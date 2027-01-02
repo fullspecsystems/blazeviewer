@@ -617,6 +617,23 @@ final class MarkdownText: NSTextView {
 
     override var acceptsFirstResponder: Bool { false }
 
+    /// The cursor over what lies on the page and isn't text. A text view sets its own with every movement, over its subviews as well, and the arrows of a book had the one
+    /// for text (the owner, 2027-01-02).
+    func cursor(at place: NSPoint) -> NSCursor? {
+        let ways = subviews.lazy.compactMap { $0 as? BookWays }.first { !$0.isHidden && $0.frame.contains(place) }
+        return ways.map { $0.cursor(at: convert(place, to: $0)) }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard let cursor = cursor(at: convert(event.locationInWindow, from: nil)) else { return super.mouseMoved(with: event) }
+        cursor.set()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard let cursor = cursor(at: convert(event.locationInWindow, from: nil)) else { return super.cursorUpdate(with: event) }
+        cursor.set()
+    }
+
     /// Whoever clicks here means this file from now on, and not the rows that are selected in Browse. Delete and Copy go by that.
     override func mouseDown(with event: NSEvent) {
         source?.textTouched()

@@ -783,6 +783,12 @@ import XCTest
         ways.layoutSubtreeIfNeeded()
         for arrow in [ways.back, ways.next] { XCTAssertEqual(arrow.frame.size, NSSize(width: 44, height: 44)) }
         XCTAssertEqual(ways.what?.part, 1)
+        let text = try XCTUnwrap(page.text as? MarkdownText)
+        let over = { (view: NSView) in text.cursor(at: text.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), from: view)) }
+        XCTAssertEqual(over(ways.next), .pointingHand)
+        XCTAssertEqual(over(ways.back), .arrow, "it leads nowhere")
+        XCTAssertEqual(over(ways), .arrow)
+        XCTAssertNil(text.cursor(at: NSPoint(x: 100, y: 30)), "over words it's the text view's own")
         XCTAssertEqual(ways.accessibilityLabel()?.hasSuffix("Part 1 of \(ways.what?.parts ?? 0)"), true)
         // A narrow window has a narrow line, and it's still at the end.
         page.frame.size.width = 380
