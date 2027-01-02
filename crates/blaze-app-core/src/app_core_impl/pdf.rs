@@ -11,6 +11,100 @@ impl AppCore {
         }
     }
 
+    /// Page Up and Page Down in an open PDF turn its pages, and hold on to what every other program does with them (the owner, 2027-01-01). A page that's taller
+    /// than the window is read to its end first. At the document's ends they're used up all the same: a folder isn't left by reading on, and Alt with the arrows,
+    /// or Command, still goes to another one.
+    pub(super) fn pdf_page_key(
+        &mut self,
+        key: BlazeKey,
+        mods: contract::Modifiers,
+        repeat: bool,
+    ) -> bool {
+        // Somebody who has given these keys to something else means that.
+        let usual = match key {
+            BlazeKey::PageUp => Action::PrevFolder,
+            BlazeKey::PageDown => Action::NextFolder,
+            _ => return false,
+        };
+        let means = self.keymap.action_for(&mods.chord_with(key));
+        if means != Some(usual) || self.pdf_page_count() == 0 {
+            return false;
+        }
+        let on = key == BlazeKey::PageDown;
+        if self.held.contains_key(&key) {
+            return true; // it's going through the pages
+        }
+        // The page that's on its way is another one's business: a press while it comes does what it does for Space.
+        if self.displayed_item == self.target_item && self.pans_a_window(on) {
+            return true;
+        }
+        let nav = if on { Nav::Forward } else { Nav::Backward };
+        if self.pdf_ends(nav) {
+            return true;
+        }
+        self.page_from_its_end = !on;
+        match repeat {
+            // It was held to read down a tall page. The next one is read as well, and not flown past.
+            true => self.take_step(nav, Step::Press),
+            false => {
+                let act = if on { Action::Next } else { Action::Prev };
+                self.nav_start(key, act);
+            }
+        }
+        true
+    }
+
+    /// Nothing comes after this page of the PDF, or before it.
+    fn pdf_ends(&self, nav: Nav) -> bool {
+        let at = self.playlist.current().unwrap_or(0);
+        match nav {
+            Nav::Backward => at == 0,
+            _ => at + 1 >= self.pdf_page_count(),
+        }
+    }
+
+    /// A held Page key stops at the document's last page and its first one, while a held Space begins again.
+    pub(super) fn held_page_key_is_at_the_end(&self, nav: Nav) -> bool {
+        let by_page_key = [BlazeKey::PageUp, BlazeKey::PageDown]
+            .iter()
+            .any(|key| self.held.contains_key(key));
+        by_page_key && self.pdf_page_count() > 0 && self.pdf_ends(nav)
+    }
+
+    /// Moves a page that's taller than the window by nearly the window's height. `false`: its end is in sight already, or all of it is.
+    fn pans_a_window(&mut self, on: bool) -> bool {
+        let Some((iw, ih, sw, sh)) = self.screen_and_image() else {
+            return false;
+        };
+        let most = self.view.max_pan(iw, ih, sw, sh)[1];
+        let left = if on {
+            self.view.pan[1] + most
+        } else {
+            most - self.view.pan[1]
+        };
+        if !self.view.pannable_axes(iw, ih, sw, sh)[1] || left <= ViewTransform::PAN_DEADZONE_PX {
+            return false;
+        }
+        let window = 0.9 * sh as f32;
+        self.pan_by_pixels(0.0, if on { -window } else { window });
+        true
+    }
+
+    /// A PDF's page that's taller than the window begins at its top, as it's read, and at its end for whoever has come back to it with Page Up.
+    pub(super) fn start_pdf_page(&mut self, item: usize) {
+        let from_its_end = std::mem::take(&mut self.page_from_its_end);
+        if self.source.page(item).is_none() {
+            return;
+        }
+        let size = self.meta_cache.get(&item).map(|m| (m.w.max(1), m.h.max(1)));
+        let (Some(fit), Some((w, h))) = (self.fit, size) else {
+            return;
+        };
+        let (width, height) = self.content_insets.content(fit.max_width, fit.max_height);
+        let most = self.view.max_pan(w, h, width, height)[1];
+        self.view.pan[1] = if from_its_end { -most } else { most };
+    }
+
     /// Label pages by position, not by the document name repeated in every cell.
     pub fn thumbnail_name(&self, i: usize) -> String {
         if let Some(index) = self.source.page(i) {
@@ -422,6 +516,161 @@ mod tests {
         c.handle_dialog_resolved(contract::DialogResult::PageChosen { deck, page: last });
         assert_eq!(c.playlist.current(), Some(last - 1));
         assert_eq!(c.target_item, Some(last - 1));
+    }
+
+    fn meta(w: u32, h: u32) -> crate::meta::PhotoMeta {
+        crate::meta::PhotoMeta {
+            rel: String::new(),
+            w,
+            h,
+            size: None,
+            codec: "PDF",
+            animated: None,
+            pages: None,
+            model: None,
+            recovered: None,
+            taken: None,
+            song: None,
+            karaoke: false,
+        }
+    }
+
+    /// The three pages of a PDF, the first one on the screen.
+    fn on_page_one() -> AppCore {
+        let mut c = test_core();
+        assert!(matches!(
+            open(&mut c, &fixture("pages.pdf"), None),
+            ArchiveOutcome::Opened
+        ));
+        c.fit = Some(blaze_decode::FitBox {
+            max_width: 800,
+            max_height: 600,
+        });
+        arrive(&mut c);
+        c
+    }
+
+    /// The page that's on its way is there.
+    fn arrive(c: &mut AppCore) {
+        let item = c.playlist.current();
+        (c.displayed_item, c.target_item) = (item, item);
+        c.view_for(item.unwrap());
+    }
+
+    fn press(c: &mut AppCore, key: BlazeKey, repeat: bool) {
+        c.effects.clear();
+        let mods = contract::Modifiers::NONE;
+        c.handle(contract::CoreEvent::KeyDown { key, mods, repeat });
+        let leaves =
+            |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
+        assert!(!c.effects.iter().any(leaves), "{key:?} leaves the document");
+    }
+
+    /// The owner, 2027-01-01: "We should be using page up and page down to navigate through PDFs".
+    #[test]
+    fn the_page_keys_turn_the_pages() {
+        let mut c = on_page_one();
+        let last = c.pdf_page_count() - 1;
+        press(&mut c, BlazeKey::PageUp, false);
+        assert_eq!(
+            c.playlist.current(),
+            Some(0),
+            "nothing comes before the first"
+        );
+        for page in 1..=last {
+            press(&mut c, BlazeKey::PageDown, false);
+            c.handle(contract::CoreEvent::KeyUp {
+                key: BlazeKey::PageDown,
+            });
+            assert_eq!(c.playlist.current(), Some(page));
+            arrive(&mut c);
+        }
+        press(&mut c, BlazeKey::PageDown, false);
+        assert_eq!(
+            c.playlist.current(),
+            Some(last),
+            "and nothing after the last"
+        );
+        assert!(c.held.is_empty());
+        press(&mut c, BlazeKey::PageUp, false);
+        assert_eq!(c.playlist.current(), Some(last - 1));
+    }
+
+    /// Held down, they go through the pages as Space does, but not round and round.
+    #[test]
+    fn a_held_page_key_stops_at_the_last_page() {
+        let mut c = on_page_one();
+        press(&mut c, BlazeKey::PageDown, false);
+        assert_eq!(c.held_nav(), Some(Nav::Forward));
+        assert!(!c.held_page_key_is_at_the_end(Nav::Forward));
+        arrive(&mut c);
+        press(&mut c, BlazeKey::PageDown, true);
+        assert_eq!(
+            c.playlist.current(),
+            Some(1),
+            "the key's own repeat adds nothing to that"
+        );
+        c.go_to_last();
+        arrive(&mut c);
+        assert!(c.held_page_key_is_at_the_end(Nav::Forward));
+        assert!(!c.held_page_key_is_at_the_end(Nav::Backward));
+        c.held.clear();
+        c.held.insert(BlazeKey::Space, Action::Next);
+        assert!(
+            !c.held_page_key_is_at_the_end(Nav::Forward),
+            "Space is as it was"
+        );
+    }
+
+    /// A page that's taller than the window is read to its end, and the next one begins at its top. Back, it's the other way round.
+    #[test]
+    fn a_tall_page_is_read_before_its_turned() {
+        let mut c = on_page_one();
+        c.view.mode = ScaleMode::Fill;
+        let tall = |c: &mut AppCore| {
+            c.nav_tip.image = Some((600, 1350));
+            for item in 0..3 {
+                c.meta_cache.insert(item, meta(600, 1350));
+            }
+            arrive(c);
+        };
+        tall(&mut c);
+        // 800 by 1,800 in a window of 800 by 600: it goes from 600 to -600.
+        assert_eq!(c.view.pan[1], 600.0, "it begins at its top");
+        let mut at = Vec::new();
+        for _ in 0..3 {
+            press(&mut c, BlazeKey::PageDown, true);
+            at.push((c.playlist.current().unwrap(), c.view.pan[1]));
+        }
+        assert_eq!(at, [(0, 60.0), (0, -480.0), (0, -600.0)]);
+        press(&mut c, BlazeKey::PageDown, true);
+        assert_eq!(c.playlist.current(), Some(1));
+        assert!(
+            c.held.is_empty(),
+            "whoever holds it reads on, and doesn't fly"
+        );
+        arrive(&mut c);
+        assert_eq!(c.view.pan[1], 600.0);
+        press(&mut c, BlazeKey::PageUp, false);
+        assert_eq!(c.playlist.current(), Some(0));
+        c.held.clear();
+        arrive(&mut c);
+        assert_eq!(c.view.pan[1], -600.0, "where somebody was");
+        press(&mut c, BlazeKey::PageUp, false);
+        assert_eq!((c.playlist.current(), c.view.pan[1]), (Some(0), -60.0));
+    }
+
+    /// Whoever has given the keys to something else gets that.
+    #[test]
+    fn other_page_keys_stay_what_they_are() {
+        let mut c = on_page_one();
+        c.keymap.clear_slot(Action::NextFolder, 1);
+        assert!(!c.pdf_page_key(BlazeKey::PageDown, contract::Modifiers::NONE, false));
+        let mut c = test_core();
+        assert!(
+            !c.pdf_page_key(BlazeKey::PageDown, contract::Modifiers::NONE, false),
+            "a folder"
+        );
     }
 
     #[test]
