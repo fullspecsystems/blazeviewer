@@ -3575,10 +3575,11 @@
         "id": 451,
         "title": "The thumbnail strip downloads nothing from the cloud",
         "description": "Found by the third review of the text work (2027-01-01), and older than that. The file browser's small pictures leave out what's only in the cloud, the strip's don't: the decode pool only asks for what's far from the photo on screen. So opening the strip in a OneDrive or iCloud folder can download the neighbours. The strip should have the browser's rule: an icon for what isn't here, and the small picture once somebody has looked at the photo.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Done on 2027-01-01: the decode pool makes no small picture of a file that's only in the cloud (`spares_the_cloud`, `ONLY_IN_THE_CLOUD`), however close it is, and the strip has a cloud there (`Thumbs::away`). Still to be looked at with a real OneDrive folder."
       },
       {
         "id": 452,
@@ -3694,9 +3695,10 @@
         "id": 462,
         "title": "Say what went along with moved and deleted files",
         "description": "\"2 photos moved\" when four files went: two `.xmp` files or films went along with them. The message could say so, for example \"2 photos moved, with their 2 files\", and the rename window's count as well (Fabio, 2027-01-01). Since 0.12.1 what nobody sees always goes along, so nobody misses a file, but the message doesn't tell.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
-        "dependencies": []
+        "dependencies": [],
+        "details": "Done on 2027-01-01 (`batch::with_theirs`, `Batch::beside`) for moving, copying and renaming. Not for the Trash: only a Live Photo's video goes along there, and that's part of the photo."
       },
       {
         "id": 463,

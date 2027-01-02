@@ -562,6 +562,7 @@ impl AppCore {
         self.selection.batches.push(Batch {
             rows: Default::default(),
             along: Vec::new(),
+            beside: 0,
             id,
             show: Show::First,
             names: matches!(what, What::Rename | What::NewFolder),
@@ -720,6 +721,8 @@ impl AppCore {
                 b.purged.get_or_insert_default().push(went);
             }
             SortDone::Filed(job, Ok(outcome)) if outcome.along => {
+                // Somebody has chosen it as well, so it's counted with them.
+                b.beside = b.beside.saturating_sub(1);
                 if job.mode == SortMode::Move {
                     if let Some(at) = job.index {
                         b.rows.insert(job.src.clone(), at);
@@ -729,6 +732,7 @@ impl AppCore {
             }
             SortDone::Filed(job, Ok(outcome)) => {
                 b.companions_left += outcome.sidecar_failures;
+                b.beside += outcome.sidecars.len();
                 // Copied, but the original couldn't be removed: it's still here, and so is the copy.
                 if job.mode == SortMode::Move && outcome.mode == SortMode::Copy {
                     let why = crate::batch::ORIGINAL_STAYS.to_string();

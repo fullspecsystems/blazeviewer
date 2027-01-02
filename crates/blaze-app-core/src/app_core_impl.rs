@@ -2854,6 +2854,11 @@ impl AppCore {
         let Some(item) = self.target_item else {
             return false;
         };
+        // A piece of scene art is drawn from its cells at the size on screen (task #173). Shrunk from its picture at another size, its
+        // half tones are the scaler's and not the drawing's, and they change with every blink: the half without the text is always drawn.
+        if self.item_is_scene_art(item) {
+            return false;
+        }
         let Some(fit) = self.decode_fit() else {
             return false;
         };
@@ -2997,6 +3002,10 @@ impl AppCore {
         let Some(item) = self.sharpen_candidate() else {
             return false;
         };
+        // Scene art is drawn, never shrunk from another size (see `try_gpu_derive_fit`).
+        if self.item_is_scene_art(item) {
+            return false;
+        }
         let Some(fit) = self.decode_fit() else {
             return false;
         };
@@ -3091,7 +3100,7 @@ impl AppCore {
 
     /// Record a real decode/selection failure against the retry budget, primed
     /// with the item's demand membership RIGHT NOW (review f2).
-    fn retry_fail(&mut self, item: usize) {
+    pub(super) fn retry_fail(&mut self, item: usize) {
         let display_now = self.targets.contains(&item);
         let thumb_now = self.thumb_demand_contains(item);
         self.retry.fail(item, display_now, thumb_now);
@@ -3101,11 +3110,12 @@ impl AppCore {
     /// domains' failed gates (review f1: a thumb success clearing only the
     /// ledger left `failed` stranded forever — no fail count means no edge can
     /// ever lift it). Success anywhere proves the file decodes.
-    fn retry_recover(&mut self, item: usize) {
+    pub(super) fn retry_recover(&mut self, item: usize) {
         self.retry.recover(item);
         self.failed.remove(&item);
         self.failed_reason.remove(&item);
         self.thumbs.failed.remove(&item);
+        self.thumbs.away.remove(&item);
     }
 
     /// Pull every finished result out of the channel and fan the SELECTION
@@ -3225,6 +3235,7 @@ impl AppCore {
                 .collect();
             for it in thumb_edges {
                 self.thumbs.failed.remove(&it);
+                self.thumbs.away.remove(&it);
             }
         }
         // A photo library's pictures come through its fetcher (task #88). The pool gets nothing it
@@ -4936,18 +4947,8 @@ impl AppCore {
             if ready[i].key.purpose == crate::decode_pool::Purpose::Thumb {
                 let o = ready.remove(i);
                 let item = o.key.item;
-                match o.into_image() {
-                    Some(img) => {
-                        self.retry_recover(item);
-                        self.thumbs.offer_tile(item, img);
-                    }
-                    // A failed thumb fill gates the strip — with ONE bounded
-                    // demand-re-entry second chance (phase 4).
-                    None => {
-                        self.retry_fail(item);
-                        self.thumbs.failed.insert(item);
-                    }
-                }
+                let away = o.is_in_the_cloud();
+                self.small_picture_came(item, o.into_image(), away);
             } else {
                 i += 1;
             }

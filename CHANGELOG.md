@@ -35,7 +35,7 @@ with any pre-release suffix carried only by the tag.
 - **FILE_ID.DIZ.** The card of an old ZIP shows the small picture made of text that came in it.
 - **ANSI art.** .ans, .ice, .xb, .bin, .idf, .tnd and .adf files are drawn as they looked on a DOS screen, blinking
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
-  old modem. Shift+, and Shift+. choose 2,400, 14,400 or 28,800 baud. An .nfo with color codes is drawn that way, too, and
+  old modem. Shift+, and Shift+. choose 2,400, 14,400, 28,800 or 56,000 baud. An .nfo with color codes is drawn that way, too, and
   Option-Command-U or Ctrl+U shows its text.
 - On Windows, Narrator reads a text line by line, and the page moves along. In a Markdown page it also finds the links, and in
   Find it says how many there are.
@@ -53,6 +53,7 @@ with any pre-release suffix carried only by the tag.
 - In the file browser with All Files on, a text shows as soon as you stop at it, whatever its extension is, and also
   without one.
 - Slideshows pass over text files.
+- When a file such as an `.xmp` goes along with a photo that you move, copy or rename, the message says so.
 
 ### Fixed
 
@@ -62,6 +63,8 @@ with any pre-release suffix carried only by the tag.
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
+- The thumbnail strip no longer downloads photos from OneDrive or iCloud Drive that you haven't looked at. They have a cloud there
+  until you do.
 - While a drive was busy, the folders beside the file browser could stay away until you pressed a key or moved the mouse.
 
 ## [0.12.1] - 2027-01-01

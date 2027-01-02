@@ -1480,6 +1480,11 @@ impl AppCoreHandle {
         self.core.failed.contains(&i) || self.core.thumbs.failed.contains(&i)
     }
 
+    /// Its file is only in the cloud, and a small picture isn't worth a download.
+    fn thumb_away(&self, i: usize) -> bool {
+        self.core.thumbs.away.contains(&i)
+    }
+
     /// The Selected view's photos, in order (task #259). Empty when the strip shows all: then
     /// cell `i` is photo `i`. Everything else about a cell is asked for by photo.
     fn thumb_items(&self) -> Vec<usize> {
@@ -8417,6 +8422,7 @@ mod ffi {
         fn thumb_burst(&self, i: usize) -> usize;
         fn thumb_rotation(&self, i: usize) -> u8;
         fn thumb_failed(&self, i: usize) -> bool;
+        fn thumb_away(&self, i: usize) -> bool;
         fn thumb_items(&self) -> Vec<usize>;
         fn selection_changes(&self) -> u64;
         // How many the commands mean, in other folders, too. The panel's Checked view shows only those of its own folder, and the words say how many of them

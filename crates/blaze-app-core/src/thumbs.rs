@@ -102,6 +102,8 @@ pub struct Thumbs {
     /// Items whose *thumb* fill decode failed — never re-planned (no retry loop).
     /// Distinct from `AppCore::failed` (display failures), which is also skipped.
     pub failed: HashSet<usize>,
+    /// Those among them that are only in the cloud. Nothing is wrong with them, and a cloud stands in for the picture (task #451).
+    pub away: HashSet<usize>,
     /// Auto-follow machine; `pending_scroll` is the one-slot command the shell
     /// pulls (a newer command supersedes an unpulled older one by design).
     pub follow: FollowState,
@@ -152,6 +154,7 @@ impl Default for Thumbs {
             scaler: Default::default(),
             diag: None,
             failed: HashSet::new(),
+            away: HashSet::new(),
             follow: FollowState::default(),
             pending_scroll: None,
             viewport: None,
@@ -487,6 +490,7 @@ impl Thumbs {
     pub fn invalidate_content(&mut self) {
         self.cache.clear();
         self.failed.clear();
+        self.away.clear();
         self.pending.clear();
         self.waiting.clear();
         self.planned = None;

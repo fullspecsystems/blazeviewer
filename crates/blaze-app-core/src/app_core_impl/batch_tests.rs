@@ -2410,6 +2410,13 @@ fn what_nobody_sees_goes_along() {
                 let there = ["a.jpg", "b.jpg", "a.xmp", "b.mov"];
                 let there = there.map(|f| has(&r, &format!("keepers/{f}")));
                 assert_eq!(there, [true, true, goes, goes], "{how}");
+                // And the message says so (#462).
+                let theirs = if goes {
+                    ", with 2 files that belong to them"
+                } else {
+                    ""
+                };
+                assert_eq!(r.said(), format!("2 photos moved to keepers{theirs}"));
                 // And all of it comes back.
                 r.core.undo();
                 r.finish_sorting();
@@ -2464,6 +2471,11 @@ fn what_nobody_sees_goes_along() {
             r.files(to),
             ["a-1.jpg", "a-1.xmp", "a.jpg"],
             "{copy} {place}"
+        );
+        assert!(
+            !r.said().contains("belong"),
+            "both were chosen: {}",
+            r.said()
         );
     }
     // Among the checked files both have a row, and Delete is for one of them.

@@ -416,6 +416,12 @@ struct ThumbCell: View {
                 )
                 .rotationEffect(.degrees(Double(quarter) * 90))
                 .frame(width: boxWidth, height: boxHeight)
+        } else if model.thumbAway(index) {
+            Image(systemName: "icloud")
+                .font(.title2)
+                .foregroundStyle(Color.panelSecondary)
+                .accessibilityLabel("Only in the cloud")
+                .help("Only in the cloud. Its picture comes when you look at it")
         } else if model.thumbFailed(index) {
             Image(systemName: "photo.badge.exclamationmark")
                 .font(.title2)

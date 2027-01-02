@@ -297,8 +297,9 @@ pub fn working(done: usize, all: usize, undoes: bool) -> String {
     }
 }
 
-/// What came of it, for the message afterwards. `items`: there are folders among them.
-pub fn finished(renamed: usize, all: usize, skipped: usize, items: bool) -> String {
+/// What came of it, for the message afterwards. `items`: there are folders among them. `beside`: so many files that nobody had chosen have a new name as well.
+pub fn finished(renamed: usize, all: usize, skipped: usize, items: bool, beside: usize) -> String {
+    let theirs = crate::batch::with_theirs(beside, renamed == 1);
     let what = if items { "item" } else { "file" };
     let files = |n: usize| {
         if n == 1 {
@@ -308,16 +309,16 @@ pub fn finished(renamed: usize, all: usize, skipped: usize, items: bool) -> Stri
         }
     };
     match (renamed, skipped) {
-        (n, 0) if n == all => format!("Renamed {}", files(n)),
-        (n, 0) => format!("Renamed {} of {}", number(n), files(all)),
+        (n, 0) if n == all => format!("Renamed {}{theirs}", files(n)),
+        (n, 0) => format!("Renamed {} of {}{theirs}", number(n), files(all)),
         // A sentence, so that it also stays long enough to be read.
         (n, 1) => format!(
-            "Renamed {} of {}. One was skipped and has its old name.",
+            "Renamed {} of {}{theirs}. One was skipped and has its old name.",
             number(n),
             files(all)
         ),
         (n, s) => format!(
-            "Renamed {} of {}. {} were skipped and have their old names.",
+            "Renamed {} of {}{theirs}. {} were skipped and have their old names.",
             number(n),
             files(all),
             number(s)
@@ -512,8 +513,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(two.summary(true), "2 items get new names.");
-        assert_eq!(finished(2, 2, 0, true), "Renamed 2 items");
-        assert_eq!(finished(1, 1, 0, true), "Renamed 1 item");
+        assert_eq!(finished(2, 2, 0, true, 0), "Renamed 2 items");
+        assert_eq!(finished(1, 1, 0, true, 0), "Renamed 1 item");
+        assert_eq!(
+            finished(2, 2, 0, false, 2),
+            "Renamed 2 files, with 2 files that belong to them"
+        );
+        assert_eq!(
+            finished(1, 2, 1, false, 1),
+            "Renamed 1 of 2 files, with 1 file that belongs to it. One was skipped and has its old name."
+        );
         assert_eq!(
             (rename(1200, false), rename(1, true), rename(0, false)),
             (
@@ -522,13 +531,13 @@ mod tests {
                 "Rename".into()
             )
         );
-        assert_eq!(finished(1200, 1200, 0, false), "Renamed 1,200 files");
+        assert_eq!(finished(1200, 1200, 0, false, 0), "Renamed 1,200 files");
         assert_eq!(
-            finished(7, 12, 2, false),
+            finished(7, 12, 2, false, 0),
             "Renamed 7 of 12 files. 2 were skipped and have their old names."
         );
         assert_eq!(
-            finished(2, 3, 1, false),
+            finished(2, 3, 1, false, 0),
             "Renamed 2 of 3 files. One was skipped and has its old name."
         );
         assert_eq!(number(1_234_567), "1,234,567");

@@ -798,6 +798,8 @@ mod tests {
         std::sync::Mutex<Vec<[u8; 3]>>,
         /// The slots of the ring that were bound, and for which item.
         std::sync::Mutex<Vec<(usize, usize)>>,
+        /// How often a fitted picture was made on the GPU from another one.
+        std::sync::atomic::AtomicUsize,
     );
 
     /// Stands for the ring's own picture in what was put on screen.
@@ -839,6 +841,22 @@ mod tests {
             _: blaze_core::SlotIdentity,
         ) -> bool {
             true
+        }
+        /// This screen can make a fitted picture from a larger one, as a real one can.
+        fn derive_fit(
+            &mut self,
+            _: blaze_render::DeriveSource,
+            _: usize,
+            w: u32,
+            h: u32,
+            _: u32,
+            _: i32,
+            _: blaze_core::SlotIdentity,
+        ) -> Option<blaze_render::DerivedFit> {
+            let made = &self.0 .2;
+            made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let bytes = w as u64 * h as u64 * 4;
+            Some(blaze_render::DerivedFit { w, h, bytes })
         }
         fn present_slot(&mut self, slot: usize, is: blaze_core::SlotIdentity) -> bool {
             // The ring's picture is bound: noted as a picture of no colour, with its slot.
@@ -919,6 +937,133 @@ mod tests {
         core.view_for(0);
         core.displayed_item = Some(0);
         (core, shown)
+    }
+
+    /// A piece is drawn from its cells at the size it has on screen. A photo's fitted picture is made on the GPU from the one at
+    /// its own size when that's still there, as after Original 1:1 or a change of the window's size. A piece's was too, and then
+    /// its half tones were another scaler's than in the half without the text, which is always drawn from the cells: they
+    /// changed with every blink (the owner, 2027-01-01).
+    #[test]
+    fn a_piece_is_never_made_from_its_picture_at_another_size() {
+        use crate::app_core_impl::test_support::make_resident;
+        use blaze_core::{RepKind, Representation};
+        let (mut core, shown) = core_with_a_blinking_piece(0);
+        let made = || shown.2.load(std::sync::atomic::Ordering::Relaxed);
+        core.playlist = Playlist::new(1, 0).with_cursor(0);
+        core.ring = ResidentRing::new(4);
+        core.view.mode = ScaleMode::Fit;
+        core.targets = vec![0];
+        core.target_item = Some(0);
+        // Back from Original 1:1: the picture at its own size is still there.
+        make_resident(&mut core, 0, Representation::Original, &[0]);
+        assert!(!core.try_gpu_derive_fit());
+        assert_eq!(made(), 0);
+        assert!(
+            !core.ring.is_tracked_rep(0, RepKind::Fit),
+            "its place is free for what the decoder draws"
+        );
+        // The window has another size: what's on screen is the piece as it was drawn for the old one.
+        core.ring = ResidentRing::new(4);
+        core.presented_epoch = Some(core.epoch);
+        assert!(!core.try_gpu_derive_fit());
+        assert_eq!(made(), 0);
+        // Nor is a piece that's on screen as a preview made sharp from it.
+        let fit = core.rep_of(RepKind::Fit);
+        make_resident(&mut core, 0, fit, &[0]);
+        make_resident(&mut core, 0, Representation::Original, &[0]);
+        core.ring
+            .set_displayed(core.ring.slot_for_rep(0, RepKind::Fit).unwrap());
+        core.preview_resident.insert(0);
+        assert!(!core.try_gpu_sharpen());
+        assert_eq!(made(), 0);
+    }
+
+    /// What that rests on: the still picture and the half with the text are one drawing, and the half without it differs only
+    /// in the cells that blink, at whatever size the window has. Half tones are the same in both to the pixel.
+    #[test]
+    fn the_halves_differ_only_in_the_cells_that_blink_at_any_size() {
+        use blaze_decode::blaze_ansi::sauce;
+        let mut file = Vec::new();
+        for row in 0..25u8 {
+            if row == 11 {
+                file.extend(b"\x1b[0;36m\xb0\xb1\xb2\xb0\xb1\xb2\xb0\xb1\xb2\xb0\x1b[5;1;33m BLINK \x1b[0;36m");
+                file.extend([0xb0u8, 0xb1, 0xb2].iter().cycle().take(63));
+            } else {
+                file.extend(b"\x1b[0;36m");
+                file.extend(
+                    [0xb0u8, 0xb1, 0xb2]
+                        .iter()
+                        .cycle()
+                        .skip(row as usize % 3)
+                        .take(80),
+                );
+            }
+            if row < 24 {
+                file.extend(b"\r\n");
+            }
+        }
+        file.push(0x1A);
+        file.extend(sauce::record(sauce::CHARACTER, 1, [80, 25], 0b10010, ""));
+        let source = One("tones.ans", file.clone());
+        let boxes = [
+            (640, 400),
+            (1280, 800),
+            (533, 377),
+            (2880, 1928),
+            (911, 2032),
+        ];
+        let fits = boxes.map(|(w, h)| {
+            Some(blaze_decode::FitBox {
+                max_width: w,
+                max_height: h,
+            })
+        });
+        for fit in fits.into_iter().chain([None]) {
+            let [lit, dark] = crate::scene_art::halves(&source, 0, fit).expect("it blinks");
+            assert_eq!(
+                (lit.width, lit.height),
+                (dark.width, dark.height),
+                "{fit:?}"
+            );
+            let still = blaze_decode::decode_named_bytes("tones.ans", &file, fit, false).unwrap();
+            assert_eq!(
+                (still.width, still.height),
+                (lit.width, lit.height),
+                "{fit:?}"
+            );
+            assert!(
+                still.pixels == lit.rgba,
+                "the still picture is the half with the text, {fit:?}"
+            );
+            // The seven cells of row 12 that blink, with a pixel to spare for where two cells share one.
+            let (cw, ch) = (lit.width as f32 / 80.0, lit.height as f32 / 25.0);
+            let inside = |x: u32, y: u32| {
+                let (x, y) = (x as f32, y as f32);
+                x >= 10.0 * cw - 1.0
+                    && x <= 17.0 * cw + 1.0
+                    && y >= 11.0 * ch - 1.0
+                    && y <= 12.0 * ch + 1.0
+            };
+            let mut changed = 0;
+            for (n, (a, b)) in lit
+                .rgba
+                .chunks_exact(4)
+                .zip(dark.rgba.chunks_exact(4))
+                .enumerate()
+            {
+                if a != b {
+                    let (x, y) = (n as u32 % lit.width, n as u32 / lit.width);
+                    assert!(
+                        inside(x, y),
+                        "pixel {x},{y} of {}x{} changes, {fit:?}",
+                        lit.width,
+                        lit.height
+                    );
+                    changed += 1;
+                }
+            }
+            assert!(changed > 0, "the text itself goes, {fit:?}");
+        }
     }
 
     /// Ticks until both halves are made (the worker is a real thread), without time passing.

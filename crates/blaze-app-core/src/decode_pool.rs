@@ -253,6 +253,9 @@ fn want_key(w: &Want) -> (usize, Purpose, blaze_core::RepKind) {
     }
 }
 
+/// Why a small picture isn't made: its file would have to be downloaded for it.
+pub(crate) const ONLY_IN_THE_CLOUD: &str = "It's only in the cloud.";
+
 /// A finished decode handed back to the main thread. Dropping it frees the item's
 /// bytes from the pool's in-flight budget (RAII), so the upload→drop cycle is what
 /// lets workers proceed.
@@ -407,6 +410,11 @@ impl Outcome {
         }
     }
 
+    /// Nothing is wrong with the file: nobody has downloaded it yet.
+    pub(crate) fn is_in_the_cloud(&self) -> bool {
+        matches!(&self.result, Err(DecodeError::NothingToShow(why)) if why == ONLY_IN_THE_CLOUD)
+    }
+
     /// Move the decoded image out, dropping the pool byte-budget reservation —
     /// the T0 handoff (task #83): after the ring upload, the CPU buffer travels
     /// to the thumb-derive thread without cloning, and the budget frees here so
@@ -557,6 +565,8 @@ struct Inner {
     content_gen: u64,
     /// The items whose files may be downloaded. `None`: all of them.
     near: Option<Vec<usize>>,
+    /// Small pictures are never worth a download here ([`DecodePool::set_near`]).
+    spares_the_cloud: bool,
     shutdown: bool,
     /// TEST ONLY: cumulative log of every enqueued job identity, so scheduler tests
     /// can assert a want was (or was NOT) emitted regardless of how fast a worker
@@ -588,7 +598,7 @@ impl Inner {
 
     /// Whether a job stays in the queue for now, because its file would have to be downloaded.
     fn leaves(&self, job: &Job) -> bool {
-        job.away && self.is_far(job.key.item)
+        job.away && (self.is_far(job.key.item) || job.thumb_class && self.spares_the_cloud)
     }
 
     /// When the next one of those is taken for stuck.
@@ -701,7 +711,7 @@ impl DecodePool {
                 .path(item)
                 .is_some_and(crate::browse_counts::only_in_the_cloud)
             {
-                return Err(DecodeError::NothingToShow("It's only in the cloud.".into()));
+                return Err(DecodeError::NothingToShow(ONLY_IN_THE_CLOUD.into()));
             }
             // Where a film's preview is only a flat placeholder, Browse asks for its picture right away. The viewer gets that by its own way, which Browse
             // has no part in, and films were black boxes in its grid (Armin, Windows, 2026-12-31).
@@ -742,6 +752,7 @@ impl DecodePool {
                 epoch: 0,
                 content_gen: 0,
                 near: None,
+                spares_the_cloud: false,
                 shutdown: false,
                 #[cfg(test)]
                 enqueue_log: Vec::new(),
@@ -783,9 +794,12 @@ impl DecodePool {
     /// the same item coexist, and dropping one never cancels the other.
     /// Files that are only in the cloud (OneDrive, iCloud Drive) are downloaded by being read. Whoever looked at one photo had sixty of them
     /// downloaded (task #376). So those that are far from it wait here until somebody comes close, or holds a key and all of them come by: `None`.
+    /// A small picture isn't worth a download at all, however close: the thumbnail strip brought its neighbours down that way (task #451). It ends with
+    /// [`ONLY_IN_THE_CLOUD`], and comes once somebody has looked at the photo.
     /// It counts from the next [`set_targets`](Self::set_targets) on.
     pub(crate) fn set_near(&self, near: Option<Vec<usize>>) {
-        self.shared.inner.lock().unwrap().near = near;
+        let mut inner = self.shared.inner.lock().unwrap();
+        (inner.near, inner.spares_the_cloud) = (near, true);
     }
 
     /// How many tiles have been ordered, and nobody has received them yet.
@@ -1195,7 +1209,8 @@ fn worker_loop(mut counted: Counted) {
                             unwanted: None,
                             has_read: its_file.clone(),
                         });
-                        let far = inner.is_far(job.key.item);
+                        let small = takes_thumb_slot(&job) && inner.spares_the_cloud;
+                        let far = small || inner.is_far(job.key.item);
                         break (job, far);
                     }
                 }
@@ -1221,7 +1236,9 @@ fn worker_loop(mut counted: Counted) {
 
         // Back into the queue with it, if it would have to be downloaded. Only what's far ahead or behind is asked about.
         let file = far.then(|| job.source.path(job.key.item)).flatten();
-        if file.is_some_and(crate::browse_counts::only_in_the_cloud) {
+        let away = file.is_some_and(crate::browse_counts::only_in_the_cloud);
+        let tile = job.key.purpose == Purpose::Thumb;
+        if away && !tile {
             let mut inner = shared.inner.lock().unwrap();
             finished(&mut inner, &job);
             match job.cancel.load(Ordering::Acquire) {
@@ -1257,7 +1274,7 @@ fn worker_loop(mut counted: Counted) {
             let placeholder = Err(DecodeError::Corrupt("poster-selection payload".into()));
             (placeholder, Some(sel), bytes)
         } else {
-            let result = no_panic(|| {
+            let decode = || {
                 (shared.decode)(
                     job.source.as_ref(),
                     job.key.item,
@@ -1266,7 +1283,11 @@ fn worker_loop(mut counted: Counted) {
                     job.key.purpose,
                     &job.cancel,
                 )
-            });
+            };
+            let result = match away {
+                true => Err(DecodeError::NothingToShow(ONLY_IN_THE_CLOUD.into())),
+                false => no_panic(decode),
+            };
             let bytes = result.as_ref().map_or(0, held_by);
             (result, None, bytes)
         };
@@ -1529,6 +1550,7 @@ mod tests {
             epoch: 0,
             content_gen: 0,
             near: None,
+            spares_the_cloud: false,
             shutdown: false,
             enqueue_log: Vec::new(),
         };
@@ -1647,6 +1669,44 @@ mod tests {
         pool.set_targets(1, CG, &src, &[]);
         assert!(pool.idle() || !pool.has_work());
         assert_eq!(read.lock().unwrap().len(), 9);
+    }
+
+    /// The thumbnail strip has the photos beside the one on screen in it, and its small pictures downloaded them (task #451). Now one that's only in the cloud
+    /// says so, without being read, however close it is. The photo itself still comes, and then its file is here.
+    #[test]
+    fn a_small_picture_is_never_worth_a_download() {
+        let folder = std::path::Path::new("/made up").join(crate::browse_counts::TEST_CLOUD);
+        let files = vec![
+            folder.join("0.jpg"),
+            folder.join("1.jpg"),
+            "/made up/2.jpg".into(),
+        ];
+        let src: Arc<dyn ItemSource> = Arc::new(blaze_source::FsSource::new(files));
+        let read = Arc::new(StdMutex::new(Vec::<(usize, Purpose)>::new()));
+        let rec = read.clone();
+        let decode: Arc<DecodeFn> = Arc::new(move |_s, item, _, _, purpose, _| {
+            rec.lock().unwrap().push((item, purpose));
+            Ok(image(item, 16))
+        });
+        for near in [Some(vec![0, 1, 2]), None] {
+            let (pool, rx) = DecodePool::new(3, 1 << 20, decode.clone());
+            pool.set_near(near);
+            let small = |item| Want::thumb(item, crate::thumbs::thumb_fit());
+            pool.set_targets(1, CG, &src, &[small(0), small(1), small(2)]);
+            let mut got: Vec<_> = (0..3)
+                .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+                .map(|o| (o.key.item, o.is_in_the_cloud()))
+                .collect();
+            got.sort();
+            assert_eq!(got, [(0, true), (1, true), (2, false)]);
+        }
+        let others = |r: &&(usize, Purpose)| **r != (2, Purpose::Thumb);
+        assert_eq!(read.lock().unwrap().iter().find(others), None);
+        // The photo that somebody looks at is another matter.
+        let (pool, rx) = DecodePool::new(3, 1 << 20, decode);
+        pool.set_near(Some(vec![0]));
+        pool.set_targets(1, CG, &src, &targets(&[0]));
+        assert_eq!(drain_n(&rx, 1), [0]);
     }
 
     /// A new 3D model colour outdates the models' decodes but not the deck, so `set_targets`

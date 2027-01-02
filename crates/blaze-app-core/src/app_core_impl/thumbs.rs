@@ -172,6 +172,32 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
+    /// The pool has made a picture for the strip, or has none. `away`: because the file is only in the cloud.
+    pub(super) fn small_picture_came(
+        &mut self,
+        item: usize,
+        img: Option<blaze_decode::DecodedImage>,
+        away: bool,
+    ) {
+        match img {
+            Some(img) => {
+                self.retry_recover(item);
+                self.thumbs.offer_tile(item, img);
+            }
+            // A failed thumb fill gates the strip — with ONE bounded
+            // demand-re-entry second chance (phase 4).
+            None => {
+                // One that's in the cloud is asked about again whenever it comes back into view. That reads nothing.
+                if away {
+                    self.retry.recover(item);
+                    self.thumbs.away.insert(item);
+                }
+                self.retry_fail(item);
+                self.thumbs.failed.insert(item);
+            }
+        }
+    }
+
     /// T0 capture (task #83): the ring upload just finished with this outcome's
     /// CPU buffer — hand it to the derive thread instead of dropping it. O(1)
     /// (a bounded `try_send`); a no-op until the strip is first opened.
@@ -888,6 +914,37 @@ mod tests {
         };
         assert!(tile(300) && tile(340), "{asked:?}");
         assert!(!tile(320));
+    }
+
+    /// A photo that's only in the cloud has a cloud in the strip and isn't broken. It's asked about again whenever it comes back into view, and has its picture once
+    /// somebody has looked at it (task #451).
+    #[test]
+    fn whats_in_the_cloud_has_a_cloud_until_somebody_looks_at_it() {
+        let mut core = thumb_test_core();
+        let names = (0..500).map(|i| std::path::PathBuf::from(format!("p/{i}.jpg")));
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(names.collect()));
+        core.playlist = blaze_core::Playlist::new(500, 0).with_cursor(499);
+        core.thumbs.enable();
+        core.folder_tree_open = true;
+        core.left_tab = crate::overlay::LeftTab::Thumbnails;
+        let away = |core: &AppCore| {
+            let t = &core.thumbs;
+            (t.away.contains(&1), t.failed.contains(&1))
+        };
+        for _ in 0..4 {
+            // It comes into view, and the pool says where it is.
+            core.thumbs.viewport = Some(((1, 1), (1, 1)));
+            core.request_prefetch();
+            assert_eq!(away(&core), (false, false), "asked about again");
+            core.small_picture_came(1, None, true);
+            assert_eq!(away(&core), (true, true));
+            core.request_prefetch();
+            assert_eq!(away(&core), (true, true), "not while it stays in view");
+            core.thumbs.viewport = Some(((400, 400), (400, 400)));
+            core.request_prefetch();
+        }
+        core.small_picture_came(1, Some(captured_img(64, 64)), false);
+        assert_eq!(away(&core), (false, false));
     }
 
     /// A finished tile waits in line for the next drain, and a plan can be made before that. How
