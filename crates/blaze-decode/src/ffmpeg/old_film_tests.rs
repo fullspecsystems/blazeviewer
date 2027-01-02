@@ -343,3 +343,47 @@ fn a_flash_film_that_nothing_decodes_says_so() {
         "{events:?}"
     );
 }
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video");
+    std::fs::read(path.join(name)).unwrap()
+}
+
+/// An MPEG program stream with the pictures of a film of ours.
+fn program_stream(of: &str) -> Vec<u8> {
+    let input = packed(of, fixture(of));
+    let mut opened = super::io::FfInput::open(&input, None).unwrap();
+    let index = super::probe::video_facts(opened.ctx()).unwrap().index;
+    let mut file = Vec::new();
+    for (stream, packet) in opened.ctx().packets() {
+        if stream.index() != index {
+            continue;
+        }
+        for part in packet.data().unwrap().chunks(60_000) {
+            file.extend([0, 0, 1, 0xBA, 0x44, 0, 4, 0, 4, 1, 1, 0x89, 0xC3, 0xF8]);
+            file.extend([0, 0, 1, 0xE0]);
+            file.extend((part.len() as u16 + 3).to_be_bytes());
+            file.extend([0x80, 0, 0]);
+            file.extend(part);
+        }
+    }
+    file
+}
+
+/// Windows' own reader never comes back from some DVD files, and has nothing for MPEG in an AVI. FFmpeg plays them for the DVDs anyway.
+#[test]
+fn mpeg_films_are_ffmpegs_except_in_a_transport_stream() {
+    for name in ["fields.mpg", "fields-bff.avi"] {
+        let film = File::new(name, &fixture(name));
+        assert!(header_route(&film.input()), "{name}");
+        assert!(header_route(&packed(name, fixture(name))), "{name}, packed");
+        super::identify::identify_once(&film.0, None);
+        assert!(header_route(&film.input()), "{name}, looked at before");
+    }
+    let name = "disc-still.m2ts";
+    assert!(!header_route(&packed(name, fixture(name))));
+    // Some recorders put H.264 into an .mpg, and that's for Windows.
+    let recorded = |of| packed("recorded.mpg", program_stream(of));
+    assert!(header_route(&recorded("fields-bff.avi")));
+    assert!(!header_route(&recorded("frame_index.ts")));
+}

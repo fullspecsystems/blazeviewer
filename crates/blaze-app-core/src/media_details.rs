@@ -752,14 +752,17 @@ fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> It
                 native().or_else(|_| ffmpeg())
             }
         };
-        #[cfg(not(all(target_os = "macos", feature = "ffvideo")))]
+        #[cfg(not(any(
+            all(target_os = "macos", feature = "ffvideo"),
+            all(windows, feature = "ffprobe")
+        )))]
         let probe = native();
-        // An old film, such as Flash or RealMedia, that Windows can't even open.
         #[cfg(all(windows, feature = "ffprobe"))]
-        let probe = probe.or_else(|_| {
-            let input = crate::video::file_input(source, item, path);
-            blaze_decode::ff_probe_video_details(&input, generation)
-        });
+        let probe = windows_probe(
+            &crate::video::file_input(source, item, path),
+            native,
+            generation,
+        );
         if let Ok(probe) = probe {
             fill_rows(&probe.video);
             media = Some(probe.tracks);
@@ -857,9 +860,11 @@ fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> It
             // the same reader the filesystem path uses, so an archived video gets the
             // same facts (98.5) as a loose one.
             #[cfg(windows)]
-            let probe = blaze_decode::probe_video_details_input(&input, generation);
+            let native = || blaze_decode::probe_video_details_input(&input, generation);
+            #[cfg(all(windows, not(feature = "ffprobe")))]
+            let probe = native();
             #[cfg(all(windows, feature = "ffprobe"))]
-            let probe = probe.or_else(|_| blaze_decode::ff_probe_video_details(&input, generation));
+            let probe = windows_probe(&input, native, generation);
             #[cfg(windows)]
             if let Ok(probe) = probe {
                 fill_rows(&probe.video);
@@ -956,6 +961,25 @@ fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> It
         from: None, // see `probe_job`
         partial: false,
         brief: false,
+    }
+}
+
+/// A film's facts from the decoder that plays it: for the MPEG films that FFmpeg takes that's FFmpeg, and Windows' own
+/// reader isn't asked, as it can hang on them. For the rest it's Windows, and FFmpeg for what Windows can't open, such as Flash.
+#[cfg(all(windows, feature = "ffprobe"))]
+fn windows_probe(
+    input: &crate::video::VideoInput,
+    native: impl FnOnce() -> Result<blaze_decode::VideoDetailsProbe, blaze_decode::DecodeError>,
+    generation: u64,
+) -> Result<blaze_decode::VideoDetailsProbe, blaze_decode::DecodeError> {
+    use crate::video::VideoContainer::{Avi, Mpeg};
+    let ffmpeg = || blaze_decode::ff_probe_video_details(input, generation);
+    let name = input.display_name();
+    let ending = std::path::Path::new(&name).extension();
+    let kind = ending.and_then(|e| crate::video::VideoContainer::from_extension(e.to_str()?));
+    match kind {
+        Some(Mpeg | Avi) if blaze_decode::ff_header_route(input) => ffmpeg(),
+        _ => native().or_else(|_| ffmpeg()),
     }
 }
 
@@ -1086,6 +1110,15 @@ mod windows_ffprobe_tests {
             assert_eq!(details.video_format, Some((32, 32, "Sorenson")));
             assert_eq!(details.has_audio, Some(false));
             assert_eq!(details.media.unwrap().backend, MediaBackend::FFmpeg);
+        }
+    }
+
+    /// Windows names neither the codec of MPEG-1 nor that of MPEG in an AVI. The decoder that plays them does.
+    #[test]
+    fn an_mpeg_films_facts_are_ffmpegs() {
+        for name in ["fields.mpg", "fields-bff.avi"] {
+            let details = probe_job(&FsSource::new(vec![fixture(name)]), 0, 7);
+            assert_eq!(details.video_format, Some((160, 96, "MPEG-2")), "{name}");
         }
     }
 

@@ -130,8 +130,14 @@ impl HevcRoute {
     }
 }
 
-/// Whether FFmpeg plays `input`: HEVC ([`HevcRoute::takes`]), and the old films that
-/// Windows has nothing for (Flash and RealMedia). From its container header alone: 0.2 ms
+/// How long looking for the streams of an MPEG program stream may take. Here it's 1 to 20 ms.
+#[cfg(all(windows, feature = "ffprobe"))]
+const MPEG_STREAMS: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether FFmpeg plays `input`: HEVC ([`HevcRoute::takes`]), the old films that
+/// Windows has nothing for (Flash and RealMedia), and MPEG-1 and MPEG-2 outside of a transport
+/// stream, as Windows' reader never comes back from some of those. From its container header alone,
+/// except for MPEG program streams: 0.2 ms
 /// locally, 20–35 ms over SMB, against 0.1–0.5 s for the stream probe. Windows
 /// asks before playback, posters and Copy/Export frames, so all three use the
 /// same decoder. DVDs have their own route.
@@ -153,6 +159,10 @@ pub fn header_route(input: &crate::video::VideoInput) -> bool {
     let Ok(mut opened) = super::io::FfInput::open_header(input, None) else {
         return false;
     };
+    // What an MPEG program stream holds is known from its packets only.
+    if opened.ctx().format().name() == "mpeg" && !opened.find_stream_info(MPEG_STREAMS) {
+        return false;
+    }
     let ctx = opened.ctx();
     if super::probe::is_old_film(ctx) {
         return true;
