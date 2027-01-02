@@ -1111,7 +1111,9 @@ fn painted(
     let nothing = || io::Error::from(io::ErrorKind::Unsupported);
     let (encoding, first) = window;
     let mut file = input.open(budget, off)?;
-    if file.len() > paint::MOST {
+    // A large one only has colours if its lines don't need each other, and most languages are known by the name already.
+    let by_line = || grammar::of(name, "").is_none_or(paint::goes_by_line);
+    if file.len() > paint::MOST && !by_line() {
         return Err(nothing());
     }
     if let (Open::File(_, now), Some(seen)) = (&file, seen) {

@@ -265,6 +265,7 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 
 JD said yes to a mock-up on 1 January 2027.
 
+- **JSON has its colours at any size** (JD and Giz, 2027-01-01): a line is painted by itself (`Painter::paint_by_line`), after brackets that fit it. Other languages stop at 4 MB, as a comment can begin anywhere.
 - **Documents** wrap at about 84 characters, also in a wide window, and begin at the left edge, as in an editor (JD, 2027-01-01: they were in the middle before). Only a Markdown page and the 80 columns of a DOS text are in the middle. Documents are a point larger than code. **Code, data and logs** start at the left and don't wrap. The margin for line numbers grows with them.
 - **Line numbers** are on, except for documents of fewer than 100 lines (JD). That's decided once, with the first look at the file, so that they don't come and go: a document whose first 256 KB hold fewer than 100 lines has none.
 - **Settings get a tab of their own, Text:** the font (the system's monospace, or any installed one with letters of equal width), its size, line numbers and wrapping, both as Automatic, Always and Never. Command or Ctrl with + and - changes the size while reading.

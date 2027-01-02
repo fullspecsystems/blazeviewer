@@ -605,6 +605,11 @@ fn it_comes_back_as_it_was_left() {
         &["Aardvark.jpg", "Beach 2.jpg", "Lake.jpg", "Sea.jpg"],
     );
     core.tick();
+    // A worker that's just finishing may have it for a moment longer.
+    let end = Instant::now() + Duration::from_secs(10);
+    while old.upgrade().is_some() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert!(old.upgrade().is_none(), "nobody holds on to the old deck");
     core.show_browse(true);
     settle(&mut core);

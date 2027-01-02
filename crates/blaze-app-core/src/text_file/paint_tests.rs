@@ -171,3 +171,111 @@ fn a_file_that_goes_deeper_and_deeper_stays_small() {
         assert!(format!("{:?}", last.parse).len() < 40_000, "{name}");
     }
 }
+
+/// Each line of a JSON file alone has the colours that it has after all the lines above it, however the file is written.
+#[test]
+fn a_line_of_json_needs_no_other() {
+    struct Dice(u64);
+    impl Dice {
+        fn of(&mut self, sides: u64) -> usize {
+            self.0 = (self.0.wrapping_mul(6_364_136_223_846_793_005))
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((self.0 >> 33) % sides) as usize
+        }
+    }
+    let mut random = Dice(7);
+    let words = [
+        "ferry",
+        r#"a \"quay\""#,
+        "{",
+        "]",
+        "a: b",
+        "",
+        "Größe",
+        r"\\",
+    ];
+    fn value(random: &mut Dice, deep: u32, words: &[&str], gap: &dyn Fn(u32) -> String) -> String {
+        let text = |random: &mut Dice| format!("\"{}\"", words[random.of(words.len() as u64)]);
+        match random.of(if deep < 5 { 9 } else { 5 }) {
+            0 => "true".into(),
+            1 => "null".into(),
+            2 => "-12.5e3".into(),
+            3 | 4 => text(random),
+            kind => {
+                let count = random.of(4);
+                let all: Vec<_> = (0..count)
+                    .map(|_| {
+                        let key = text(random);
+                        let inside = value(random, deep + 1, words, gap);
+                        match kind {
+                            5 | 6 => format!("{}{inside}", gap(deep + 1)),
+                            _ => format!("{}{key}: {inside}", gap(deep + 1)),
+                        }
+                    })
+                    .collect();
+                let (open, close) = if kind < 7 { ("[", "]") } else { ("{", "}") };
+                format!("{open}{}{}{close}", all.join(","), gap(deep))
+            }
+        }
+    }
+    let usual = |deep: u32| format!("\n{}", "  ".repeat(deep as usize));
+    // Several brackets close in one line, as some programs write it.
+    let tight = |deep: u32| {
+        if deep % 2 == 1 {
+            "\n".into()
+        } else {
+            String::new()
+        }
+    };
+    for round in 0..60 {
+        let gap: &dyn Fn(u32) -> String = if round % 2 == 0 { &usual } else { &tight };
+        let all: Vec<_> = (0..8).map(|_| value(&mut random, 1, &words, gap)).collect();
+        let text = format!("[\n{}\n]\n", all.join(",\n"));
+        let whole = paint(&mut painter("a.json"), &text, 0, text.len() as u64);
+        let json = painter("a.json").by_line.unwrap();
+        let mut blocks = Blocks::default();
+        let mut rows = Rows::new(text.as_bytes(), &mut blocks, Encoding::Utf8.unit(), 0).unwrap();
+        let alone = painter("a.json")
+            .paint_by_line(
+                &json,
+                &mut rows,
+                Encoding::Utf8,
+                (0, u64::MAX),
+                true,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .unwrap();
+        for (a, b) in whole.iter().zip(&alone) {
+            let line = text[a.0 as usize..].lines().next().unwrap();
+            assert_eq!(a, b, "{line}, after {}", before_json(line));
+        }
+        assert_eq!(whole.len(), alone.len());
+    }
+}
+
+/// A large file is painted where somebody looks, also right at its end, and nothing above is read for it.
+#[test]
+fn a_large_json_file_has_its_colours_at_once() {
+    let one = "  {\n    \"name\": \"ferry\",\n    \"seats\": 120\n  },\n";
+    let text = format!("[\n{}  null\n]\n", one.repeat(5 << 20 >> 5));
+    assert!(text.len() as u64 > MOST);
+    let from = text.len() as u64 - one.len() as u64 - 9;
+    let begun = Instant::now();
+    let painted = paint(&mut painter("a.json"), &text, from, text.len() as u64);
+    assert!(
+        begun.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        begun.elapsed()
+    );
+    let words = words(&text, &painted);
+    assert!(words.contains(&("ferry".to_string(), STRING)), "{words:?}");
+    let key = words
+        .iter()
+        .find(|(w, _)| w.contains("name"))
+        .expect("the key");
+    assert_ne!(key.1, STRING, "a key isn't a text");
+    // Program code of that size still has none: a comment can begin anywhere.
+    let code = "let x = 1;\n".repeat(500_000);
+    assert!(paint_or_not(&mut painter("a.rs"), &code, 0, 100).is_none());
+}

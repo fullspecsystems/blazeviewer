@@ -3,6 +3,9 @@
 //! What colour a word has can depend on everything above it, such as a comment that began a hundred lines ago. So lines are read from
 //! the file's beginning on, and every so often what's known there is kept, to go on from. A file that's too large for that has no
 //! colours, and neither has a line that's too long. Nothing is guessed from the middle of a file.
+//!
+//! JSON is another matter: nothing in it goes on to the next line, and a line says by itself what it's in. So each can be painted without the others, and a file of any
+//! size has its colours (the owner and Giz, 2027-01-01).
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,6 +58,59 @@ pub struct Painter {
     marks: Vec<Mark>,
     /// The grammar got lost in this file.
     lost: bool,
+    /// For JSON: a line is painted by itself, if the file is too large to be read from its beginning.
+    by_line: Option<ParseState>,
+}
+
+/// Whether the lines of a file with this grammar can be painted one by one.
+pub fn goes_by_line(grammar: &SyntaxReference) -> bool {
+    grammar.name == "JSON"
+}
+
+/// Something that a line of JSON could stand after, all in one line. Which brackets are open there is in the line: those that it closes, and whether it has keys. What
+/// it doesn't say makes no difference for a colour.
+fn before_json(line: &str) -> String {
+    // From the innermost bracket that was open before the line. `None`: nobody knows yet whether it's one with keys.
+    let (mut open, mut depth) = (vec![None], 0);
+    let mut signs = line.char_indices();
+    while let Some((at, sign)) = signs.next() {
+        match sign {
+            '"' => {
+                let mut end = at;
+                while let Some((at, sign)) = signs.next() {
+                    end = at;
+                    match sign {
+                        '\\' => _ = signs.next(),
+                        '"' => break,
+                        _ => {}
+                    }
+                }
+                let key = line[end..]
+                    .trim_start_matches('"')
+                    .trim_start()
+                    .starts_with(':');
+                if key && depth == 0 {
+                    open.last_mut().unwrap().get_or_insert('{');
+                }
+            }
+            '{' | '[' => depth += 1,
+            '}' | ']' if depth > 0 => depth -= 1,
+            '}' | ']' => {
+                *open.last_mut().unwrap() = Some(if sign == '}' { '{' } else { '[' });
+                open.push(None);
+            }
+            _ => {}
+        }
+    }
+    let mut before = String::new();
+    for (n, sign) in open.iter().enumerate().rev() {
+        let sign = sign.unwrap_or('[');
+        before.push(sign);
+        if sign == '{' && n > 0 {
+            before.push_str("\"\":");
+        }
+    }
+    before
 }
 
 fn rgba(c: Color) -> u32 {
@@ -112,6 +168,7 @@ impl Painter {
             scopes: ScopeStack::new(),
         };
         Painter {
+            by_line: goes_by_line(grammar).then(|| start.parse.clone()),
             marks: vec![start],
             lost: false,
         }
@@ -127,8 +184,14 @@ impl Painter {
         off: &AtomicBool,
     ) -> io::Result<Option<Vec<Painted>>> {
         let mut painted = Vec::new();
-        if self.lost || rows.len() > MOST {
+        if self.lost {
             return Ok(None);
+        }
+        if rows.len() > MOST {
+            let Some(json) = self.by_line.clone() else {
+                return Ok(None);
+            };
+            return self.paint_by_line(&json, rows, encoding, (from, to), dark, off);
         }
         let highlighter = Highlighter::new(theme::of(dark));
         let near = self.marks.partition_point(|m| m.at <= from).max(1) - 1;
@@ -187,6 +250,53 @@ impl Painter {
             }
             let Some(next) = rows.next(row)? else { break };
             row = next;
+        }
+        Ok(Some(painted))
+    }
+
+    fn paint_by_line(
+        &mut self,
+        json: &ParseState,
+        rows: &mut Rows<'_, impl ReadAt>,
+        encoding: Encoding,
+        (from, to): (u64, u64),
+        dark: bool,
+        off: &AtomicBool,
+    ) -> io::Result<Option<Vec<Painted>>> {
+        let highlighter = Highlighter::new(theme::of(dark));
+        let (mut painted, mut next) = (Vec::new(), rows.row_at(from)?);
+        while let Some(row) = next.filter(|row| row.start < to) {
+            if off.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let whole = row.begins && row.ends && row.text_end - row.start <= LONGEST;
+            let mut colours = Vec::new();
+            if whole {
+                let bytes = rows.text(row)?;
+                let text = encoding.decode(&bytes);
+                let (mut parse, begun) = (json.clone(), Instant::now());
+                let mut state = HighlightState::new(&highlighter, ScopeStack::new());
+                let mut parts = Vec::new();
+                for line in [before_json(&text) + "\n", format!("{text}\n")] {
+                    let ops = parse.parse_line(&line, grammar::all());
+                    let Some(ops) = ops.ok().filter(|_| begun.elapsed() < LINE_MAY_TAKE) else {
+                        self.lost = true;
+                        return Ok(None);
+                    };
+                    let mut at = 0;
+                    let each = HighlightIterator::new(&mut state, &ops, &line, &highlighter);
+                    let each = each.map(|(style, part)| {
+                        at += part.len();
+                        (at.min(text.len()), style)
+                    });
+                    parts = each.collect(); // those of the second are the line's
+                }
+                colours = spans(encoding, &bytes, parts, dark);
+            }
+            if row.start >= from {
+                painted.push((row.start, colours));
+            }
+            next = rows.next(row)?;
         }
         Ok(Some(painted))
     }
