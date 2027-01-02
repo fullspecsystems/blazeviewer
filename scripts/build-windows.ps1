@@ -94,7 +94,7 @@ if (-not ($NoNative -or $NoHeif)) {
         }
         . "$PSScriptRoot\ffmpeg-dvd.ps1"
         if (-not (Test-BlazeDvdCodecs $ffBin)) {
-            throw "FFmpeg is missing DVD, Dolby Vision, deinterlacing or audio file support. Re-run scripts/setup-libheif.ps1 -Triplet $arch-windows."
+            throw "FFmpeg is missing DVD, Dolby Vision, deinterlacing, audio file or old film support. Re-run scripts/setup-libheif.ps1 -Triplet $arch-windows."
         }
         $features += "ffprobe"
         $withFfmpeg = $true

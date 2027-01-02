@@ -43,7 +43,7 @@ The Linux AppImage bundles libheif, libde265, dav1d and FFmpeg as shared objects
 
 Six of these libraries are LGPL: libheif, libde265 (LGPL-3.0) and FFmpeg (LGPL-2.1), which points 1 to 4 are
 about, and the three crates that develop RAW photos, which are in point 5.
-The Windows build uses FFmpeg for container reading, film audio, subtitles and DVD video.
+The Windows build uses FFmpeg for container reading, film audio, subtitles, DVD video, and old Flash and RealMedia films.
 
 **1. Relink — LGPL-3.0 §4(d)(1) / LGPL-2.1 §6(b).** Every LGPL library is linked **dynamically
 against a shared library the user can replace**. Dropping in a modified, ABI-compatible build
@@ -385,13 +385,14 @@ attaches to linkage and distribution, not to call volume.
 |---|---|---|---|
 | macOS | yes | **shared dylibs** in `Blaze Viewer.app/Contents/Frameworks` | satisfied |
 | Linux | yes | **shared `.so`** in the AppImage's `usr/lib` | satisfied |
-| Windows | yes (demux/metadata, audio, DVD MPEG-2 and Dolby Vision HEVC decode) | **shared DLLs** (vcpkg `x64-windows` / `arm64-windows`) | satisfied |
+| Windows | yes (demux/metadata, audio, DVD MPEG-2, Dolby Vision HEVC, and old Flash and RealMedia films) | **shared DLLs** (vcpkg `x64-windows` / `arm64-windows`) | satisfied |
 
 Built from **pinned sources with a decode-only, LGPL configuration** — no `--enable-gpl`, no
 `--enable-nonfree` — by `scripts/build-ffmpeg-macos.sh` (macOS, which asserts LGPL at the end of
 the build) and the AppImage build (Linux). The Windows build comes from the pinned vcpkg tree,
 patched to a trimmed decode-only configuration by `scripts/setup-libheif.ps1` (demuxers, audio and
-subtitle decoders, MPEG-2 for DVDs, and HEVC with D3D11VA for Dolby Vision playback); vcpkg's `gpl` and
+subtitle decoders, MPEG-2 for DVDs, HEVC with D3D11VA for Dolby Vision playback, and the decoders of
+Flash and RealMedia films); vcpkg's `gpl` and
 `nonfree` features are opt-in and stay off, and FFmpeg's own configure reports
 `License: LGPL version 2.1 or later`. We only ever **decode** — the GPL-only encoders and
 filters (x264, x265, GPL avfilter) are irrelevant to a viewer and are excluded, so nothing is
