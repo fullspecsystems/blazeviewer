@@ -78,6 +78,8 @@ pub struct Markdown {
     roll: Roll,
     /// The first letter in the window.
     top: Spot,
+    /// Somebody has gone to the end, and hasn't moved since.
+    ends: bool,
     /// Where somebody was in each file, for as long as Blaze runs.
     places: HashMap<String, Spot>,
     /// What's selected, and the part of it where it began: a letter, a word or a paragraph.
@@ -207,7 +209,7 @@ impl Markdown {
         let (at, off) = (self.roll.at, self.roll.off);
         let top = self.with(font, |_, set, _| set.letter_below(at, off));
         self.top = top.unwrap_or_default();
-        self.hover = None;
+        (self.hover, self.ends) = (None, false);
         self.dirty = true;
     }
 
@@ -219,10 +221,7 @@ impl Markdown {
             PageMove::Lines(n) => self.by(font, 3.0 * n as f32 * line),
             PageMove::Pages(n) => self.by(font, n as f32 * page),
             PageMove::Top => self.show(font, (0, 0), true),
-            PageMove::End => {
-                self.with(font, |roll, set, view| roll.end(view, set));
-                self.moved_on(font);
-            }
+            PageMove::End => self.to_the_end(font),
             PageMove::SelectAll => {
                 let last = self.sheet.pieces.len().saturating_sub(1);
                 let end = self.sheet.pieces.last().map_or(0, |p| p.text.len() as u32);
@@ -239,6 +238,12 @@ impl Markdown {
         }
     }
 
+    fn to_the_end(&mut self, font: &mut Opened) {
+        self.with(font, |roll, set, view| roll.end(view, set));
+        self.moved_on(font);
+        self.ends = true;
+    }
+
     /// Down by so many pixels.
     pub fn by(&mut self, font: &mut Opened, y: f32) {
         self.with(font, |roll, set, view| roll.by(y, view, set));
@@ -248,6 +253,7 @@ impl Markdown {
     pub fn go_to_part(&mut self, font: &mut Opened, part: f64) {
         self.with(font, |roll, set, view| roll.go_to_part(part, view, set));
         self.moved_on(font);
+        self.ends = part >= 1.0;
     }
 
     pub fn thumb(&self) -> (f64, f64) {
@@ -326,7 +332,8 @@ impl Markdown {
         come.ok()
     }
 
-    /// This file has another size now. What's on the screen stays where it is, also when it's in the same piece, below the picture.
+    /// This file has another size now. What's on the screen stays where it is, also when it's in the same piece, below the picture. Whoever
+    /// has gone to the end stays there, as the last pictures of a page often come only then.
     fn make_room(&mut self, font: &mut Opened, file: usize) {
         let (top, mut above) = (self.top, false);
         for (n, place) in self.sheet.pictures.iter().enumerate() {
@@ -335,7 +342,9 @@ impl Markdown {
                 above |= place.piece == top.0 && place.from < top.1;
             }
         }
-        if above {
+        if self.ends {
+            self.to_the_end(font);
+        } else if above {
             self.show(font, top, true);
         } else {
             self.by(font, 0.0);

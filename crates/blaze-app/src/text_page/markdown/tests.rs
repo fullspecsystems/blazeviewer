@@ -263,6 +263,34 @@ fn a_picture_that_comes_moves_nothing() {
     assert!(large > small + 400.0, "{small} and {large}");
 }
 
+/// Ctrl+End went to the end of what was there, and the last pictures, which are only read then, pushed that out of the window.
+#[test]
+fn the_end_stays_until_somebody_moves() {
+    let text =
+        "Some text.\n\n".repeat(100) + "![A](a.png)\n\nBetween.\n\n![B](b.png)\n\nThe last words.";
+    let Some(mut b) = bench(&text, 1600.0, 900.0) else {
+        return;
+    };
+    for by_the_bar in [false, true] {
+        b.page.show(&mut b.font, (0, 0), true);
+        match by_the_bar {
+            true => b.page.go_to_part(&mut b.font, 1.0),
+            false => b.page.to_the_end(&mut b.font),
+        }
+        for (file, high) in [(1, 500), (0, 700), (1, 800)] {
+            let high = high + u32::from(by_the_bar);
+            b.page.pictures.files[file].size = Some((600, high));
+            b.page.make_room(&mut b.font, file);
+            b.at("last words");
+        }
+    }
+    b.page.by(&mut b.font, -100.0);
+    let (top, y) = (b.page.top, b.seen()[0].1);
+    b.page.pictures.files[1].size = Some((600, 900));
+    b.page.make_room(&mut b.font, 1);
+    assert_eq!((b.page.top, b.seen()[0].1), (top, y));
+}
+
 #[test]
 fn laid_out_pieces_take_only_so_much_memory() {
     let long = format!("{}\n\n", "some words ".repeat(300)).repeat(40);
