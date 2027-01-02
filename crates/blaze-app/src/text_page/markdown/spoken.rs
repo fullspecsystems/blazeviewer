@@ -47,6 +47,7 @@ impl Markdown {
     fn part(&self, n: usize, y: Option<f32>, laid: &Laid, look: &Look) -> Part {
         let piece = &self.sheet.pieces[n];
         let goes_on = (self.sheet.pieces.get(n + 1)).is_some_and(|next| next.goes_on);
+        let waits = |picture: u32| self.pictures.waiting(picture as usize).is_some();
         let shape = match piece.shape {
             Shape::Heading(level) => access::Shape::Heading(level),
             _ => access::Shape::Words,
@@ -86,7 +87,7 @@ impl Markdown {
                 // With the break after it, or the tab between two cells.
                 let to = next.unwrap_or(row.to + u32::from(!last_cell));
                 let ends = next.is_none() && last_cell && !goes_on;
-                let some = segments(piece, row.from, to);
+                let some = segments(piece, row.from, to, &waits);
                 let count = some.len();
                 for (s, (from, to, what)) in some.into_iter().enumerate() {
                     let text = piece.text.get(from as usize..to as usize).unwrap_or("");
@@ -150,8 +151,14 @@ impl Markdown {
 }
 
 /// A row's links and pictures, and the words between them. At least one, which may be empty.
-fn segments(piece: &Piece, from: u32, to: u32) -> Vec<(u32, u32, What)> {
+fn segments(
+    piece: &Piece,
+    from: u32,
+    to: u32,
+    waits: &dyn Fn(u32) -> bool,
+) -> Vec<(u32, u32, What)> {
     let what = |l: &Letters| match (l.link, l.picture) {
+        (_, Some(picture)) if waits(picture) => Some(What::Waits(picture)),
         (Some(link), _) => Some(What::Link(link)),
         (_, Some(_)) => Some(What::Picture),
         _ => None,
@@ -236,6 +243,41 @@ mod tests {
         let link = parts[1].lines.iter().find(|l| l.what == What::Link(0));
         let (area, there) = (link.unwrap().area.unwrap(), b.at("whole"));
         assert!(area.contains(there), "{area:?}, {there:?}");
+    }
+
+    /// Asked to press a badge that isn't here, it opened the browser, where a click brings the badge first (Codex, 2027-01-01).
+    #[test]
+    fn a_reader_brings_a_picture_that_waits() {
+        use super::super::pictures::State;
+        let text = "![a tree](tree.png) and [![a badge](badge.png)](https://example.com)";
+        let Some(mut b) = bench(text, 1600.0, 2400.0) else {
+            return;
+        };
+        let read = |b: &mut super::super::tests::Bench| {
+            let (parts, _) = b.page.spoken(&mut b.font).unwrap();
+            let lines = parts.iter().flat_map(|p| &p.lines);
+            let named = lines.filter(|l| l.what != What::Words);
+            named.map(|l| (l.text.clone(), l.what)).collect::<Vec<_>>()
+        };
+        let here = [
+            ("a tree".to_string(), What::Picture),
+            ("a badge".to_string(), What::Link(0)),
+        ];
+        assert_eq!(read(&mut b), here);
+        for file in &mut b.page.pictures.files {
+            file.state = State::Waits;
+        }
+        let waits = [0, 1].map(What::Waits);
+        assert_eq!(read(&mut b).iter().map(|l| l.1).collect::<Vec<_>>(), waits);
+        b.page.dirty = false;
+        b.page.fetch(1);
+        assert!(b.page.dirty);
+        assert_eq!(b.page.pictures.files[1].state, State::New);
+        assert_eq!(read(&mut b)[1], here[1], "then it's the link");
+        b.page.dirty = false;
+        b.page.fetch(1);
+        b.page.fetch(99);
+        assert!(!b.page.dirty, "once is enough");
     }
 
     #[test]

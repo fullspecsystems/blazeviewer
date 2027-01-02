@@ -24,7 +24,7 @@ use egui::{pos2, Pos2, Rect, TextureId};
 use super::fonts::Opened;
 use super::Wake;
 use lay::{Cache, Look, Set};
-use pictures::{Made, Not, Pictures};
+use pictures::{Made, Pictures};
 use roll::Roll;
 use sheet::{Sheet, PICTURE};
 
@@ -124,7 +124,8 @@ impl Markdown {
             self.look = None;
         }
         let size = (core.settings.text_size * 1.15).round();
-        let look = Look::new(page, scale, size, font.number);
+        let letters = (font.number, core.settings.text_ligatures);
+        let look = Look::new(page, scale, size, letters);
         if self.look != Some(look) {
             place = place.or(Some(self.top));
             self.look = Some(look);
@@ -287,11 +288,7 @@ impl Markdown {
             return;
         };
         self.pictures.at_scale(look.scale);
-        let come = self.pictures.take().and_then(|come| {
-            // The name of one that waits is drawn as a link.
-            self.dirty |= come == Err(Not::Here);
-            come.ok()
-        });
+        let come = self.come_now();
         if let Some((n, _, true)) = come {
             self.make_room(font, n);
         }
@@ -319,6 +316,14 @@ impl Markdown {
         }
         let path = |link: &str| core.page_picture(link);
         (self.pictures).ask(&screen, core.page_folder(), path, wake);
+    }
+
+    /// The picture that has come, and whether it has another size than before. The page is drawn again for each one: a sharper one of the
+    /// same size is another picture as well, and the name of one that waits is drawn as a link.
+    fn come_now(&mut self) -> Option<(usize, Made, bool)> {
+        let come = self.pictures.take()?;
+        self.dirty = true;
+        come.ok()
     }
 
     /// This file has another size now. What's on the screen stays where it is, also when it's in the same piece, below the picture.
@@ -459,11 +464,22 @@ impl Markdown {
         match click {
             Click::Link(link) => Some(self.sheet.links[link as usize].clone()),
             Click::Fetch(file) => {
-                self.pictures.fetch(file);
-                (self.hover, self.dirty) = (None, true);
+                self.brings(file);
                 None
             }
         }
+    }
+
+    /// Somebody wants the picture at this place, if it's one that waits.
+    pub fn fetch(&mut self, picture: u32) {
+        if let Some(file) = self.pictures.waiting(picture as usize) {
+            self.brings(file);
+        }
+    }
+
+    fn brings(&mut self, file: usize) {
+        self.pictures.fetch(file);
+        (self.hover, self.dirty) = (None, true);
     }
 
     /// The button that went down on a link won't come up there.

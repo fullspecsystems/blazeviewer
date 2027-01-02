@@ -339,3 +339,107 @@ fn shift_turns_the_wheel_sideways() {
     assert_eq!(turned(1.0, 0.0, false), (1.0, 0.0));
     assert_eq!(turned(1.0, 0.0, true), (1.0, 0.0));
 }
+
+/// Long numbers begin far to the left of where the scrolled text goes out of sight. Their first digits went with it (Codex, 2027-01-01).
+#[test]
+fn line_numbers_are_whole_while_the_text_is_scrolled_sideways() {
+    let Some(mut screen) = screen("") else {
+        return eprintln!("no graphics here: skipped");
+    };
+    let cell = Cell::new(PX, screen.page.fonts.now().unwrap().font.sizes(PX));
+    let frame = Frame {
+        lines: vec![Drawn {
+            text: "x".repeat(300),
+            number: Some(12_345_678),
+            ..Drawn::default()
+        }],
+        widest: 300,
+        ..Frame::default()
+    };
+    let set = Set {
+        margin: 12,
+        measure: 0,
+        widest: 300,
+        wraps: false,
+    };
+    let area = Rect::from_min_max(pos2(100.0, 50.0), pos2(1000.0, 400.0));
+    let mut numbers = [0.0, 300.0].map(|sideways| {
+        let place = Place::new(area, 2.0, cell, set, 0.0, sideways);
+        let (device, queue) = (&screen.device, &screen.queue);
+        (screen.page).draw(device, queue, SIZE, true, false, &frame, &place);
+        let pixels = read(&screen);
+        let all = (50..400).flat_map(|y| (100..place.edge as u32).map(move |x| (x, y)));
+        all.map(|(x, y)| at(&pixels, x, y)).collect::<Vec<_>>()
+    });
+    let paper = theme::page(true).background.to_be_bytes();
+    assert!(numbers[0].iter().any(|p| *p != paper), "there's a number");
+    let [still, scrolled] = &mut numbers;
+    assert!(still == scrolled, "it lost some of its digits");
+}
+
+/// What was found in a long line that isn't wrapped could be far to the right of the window, and nobody saw it (Codex, 2027-01-01).
+#[test]
+fn the_page_goes_sideways_to_what_was_found() {
+    let Some(mut screen) = screen("") else {
+        return eprintln!("no graphics here: skipped");
+    };
+    let page = &mut screen.page;
+    let cell = Cell::new(PX, page.fonts.now().unwrap().font.sizes(PX));
+    let set = Set {
+        margin: 5,
+        widest: 9000,
+        ..Set::default()
+    };
+    let area = Rect::from_min_max(pos2(100.0, 50.0), pos2(1000.0, 400.0));
+    let place = |sideways| Place::new(area, 2.0, cell, set, 0.0, sideways);
+    let frame = |bytes: usize, selected| Frame {
+        lines: vec![Drawn {
+            text: "x".repeat(bytes),
+            found: vec![(2, 5), (150, 153)],
+            selected: Some(selected),
+            ..Drawn::default()
+        }],
+        ..Frame::default()
+    };
+    // A line with its letters placed, and one that's only counted.
+    for bytes in [200, 9000] {
+        page.finds_again();
+        let far = frame(bytes, (150, 153));
+        let to = page.goes_to_found(&far, &place(0.0)).unwrap();
+        let seen = place(to);
+        let (from, end) = (150.0 * cell.width, 153.0 * cell.width);
+        assert!(seen.begin() + from >= seen.left, "{bytes}: {to}");
+        assert!(seen.begin() + end <= area.right(), "{bytes}: {to}");
+        // Then it's somebody's own to scroll, until they want the next one, or this one again.
+        assert_eq!(page.goes_to_found(&far, &place(0.0)), None);
+        let first = frame(bytes, (2, 5));
+        assert_eq!(page.goes_to_found(&first, &seen), Some(0.0));
+        page.finds_again();
+        assert_eq!(page.goes_to_found(&first, &place(0.0)), Some(0.0));
+    }
+    // What somebody has selected themselves isn't looked for.
+    assert_eq!(
+        page.goes_to_found(&frame(200, (100, 120)), &place(0.0)),
+        None
+    );
+}
+
+/// A finger stays down while another file comes, as with the arrow keys. It went on scrolling in that one, and threw it when it was lifted
+/// (Codex, 2027-01-01).
+#[test]
+fn a_finger_is_for_the_text_that_it_went_down_on() {
+    let Some(Screen { mut page, .. }) = screen("") else {
+        return eprintln!("no graphics here: skipped");
+    };
+    let now = Instant::now();
+    page.finger_down();
+    page.throw(0.0, 900.0, now);
+    assert!(page.glides.is_none(), "there's no text");
+    page.fingers = true;
+    page.throw(0.0, 900.0, now);
+    assert!(page.glides.is_some());
+    page.fingers = true;
+    page.let_go();
+    page.throw(0.0, 900.0, now);
+    assert!(page.glides.is_none(), "another one is there");
+}

@@ -37,6 +37,9 @@ pub enum What {
     /// With its number.
     Link(u32),
     Picture,
+    /// A picture that's in the cloud or on a server, with its number in the page. Somebody has to ask for it, also when it's in a link: a
+    /// click does the same.
+    Waits(u32),
 }
 
 /// What stands in one line, or the part of it that's a link or a picture's name.
@@ -91,6 +94,8 @@ pub enum Asked {
     Show(Key),
     Select(Spot, Spot),
     Follow(u32),
+    /// Bring this picture of the page here.
+    Fetch(u32),
     /// The text belongs to the keys.
     Keys,
 }
@@ -165,6 +170,7 @@ impl Spoken {
             (Action::ScrollIntoView, _) => Some(Asked::Show(line?.key)),
             (Action::Default, _) => match line?.what {
                 What::Link(link) => Some(Asked::Follow(link)),
+                What::Waits(picture) => Some(Asked::Fetch(picture)),
                 _ => None,
             },
             _ => None,
@@ -251,11 +257,17 @@ impl Spoken {
             let id = self.id_around(line);
             ctx.accesskit_node_builder(id, |b| {
                 b.set_name(line.text.trim());
-                if line.what == What::Picture {
-                    b.set_role(Role::Image);
-                } else {
-                    b.set_role(Role::Link);
-                    b.set_default_action_verb(accesskit::DefaultActionVerb::Jump);
+                match line.what {
+                    What::Picture => b.set_role(Role::Image),
+                    What::Waits(_) => {
+                        // Its name looks like a link, too.
+                        b.set_role(Role::Link);
+                        b.set_default_action_verb(accesskit::DefaultActionVerb::Press);
+                    }
+                    What::Link(_) | What::Words => {
+                        b.set_role(Role::Link);
+                        b.set_default_action_verb(accesskit::DefaultActionVerb::Jump);
+                    }
                 }
                 if let Some(area) = line.area {
                     b.set_bounds(bounds(self.seen(area), scale));
@@ -432,6 +444,11 @@ impl Reader {
         let here = self.now.as_ref().and_then(|n| n.chosen).map(|c| c.1);
         self.own = here.map(|here| (here, None));
         self.stale = true;
+    }
+
+    /// What it has is of this file and side. For a moment it can still be the last one.
+    pub fn is_of(&self, of: &(String, u64)) -> bool {
+        self.now.as_ref().is_some_and(|now| now.of == *of)
     }
 
     /// Nobody reads, or nothing is there. Returns whether there was something.

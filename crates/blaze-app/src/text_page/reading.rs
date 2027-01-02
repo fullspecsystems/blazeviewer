@@ -41,12 +41,17 @@ impl TextPage {
         }
     }
 
+    /// See [`Spoken::of`].
+    fn read_of(&self, core: &AppCore) -> Option<(String, u64)> {
+        let mut number = DefaultHasher::new();
+        (self.of?, core.text_sides().map(|s| s.now as u8)).hash(&mut number);
+        let name = core.source.name(core.displayed_item?).to_string();
+        Some((name, number.finish()))
+    }
+
     fn spoken(&mut self, core: &AppCore) -> Option<Spoken> {
         let page = self.drawn.as_ref()?.2.page;
-        let of = self.of?;
-        let mut number = DefaultHasher::new();
-        (of, core.text_sides().map(|s| s.now as u8)).hash(&mut number);
-        let name = core.source.name(core.displayed_item?).to_string();
+        let of = self.read_of(core)?;
         let (parts, chosen) = match self.markdown.is_on() {
             true => self.markdown.spoken(self.fonts.pages()?)?,
             false => {
@@ -55,7 +60,7 @@ impl TextPage {
             }
         };
         Some(Spoken {
-            of: (name, number.finish()),
+            of,
             page: Some(page),
             parts,
             chosen,
@@ -92,6 +97,11 @@ impl TextPage {
         if !self.is_shown() {
             return None;
         }
+        // A reader has the last page for a moment after another one has come, and its places aren't those of this one.
+        let is_of_this = (self.read_of(core)).is_some_and(|of| self.reader.is_of(&of));
+        if !is_of_this && asked != Asked::Keys {
+            return None;
+        }
         match asked {
             Asked::Show(line) => {
                 self.reader.scrolls();
@@ -102,6 +112,7 @@ impl TextPage {
                 self.choose(core, from, to);
             }
             Asked::Follow(link) => return self.markdown.link(link),
+            Asked::Fetch(picture) => self.markdown.fetch(picture),
             Asked::Keys => {}
         }
         None

@@ -506,6 +506,9 @@ struct TouchState {
     /// The opening contact landed on a folder-tree row, so this gesture is a tree
     /// click — never a photo tap, and never half of a double-tap.
     tree_hit: bool,
+    /// The opening contact landed on a text. While another file is there, the gesture does nothing
+    /// (`App::fingers_are_astray`).
+    on_text: bool,
     /// Recent positions of the primary contact, for the lift velocity estimate. Trimmed by
     /// [`TOUCH_FLING_WINDOW`] when read, capped by length as it grows.
     samples: Vec<(Instant, (f64, f64))>,
@@ -7308,8 +7311,9 @@ impl ApplicationHandler for App {
                                     self.core.cancel_pan_inertia();
                                     self.core.cancel_zoom_inertia();
                                     if let Some(page) = self.text_page.as_mut() {
-                                        page.stop();
+                                        page.finger_down();
                                     }
+                                    self.touch.on_text = self.text_is_shown();
                                     self.touch.samples.clear();
                                     self.touch.samples.push((now, loc));
                                     self.touch.started = Some(now);
@@ -7385,7 +7389,9 @@ impl ApplicationHandler for App {
                             self.touch.slipped = true;
                         }
 
-                        if self.touch.multi {
+                        if self.fingers_are_astray() {
+                            // Another file has come meanwhile, and it isn't what somebody holds.
+                        } else if self.touch.multi {
                             // Sample the separation every move, not only when it clears the
                             // pinch threshold below, so the release velocity has a history
                             // even for a fast flick that never lingers.
@@ -7528,12 +7534,17 @@ impl ApplicationHandler for App {
                             // Preserve panel-owned contacts across the reset: they are
                             // still down, and forgetting them would let their lift fall
                             // through to the photo path.
+                            let astray = self.fingers_are_astray();
                             let keep = std::mem::take(&mut self.touch.overlay_ids);
                             self.touch = TouchState::default();
                             self.touch.overlay_ids = keep;
                             self.core.dragging = false;
                             self.core.refresh_cursor();
-                            if let Some(page) = self.text_page.as_mut().filter(|p| p.is_shown()) {
+                            if astray {
+                                touch_diag("up, over another file than it went down on");
+                            } else if let Some(page) =
+                                self.text_page.as_mut().filter(|p| p.is_shown())
+                            {
                                 // A text goes on moving, and has nothing else for fingers.
                                 if fling {
                                     page.throw(vx, vy, now);
