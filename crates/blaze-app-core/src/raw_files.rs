@@ -4,7 +4,9 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+#[cfg(not(test))]
+use std::sync::Mutex;
 
 use blaze_source::{ItemSource, Revision};
 
@@ -26,11 +28,18 @@ struct Kept {
     at: Option<String>,
 }
 
-static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
-
+#[cfg(not(test))]
 fn kept<T>(what: impl FnOnce(&mut Kept) -> T) -> T {
-    let mut all: MutexGuard<Option<Kept>> = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     what(all.get_or_insert_with(Kept::default))
+}
+
+/// Tests run beside each other, and one that leaves its photos must not take away another one's files. So each thread has its own.
+#[cfg(test)]
+fn kept<T>(what: impl FnOnce(&mut Kept) -> T) -> T {
+    thread_local!(static KEPT: std::cell::RefCell<Kept> = std::cell::RefCell::default());
+    KEPT.with_borrow_mut(what)
 }
 
 /// Which file it is, in which folder or archive.
