@@ -155,7 +155,15 @@ pub fn chapter(html: &str, strict: bool, styles: Styles, links: &impl Links) -> 
         reader.pop();
     }
     reader.ends_page();
-    reader.chapter
+    let Chapter { pages, mut places } = reader.chapter;
+    // A name with nothing after it, at the end of a page or of the chapter, leads to the last words before it.
+    places.retain(|_, (page, block)| {
+        *page = (*page).min(pages.len().saturating_sub(1));
+        let blocks = pages.get(*page).map_or(0, |p| p.blocks.len());
+        *block = (*block).min(blocks.saturating_sub(1));
+        blocks > 0
+    });
+    Chapter { pages, places }
 }
 
 /// A DOCTYPE can have a whole list of entities in it. None of them is ever filled in, and the list isn't part of the text.

@@ -188,4 +188,6 @@ pub fn decode(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
+mod damage_tests;
+#[cfg(test)]
 pub(crate) mod tests;
