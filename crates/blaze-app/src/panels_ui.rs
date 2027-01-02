@@ -5011,13 +5011,10 @@ fn text_body(
             ocr_error,
         } => {
             for q in qr {
-                ui.add(
-                    egui::Label::new(RichText::new(format!("QR code → {q}")).color(p.text))
-                        .selectable(true),
-                );
+                with_links(ui, p, &format!("QR code → {q}"), true);
             }
             for para in paragraphs {
-                ui.add(egui::Label::new(RichText::new(para).color(p.text)).selectable(true));
+                with_links(ui, p, para, true);
             }
             if paragraphs.is_empty() {
                 if let Some(e) = ocr_error {
@@ -5028,6 +5025,30 @@ fn text_body(
             }
         }
     }
+}
+
+/// Words with their web addresses as links.
+fn with_links(ui: &mut egui::Ui, p: &Palette, text: &str, selectable: bool) {
+    let words = |ui: &mut egui::Ui, words: &str| {
+        if !words.is_empty() {
+            let words = egui::Label::new(RichText::new(words).color(p.text)).wrap();
+            ui.add(words.selectable(selectable));
+        }
+    };
+    let links = blaze_app_core::web_links::links(text);
+    if links.is_empty() {
+        return words(ui, text);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let mut done = 0;
+        for (at, to) in links {
+            words(ui, &text[done..at.start]);
+            ui.hyperlink_to(&text[at.clone()], to);
+            done = at.end;
+        }
+        words(ui, &text[done..]);
+    });
 }
 
 fn describe_body(

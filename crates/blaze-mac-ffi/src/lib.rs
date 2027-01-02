@@ -42,7 +42,7 @@ mod tools;
 #[cfg(feature = "ffvideo")]
 mod voice_networks;
 use pdf_text::PdfTextInput;
-use text_file::{page_picture_is_inside, text_dos_font, text_enabled, text_switch};
+use text_file::{page_picture_is_inside, text_dos_font, text_enabled, text_switch, web_links};
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
 #[cfg(feature = "ffvideo")]
@@ -7841,6 +7841,8 @@ mod ffi {
         fn text_enabled() -> bool;
         // Whether a page's picture is really in its folder. Asks the disk, so never on the main thread.
         fn page_picture_is_inside(folder: &str, picture: &str) -> bool;
+        // Where each web address is in these words, in UTF-16, how long it is, and where it leads: "12 30 https://…".
+        fn web_links(text: &str) -> Vec<String>;
         fn text_dos_font() -> Vec<u8>;
         fn rename_capitals(n: usize) -> String;
         fn rename_endings(n: usize) -> String;

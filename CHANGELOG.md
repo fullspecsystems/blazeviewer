@@ -50,6 +50,7 @@ with any pre-release suffix carried only by the tag.
   Blaze reads them itself, as macOS shows many of them as a blank page. Text is in the font the picture names where your
   computer has it, and in a similar one where not. Old Macs left most of these files without an ending: open one, or stop at
   it in the file browser with All Files on, and Blaze shows it.
+- In the Text tab, web addresses are links: from a photo of a poster, a QR code or a caption. Nothing is looked up before you click.
 - On Windows, Narrator reads a text line by line, and the page moves along. In a Markdown page it also finds the links, and in
   Find it says how many there are.
 - On Windows, Blaze is listed for text files under Open With, Choose another app. What opens them today stays as it is.

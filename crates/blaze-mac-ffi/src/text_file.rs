@@ -477,6 +477,16 @@ impl AppCoreHandle {
     }
 }
 
+pub(crate) fn web_links(text: &str) -> Vec<String> {
+    let units = |part: &str| part.encode_utf16().count();
+    let links = blaze_app_core::web_links::links(text).into_iter();
+    let say = |(at, to): (std::ops::Range<usize>, String)| {
+        let (from, length) = (units(&text[..at.start]), units(&text[at]));
+        format!("{from} {length} {to}")
+    };
+    links.map(say).collect()
+}
+
 /// Asks the disk, so never on the main thread.
 pub(crate) fn page_picture_is_inside(folder: &str, picture: &str) -> bool {
     markdown::is_inside(Path::new(folder), Path::new(picture))

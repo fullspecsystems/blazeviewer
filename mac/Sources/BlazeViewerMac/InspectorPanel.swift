@@ -404,11 +404,27 @@ struct ToolRowsView: View {
                 MarkdownBlocksView(text: row.a)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text(row.a)
+                Text(WebLinks.linked(row.a))
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+}
+
+/// Words with their web addresses as links, which a click opens in the browser.
+enum WebLinks {
+    static func linked(_ words: String) -> AttributedString {
+        let found = web_links(words)
+        guard found.len() > 0 else { return AttributedString(words) }
+        let text = NSMutableAttributedString(string: words)
+        for link in found {
+            let parts = link.as_str().toString().split(separator: " ", maxSplits: 2).map(String.init)
+            guard parts.count == 3, let from = Int(parts[0]), let length = Int(parts[1]), from + length <= text.length else { continue }
+            guard let to = URL(string: parts[2]) else { continue }
+            text.addAttribute(.link, value: to, range: NSRange(location: from, length: length))
+        }
+        return (try? AttributedString(text, including: \.foundation)) ?? AttributedString(words)
     }
 }
 
