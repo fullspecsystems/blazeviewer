@@ -288,9 +288,14 @@ impl AppCore {
         // Also while it's being made, so that a host's switch doesn't jump to and fro.
         let other = open.is_some_and(|o| o.made || o.making.is_some());
         if let Some(item) = self.drawing_on_screen() {
-            let squeezed = match open {
+            // Each side finds out for itself, and until it has, the other one's answer counts. Without that the switch lost one of
+            // its buttons for a frame whenever somebody changed the side (the owner, 2027-01-01).
+            let squeezed = match open.filter(|o| o.asked_form) {
                 Some(open) => open.squeezed,
-                None => self.text_view.drawing.says(self.content_gen, item),
+                None if self.text_view.drawing.has_looked(self.content_gen, item) => {
+                    self.text_view.drawing.squeezed
+                }
+                None => self.was_squeezed(item),
             };
             if !crate::text_file::drawing::as_source() {
                 return sides(true, squeezed, Side::Preview, true);
@@ -513,12 +518,27 @@ impl AppCore {
                 .zip(window)
                 .is_some_and(|(kind, window)| pretty::is_squeezed(kind, &beginning(window)));
         }
+        self.keep_whether_squeezed();
         // Whether a text with one of scene art's endings is a picture, only a look into it says. Its answer turns it.
         self.look_for_art();
         let form = self.text_form().filter(|f| *f != Form::Art);
         let squeezed = self.open_text().is_some_and(|o| o.squeezed);
         if form.is_some_and(|f| self.text_view.opens.other(f, squeezed)) {
             self.make_text(true);
+        }
+    }
+
+    /// What the last look into this file said, from whichever side it was taken.
+    fn was_squeezed(&self, item: usize) -> bool {
+        let known = self.text_view.was_squeezed.as_ref();
+        known.is_some_and(|(path, was)| *was && self.source.path(item) == Some(path))
+    }
+
+    fn keep_whether_squeezed(&mut self) {
+        let open = self.text_view.open.as_ref();
+        let one = open.and_then(|o| Some((self.source.path(o.item)?.to_path_buf(), o.squeezed)));
+        if one.is_some() {
+            self.text_view.was_squeezed = one;
         }
     }
 
@@ -567,7 +587,11 @@ impl AppCore {
             return Some(now + self.frame_interval);
         }
         (look.coming, look.squeezed) = (None, answer == Ok(true));
-        if look.squeezed {
+        let squeezed = look.squeezed;
+        if let Some(path) = self.source.path(item) {
+            self.text_view.was_squeezed = Some((path.to_path_buf(), squeezed));
+        }
+        if squeezed {
             self.emit_panels_changed(); // the switch has one side more
         }
         None
@@ -783,8 +807,9 @@ impl DrawingLook {
         self.of == Some((deck, item))
     }
 
-    fn says(&self, deck: u64, item: usize) -> bool {
-        self.knows(deck, item) && self.squeezed
+    /// Its answer is there.
+    fn has_looked(&self, deck: u64, item: usize) -> bool {
+        self.knows(deck, item) && self.coming.is_none()
     }
 }
 

@@ -29,6 +29,13 @@ impl AppCore {
         crate::scene_art::long_room(piece.size, piece.columns, screen)
     }
 
+    /// Whether the picture on screen is a piece of scene art.
+    pub(super) fn art_on_screen(&self) -> bool {
+        let is_art = |item| crate::scene_art::is_art_name(self.source.name(item));
+        let item = self.displayed_item.filter(|i| !self.item_is_text(*i));
+        item.is_some_and(is_art)
+    }
+
     /// Whether the piece on screen is a long one at the window's width, which scrolls.
     pub(crate) fn long_art_on_screen(&self) -> bool {
         self.displayed_item

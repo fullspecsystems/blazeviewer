@@ -43,6 +43,17 @@ pub fn next_change(since: Instant, now: Instant) -> Instant {
     since + half * (done as u32 + 1)
 }
 
+/// When somebody who shows the screen looks for its next picture. The worker draws one right after each change, and a large one takes it a
+/// few frames: so a moment after the change, and then with every `frame` until it's there. `came`: when the last picture came.
+pub fn looks_again(since: Instant, came: Instant, now: Instant, frame: Duration) -> Instant {
+    let next = next_change(since, now);
+    let changed = next - blaze_decode::blaze_ansi::BLINK_HALF;
+    match changed > since && came < changed {
+        true => now + frame,
+        false => next + Duration::from_millis(4),
+    }
+}
+
 /// What a speed is called, as in "14,400 baud".
 pub fn name(baud: u32) -> String {
     format!("{} baud", blaze_hud::hud::format_thousands(baud as u64))
@@ -326,6 +337,8 @@ pub struct Playing {
     pub blinking: Option<Instant>,
     /// The last picture said that the piece has blinking text.
     pub blinks: bool,
+    /// When the last picture came.
+    pub came: Instant,
 }
 
 /// What the one who shows it asks of the worker.
@@ -848,6 +861,30 @@ mod tests {
         assert!(!plain.frame(SECOND).unwrap().blinks);
         plain.set_dark(true);
         assert!(plain.frame(SECOND).is_none());
+    }
+
+    /// A picture that takes the worker a while is shown as soon as it's there, and not half a period late.
+    #[test]
+    fn a_picture_that_takes_a_while_is_waited_for() {
+        let (since, half) = (Instant::now(), blaze_decode::blaze_ansi::BLINK_HALF);
+        let (ms, frame) = (Duration::from_millis, Duration::from_millis(8));
+        let change = since + half * 3;
+        // Just after the change its picture isn't there, and the one from before the change doesn't count.
+        let now = change + ms(4);
+        assert_eq!(
+            looks_again(since, change - ms(200), now, frame),
+            now + frame
+        );
+        // Once it has come, the next change is what counts. In the first half there was none yet.
+        let next = change + half + ms(4);
+        assert_eq!(
+            looks_again(since, change + ms(20), change + ms(24), frame),
+            next
+        );
+        assert_eq!(
+            looks_again(since, since, since + ms(5), frame),
+            since + half + ms(4)
+        );
     }
 
     /// The text is gone in every second half of the blinking, counted from when the playing began.

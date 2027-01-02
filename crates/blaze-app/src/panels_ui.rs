@@ -5002,9 +5002,7 @@ fn text_body(
         TextBody::Scanning => {
             ui.label(RichText::new("Reading text…").color(panel_secondary(p)));
         }
-        TextBody::Idle(how) => {
-            ui.label(RichText::new(how).color(panel_secondary(p)));
-        }
+        TextBody::Idle(offer) => offer_button(ui, p, Icon::Text, offer, actions),
         TextBody::Ready {
             qr,
             paragraphs,
@@ -5024,6 +5022,20 @@ fn text_body(
                 }
             }
         }
+    }
+}
+
+/// What a tool can do for this picture or text, with its key: "Describe", and a D.
+fn offer_button(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    icon: Icon,
+    offer: &blaze_app_core::panels::Offer,
+    actions: &mut Vec<PanelAction>,
+) {
+    let width = open_button_width(ui, offer.label, &offer.key);
+    if open_button(ui, p, icon, offer.label, &offer.key, width) {
+        actions.push(PanelAction::DispatchAction(offer.action));
     }
 }
 
@@ -5067,9 +5079,7 @@ fn describe_body(
     describe_header(ui, p, d, actions);
     match &d.body {
         DescribeBody::NoPhoto => {}
-        DescribeBody::Idle(offer) => {
-            ui.label(RichText::new(offer).color(panel_secondary(p)));
-        }
+        DescribeBody::Idle(offer) => offer_button(ui, p, Icon::Sparkles, offer, actions),
         DescribeBody::Busy(what) => {
             ui.label(RichText::new(*what).color(panel_secondary(p)));
         }

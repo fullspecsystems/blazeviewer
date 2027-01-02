@@ -457,11 +457,9 @@ impl AppCore {
                     ocr_error: Some(self.no_text_yet().into()),
                 },
                 // A tool that a layout brought reads nothing, so it doesn't say that it does (#351).
-                None if self.text_waits_to_be_asked(item) => TextBody::Idle(self.how_to_begin(
-                    Action::ShowImageText,
-                    "read the text in this image.",
-                    "The text in this image hasn't been read.",
-                )),
+                None if self.text_waits_to_be_asked(item) => {
+                    TextBody::Idle(self.offers("Read Text", Action::ShowImageText))
+                }
                 None => TextBody::Scanning,
             },
         };
@@ -496,16 +494,10 @@ impl AppCore {
                 }
                 None => match self.waits_for_model(item) {
                     Some(w) => DescribeBody::Waiting(w.text.clone(), w.by_itself),
-                    None if text => DescribeBody::Idle(self.how_to_begin(
-                        Action::DescribeImage,
-                        "summarize this text.",
-                        "This text hasn't been summarized.",
-                    )),
-                    None => DescribeBody::Idle(self.how_to_begin(
-                        Action::DescribeImage,
-                        "describe this image.",
-                        "This image hasn't been described.",
-                    )),
+                    None if text => {
+                        DescribeBody::Idle(self.offers("Summarize", Action::DescribeImage))
+                    }
+                    None => DescribeBody::Idle(self.offers("Describe", Action::DescribeImage)),
                 },
             },
         };

@@ -957,7 +957,11 @@ fn a_text_is_summarized_when_somebody_asks() {
     b.core.displayed_item = Some(1);
     b.core.mark_resolved(1);
     b.settle();
-    let offer = DescribeBody::Idle("Press D to summarize this text.".into());
+    let offer = DescribeBody::Idle(crate::panels::Offer {
+        label: "Summarize",
+        key: "D".into(),
+        action: Action::DescribeImage,
+    });
     assert_eq!(
         b.core.describe_panel().body,
         offer,

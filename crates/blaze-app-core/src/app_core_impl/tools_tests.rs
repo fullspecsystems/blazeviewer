@@ -338,6 +338,15 @@ fn a_layout_alone_reads_no_subtitles_off_the_film() {
     assert!(core.reads_own_subtitles() && !core.transcript_page().is_empty());
 }
 
+/// The button that reads the text in a picture, with this key.
+fn reads(key: &str) -> crate::panels::Offer {
+    crate::panels::Offer {
+        label: "Read Text",
+        key: key.into(),
+        action: Action::ShowImageText,
+    }
+}
+
 /// A tool that a layout brought has begun nothing. So it mustn't say that something is being read: it says
 /// how to begin. In the one tab that can't happen, since a tab is on screen because somebody chose it.
 #[test]
@@ -347,7 +356,7 @@ fn text_that_a_layout_brought_says_how_to_read_it_and_not_that_its_being_read() 
     core.present_tools(&[(Tool::Text, Shown::ByLayout)]);
     ticks(&mut core, 3);
     assert!(core.text_scan.is_none() && core.recognized_text.is_empty());
-    let how = TextBody::Idle("Press T to read the text in this image.".into());
+    let how = TextBody::Idle(reads("T"));
     assert_eq!(core.text_panel().body, how);
     let shown = |core: &AppCore| match core.tool_shown(Tool::Text) {
         Some(InspectorSnapshot::Text(panel)) => panel.body.clone(),
@@ -368,7 +377,7 @@ fn text_that_a_layout_brought_says_how_to_read_it_and_not_that_its_being_read() 
     // Without a key for it, it still doesn't say that it's reading.
     core.keymap.clear_slot(Action::ShowImageText, 0);
     assert!(core.shortcut_for(Action::ShowImageText).is_empty());
-    let unread = TextBody::Idle("The text in this image hasn't been read.".into());
+    let unread = TextBody::Idle(reads(""));
     assert_eq!(core.text_panel().body, unread);
     ticks(&mut core, 1);
     assert_eq!(shown(&core), unread, "the shell has the new line");
@@ -444,17 +453,21 @@ fn the_offer_to_describe_names_the_users_key() {
         Some(InspectorSnapshot::Describe(panel)) => panel.body.clone(),
         other => panic!("the tool shows {other:?}"),
     };
-    let offer = |line: &str| DescribeBody::Idle(line.into());
-    assert_eq!(shown(&core), offer("Press D to describe this image."));
+    let offer = |key: &str| {
+        let (label, key) = ("Describe", key.into());
+        let action = Action::DescribeImage;
+        DescribeBody::Idle(crate::panels::Offer { label, key, action })
+    };
+    assert_eq!(shown(&core), offer("D"));
     let _ = told(&mut core);
     let key = crate::keymap::KeyChord::parse("F6").unwrap();
     core.keymap.set_slot(Action::DescribeImage, 0, key);
     ticks(&mut core, 1);
-    assert_eq!(shown(&core), offer("Press F6 to describe this image."));
+    assert_eq!(shown(&core), offer("F6"));
     assert!(told(&mut core), "the shell hears of the new line");
     core.keymap.clear_slot(Action::DescribeImage, 0);
     ticks(&mut core, 1);
-    assert_eq!(shown(&core), offer("This image hasn't been described."));
+    assert_eq!(shown(&core), offer(""));
 }
 
 /// The shell says what's on screen, and the core still knows a few things better.

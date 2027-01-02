@@ -99,6 +99,7 @@ impl AppCore {
             modem: Modem::start(readers, source, item, stage, baud, blinking),
             blinking,
             blinks: false,
+            came: Instant::now(),
             paused: false,
             done: false,
             showing: false,
@@ -162,6 +163,7 @@ impl AppCore {
             let play = self.scene_art.play.as_mut()?;
             let first = !play.showing;
             (play.showing, play.done, play.blinks) = (true, frame.done, frame.blinks);
+            play.came = Instant::now();
             if first {
                 // The screen's picture has a shape of its own: nothing is zoomed or moved, and
                 // a long piece's room and place no longer apply. The scale and the turn stay
@@ -187,11 +189,13 @@ impl AppCore {
         if !play.paused && !play.done {
             return Some(now + self.frame_interval);
         }
-        // Paused or at its end, a piece with blinking text gets a new picture when that goes or comes. The worker draws it right then, so
-        // the tick comes a moment after, and once more when it's there.
+        // Paused or at its end, a piece with blinking text gets a new picture when that goes or comes. The worker draws it right then, and
+        // a large one takes it a few frames. So the tick comes a moment after each change, and with every frame until the picture is there.
+        // It came back only for the next change once, and then the blinking began unsteadily (the owner, 2027-01-01).
         let since = play.blinking.filter(|_| play.blinks)?;
-        let after = Duration::from_millis(4);
-        Some(crate::scene_play::next_change(since, Instant::now()) + after)
+        let (clock, frame) = (Instant::now(), self.frame_interval);
+        let looks_again = crate::scene_play::looks_again(since, play.came, clock, frame);
+        Some(looks_again)
     }
 
     /// Ends the playing. The still picture comes back when the screen's picture is up and

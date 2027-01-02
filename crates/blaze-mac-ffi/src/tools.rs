@@ -42,6 +42,11 @@ impl ToolRows {
             rows: Vec::new(),
         };
         let line = |kind: u8, text: &str| (kind, text.to_string(), String::new());
+        // 9 = a button with its key beside it.
+        let button = |row: usize, offer: &blaze_app_core::panels::Offer| {
+            let (label, id) = (offer.label.to_string(), offer.action.id().to_string());
+            (row, label, id)
+        };
         match content {
             // It has a view of its own.
             InspectorSnapshot::Transcript(_) => {}
@@ -60,7 +65,10 @@ impl ToolRows {
                 match &panel.body {
                     TextBody::NoPhoto => {}
                     TextBody::Scanning => rows.push(line(3, "Reading text…")),
-                    TextBody::Idle(how) => rows.push(line(3, how)),
+                    TextBody::Idle(offer) => {
+                        actions.push(button(rows.len(), offer));
+                        rows.push((9, offer.label.into(), offer.key.clone()));
+                    }
                     TextBody::Ready {
                         qr,
                         paragraphs,
@@ -87,7 +95,10 @@ impl ToolRows {
                 rows.push(line(if panel.asks { 0 } else { 8 }, panel.title));
                 match &panel.body {
                     DescribeBody::NoPhoto => {}
-                    DescribeBody::Idle(offer) => rows.push(line(3, offer)),
+                    DescribeBody::Idle(offer) => {
+                        actions.push(button(rows.len(), offer));
+                        rows.push((9, offer.label.into(), offer.key.clone()));
+                    }
                     DescribeBody::Busy(what) => rows.push(line(3, what)),
                     DescribeBody::Ready(text) => rows.push(line(2, text)),
                     DescribeBody::Error(msg) => rows.push(line(3, msg)),
@@ -531,7 +542,7 @@ mod tests {
         assert_eq!(tool_rows(&h, TEXT), [text(2, "Pier 4")]);
         let idle = [
             text(0, "Description"),
-            text(3, "Press D to describe this image."),
+            (9, "Describe".to_string(), "D".to_string()),
         ];
         assert_eq!(tool_rows(&h, DESCRIBE), idle);
         let made = h.core.tools.builds(blaze_app_core::tools::Tool::Text);
@@ -592,7 +603,7 @@ mod tests {
         h.tools_present(1 << TEXT, 0);
         h.tick();
         assert!(h.tool_refresh(TEXT));
-        let how = [text(3, "Press T to read the text in this image.")];
+        let how = [(9, "Read Text".to_string(), "T".to_string())];
         assert_eq!(tool_rows(&h, TEXT), how);
         h.tools_present(1 << TEXT, 1 << TEXT);
         h.tick();
@@ -751,7 +762,7 @@ mod tests {
             rows(&h),
             [
                 text(0, "Description"),
-                text(3, "Press D to describe this image.")
+                (9, "Describe".to_string(), "D".to_string())
             ]
         );
         h.core.descriptions.insert(0, Ok("A pier at dusk.".into()));

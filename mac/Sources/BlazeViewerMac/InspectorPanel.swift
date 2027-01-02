@@ -367,6 +367,21 @@ struct ToolRowsView: View {
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+        case 9:
+            // What the tool can do for this picture or text, with its key: "Describe", and a D. Words alone said it once, and nobody could begin
+            // it with the mouse there (the owner, 2027-01-01).
+            if let action = row.actions.first {
+                Button(action: { model.panelAction(action.id) }) {
+                    HStack(spacing: 8) {
+                        Label(row.a, systemImage: tool == InspectorTool.text ? "text.viewfinder" : "sparkles")
+                        if !row.b.isEmpty { Keycap(text: row.b) }
+                    }
+                }
+                .controlSize(.large)
+                .accessibilityLabel(row.a)
+                .textSelection(.disabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         case 3:
             // A muted status line (scanning / idle / error).
             Text(OnDeviceReadiness.linked(row.a))

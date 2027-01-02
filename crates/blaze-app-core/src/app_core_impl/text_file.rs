@@ -58,6 +58,8 @@ pub struct TextViewing {
     /// Which files open as they're meant to be read.
     pub(super) opens: super::text_forms::Opens,
     pub(super) drawing: super::text_forms::DrawingLook,
+    /// The file that was looked into last, and whether a program has squeezed it.
+    pub(super) was_squeezed: Option<(PathBuf, bool)>,
     /// The texts that somebody has picked in this folder, and whether each is only about the photo beside it, once that's asked.
     pub(super) picked: std::collections::HashMap<String, Option<bool>>,
     /// The texts whose summary is only about their beginning.

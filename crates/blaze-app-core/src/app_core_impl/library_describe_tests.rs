@@ -97,7 +97,11 @@ fn nothing_is_described_unless_someone_asks() {
         r.core.advance(Nav::Forward);
         r.pass(1000);
         assert!(r.core.describe_scan.is_none());
-        let offer = DescribeBody::Idle("Press D to describe this image.".into());
+        let offer = DescribeBody::Idle(crate::panels::Offer {
+            label: "Describe",
+            key: "D".into(),
+            action: Action::DescribeImage,
+        });
         assert_eq!(panel(&r), offer, "which says to press D");
     }
     r.core.show_overlay();
