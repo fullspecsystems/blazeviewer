@@ -305,20 +305,10 @@ impl Listing {
         matches!(kind, Some(LibraryItemKind::Archive(_)))
     }
 
-    /// Whether there can be a small picture of it. An archive or a photo library is only ever a sign for what's in there: the
-    /// decoder's stand-in for one is a clear dot, which hid the icon.
+    /// Whether there can be a small picture of it ([`crate::video::has_small_picture`]).
     pub fn has_picture(&self, entry: usize) -> bool {
-        use crate::video::{small_kind, LibraryItemKind};
-        let kind = self.item(entry).map(|i| small_kind(self.files.as_ref(), i));
-        let sign = |k| {
-            matches!(
-                k,
-                LibraryItemKind::Archive(_)
-                    | LibraryItemKind::PhotoLibrary
-                    | LibraryItemKind::Text(_)
-            )
-        };
-        kind.is_some_and(|k| !sign(k)) && !self.is_other(entry)
+        let has = |i| crate::video::has_small_picture(self.files.as_ref(), i);
+        self.item(entry).is_some_and(has) && !self.is_other(entry)
     }
 
     /// Whether one should be made. For a ZIP that nobody has looked into, making it is how it turns out to be a karaoke song (task #418). Any other keeps its icon.

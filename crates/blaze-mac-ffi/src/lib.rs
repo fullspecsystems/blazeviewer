@@ -1420,10 +1420,9 @@ impl AppCoreHandle {
     /// draws the door artwork here instead, from the same one-time asset the card uses.
     /// It never touches the archive — the strip has no more right to decompress one than
     /// the prefetch ring does.
-    /// Whether the cell is a text file, which has its system's icon.
+    /// Whether the cell is a text file, which has its system's icon, or a book without its cover.
     fn thumb_text(&self, i: usize) -> bool {
-        let kind = blaze_app_core::video::small_kind(self.core.source.as_ref(), i);
-        matches!(kind, blaze_app_core::LibraryItemKind::Text(_))
+        self.core.thumb_is_an_icon(i)
     }
 
     fn thumb_archive(&self, i: usize) -> bool {

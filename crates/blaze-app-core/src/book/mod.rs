@@ -3,6 +3,7 @@
 //! A book is a file from a stranger. Nothing in it is run or fetched, no name in it becomes a path on the disk, and every number in it is only believed up to a limit. A
 //! book that its store has locked is named as locked and never unlocked.
 
+pub mod cover;
 pub mod epub;
 pub mod html;
 pub mod shelf;

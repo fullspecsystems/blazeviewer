@@ -2,8 +2,11 @@
 
 use std::collections::HashMap;
 use std::io::{BufReader, Cursor, Read, Seek};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
+
+use blaze_source::ItemSource;
 
 use super::epub::{Epub, Zipped};
 use super::html::Place;
@@ -12,11 +15,11 @@ use crate::text_file::markdown::Page;
 use crate::text_file::session::{Input, MOST_INSIDE};
 
 /// A picture that's larger stays away.
-const MOST_IN_A_PICTURE: usize = 64 << 20;
+pub(super) const MOST_IN_A_PICTURE: usize = 64 << 20;
 
-trait File: Read + Seek + Send {}
+pub trait File: Read + Seek + Send {}
 impl<T: Read + Seek + Send> File for T {}
-type Opened = Epub<Zipped<Box<dyn File>>>;
+pub(super) type Opened = Epub<Zipped<Box<dyn File>>>;
 
 #[derive(Default)]
 pub struct Shelf(Mutex<Option<Opened>>);
@@ -31,21 +34,30 @@ pub struct Came {
 }
 
 fn open(input: &Input, off: &AtomicBool) -> Option<Box<dyn File>> {
-    Some(match input {
+    match input {
         Input::File(path) | Input::Passing(path, _) => {
             input.wait_for_somebody(off).ok()?;
-            Box::new(BufReader::new(std::fs::File::open(path).ok()?))
+            open_file(path)
         }
-        Input::Inside(source, item, _) => {
-            let small = |n: u64| n <= MOST_INSIDE;
-            if !source.size_hint(*item).is_none_or(small) {
-                return None;
-            }
-            let bytes = source.shared_bytes(*item).ok()?;
-            Box::new(Cursor::new(Shared(bytes)))
-        }
-        Input::Made(_) => return None,
-    })
+        Input::Inside(source, item, _) => open_item(source.as_ref(), *item),
+        Input::Made(_) => None,
+    }
+}
+
+fn open_file(path: &Path) -> Option<Box<dyn File>> {
+    Some(Box::new(BufReader::new(std::fs::File::open(path).ok()?)))
+}
+
+/// A file, or one in an archive, which is unpacked into memory if it isn't too large.
+pub(super) fn open_item(source: &dyn ItemSource, item: usize) -> Option<Box<dyn File>> {
+    if let Some(path) = source.path(item) {
+        return open_file(path);
+    }
+    if source.size_hint(item).is_some_and(|n| n > MOST_INSIDE) {
+        return None;
+    }
+    let bytes = source.shared_bytes(item).ok()?;
+    Some(Box::new(Cursor::new(Shared(bytes))))
 }
 
 struct Shared(Arc<Vec<u8>>);

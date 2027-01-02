@@ -6087,6 +6087,19 @@ fn thumb_cell(
         if let Some((tex, w, h)) = door_art_texture(ui.ctx()) {
             draw_thumb_image(ui, box_rect, tex, w, h, 0);
         }
+    } else if core.thumb_is_an_icon(i) {
+        // A text has no picture of its own, and its frame is a clear pixel, too. So has a book, until its cover is there.
+        blaze_ui::icon::paint(
+            ui,
+            sq(
+                box_rect.center().x,
+                box_rect.center().y,
+                THUMB_PLACEHOLDER_ICON,
+            ),
+            Icon::FileLines,
+            Tone::Neutral,
+            p,
+        );
     } else if let Some(e) = core.thumbs.cache.get(i) {
         let key = (i, e.gen);
         keep.insert(key);

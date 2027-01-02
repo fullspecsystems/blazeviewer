@@ -908,6 +908,10 @@ fn decode_for_purpose(
             }
         }
     }
+    // A book's small picture is its cover (task #461). On the screen it's a text, and the host draws that.
+    if purpose == crate::decode_pool::Purpose::Thumb && crate::video::is_book(source, item) {
+        return crate::book::cover::small(source, item, fit, cancel);
+    }
     // (A piece of scene art has no small picture in it, and is read further down, where its size is asked first.)
     if purpose == crate::decode_pool::Purpose::Thumb
         && !blaze_decode::pdf::is_pdf(source.name(item))

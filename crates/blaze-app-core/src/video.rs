@@ -307,6 +307,22 @@ pub fn small_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
     item_kind(source, item)
 }
 
+/// Whether it's a book that Blaze reads (task #461).
+pub fn is_book(source: &dyn ItemSource, item: usize) -> bool {
+    crate::text_file::names::is_book(source.name(item))
+        && matches!(item_kind(source, item), LibraryItemKind::Text(_))
+}
+
+/// Whether there can be a small picture of it. An archive or a photo library is only ever a sign for what's in there, and a text has
+/// its system's icon: the decoder's stand-in for one is a clear dot, which hid the icon. A book has its cover.
+pub fn has_small_picture(source: &dyn ItemSource, item: usize) -> bool {
+    match small_kind(source, item) {
+        LibraryItemKind::Archive(_) | LibraryItemKind::PhotoLibrary => false,
+        LibraryItemKind::Text(_) => is_book(source, item),
+        LibraryItemKind::Image | LibraryItemKind::Video(_) | LibraryItemKind::Audio(_) => true,
+    }
+}
+
 /// What the file is, also while the viewer shows the source of a drawing instead of its picture ([`item_kind`]).
 pub fn file_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
     if let Some(said) = source.path(item).and_then(crate::text_file::proven::known) {

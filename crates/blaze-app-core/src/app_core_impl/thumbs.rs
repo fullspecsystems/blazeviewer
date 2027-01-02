@@ -172,6 +172,16 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
+    /// Whether the strip has the system's icon for it: a text, and a book until its cover is there.
+    pub fn thumb_is_an_icon(&self, item: usize) -> bool {
+        let source = self.source.as_ref();
+        let text = matches!(
+            crate::video::small_kind(source, item),
+            crate::video::LibraryItemKind::Text(_)
+        );
+        text && !(crate::video::is_book(source, item) && self.thumbs.cache.get(item).is_some())
+    }
+
     /// The pool has made a picture for the strip, or has none. `away`: because the file is only in the cloud.
     pub(super) fn small_picture_came(
         &mut self,
@@ -208,6 +218,10 @@ impl AppCore {
         let item = o.key.item;
         // Its source is on the screen, and its small picture is made from the file.
         if crate::text_file::drawing::source_of(self.source.name(item)).is_some() {
+            return;
+        }
+        // A book's is its cover, and on the screen it's a clear pixel under the page.
+        if crate::video::is_book(self.source.as_ref(), item) {
             return;
         }
         // A VIDEO's displayed image IS its poster — the product of a multi-second scored
