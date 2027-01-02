@@ -8397,7 +8397,9 @@ const IMAGE_FILTER_EXTS: &[&str] = &[
     "scad", // 2D CAD drawings (task #169)
     "dxf",
     "dwg",
-    "lbx", // Brother P-touch labels
+    "lbx",  // Brother P-touch labels
+    "pict", // the old Macs' pictures (task #457)
+    "pct",
     #[cfg(any(
         windows,
         target_os = "macos",
