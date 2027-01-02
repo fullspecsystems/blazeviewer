@@ -16,6 +16,8 @@ use unicode_normalization::char::decompose_canonical;
 /// files that share a name stay next to each other, which the scan relies on to pair a Live
 /// Photo with its movie.
 pub fn name_cmp(a: &str, b: &str) -> Ordering {
+    #[cfg(test)]
+    NAMES_COMPARED.with(|count| count.set(count.get() + 1));
     let ((stem_a, ext_a), (stem_b, ext_b)) = (split(a), split(b));
     natural(stem_a, stem_b)
         // `01` and `1` are the same number but different names.
@@ -24,10 +26,24 @@ pub fn name_cmp(a: &str, b: &str) -> Ordering {
         .then_with(|| a.cmp(b))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many pairs of names this thread has compared by [`name_cmp`].
+    static NAMES_COMPARED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Compare two `/`-separated paths inside an archive: a folder's own files, then its subfolders,
 /// as when browsing folders on disk.
 pub fn entry_cmp(a: &str, b: &str) -> Ordering {
-    let (mut a, mut b) = (a, b);
+    // The folders that both are in are the same bytes up to a slash, and say nothing about the order: they're
+    // passed over in one go. Compared name by name they cost the same work for every pair, and the files of one
+    // deep folder share all of them.
+    let shared = shared_beginning(a.as_bytes(), b.as_bytes());
+    let folders = a.as_bytes()[..shared]
+        .iter()
+        .rposition(|&byte| byte == b'/');
+    let from = folders.map_or(0, |slash| slash + 1);
+    let (mut a, mut b) = (&a[from..], &b[from..]);
     loop {
         match (a.split_once('/'), b.split_once('/')) {
             (None, None) => return name_cmp(a, b),
@@ -42,6 +58,15 @@ pub fn entry_cmp(a: &str, b: &str) -> Ordering {
             }
         }
     }
+}
+
+/// How many bytes two names have in common at their beginning. Sixteen at a time, which the processor compares as
+/// one.
+fn shared_beginning(a: &[u8], b: &[u8]) -> usize {
+    let whole = a.chunks_exact(16).zip(b.chunks_exact(16));
+    let same = whole.take_while(|(x, y)| x == y).count() * 16;
+    let rest = a[same..].iter().zip(&b[same..]);
+    same + rest.take_while(|(x, y)| x == y).count()
 }
 
 /// The name and its extension. A leading dot doesn't start one, as in `Path::file_stem`.
@@ -155,6 +180,75 @@ fn by_value(m: &[u8], n: &[u8]) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two files in the same folder, 21 folders deep, are told apart by their names alone. Each folder's name was
+    /// compared letter by letter, twice, for every pair: an archive of 2 MB with 18,539 such files took 35 s to put
+    /// in order (the second review, 2027-01-02).
+    #[test]
+    fn folders_that_two_paths_share_arent_compared() {
+        let folders = "a folder with a long name in another one/".repeat(21);
+        let (a, b) = (format!("{folders}1.jpg"), format!("{folders}2.jpg"));
+        let compared = || NAMES_COMPARED.with(|count| count.replace(0));
+        compared();
+        assert_eq!(entry_cmp(&a, &b), Ordering::Less);
+        assert_eq!(compared(), 1, "names compared for two files in one folder");
+        // Folders that differ only in their capitals aren't the same, and are compared as before.
+        let other = format!("{}2.jpg", folders.replacen("a folder", "A folder", 1));
+        assert_eq!(entry_cmp(&a, &other), Ordering::Greater);
+        assert!(compared() >= 1);
+        // A file beside the folder that the other is in, and the same path twice.
+        assert_eq!(
+            entry_cmp(&format!("{folders}1.jpg"), &format!("{folders}sub/0.jpg")),
+            Ordering::Less
+        );
+        assert_eq!(
+            compared(),
+            0,
+            "a file comes before a folder beside it, whatever they're called"
+        );
+        assert_eq!(entry_cmp(&a, &a), Ordering::Equal);
+    }
+
+    /// The order is what it was when every folder was compared: the old way, kept here, against the new one for
+    /// paths made of a few names that share beginnings, capitals, accents and numbers.
+    #[test]
+    fn skipping_shared_folders_changes_no_order() {
+        fn old(a: &str, b: &str) -> Ordering {
+            let (mut a, mut b) = (a, b);
+            loop {
+                match (a.split_once('/'), b.split_once('/')) {
+                    (None, None) => return name_cmp(a, b),
+                    (None, Some(_)) => return Ordering::Less,
+                    (Some(_), None) => return Ordering::Greater,
+                    (Some((dir_a, rest_a)), Some((dir_b, rest_b))) => {
+                        let order = name_cmp(dir_a, dir_b);
+                        if order != Ordering::Equal {
+                            return order;
+                        }
+                        (a, b) = (rest_a, rest_b);
+                    }
+                }
+            }
+        }
+        let names = [
+            "a", "A", "ä", "a2", "a10", "a.b", "ab", "", "é/", "日本", "a b",
+        ];
+        let mut paths = Vec::new();
+        for x in names {
+            paths.push(x.to_string());
+            for y in names {
+                paths.push(format!("{x}/{y}"));
+                for z in names {
+                    paths.push(format!("{x}/{y}/{z}"));
+                }
+            }
+        }
+        for a in &paths {
+            for b in paths.iter().step_by(7) {
+                assert_eq!(entry_cmp(a, b), old(a, b), "{a:?} against {b:?}");
+            }
+        }
+    }
 
     fn assert_order(cmp: fn(&str, &str) -> Ordering, names: &[&str]) {
         for (i, a) in names.iter().enumerate() {

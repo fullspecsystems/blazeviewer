@@ -436,6 +436,50 @@ fn a_binhex_header_says_what_it_holds() {
     );
 }
 
+/// What a BinHex file holds gets its room once, as much as its header says and no more than the text can hold.
+/// Grown as it came, the old room and the new were both there at every step: 250 MB took 386 (the second review,
+/// 2027-01-02).
+#[test]
+fn what_binhex_holds_gets_its_room_once() {
+    let room = |text: &[u8], most: u64| {
+        let inside = from_binhex(text, most).unwrap();
+        (inside.data.len(), inside.data.capacity())
+    };
+    // Two megabytes of one byte, in 31 KB of letters.
+    let wrapped = in_binhex(b"a file", &[7u8; 2 << 20]);
+    assert!(wrapped.len() < 40_000);
+    assert_eq!(room(&wrapped, 4 << 20), (2 << 20, 2 << 20));
+    // The densest there is: a byte, and then nothing but marks that each make its run 254 longer. A megabyte in
+    // 11 KB of letters, which is 95 for one.
+    const LETTERS: &[u8; 64] = b"!\"#$%&'()*+,-012345689@ABCDEFGHIJKLMNPQRSTUVXYZ[`abcdefhijklmpqr";
+    let long = 1u32 << 20;
+    let mut stream = vec![1, b'a', 0];
+    stream.extend(b"TEXTttxt\0\0");
+    stream.extend(long.to_be_bytes());
+    stream.extend([0; 6]);
+    stream.push(7);
+    stream.extend([0x90, 0xFF].repeat(long as usize / 254 + 2));
+    let mut dense = b"(This file must be converted with BinHex 4.0)\n:".to_vec();
+    for three in stream.chunks(3) {
+        let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
+        dense.extend((0..4).map(|i| LETTERS[(n >> (18 - 6 * i) & 63) as usize]));
+    }
+    dense.push(b':');
+    assert!(dense.len() < 11_200 && long as usize / dense.len() >= 94);
+    assert_eq!(room(&dense, 4 << 20), (1 << 20, 1 << 20));
+    // A header that says 200 MB over 400 letters gets the room that 400 letters can hold, and no more.
+    stream[13..17].copy_from_slice(&(200u32 << 20).to_be_bytes());
+    let mut lying = b"(This file must be converted with BinHex 4.0)\n:".to_vec();
+    for three in stream[..300].chunks(3) {
+        let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b));
+        lying.extend((0..4).map(|i| LETTERS[(n >> (18 - 6 * i) & 63) as usize]));
+    }
+    assert_eq!(crate::binhex_holds(&lying), Some(200 << 20));
+    let room = crate::binhex::room_set_aside(&lying, 400 << 20);
+    assert!(room > 0 && room <= lying.len() * 96, "{room} bytes of room");
+    assert!(from_binhex(&lying, 400 << 20).is_err());
+}
+
 #[test]
 fn damaged_binhex_says_so() {
     let wrapped = in_binhex(b"Summer.sit", &small());

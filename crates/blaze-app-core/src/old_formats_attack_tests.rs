@@ -1146,3 +1146,160 @@ fn attack_old_scene_06_the_drawing_programs() {
     );
     over.none();
 }
+
+// ------------------------------------------------------------------------------------------------------------- StuffIt
+
+/// The fork of the second review's archive: 223 bytes in StuffIt's slowest packing that unpack to 128 MB.
+const A_FORK_OF_TWO_RUNS: &[u8] =
+    include_bytes!("../../blaze-source/tests/fixtures/stuffit/two-runs.method15");
+
+/// A file on the disk for as long as the test runs.
+fn on_disk(name: &str, bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    (folder, path)
+}
+
+/// A few hundred packed bytes that say they're pictures of 128 MB, ten of them in an archive of 3 KB (the second
+/// review, 2027-01-02: 13 s for each, which nothing could call off). Each picture is asked for as the viewer does.
+#[test]
+#[ignore]
+fn attack_old_sit_01_a_few_bytes_that_say_many_megabytes() {
+    use blaze_source::ItemSource;
+    let mut over = Over::default();
+    for says in [256u32 << 20, 128 << 20, 16 << 20] {
+        let mut file = b"SIT!\0\x0A".to_vec();
+        file.extend((22 + 10 * (112 + A_FORK_OF_TWO_RUNS.len() as u32)).to_be_bytes());
+        file.extend(b"rLau\x01\0\0\0\0\0\0\0");
+        for n in 0..10 {
+            let mut header = vec![0u8; 112];
+            header[1] = 15;
+            let name = format!("{n}.jpg");
+            header[2] = name.len() as u8;
+            header[3..3 + name.len()].copy_from_slice(name.as_bytes());
+            header[88..92].copy_from_slice(&says.to_be_bytes());
+            header[96..100].copy_from_slice(&(A_FORK_OF_TWO_RUNS.len() as u32).to_be_bytes());
+            file.extend(header);
+            file.extend(A_FORK_OF_TWO_RUNS);
+        }
+        let (_folder, path) = on_disk("a.sit", &file);
+        let what = format!("ten pictures that say {} MB each, all ten read", says >> 20);
+        let read = measure(&mut over, &what, file.len(), || {
+            let source =
+                blaze_source::SitSource::open(&path, |_: &str| true, None, 4 << 30).unwrap();
+            (0..source.len())
+                .filter(|&i| source.bytes(i).is_ok())
+                .count()
+        });
+        println!("       {read} of them came out");
+    }
+    over.none();
+}
+
+/// Folders in folders with long names, and very many small files in the innermost: each file takes 113 bytes in the
+/// archive and 4,000 as a name with its folders (the second review: 35 s and 148 MB for the card of 2 MB).
+#[test]
+#[ignore]
+fn attack_old_sit_02_names_that_grow() {
+    use blaze_source::ItemSource;
+    let mut over = Over::default();
+    let deep = |bytes: usize| {
+        let header = |first: [u8; 2], name: &[u8], size: u32| {
+            let mut header = vec![0u8; 112];
+            header[..2].copy_from_slice(&first);
+            header[2] = name.len() as u8;
+            header[3..3 + name.len()].copy_from_slice(name);
+            header[88..92].copy_from_slice(&size.to_be_bytes());
+            header[96..100].copy_from_slice(&size.to_be_bytes());
+            header
+        };
+        let mut body = Vec::new();
+        for _ in 0..21 {
+            body.extend(header([32, 32], &[0xF0; 63], 0));
+        }
+        let mut n = 0u32;
+        while body.len() < bytes {
+            body.extend(header([0, 0], format!("{n:x}.jpg").as_bytes(), 1));
+            body.push(1);
+            n += 1;
+        }
+        for _ in 0..21 {
+            body.extend(header([33, 33], b"", 0));
+        }
+        let mut all = b"SIT!\0\x01".to_vec();
+        all.extend((22 + body.len() as u32).to_be_bytes());
+        all.extend(b"rLau\x01\0\0\0\0\0\0\0");
+        all.extend(body);
+        all
+    };
+    let shows = |_: &str| true;
+    for kb in [500usize, 1024, 1700, 2048, 10 << 10] {
+        let file = deep(kb << 10);
+        let (_folder, path) = on_disk("a.sit", &file);
+        let progress = blaze_source::OpenProgress::new();
+        let card = measure(
+            &mut over,
+            &format!("the card of {kb} KB of deep folders"),
+            file.len(),
+            || {
+                let kind = blaze_source::ArchiveKind::StuffIt;
+                blaze_source::contents(&path, kind, &shows, &progress).map(|list| list.len())
+            },
+        );
+        println!("       {:?}", card.map_err(|why| why.to_string()));
+        let opened = measure(
+            &mut over,
+            &format!("opening {kb} KB of deep folders"),
+            file.len(),
+            || {
+                blaze_source::SitSource::open(&path, shows, None, 4 << 30)
+                    .map(|source| source.len())
+            },
+        );
+        println!("       {:?}", opened.map_err(|why| why.to_string()));
+    }
+    over.none();
+}
+
+/// BinHex packs runs: three megabytes of letters hold 250 MB (the second review: 386 MB for its card).
+#[test]
+#[ignore]
+fn attack_old_sit_03_binhex_that_holds_much() {
+    let mut over = Over::default();
+    const LETTERS: &[u8; 64] = b"!\"#$%&'()*+,-012345689@ABCDEFGHIJKLMNPQRSTUVXYZ[`abcdefhijklmpqr";
+    let holds = |long: u32| {
+        let mut bytes = vec![1, b'a', 0];
+        bytes.extend(b"TEXTttxt");
+        bytes.extend([0, 0]);
+        bytes.extend(long.to_be_bytes());
+        bytes.extend([0; 6]);
+        bytes.push(7);
+        bytes.extend([0x90, 0xFF].repeat(long as usize / 254 + 2));
+        let mut text = b"(This file must be converted with BinHex 4.0)\n:".to_vec();
+        for three in bytes.chunks(3) {
+            let n =
+                three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
+            text.extend((0..4).map(|i| LETTERS[(n >> (18 - 6 * i) & 63) as usize]));
+        }
+        text.push(b':');
+        text
+    };
+    let shows = |_: &str| true;
+    for mb in [250u32, 65, 63, 16] {
+        let file = holds(mb << 20);
+        let (_folder, path) = on_disk("a.hqx", &file);
+        let progress = blaze_source::OpenProgress::new();
+        let card = measure(
+            &mut over,
+            &format!("the card of a BinHex file that holds {mb} MB"),
+            file.len(),
+            || {
+                let kind = blaze_source::ArchiveKind::StuffIt;
+                blaze_source::contents(&path, kind, &shows, &progress).map(|list| list.len())
+            },
+        );
+        println!("       {:?}", card.map_err(|why| why.to_string()));
+    }
+    over.none();
+}
