@@ -22,6 +22,8 @@ blaze-mesh = { path = "../crates/blaze-mesh" }
 blaze-ansi = { path = "../crates/blaze-ansi" }
 # Apple PICT (task #457).
 blaze-pict = { path = "../crates/blaze-pict" }
+# Ebooks, RTF and the other pages (tasks #461, #448, #173).
+blaze-app-core = { path = "../crates/blaze-app-core", features = ["fuzz-internals"] }
 blaze-tags = { path = "../crates/blaze-tags" }
 # Blaze's fork of pdftext (task #182), fuzzed directly: it is platform-independent.
 pdftext = { path = "../crates/blaze-decode/vendor/pdftext" }
@@ -165,6 +167,20 @@ bench = false
 [[bin]]
 name = "scene_editors"
 path = "fuzz_targets/scene_editors.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "book_open"
+path = "fuzz_targets/book_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_page"
+path = "fuzz_targets/text_page.rs"
 test = false
 doc = false
 bench = false

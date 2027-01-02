@@ -210,5 +210,5 @@ On Buzz in `../blaze-text-corpus/books`, beside the repository.
 - **P for the contents, and a comic's pages:** waits for the owner's word. The contents are read already (`Book::contents`).
 - **An `.epub` that is a folder.** A ZIP with an `.fb2` in it (`.fb2.zip`) is an archive, and the book opens in there.
 - **HUFF/CDIC** has no sample, so those say that Blaze doesn't know how they're packed.
-- **Fuzzing** before the release: the HTML reader, the Palm records, the tables of a KF8, and FB2.
+- **Fuzzing** is there: `scripts/fuzz.sh book_open 600 FOLDER` and `text_page` for RTF, without cargo-fuzz. Run both again before the release.
 - **Windows and Linux** in the real window. So far only the tests have seen a book there.

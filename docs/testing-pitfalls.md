@@ -457,6 +457,13 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A font that's right by every test is drawn with its letters moved to the left.** The test read the outlines only. Systems move each glyph to the left side bearing
   in `hmtx`, and it was 0 for all of them. (Hit 2027-01-01.)
 
+- **Hundreds of gigabytes of build output were deleted on a Mac, and the drive is as full as before.** Time Machine keeps a snapshot of each of the
+  last 24 hours on the drive itself, and what was in one of them still takes its room. `tmutil listlocalsnapshots /` lists them, and Finder counts the
+  room as free, while `df` doesn't. It comes back within a day. Build output that changes a lot belongs on a drive that isn't backed up
+  (`CARGO_TARGET_DIR`). (Hit 2027-01-01.)
+- **A fault that "can't be made to happen" happens all the time for somebody else.** Hundreds of tries had begun with a fresh start of the program, and the fault
+  needed one trip into full screen first, however long ago. Ask what was done since the program started, and not only what was done last. (Hit 2027-01-01, #463.)
+
 - **A test program on Windows ends with 0xC0000005, once in thirty runs and without a failed test.** A test draws something that asks Windows
   for a file type's name or icon (`SHGetFileInfoW`) or whether it's dangerous (`AssocIsDangerous`), and its thread has no COM. Other tests' threads have it and give it back, and the call
   lands in between. The window's thread always has it. Call `OleInitialize` at the start of the test, or better, let the

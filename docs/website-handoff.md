@@ -22,6 +22,12 @@ Not for the site yet, as it isn't in a release. All three systems have it.
 - **Find:** two buttons beside the field, Aa (match case) and .* (regular expression), in text files and on Markdown pages. The signs are those of Advanced Rename. They're off at first and stay as they are until Blaze closes
 - **Summaries:** D on a text file asks the model of the Describe tab for a short summary, and the tab says AI Summary, or AI Summary of the Beginning for more than about 4,000 letters. Only when somebody asks, also with auto-describe on. With a model server of one's own the text goes there, and Settings says so. Nothing is saved. Texts under 400 letters aren't summarized, and Ask is for pictures only
 - **Captions:** `0001.txt` or `0001.png.txt` beside `0001.png` shows in the Text tab above the words found in the picture, with Copy. Only the first 64 KB, only for a picture somebody has stopped at, and nothing is downloaded for it. Not for PDFs and drawings, whose `.txt` is a document of its own.
+- **Ebooks:** EPUB, MOBI, AZW, AZW3, `.prc` when it's a book, and FictionBook (`.fb2`, `.fbz`). For a look into a book, and not a reader for whole novels: no page turning, no bookmarks, no notes. A book shows one part at a time, with "Back", "Part 2 of 12" and "Next" at its end. Page Down goes on past the end of a part and Page Up back. Within one sitting Blaze knows where you were in a book, and nothing of it is saved. Books with a store's lock don't open and say so. Not KFX, and not a few old MOBI files with a rare packing (HUFF/CDIC). Space, Left and Right change files, as everywhere.
+- **RTF** opens as a page, with its source as the other side. Pictures in it aren't shown.
+- **PICT:** pictures of old Macs on all three systems, also without an ending. Worth a line of its own, as Apple's own programs show many of them blank.
+- **Web addresses** in the Text tab are links, in what was read from a photo and in captions. A click opens the browser, and nothing is looked up before that.
+- **Describe, Summarize and Read Text** are buttons in their tabs now. **Every picture of an empty Describe or Text tab is out of date.**
+- **Advanced Rename** has Match case beside Regular expression, off at first. Before, an expression always counted capitals. **Its pictures and the guide need it.**
 - **Open With** lists Blaze for text files on the Mac. It doesn't make itself the default.
 - **HTML** shows its source. Open in Web Browser is in View > Text and in the right-click menu.
 - **.nfo and FILE_ID.DIZ** are drawn in the letters of a DOS screen, and can still be selected and searched. A ZIP's card shows its FILE_ID.DIZ above the names, where the window has room for at least four of its rows.
@@ -35,7 +41,7 @@ Not for the site yet, as it isn't in a release. All three systems have it.
 - **Narrator on Windows** reads a text line by line and on past the window, with the headings, links and picture names of a Markdown page, and says how many words Find has found. Not claimed for Linux: nobody has listened with Orca.
 - **What differs on Windows and Linux:** the keys above. Code that goes by the folder is "Code & Data (Automatic)" in View > Show, where the Mac has a dash. Copying from a Markdown page gives its words, and on the Mac their look,
   too. On Linux the commands of View > Text are in a menu of their own, Text, as long as a text is open.
-- **Guides affected when it ships:** supported formats, the file browser (its filter menu), shortcuts, settings, slideshow, privacy (what a Markdown page may load). **Pictures:** every picture with the filter menu open. A scene
+- **Guides affected when it ships:** supported formats (ebooks, RTF, PICT), the file browser (its filter menu), Advanced Rename, Text and Describe, shortcuts, settings, slideshow, privacy (what a Markdown page may load). **Pictures:** every picture with the filter menu open. A scene
   piece in a picture needs its author's permission. Fabio has pieces of his own.
 
 **0.12.0 · Rowan · Karaoke, disc images and the archive card (all platforms)**
