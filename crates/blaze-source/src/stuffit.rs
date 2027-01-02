@@ -37,6 +37,11 @@ pub const ONLY_RESOURCES: &str =
 pub const ONLY_A_RESOURCE: &str =
     "Blaze can't show this file. It's in a format that only old Macs used, such as an icon or a font.";
 
+/// The most that one entry of a StuffIt archive may unpack to. Below what the other archives allow (1 GB): no Mac
+/// of StuffIt's years had this much memory, and the slowest of its packings takes 2.4 s for it where zip takes a
+/// tenth of that (the second review, 2027-01-02).
+pub(crate) const MOST_UNPACKED: u64 = 256 << 20;
+
 /// The most that a BinHex file may hold when somebody only wants to know what's in it.
 pub(crate) const TO_LIST: u64 = 256 << 20;
 
@@ -118,6 +123,7 @@ fn io_of(why: Why) -> io::Error {
         Why::TooLarge => io::ErrorKind::OutOfMemory,
         Why::Damaged(_) => io::ErrorKind::InvalidData,
         Why::Unreadable(kind) => kind,
+        Why::CalledOff => io::ErrorKind::Interrupted,
     };
     io::Error::new(kind, why.to_string())
 }
@@ -140,9 +146,9 @@ impl SitSource {
         let path = path.into();
         let mut file = File::open(&path)?;
         let length = file.metadata()?.len();
-        // What one entry may have, as for every other kind of archive: never more than the budget, and never more than
-        // any entry may have. Each item has its own ceiling below that, by its name (`crate::entry_ceiling`).
-        let most = budget.min(crate::MAX_ENTRY_BYTES);
+        // What one entry may have: never more than the budget, and never more than an entry of a StuffIt archive may
+        // have. Each item has its own ceiling below that, by its name (`crate::entry_ceiling`).
+        let most = budget.min(MOST_UNPACKED);
         let limits = Limits {
             max_packed: most,
             max_unpacked: most,
@@ -795,7 +801,7 @@ mod tests {
     }
 
     /// A header of a few bytes can say that its file is as large as it likes. What a kind of file can't be, it isn't:
-    /// a piece for a text screen has 16 megabytes at most, any entry a gigabyte.
+    /// a piece for a text screen has 16 megabytes at most, any entry of a StuffIt archive 256.
     #[test]
     fn an_entry_is_no_larger_than_its_kind_can_be() {
         let claims = |name: &[u8], size: u32| {
@@ -821,15 +827,18 @@ mod tests {
             open("b.sit", &claims(b"art.ans", (16 << 20) + 1), all).len(),
             0
         );
-        assert_eq!(open("c.sit", &claims(b"photo.jpg", 1 << 30), all).len(), 1);
         assert_eq!(
-            open("d.sit", &claims(b"photo.jpg", (1 << 30) + 1), all).len(),
+            open("c.sit", &claims(b"photo.jpg", 256 << 20), all).len(),
+            1
+        );
+        assert_eq!(
+            open("d.sit", &claims(b"photo.jpg", (256 << 20) + 1), all).len(),
             0
         );
         // And never more than the budget, whatever the kind.
         assert_eq!(open("e.sit", &claims(b"photo.jpg", 5000), 4999).len(), 0);
         // One that's within its ceiling and isn't what it says comes out as damaged, with nothing of that size made.
-        let source = open("f.sit", &claims(b"photo.jpg", 1 << 30), all);
+        let source = open("f.sit", &claims(b"photo.jpg", 256 << 20), all);
         assert_eq!(
             source.bytes(0).unwrap_err().kind(),
             io::ErrorKind::InvalidData
@@ -1098,5 +1107,91 @@ mod tests {
         )
         .unwrap();
         assert_eq!(listed.len(), 2);
+    }
+
+    /// The fork of the second review's archive: 223 bytes in StuffIt's slowest packing that unpack to 128 MB, in
+    /// blocks of 16 MB that are each two long runs. Made by `two_runs` in `blaze-sit`'s tests.
+    fn a_fork_of_two_runs() -> Vec<u8> {
+        let hex = "42c1ec1ddeaa874e36f2eba31461f18bb1abc7f2bcb75cab296fd1cd59b31a880357e3260ac3f0ac3c8613b0df09b9b1 \
+         8f98d09c91e642cb7036a381e333bd1a5da01b14f951e4f0e702302e0d23110ea63aaaad4ca941efadc1f4d2d924bb4c \
+         4071acb98cdce6f0a88b68d5392e6b6888ff30cd52197699f36dd6fba2b9333c4b003f975c083bc79a7e5f631cb08048 \
+         213fb56f5edff00eb0234df26ef629a33a71bf379dfc1fe8627eba9b8302368a580cff3882da6f11b9fc442068713f2d \
+         2ca9c11ef77de883e0626a12f1d72989c5056388bd99f89dcc6026288aa000";
+        let digit = |c: u8| (c as char).to_digit(16).unwrap() as u8;
+        let hex: Vec<u8> = hex.bytes().filter(u8::is_ascii_hexdigit).collect();
+        let pairs = hex.chunks(2);
+        pairs
+            .map(|pair| digit(pair[0]) << 4 | digit(pair[1]))
+            .collect()
+    }
+
+    /// A classic archive of pictures that are each `packed`, in method `method`, and say they unpack to `says`.
+    fn archive_of(count: u8, method: u8, packed: &[u8], says: u32) -> Vec<u8> {
+        let mut file = b"SIT!".to_vec();
+        file.extend([0, count]);
+        file.extend((22 + u32::from(count) * (112 + packed.len() as u32)).to_be_bytes());
+        file.extend(b"rLau\x01\0\0\0\0\0\0\0");
+        for n in 0..count {
+            let mut header = vec![0u8; 112];
+            header[1] = method;
+            let name = format!("{n}.jpg");
+            header[2] = name.len() as u8;
+            header[3..3 + name.len()].copy_from_slice(name.as_bytes());
+            header[88..92].copy_from_slice(&says.to_be_bytes());
+            header[96..100].copy_from_slice(&(packed.len() as u32).to_be_bytes());
+            file.extend(header);
+            file.extend(packed);
+        }
+        file
+    }
+
+    /// The second review's archive: 3 KB with ten pictures of 223 packed bytes that each say 128 MB, and gave it
+    /// after 13 s. Their blocks have 16 MB, where StuffIt wrote 512 KB, and a byte in such a block takes nine times as
+    /// long: it counts for 32, and one such block is more than a whole file may ask for.
+    #[test]
+    fn a_few_packed_bytes_cant_keep_a_worker_for_long() {
+        let packed = a_fork_of_two_runs();
+        assert_eq!(packed.len(), 223);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.sit");
+        // What it says it has, and what comes of reading it: too large for 128 and 16 MB, and for 2 MB damaged, as
+        // its first block alone has more than that.
+        for (says, kind) in [
+            (128u32 << 20, io::ErrorKind::OutOfMemory),
+            (16 << 20, io::ErrorKind::OutOfMemory),
+            (2 << 20, io::ErrorKind::InvalidData),
+        ] {
+            let file = archive_of(10, 15, &packed, says);
+            assert!(file.len() < 4000);
+            std::fs::write(&path, &file).unwrap();
+            let source = SitSource::open(&path, known, None, 4 << 30).unwrap();
+            // The pictures are there, each with its size as it says it.
+            assert_eq!(
+                (source.len(), source.size_hint(0)),
+                (10, Some(u64::from(says)))
+            );
+            let began = std::time::Instant::now();
+            let why = source.bytes(0).unwrap_err();
+            assert_eq!(why.kind(), kind, "{says}: {why}");
+            // It ends before the part that takes the time. (16 MB of it took two seconds.)
+            assert!(
+                began.elapsed().as_millis() < 500,
+                "{says}: {:?}",
+                began.elapsed()
+            );
+        }
+    }
+
+    /// An entry of a StuffIt archive may unpack to 256 MB, a quarter of what the other archives allow.
+    #[test]
+    fn an_entry_of_a_stuffit_archive_has_a_ceiling_of_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.sit");
+        let packed = vec![7u8; 200_000];
+        for (says, listed) in [(256u32 << 20, 1), ((256 << 20) + 1, 0), (1 << 30, 0)] {
+            std::fs::write(&path, archive_of(1, 13, &packed, says)).unwrap();
+            let source = SitSource::open(&path, known, None, 4 << 30).unwrap();
+            assert_eq!(source.len(), listed, "{says}");
+        }
     }
 }
