@@ -1406,11 +1406,16 @@ fn a_held_space_is_the_viewers() {
 #[test]
 fn a_step_that_waits_is_taken_once_or_not_at_all() {
     let _on = crate::text_file::force(true);
-    let mut s = Steps::new(&["1.jpg", "2 words", "3.jpg", "4.jpg"]);
-    s.click("1.jpg");
-    s.turn();
-    s.press(BlazeKey::Space);
-    s.press(BlazeKey::Space);
+    // Where the answer came between the two presses already, they were two steps, and that's another case.
+    let waited = (0..50).find_map(|_| {
+        let mut s = Steps::new(&["1.jpg", "2 words", "3.jpg", "4.jpg"]);
+        s.click("1.jpg");
+        s.turn();
+        s.press(BlazeKey::Space);
+        s.press(BlazeKey::Space);
+        (s.focus() == "1.jpg").then_some(s)
+    });
+    let mut s = waited.expect("the second press came before the answer");
     s.wait();
     assert_eq!(s.focus(), "2 words");
     let mut s = Steps::new(&["1.jpg", "2 words", "3.jpg", "4.jpg"]);
