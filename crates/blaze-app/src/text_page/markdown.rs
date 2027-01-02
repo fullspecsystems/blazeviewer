@@ -221,7 +221,7 @@ impl Markdown {
             PageMove::Lines(n) => self.by(font, 3.0 * n as f32 * line),
             PageMove::Pages(n) => self.by(font, n as f32 * page),
             PageMove::Top => self.show(font, (0, 0), true),
-            PageMove::End => self.to_the_end(font),
+            PageMove::End => self.go_to_the_end(font),
             PageMove::SelectAll => {
                 let last = self.sheet.pieces.len().saturating_sub(1);
                 let end = self.sheet.pieces.last().map_or(0, |p| p.text.len() as u32);
@@ -238,7 +238,7 @@ impl Markdown {
         }
     }
 
-    fn to_the_end(&mut self, font: &mut Opened) {
+    fn go_to_the_end(&mut self, font: &mut Opened) {
         self.with(font, |roll, set, view| roll.end(view, set));
         self.moved_on(font);
         self.ends = true;
@@ -343,7 +343,7 @@ impl Markdown {
             }
         }
         if self.ends {
-            self.to_the_end(font);
+            self.go_to_the_end(font);
         } else if above {
             self.show(font, top, true);
         } else {

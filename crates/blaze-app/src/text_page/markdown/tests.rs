@@ -275,7 +275,7 @@ fn the_end_stays_until_somebody_moves() {
         b.page.show(&mut b.font, (0, 0), true);
         match by_the_bar {
             true => b.page.go_to_part(&mut b.font, 1.0),
-            false => b.page.to_the_end(&mut b.font),
+            false => b.page.go_to_the_end(&mut b.font),
         }
         for (file, high) in [(1, 500), (0, 700), (1, 800)] {
             let high = high + u32::from(by_the_bar);

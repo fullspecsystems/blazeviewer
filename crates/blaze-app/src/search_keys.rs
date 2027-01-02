@@ -14,7 +14,7 @@
 //!   together; winit leaves both out for the right Alt key on a layout that has AltGr, but left Ctrl and
 //!   Alt held together still arrive as both.
 
-use winit::keyboard::KeyCode;
+use winit::keyboard::{Key, KeyCode};
 
 /// Where a key goes while the field has the focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,24 @@ pub fn types_with_alt_gr(
         && one.is_some_and(|c| {
             !c.is_control() && Some(c.to_lowercase().next().unwrap_or(c)) != printed
         })
+}
+
+/// With AltGr held, a key that types something has nothing to do with the shortcut of the bare key, also when it only begins an accent:
+/// the German euro opened Export, and the brace on 0 made a text its usual size (Armin, 2027-01-01). Space and the arrows are themselves.
+pub fn may_type(key: &Key) -> bool {
+    matches!(key, Key::Character(_) | Key::Dead(_))
+}
+
+/// The modifiers a shortcut counts with. AltGr is Ctrl and Alt together, as Windows has it, and Blaze has no shortcut there.
+pub fn shortcut_mods(
+    mods: blaze_app_core::contract::Modifiers,
+    alt_gr: bool,
+) -> blaze_app_core::contract::Modifiers {
+    blaze_app_core::contract::Modifiers {
+        ctrl: mods.ctrl || alt_gr,
+        alt: mods.alt || alt_gr,
+        ..mods
+    }
 }
 
 /// The modifiers a key in the field counts with: none of Ctrl and Alt when AltGr typed it.
@@ -270,6 +288,29 @@ mod tests {
             route(true, KeyCode::KeyQ, false, false, true),
             SearchKey::Field
         );
+    }
+
+    #[test]
+    fn what_alt_gr_types_is_no_shortcut() {
+        use blaze_app_core::contract::Modifiers;
+        use blaze_app_core::{keymap::Keymap, BlazeKey};
+        use winit::keyboard::NamedKey;
+        assert!(may_type(&Key::Character("€".into())));
+        assert!(may_type(&Key::Dead(Some('`'))), "the French one on 7");
+        assert!(!may_type(&Key::Named(NamedKey::ArrowRight)));
+        assert!(!may_type(&Key::Named(NamedKey::AltGraph)));
+        let keys = Keymap::defaults();
+        let bare = Modifiers::default();
+        assert_eq!(shortcut_mods(bare, false), bare);
+        for key in BlazeKey::ALL {
+            let chord = shortcut_mods(bare, true).chord_with(key);
+            assert_eq!(keys.action_for(&chord), None, "{key:?}");
+        }
+        let held = Modifiers {
+            shift: true,
+            ..bare
+        };
+        assert!(shortcut_mods(held, true).shift);
     }
 
     #[test]

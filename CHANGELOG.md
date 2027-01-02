@@ -62,6 +62,8 @@ with any pre-release suffix carried only by the tag.
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
+- Windows and Linux: a sign typed with AltGr, as on German and French keyboards, no longer counts as the bare key beside a photo.
+  AltGr+E, the euro, opened Export.
 - While a drive was busy, the folders beside the file browser could stay away until you pressed a key or moved the mouse.
 
 ## [0.12.1] - 2027-01-01

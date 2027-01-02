@@ -47,7 +47,7 @@ use winit::event::{
     ElementState, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Icon, Window, WindowId};
 
 use blaze_core::open::{self, Source};
@@ -913,6 +913,8 @@ struct App {
     search: panels_ui::transcript::Search,
     /// The name each held key was pressed with: with Ctrl, the letter it prints (task #343).
     pressed_keys: blaze_app_core::PressedKeys,
+    /// The AltGr key is down, which winit's modifiers don't say ([`search_keys::may_type`]).
+    alt_graph: bool,
     /// The window is minimized: its last `Resized` was 0×0 (task #348).
     minimized: bool,
     /// Whether full screen still fills its display ([`screens`]).
@@ -1653,6 +1655,7 @@ impl App {
             transcript_follows: true,
             search: Default::default(),
             pressed_keys: Default::default(),
+            alt_graph: false,
             minimized: false,
             #[cfg(windows)]
             looks: Default::default(),
@@ -6575,14 +6578,19 @@ impl ApplicationHandler for App {
         // the key prints, so Ctrl + the French A is Select All. AltGr typing a character in the
         // search field is the field's, not a shortcut.
         let (key_code, alt_gr) = match &event {
-            WindowEvent::KeyboardInput { event: ke, .. } => (
-                blaze_key_winit::shortcut_code(&mut self.pressed_keys, ke, self.core.mods.ctrl),
-                search_keys::types_with_alt_gr(
-                    self.core.mods,
-                    ke.text.as_deref(),
-                    blaze_key_winit::printed(ke),
-                ),
-            ),
+            WindowEvent::KeyboardInput { event: ke, .. } => {
+                // It can come up as another key when the keyboard was switched meanwhile.
+                let is_it = ke.logical_key == Key::Named(NamedKey::AltGraph);
+                if is_it || ke.physical_key == PhysicalKey::Code(KeyCode::AltRight) {
+                    self.alt_graph = is_it && ke.state == ElementState::Pressed;
+                }
+                let (typed, printed) = (ke.text.as_deref(), blaze_key_winit::printed(ke));
+                let alt_gr = search_keys::types_with_alt_gr(self.core.mods, typed, printed)
+                    || self.alt_graph && search_keys::may_type(&ke.logical_key);
+                let ctrl = self.core.mods.ctrl;
+                let code = blaze_key_winit::shortcut_code(&mut self.pressed_keys, ke, ctrl);
+                (code, alt_gr)
+            }
             _ => (None, false),
         };
         // winit on Windows sends no CursorMoved when the pointer comes back to where it last moved,
@@ -7155,14 +7163,13 @@ impl ApplicationHandler for App {
                         // Letters typed in Browse's list go to the file with that name (task #384): the core says whether
                         // the list has taken the key, and then it's no shortcut. Its release goes on as usual.
                         let typed = text.as_deref().unwrap_or_default();
-                        if self.core.browse_type(key, self.core.mods, typed, repeat) {
+                        // What AltGr types is no shortcut of the bare key.
+                        let mods = search_keys::shortcut_mods(self.core.mods, alt_gr);
+                        if self.core.browse_type(key, mods, typed, repeat) {
                             self.browse_redraw();
                         } else {
-                            self.core.handle(contract::CoreEvent::KeyDown {
-                                key,
-                                mods: self.core.mods,
-                                repeat,
-                            });
+                            self.core
+                                .handle(contract::CoreEvent::KeyDown { key, mods, repeat });
                         }
                     }
                 }
@@ -7231,6 +7238,7 @@ impl ApplicationHandler for App {
                 self.focus_search(false);
                 // Their releases go elsewhere: a key pressed next starts afresh.
                 self.pressed_keys.clear();
+                self.alt_graph = false;
                 self.text_lets_go();
                 // The core clears the held set + gesture accumulators + any stuck drag (the
                 // focus-loss release net) — same entry point the Swift host uses (NS0 Phase C2).
