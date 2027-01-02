@@ -45,7 +45,7 @@ fn main() {
                 let n = &p.notes;
                 println!(
                     "{name}\tdrawn\t{}x{} v{} frame {}x{} bitmaps {} bad {} shapes {} texts {} unread {:?} simplified {} cut {}\t{took} ms",
-                    p.width, p.height, n.version, n.frame.0, n.frame.1, n.bitmaps, n.bad_bitmaps, n.shapes, n.texts, formats, n.simplified, n.cut_short
+                    p.width, p.height, n.version, n.frame.0, n.frame.1, n.bitmaps, n.bad_bitmaps, n.drawn_shapes, n.texts, formats, n.simplified, n.cut_short
                 );
                 if let Some(dir) = &ppm {
                     let mut out = format!("P6 {} {} 255\n", p.width, p.height).into_bytes();

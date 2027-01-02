@@ -529,25 +529,35 @@ fn what_is_cut_away_doesnt_count_as_missing() {
     assert!(!p.notes.incomplete());
 }
 
-/// Lines and text aren't drawn yet. A picture of nothing else is an error that says so, and one with a bitmap says what's missing.
+/// Text isn't drawn yet. A picture of nothing else is an error that says so, and one with a line beside it is drawn and says
+/// what's missing.
 #[test]
 fn what_isnt_drawn_is_said() {
     let mut text = vec![0u8; 4];
     text.extend([2, b'h', b'i']);
-    let shapes = Pict::new(1, [0, 0, 10, 10], true)
-        .op(0x20, &[0; 8])
-        .op(0x28, &text)
-        .op(0x30, &[0; 8])
-        .end();
-    let err = read(&shapes, &Limits::default(), &mut no_decoder()).unwrap_err();
+    let only_text = Pict::new(1, [0, 0, 10, 10], true).op(0x28, &text).end();
+    let err = read(&only_text, &Limits::default(), &mut no_decoder()).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "a PICT with only drawing commands, which Blaze doesn't draw yet"
+        "a PICT with only text, which Blaze doesn't draw yet"
     );
     let Error::NothingDrawn(notes) = err else {
         panic!()
     };
-    assert_eq!((notes.shapes, notes.texts, notes.cut_short), (2, 1, false));
+    assert_eq!(
+        (notes.drawn_shapes, notes.texts, notes.cut_short),
+        (0, 1, false)
+    );
+    let with_a_line = Pict::new(1, [0, 0, 10, 10], true)
+        .op(0x20, &[0, 1, 0, 1, 0, 1, 0, 5])
+        .op(0x28, &text)
+        .end();
+    let p = drawn(&with_a_line);
+    assert_eq!(
+        (p.notes.drawn_shapes, p.notes.texts, p.notes.shapes),
+        (1, 1, 0)
+    );
+    assert!(p.notes.incomplete());
 }
 
 /// Commands this doesn't draw are stepped over by their lengths, so that what comes after them is still found: of every kind
@@ -588,8 +598,8 @@ fn every_kind_of_command_is_stepped_over() {
             "version {version}"
         );
         assert_eq!(
-            (p.notes.bitmaps, p.notes.shapes, p.notes.cut_short),
-            (1, 3, false)
+            (p.notes.bitmaps, p.notes.drawn_shapes, p.notes.cut_short),
+            (1, 1, false)
         );
     }
 }
@@ -644,6 +654,556 @@ fn a_file_cant_ask_for_more_than_the_limits() {
     };
     let p = read(&over.end(), &small, &mut no_decoder()).unwrap();
     assert!(p.notes.cut_short && p.notes.bitmaps < 12, "{:?}", p.notes);
+}
+
+/// The picture as rows of characters: `#` black, `.` white, and a letter for the first of red, green and blue that's strongest.
+fn rows(p: &Picture) -> Vec<String> {
+    (0..p.height)
+        .map(|y| {
+            (0..p.width)
+                .map(|x| match pixel(p, x, y) {
+                    BLACK => '#',
+                    WHITE => '.',
+                    [r, g, b] if r >= g && r >= b => 'r',
+                    [_, g, b] if g >= b => 'g',
+                    _ => 'b',
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// A picture of version 1 with these commands in a frame of 8 across and `height` down.
+fn drawing(height: i16, commands: &[(u16, Vec<u8>)]) -> Picture {
+    let mut pict = Pict::new(1, [0, 0, height, 8], true);
+    for (op, data) in commands {
+        pict = pict.op(*op, data);
+    }
+    drawn(&pict.end())
+}
+
+/// A point as a file has it: down, then across.
+fn point(across: i16, down: i16) -> Vec<u8> {
+    [down, across]
+        .iter()
+        .flat_map(|v| v.to_be_bytes())
+        .collect()
+}
+
+fn two(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    [a, b].concat()
+}
+
+/// A line covers what the pen covers on its way, its end included. The pen hangs below and to the right of its point.
+#[test]
+fn a_line_is_as_thick_as_its_pen() {
+    let level = drawing(3, &[(0x20, two(point(1, 1), point(5, 1)))]);
+    assert_eq!(rows(&level), ["........", ".#####..", "........"]);
+    let leaning = drawing(4, &[(0x20, two(point(0, 0), point(3, 3)))]);
+    assert_eq!(
+        rows(&leaning),
+        ["#.......", ".#......", "..#.....", "...#...."]
+    );
+    // A pen of two by two, which the size's own command gives as down, then across.
+    let thick = drawing(
+        4,
+        &[(0x07, point(2, 2)), (0x20, two(point(1, 1), point(4, 1)))],
+    );
+    assert_eq!(
+        rows(&thick),
+        ["........", ".#####..", ".#####..", "........"]
+    );
+    // From where the pen is: to a point, and by a short way across and down.
+    let on = drawing(
+        4,
+        &[
+            (0x22, [point(0, 0), vec![2, 0]].concat()),
+            (0x23, vec![0, 3]),
+            (0x21, point(7, 3)),
+        ],
+    );
+    assert_eq!(rows(&on), ["###.....", "..#.....", "..#.....", "..######"]);
+    assert_eq!(on.notes.drawn_shapes, 3);
+}
+
+/// The five things that can be done with a shape: its outline, painted with the pen's pattern, erased to the pattern behind,
+/// turned over, and filled with the fill's pattern.
+#[test]
+fn a_rectangle_is_framed_painted_erased_inverted_and_filled() {
+    let whole = rect(0, 0, 5, 8);
+    let framed = drawing(5, &[(0x30, whole.clone())]);
+    assert_eq!(
+        rows(&framed),
+        ["########", "#......#", "#......#", "#......#", "########"]
+    );
+    let painted = drawing(5, &[(0x31, rect(1, 1, 4, 7))]);
+    assert_eq!(
+        rows(&painted),
+        ["........", ".######.", ".######.", ".######.", "........"]
+    );
+    // Painted, then its middle erased, then all of it turned over.
+    let erased = drawing(
+        5,
+        &[
+            (0x31, whole.clone()),
+            (0x32, rect(1, 2, 4, 6)),
+            (0x33, whole.clone()),
+        ],
+    );
+    assert_eq!(
+        rows(&erased),
+        ["........", "..####..", "..####..", "..####..", "........"]
+    );
+    // Filled with every other pixel, and then its outline by "the same again".
+    let pattern = vec![0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55];
+    let filled = drawing(5, &[(0x0A, pattern), (0x34, whole), (0x38, vec![])]);
+    assert_eq!(
+        rows(&filled),
+        ["########", "##.#.#.#", "#.#.#.##", "##.#.#.#", "########"]
+    );
+    assert_eq!(filled.notes.drawn_shapes, 2);
+    assert!(!filled.notes.incomplete());
+}
+
+/// A pattern's set bits are the colour in front and its clear ones the colour behind. Laid on with "or", only the set ones
+/// are painted.
+#[test]
+fn patterns_have_two_colours_and_ways_of_laying_them_on() {
+    let red = vec![0xFF, 0xFF, 0, 0, 0, 0];
+    let blue = vec![0, 0, 0, 0, 0xFF, 0xFF];
+    let halves = vec![0xF0; 8];
+    let copied = drawing(
+        2,
+        &[
+            (0x1A, red.clone()),
+            (0x1B, blue.clone()),
+            (0x09, halves.clone()),
+            (0x31, rect(0, 0, 2, 8)),
+        ],
+    );
+    assert_eq!(rows(&copied), ["rrrrbbbb", "rrrrbbbb"]);
+    let laid = drawing(
+        2,
+        &[
+            (0x1A, red),
+            (0x1B, blue),
+            (0x09, halves),
+            (0x08, vec![0, 9]),
+            (0x31, rect(0, 0, 2, 8)),
+        ],
+    );
+    assert_eq!(rows(&laid), ["rrrr....", "rrrr...."]);
+    // The old numbers for colours: 205 is red and 409 blue.
+    let old = drawing(
+        1,
+        &[
+            (0x0E, vec![0, 0, 0, 205]),
+            (0x31, rect(0, 0, 1, 4)),
+            (0x0E, vec![0, 0, 1, 153]),
+            (0x31, rect(0, 4, 1, 8)),
+        ],
+    );
+    assert_eq!(rows(&old), ["rrrrbbbb"]);
+    // A pattern that's one colour, as newer pictures have them.
+    let mut green = vec![0, 2];
+    green.extend([0xFF; 8]);
+    green.extend([0, 0, 0xFF, 0xFF, 0, 0]);
+    let one_colour = drawing(1, &[(0x14, green), (0x34, rect(0, 0, 1, 8))]);
+    assert_eq!(rows(&one_colour), ["gggggggg"]);
+}
+
+/// A pattern that's a small picture: two pixels across, red and blue, with its colour table.
+#[test]
+fn a_pattern_can_be_a_small_picture() {
+    let mut tile = vec![0, 1];
+    tile.extend([0xFF; 8]);
+    tile.extend((0x8000u16 | 2).to_be_bytes());
+    tile.extend(rect(0, 0, 1, 2));
+    tile.extend(pixel_map(0, 8, 1));
+    tile.extend(colour_table(&[[255, 0, 0], [0, 0, 255]]));
+    tile.extend([0, 1]);
+    let p = drawing(2, &[(0x14, tile), (0x34, rect(0, 0, 2, 8))]);
+    assert_eq!(rows(&p), ["rbrbrbrb", "rbrbrbrb"]);
+}
+
+/// An oval is round: its corners are left out, it's the same from every side, and its outline has a hole.
+#[test]
+fn an_oval_is_round() {
+    let painted = drawing(8, &[(0x51, rect(0, 0, 8, 8))]);
+    let all = rows(&painted);
+    assert_eq!(all[0], "..####..");
+    assert_eq!(all[3], "########");
+    for (i, row) in all.iter().enumerate() {
+        assert_eq!(row, &all[7 - i], "the same from above and below");
+        assert_eq!(
+            row.chars().rev().collect::<String>(),
+            *row,
+            "and from left and right"
+        );
+    }
+    let framed = rows(&drawing(8, &[(0x50, rect(0, 0, 8, 8))]));
+    assert_eq!((&framed[0][..], &framed[3][..]), ("..####..", "#......#"));
+    // And "the same again", erased: nothing is left.
+    let gone = rows(&drawing(
+        8,
+        &[
+            (0x51, rect(0, 0, 8, 8)),
+            (0x5A, vec![]),
+            (0x20, two(point(0, 0), point(0, 0))),
+        ],
+    ));
+    assert_eq!((&gone[0][..], &gone[3][..]), ("#.......", "........"));
+}
+
+/// A rounded rectangle has its corners cut by an oval of the size that the command before it gave.
+#[test]
+fn a_rounded_rectangle_has_its_corners_cut() {
+    let p = drawing(6, &[(0x0B, point(4, 4)), (0x41, rect(0, 0, 6, 8))]);
+    let all = rows(&p);
+    assert_eq!(
+        (&all[0][..], &all[1][..], &all[2][..]),
+        (".######.", "########", "########")
+    );
+    assert_eq!(all[5], all[0]);
+    // With corners of no size it's a rectangle.
+    assert_eq!(
+        rows(&drawing(2, &[(0x41, rect(0, 0, 2, 8))])),
+        ["########", "########"]
+    );
+}
+
+/// A piece of an oval: from straight up, a quarter of the way round to the right.
+#[test]
+fn a_piece_of_pie() {
+    let mut arc = rect(0, 0, 8, 8);
+    arc.extend([0, 0, 0, 90]);
+    let p = drawing(8, &[(0x61, arc.clone())]);
+    assert_eq!(
+        rows(&p),
+        [
+            "....##..", "....###.", "....####", "....####", "........", "........", "........",
+            "........"
+        ]
+    );
+    // The other way round from the same place: the quarter to the left.
+    arc[10..12].copy_from_slice(&(-90i16).to_be_bytes());
+    let left = rows(&drawing(8, &[(0x61, arc)]));
+    assert_eq!(
+        (&left[0][..], &left[3][..], &left[4][..]),
+        ("..##....", "####....", "........")
+    );
+}
+
+fn polygon(points: &[(i16, i16)]) -> Vec<u8> {
+    let mut data = ((10 + points.len() * 4) as u16).to_be_bytes().to_vec();
+    data.extend(rect(0, 0, 8, 8));
+    for &(across, down) in points {
+        data.extend(point(across, down));
+    }
+    data
+}
+
+/// A polygon is filled inside its outline, which closes itself: the pixels whose middles are inside, so that two polygons
+/// side by side leave no gap and share no pixel. Its outline alone is the lines from point to point, and isn't closed.
+#[test]
+fn a_polygon_is_filled_inside_its_outline() {
+    let corner = polygon(&[(0, 0), (6, 0), (0, 6)]);
+    let p = drawing(6, &[(0x71, corner.clone())]);
+    assert_eq!(
+        rows(&p),
+        ["#####...", "####....", "###.....", "##......", "#.......", "........"]
+    );
+    let outline = rows(&drawing(7, &[(0x70, corner)]));
+    assert_eq!(outline[0], "#######.");
+    assert_eq!(
+        (&outline[3][..], &outline[6][..]),
+        ("...#....", "#......."),
+        "down the slope, and no third side"
+    );
+    // A square with a square hole: what's inside an even number of outlines is outside.
+    let ring = polygon(&[
+        (0, 0),
+        (8, 0),
+        (8, 4),
+        (0, 4),
+        (0, 0),
+        (2, 1),
+        (6, 1),
+        (6, 3),
+        (2, 3),
+        (2, 1),
+    ]);
+    assert_eq!(
+        rows(&drawing(4, &[(0x71, ring)])),
+        ["########", "##....##", "##....##", "########"]
+    );
+}
+
+/// A region of any shape: here an L, four across for two rows and then two across for two more.
+fn l_shape() -> Vec<u8> {
+    let rows: [i16; 13] = [0, 0, 4, 0x7FFF, 2, 2, 4, 0x7FFF, 4, 0, 2, 0x7FFF, 0x7FFF];
+    let mut data = ((10 + rows.len() * 2) as u16).to_be_bytes().to_vec();
+    data.extend(rect(0, 0, 4, 4));
+    data.extend(rows.iter().flat_map(|v| v.to_be_bytes()));
+    data
+}
+
+#[test]
+fn a_region_is_painted_in_its_own_shape() {
+    let p = drawing(5, &[(0x81, l_shape())]);
+    assert_eq!(
+        rows(&p),
+        ["####....", "####....", "##......", "##......", "........"]
+    );
+    // Its outline, and "the same again" turned over, which leaves its inside.
+    let edge = rows(&drawing(5, &[(0x80, l_shape())]));
+    assert_eq!(
+        edge,
+        ["####....", "####....", "##......", "##......", "........"],
+        "too thin to have an inside"
+    );
+    let twice = drawing(5, &[(0x81, l_shape()), (0x8B, vec![])]);
+    assert!(rows(&twice).iter().all(|row| row == "........"));
+    // A region that's only its rectangle.
+    let mut plain = vec![0, 10];
+    plain.extend(rect(1, 1, 3, 5));
+    assert_eq!(
+        rows(&drawing(4, &[(0x81, plain)])),
+        ["........", ".####...", ".####...", "........"]
+    );
+}
+
+/// The clip can be any shape too, and everything after it is cut to it: shapes and lines.
+#[test]
+fn a_clip_of_any_shape_cuts_what_is_drawn() {
+    let p = drawing(5, &[(0x01, l_shape()), (0x31, rect(0, 0, 5, 8))]);
+    assert_eq!(
+        rows(&p),
+        ["####....", "####....", "##......", "##......", "........"]
+    );
+    assert!(!p.notes.simplified);
+    let line = drawing(
+        5,
+        &[(0x01, l_shape()), (0x20, two(point(0, 3), point(7, 3)))],
+    );
+    assert_eq!(rows(&line)[3], "##......");
+    // A clip that's a rectangle, and then the whole picture again.
+    let mut half = vec![0, 10];
+    half.extend(rect(0, 0, 5, 4));
+    let mut all = vec![0, 10];
+    all.extend(rect(0, 0, 5, 8));
+    let p = drawing(
+        5,
+        &[
+            (0x01, half),
+            (0x31, rect(0, 0, 1, 8)),
+            (0x01, all),
+            (0x31, rect(2, 0, 3, 8)),
+        ],
+    );
+    assert_eq!(
+        (&rows(&p)[0][..], &rows(&p)[2][..]),
+        ("####....", "########")
+    );
+}
+
+/// A bitmap is cut to shapes as well: to its own, which some of its commands carry, and to the clip's.
+#[test]
+fn a_bitmap_is_cut_to_a_shape() {
+    // Eight by five, all black, with the L as its own shape.
+    let black = |op: u16, shape: Option<Vec<u8>>| {
+        let mut data = vec![0, 1];
+        data.extend(rect(0, 0, 5, 8));
+        data.extend(rect(0, 0, 5, 8));
+        data.extend(rect(0, 0, 5, 8));
+        data.extend([0, 0]);
+        data.extend(shape.unwrap_or_default());
+        data.extend([0xFF; 5]);
+        (op, data)
+    };
+    let own = drawing(5, &[black(0x91, Some(l_shape()))]);
+    assert_eq!(
+        rows(&own),
+        ["####....", "####....", "##......", "##......", "........"]
+    );
+    assert!(!own.notes.simplified);
+    let clipped = drawing(5, &[(0x01, l_shape()), black(0x90, None)]);
+    assert_eq!(rows(&clipped), rows(&own));
+    // Both at once: what's in the L and in a rectangle that's the right half of it.
+    let mut right = vec![0, 10];
+    right.extend(rect(0, 1, 5, 8));
+    let both = drawing(5, &[(0x01, l_shape()), black(0x91, Some(right))]);
+    assert_eq!(
+        rows(&both),
+        [".###....", ".###....", ".#......", ".#......", "........"]
+    );
+}
+
+/// Drawing programs set a pen mode that's in no book, 23, for what only a PostScript printer should draw. QuickDraw drew
+/// nothing with it, and neither does this.
+#[test]
+fn the_pen_mode_for_printers_draws_nothing() {
+    let p = drawing(
+        2,
+        &[
+            (0x31, rect(0, 0, 1, 2)),
+            (0x08, vec![0, 23]),
+            (0x20, two(point(0, 1), point(7, 1))),
+            (0x31, rect(0, 4, 2, 8)),
+        ],
+    );
+    assert_eq!(rows(&p), ["##......", "........"]);
+    assert!(!p.notes.simplified);
+    // A mode nobody knows is drawn as a copy, and that's said.
+    let p = drawing(1, &[(0x08, vec![0, 77]), (0x31, rect(0, 0, 1, 2))]);
+    assert_eq!(rows(&p), ["##......"]);
+    assert!(p.notes.simplified);
+}
+
+/// The origin moves everything that comes after it.
+#[test]
+fn the_origin_moves_what_comes_after() {
+    let p = drawing(
+        3,
+        &[(0x0C, vec![0, 100, 0, 50]), (0x31, rect(50, 101, 52, 104))],
+    );
+    assert_eq!(rows(&p), [".###....", ".###....", "........"]);
+}
+
+/// A pen of no size draws nothing, which some programs use to hide what a printer draws better. A picture of nothing else
+/// has nothing in it.
+#[test]
+fn a_pen_of_no_size_draws_nothing() {
+    let hidden = Pict::new(1, [0, 0, 4, 8], true)
+        .op(0x07, &point(0, 0))
+        .op(0x20, &two(point(0, 0), point(5, 0)))
+        .op(0x30, &rect(0, 0, 4, 8));
+    let Err(Error::NothingDrawn(notes)) =
+        read(&hidden.end(), &Limits::default(), &mut no_decoder())
+    else {
+        panic!()
+    };
+    assert_eq!(notes.drawn_shapes, 0);
+    // Painting needs no pen.
+    let p = drawing(1, &[(0x07, point(0, 0)), (0x31, rect(0, 0, 1, 2))]);
+    assert_eq!(rows(&p), ["##......"]);
+}
+
+/// A shape may be as large as a file likes, and a file may have thousands of them: it costs what shows, and what shows is
+/// counted.
+#[test]
+fn shapes_cost_what_shows_of_them() {
+    let everything = rect(-30000, -30000, 30000, 30000);
+    let mut pict = Pict::new(1, [0, 0, 100, 100], true);
+    for _ in 0..200 {
+        pict = pict
+            .op(0x31, &everything)
+            .op(0x51, &everything)
+            .op(0x20, &two(point(-30000, -30000), point(30000, 30000)));
+    }
+    let bytes = pict.end();
+    let p = drawn(&bytes);
+    assert!(!p.notes.cut_short);
+    assert_eq!(pixel(&p, 50, 50), BLACK);
+    let small = Limits {
+        max_work: 100_000,
+        ..Limits::default()
+    };
+    let p = read(&bytes, &small, &mut no_decoder()).unwrap();
+    assert!(
+        p.notes.cut_short && p.notes.drawn_shapes < 40,
+        "{:?}",
+        p.notes
+    );
+}
+
+/// What doesn't show is work too, and is counted: a line beside the picture still goes through its rows, a thin oval has rows
+/// with nothing in them, and "the same again" brings back a region of thousands of bands for no bytes at all.
+#[test]
+fn what_doesnt_show_is_counted_too() {
+    let small = Limits {
+        max_work: 200_000,
+        ..Limits::default()
+    };
+    let tall = |commands: Vec<(u16, Vec<u8>)>| {
+        let mut pict = Pict::new(1, [0, 0, 20000, 8], true).op(0x31, &rect(0, 0, 1, 1));
+        for (op, data) in &commands {
+            pict = pict.op(*op, data);
+        }
+        read(&pict.end(), &small, &mut no_decoder()).unwrap().notes
+    };
+    let beside = two(point(-100, 0), point(-100, 20000));
+    assert!(
+        tall(vec![(0x20, beside); 300]).cut_short,
+        "lines beside the picture"
+    );
+    assert!(
+        tall(vec![(0x51, rect(0, 0, 20000, 2)); 300]).cut_short,
+        "ovals too thin to have a middle"
+    );
+    // Two thousand bands below the picture, painted again three thousand times.
+    let mut numbers: Vec<i16> = Vec::new();
+    for band in 0..2000i16 {
+        numbers.extend([20001 + band, band % 7, 100 + band % 5, 0x7FFF]);
+    }
+    numbers.push(0x7FFF);
+    let mut below = ((10 + numbers.len() * 2) as u16).to_be_bytes().to_vec();
+    below.extend(rect(20001, 0, 22001, 200));
+    below.extend(numbers.iter().flat_map(|v| v.to_be_bytes()));
+    let mut again = vec![(0x81, below)];
+    again.extend(vec![(0x89, vec![]); 3000]);
+    assert!(tall(again).cut_short, "a region painted again and again");
+}
+
+/// A region can ask for far more than its bytes: thousands of columns in its first row, and one more change in every row
+/// after it. It isn't kept then, and nothing is drawn of it.
+#[test]
+fn a_region_that_asks_for_too_much_isnt_kept() {
+    let mut numbers: Vec<i16> = vec![0];
+    numbers.extend(0..12000);
+    numbers.push(0x7FFF);
+    for y in 1..4000i16 {
+        numbers.extend([y, 20000, 20001 + y, 0x7FFF]);
+    }
+    numbers.push(0x7FFF);
+    let mut data = ((10 + numbers.len() * 2) as u16).to_be_bytes().to_vec();
+    data.extend(rect(0, 0, 4000, 12000));
+    data.extend(numbers.iter().flat_map(|v| v.to_be_bytes()));
+    let p = drawing(
+        2,
+        &[
+            (0x31, rect(0, 0, 1, 1)),
+            (0x81, data.clone()),
+            (0x01, data),
+            (0x31, rect(1, 0, 2, 8)),
+        ],
+    );
+    assert!(p.notes.simplified);
+    assert_eq!(rows(&p), ["#.......", "########"]);
+}
+
+/// The made-up pictures of the tests in blaze-decode and blaze-app-core, byte for byte: text alone, and text before a bitmap.
+#[test]
+fn the_other_crates_made_up_pictures() {
+    let mut text_only = vec![0u8; 512];
+    text_only.extend([0, 0, 0, 0, 0, 0, 0, 10, 0, 10, 0x11, 0x01]);
+    text_only.extend([0x28, 0, 0, 0, 0, 2, b'h', b'i', 0xFF]);
+    let err = read(&text_only, &Limits::default(), &mut no_decoder()).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "a PICT with only text, which Blaze doesn't draw yet"
+    );
+    let mut with_bitmap = vec![0u8; 512];
+    with_bitmap.extend([0, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0x11, 0x01]);
+    with_bitmap.extend([0x28, 0, 0, 0, 0, 2, b'h', b'i']);
+    with_bitmap.extend([0x90, 0, 2]);
+    for _ in 0..3 {
+        with_bitmap.extend([0, 0, 0, 0, 0, 2, 0, 16]);
+    }
+    with_bitmap.extend([0, 0, 0xFF, 0x00, 0x00, 0xFF, 0xFF]);
+    let p = drawn(&with_bitmap);
+    assert_eq!((p.width, p.height), (16, 2));
+    assert_eq!((p.notes.texts, p.notes.shapes, p.notes.bitmaps), (1, 0, 1));
 }
 
 mod any_bytes {

@@ -1186,11 +1186,11 @@ mod tests {
         core
     }
 
-    /// A made-up PICT: a line, which isn't drawn yet, and a bitmap of 16 by 2.
-    fn pict_with_a_line() -> Vec<u8> {
+    /// A made-up PICT: two letters, which aren't drawn yet, and a bitmap of 16 by 2.
+    fn pict_with_text() -> Vec<u8> {
         let mut file = vec![0u8; 512];
         file.extend([0, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0x11, 0x01]);
-        file.extend([0x20, 0, 0, 0, 0, 0, 1, 0, 9]);
+        file.extend([0x28, 0, 0, 0, 0, 2, b'h', b'i']);
         file.extend([0x90, 0, 2]);
         for _ in 0..3 {
             file.extend([0, 0, 0, 0, 0, 2, 0, 16]);
@@ -1203,9 +1203,9 @@ mod tests {
     /// travel the same way.
     #[test]
     fn a_picts_details_say_what_isnt_drawn() {
-        let core = displayed_model("old.pict", &pict_with_a_line());
+        let core = displayed_model("old.pict", &pict_with_text());
         let text = core.details_panel().copy_text();
-        for expected in ["Dimensions: 16 × 2", "Format: PICT", "Not drawn: 1 shape"] {
+        for expected in ["Dimensions: 16 × 2", "Format: PICT", "Not drawn: 1 text"] {
             assert!(text.contains(expected), "{text}");
         }
         for wrong in ["Triangles", "Vertices", "Units", "Objects", "3MF"] {
@@ -1217,7 +1217,7 @@ mod tests {
     /// a 3MF without its model says.
     #[test]
     fn the_line_under_a_pict_gives_its_size() {
-        let core = displayed_model("old.pict", &pict_with_a_line());
+        let core = displayed_model("old.pict", &pict_with_text());
         let parts = core.info_line_parts(core.current.as_ref().unwrap());
         assert!(parts.contains(&"16×2".to_string()), "{parts:?}");
         assert!(!parts.iter().any(|p| p.contains("preview")), "{parts:?}");
