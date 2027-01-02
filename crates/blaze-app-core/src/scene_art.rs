@@ -24,12 +24,13 @@ pub fn enabled() -> bool {
     crate::text_file::enabled()
 }
 
-/// Whether an ending (no dot, any case) is a picture of scene art by itself.
+/// Endings that are a picture of scene art by themselves.
+pub const PICTURE_ENDINGS: &[&str] = &["ans", "ice", "xb", "idf", "tnd"];
+
+/// Whether an ending (no dot, any case) is one of [`PICTURE_ENDINGS`].
 pub fn is_picture_ending(ext: &str) -> bool {
-    enabled()
-        && ["ans", "ice", "xb", "idf", "tnd"]
-            .iter()
-            .any(|e| e.eq_ignore_ascii_case(ext))
+    let same = |e: &&str| e.eq_ignore_ascii_case(ext);
+    enabled() && PICTURE_ENDINGS.iter().any(same)
 }
 
 /// Whether a picture with this name is scene art. Only for an item that's known to be a

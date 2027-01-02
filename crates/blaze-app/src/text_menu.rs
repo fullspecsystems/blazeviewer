@@ -66,6 +66,8 @@ pub struct State {
     pub finds: bool,
     /// A page of blocks, which has no lines.
     pub page: bool,
+    /// It's a chapter of a book.
+    pub book: bool,
     pub wraps: bool,
     pub numbers: bool,
     /// The one that's used, and whether somebody has chosen it.
@@ -107,6 +109,7 @@ impl State {
         picture: false,
         finds: false,
         page: false,
+        book: false,
         wraps: true,
         numbers: false,
         encoding: Some((Encoding::Utf8, false)),
@@ -123,6 +126,7 @@ impl State {
             picture,
             finds,
             page: core.text_page().is_some(),
+            book: core.text_is_book(),
             wraps: core.text_wraps(),
             numbers: core.text_has_numbers(),
             encoding: core.text_encoding(),
@@ -175,7 +179,9 @@ impl State {
                 item(Command::Numbers, "Line Numbers", Some(numbers), !self.page),
             ]);
         }
-        rows.push(Row::Encodings(self.encodings()));
+        if for_bar || !self.book {
+            rows.push(Row::Encodings(self.encodings()));
+        }
         if let Some(on) = self.source {
             rows.extend([Row::Line, source(on)]);
         }
@@ -202,7 +208,8 @@ impl State {
                 command: Command::Encoding(n as u8),
                 label,
                 on: Some(on),
-                enabled: true,
+                // A book says for itself what its parts are in.
+                enabled: !self.book,
             })
             .collect()
     }
@@ -299,6 +306,20 @@ mod tests {
             ["Show Source\tCtrl+U"]
         );
         assert_eq!(labels(&picture.rows(false, "")), ["Show Source"]);
+    }
+
+    /// A right-click in a book has nothing of its own, and in the menu bar the encodings are dimmed.
+    #[test]
+    fn a_book_has_no_encodings() {
+        let book = State {
+            page: true,
+            book: true,
+            encoding: None,
+            ..PLAIN
+        };
+        assert!(book.rows(false, "").is_empty());
+        assert!(book.encodings().iter().all(|e| !e.enabled));
+        assert!(PLAIN.encodings().iter().all(|e| e.enabled));
     }
 
     #[test]

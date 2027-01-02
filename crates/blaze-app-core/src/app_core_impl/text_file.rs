@@ -45,6 +45,8 @@ pub struct TextViewing {
     pub(super) readers: crate::readers::Readers,
     /// The row on top of each file that somebody has left, for as long as the folder is open. Never written anywhere.
     places: HashMap<usize, u64>,
+    /// The same for a book: which of its parts, and which page of that.
+    book_places: HashMap<usize, (usize, usize)>,
     places_of: u64,
     /// Another number whenever there's something else to draw.
     seq: u64,
@@ -465,6 +467,7 @@ impl AppCore {
     fn open_text_file(&mut self, item: usize) {
         if self.text_view.places_of != self.content_gen {
             self.text_view.places.clear();
+            self.text_view.book_places.clear();
             self.text_view.places_of = self.content_gen;
             self.text_view.partly.clear();
         }
@@ -494,7 +497,10 @@ impl AppCore {
             stays,
             asked_form: false,
             squeezed: false,
-            reading: book.then(super::book::Reading::new),
+            reading: book.then(|| {
+                let place = self.text_view.book_places.get(&item);
+                super::book::Reading::at(place.copied().unwrap_or_default())
+            }),
         });
         self.fit_text();
         self.go_on_reading(false);
@@ -504,6 +510,12 @@ impl AppCore {
         let Some(open) = self.text_view.open.take() else {
             return;
         };
+        if let Some(place) = open.reading.as_ref().and_then(|r| r.place()) {
+            if open.of == self.text_view.places_of {
+                self.text_view.book_places.insert(open.item, place);
+            }
+            return;
+        }
         if open.of == self.text_view.places_of {
             if self.text_view.places.len() >= PLACES {
                 self.text_view.places.clear();
@@ -925,8 +937,11 @@ impl AppCore {
         goes_on
     }
 
-    /// The encoding that's used, and whether somebody has chosen it.
+    /// The encoding that's used, and whether somebody has chosen it. A book says for itself what each of its parts is in.
     pub fn text_encoding(&self) -> Option<(Encoding, bool)> {
+        if self.reading().is_some() {
+            return None;
+        }
         let (session, view) = self.open_text()?.of_the_file();
         let chosen = session.chosen();
         Some((chosen.or(view.encoding())?, chosen.is_some()))
@@ -934,6 +949,9 @@ impl AppCore {
 
     /// Read the file in this encoding. `None`: as its beginning says.
     pub fn choose_text_encoding(&mut self, encoding: Option<Encoding>) {
+        if self.reading().is_some() {
+            return;
+        }
         // It's about the file, so that's what's shown. What was made from it was made in the old one.
         self.show_the_source();
         if let Some(open) = &mut self.text_view.open {
@@ -958,6 +976,14 @@ impl AppCore {
         };
         let mut rows = Vec::new();
         let size = self.exif_cache.get(&item).and_then(|d| d.file_size());
+        if super::book::is_book(self.source.name(item)) {
+            rows = self.book_rows(item);
+            rows.extend(size.map(|n| {
+                let size = format!("{} bytes", hud::format_thousands(n));
+                pair("File Size", size)
+            }));
+            return rows;
+        }
         let open = self.open_text().filter(|o| o.item == item);
         let window = open.and_then(|o| o.of_the_file().1.window());
         if let Some(size) = window.map(|w| w.len).or(size) {
@@ -979,6 +1005,9 @@ impl AppCore {
     }
 
     pub(super) fn text_size_in_line(&self) -> Option<String> {
+        if self.reading().is_some() {
+            return self.book_says();
+        }
         let window = self.open_text()?.of_the_file().1.window()?;
         Some(crate::meta::human_bytes(window.len))
     }

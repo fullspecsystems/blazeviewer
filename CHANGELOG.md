@@ -39,6 +39,9 @@ with any pre-release suffix carried only by the tag.
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
   old modem. Shift+, and Shift+. choose 2,400, 14,400, 28,800 or 56,000 baud. An .nfo with color codes is drawn that way, too, and
   Option-Command-U or Ctrl+U shows its text.
+- **Ebooks (EPUB).** An .epub opens as a page that you scroll through, with its headings, pictures, tables and links. Page Down goes
+  on to the next part, and Page Up goes back. Details shows the title, the author and the language. Books that a store has locked
+  don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze doesn't keep what you read.
 - **Pictures from old Macs (PICT).** .pict and .pct files open on Windows, Linux and the Mac: photos, scans, screenshots, and
   pictures that hold a JPEG, PNG or TIFF. Blaze reads them itself, as macOS shows many of them as a blank page. Drawings made
   of lines, shapes and text aren't drawn yet, and Blaze says so.

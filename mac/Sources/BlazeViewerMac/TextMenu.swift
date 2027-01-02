@@ -51,7 +51,9 @@ import BlazeMacFfi
             item("Line Numbers", #selector(numbers), on: core.text_has_numbers() && !isPage),
         ]
         for line in lines { line.isEnabled = !isPage }
-        all += (isPage && !forBar ? [] : lines) + [encodings(core)]
+        all += isPage && !forBar ? [] : lines
+        let encodings = encodings(core)
+        if encodings.isEnabled || forBar { all.append(encodings) }
         let source = core.text_shows_source()
         if source != 0 {
             all += [.separator(), sourceItem(on: source == 1)]
@@ -90,6 +92,8 @@ import BlazeMacFfi
         }
         let holder = NSMenuItem(title: "Text Encoding", action: nil, keyEquivalent: "")
         holder.submenu = menu
+        // A book says for itself what its parts are in.
+        holder.isEnabled = menu.numberOfItems > 0
         return holder
     }
 

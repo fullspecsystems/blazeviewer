@@ -39,6 +39,8 @@ enum To {
     Top,
     End,
     Name(String),
+    /// Where somebody was when they went on to another file: this page of the part.
+    Back(usize),
 }
 
 /// It's being read.
@@ -73,14 +75,15 @@ impl Drop for Reading {
 }
 
 impl Reading {
-    pub(super) fn new() -> Self {
+    /// Somebody was at this page of this part when they left it.
+    pub(super) fn at((part, page): (usize, usize)) -> Self {
         Reading {
             shelf: Arc::default(),
             off: Arc::default(),
             book: None,
             trouble: None,
-            part: 0,
-            page: 0,
+            part,
+            page,
             pages: Vec::new(),
             places: HashMap::new(),
             begins: Begins::Own,
@@ -93,6 +96,11 @@ impl Reading {
 }
 
 impl Reading {
+    /// Once there's something on the screen.
+    pub(super) fn place(&self) -> Option<(usize, usize)> {
+        (!self.pages.is_empty()).then_some((self.part, self.page))
+    }
+
     /// "Part 2 of 12".
     fn says(&self) -> Option<String> {
         let all = self.book.as_ref()?.parts.len();
@@ -171,6 +179,11 @@ impl AppCore {
         self.open_text()?.reading.as_ref()
     }
 
+    /// What's on the screen is a book, or will be one.
+    pub fn text_is_book(&self) -> bool {
+        self.reading().is_some()
+    }
+
     /// The book on the screen, once it's open.
     pub fn book(&self) -> Option<&Arc<Book>> {
         self.reading()?.book.as_ref()
@@ -194,6 +207,35 @@ impl AppCore {
     /// "Part 2 of 12". A part is a file of the book and not always a chapter.
     pub fn book_says(&self) -> Option<String> {
         self.reading()?.says()
+    }
+
+    /// For Details.
+    pub(super) fn book_rows(&self, item: usize) -> Vec<DetailRow> {
+        let open = self.open_text().filter(|o| o.item == item);
+        let Some(book) = open.and_then(|o| o.reading.as_ref()?.book.as_ref()) else {
+            return Vec::new();
+        };
+        let language = match book.language.is_empty() {
+            true => String::new(),
+            false => super::transcription::language_name(&book.language),
+        };
+        let parts = crate::words::number(book.parts.len());
+        let more = if book.more { "More than " } else { "" };
+        let layout = if book.fixed { "Fixed pages" } else { "" };
+        let all = [
+            ("Title", book.title.clone()),
+            ("Author", book.author.clone()),
+            ("Language", language),
+            ("Format", book.format.clone()),
+            ("Layout", layout.to_string()),
+            ("Parts", format!("{more}{parts}")),
+        ];
+        let all = all.into_iter().filter(|(_, value)| !value.is_empty());
+        all.map(|(label, value)| DetailRow::Pair {
+            label: label.into(),
+            value,
+        })
+        .collect()
     }
 
     /// Where the page on the screen begins, for the host that draws it.
@@ -322,7 +364,8 @@ impl AppCore {
             return false;
         };
         if reading.asks.is_none() && reading.pages.is_empty() && reading.trouble.is_none() {
-            self.ask_for_part(0, To::Top);
+            let (part, page) = (reading.part, reading.page);
+            self.ask_for_part(part, To::Back(page));
             return true;
         }
         let asks = reading.asks.as_ref().map(|a| a.answer.try_recv());
@@ -376,15 +419,14 @@ impl AppCore {
         let (page, begins) = match &asked.to {
             To::Top => (0, Begins::Top),
             To::End => (came.pages.len() - 1, Begins::End),
+            To::Back(page) => ((*page).min(came.pages.len() - 1), Begins::Own),
             To::Name(name) => match came.places.get(name) {
                 Some((page, block)) => (*page, Begins::Block(*block)),
                 None => (0, Begins::Top),
             },
         };
-        let first = reading.pages.is_empty();
         (reading.part, reading.pages, reading.places) = (came.part, came.pages, came.places);
-        // The first one begins where somebody was when they went away from the book.
-        self.show_book_page(page, if first { Begins::Own } else { begins });
+        self.show_book_page(page, begins);
     }
 
     fn show_book_page(&mut self, page: usize, begins: Begins) {

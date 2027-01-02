@@ -2695,8 +2695,9 @@ final class CoreModel {
             if core.text_has_selection() { add("copy", "Copy") }
             add("select_all", "Select All")
             menu.addItem(.separator())
-            textMenu.items(self, forBar: false).forEach(menu.addItem)
-            menu.addItem(.separator())
+            let items = textMenu.items(self, forBar: false)
+            items.forEach(menu.addItem)
+            if !items.isEmpty { menu.addItem(.separator()) }
         } else if core.text_shows_source() == 2 {
             // The picture of a text with colour codes: the way to its text is where a text has the way to its page.
             menu.addItem(textMenu.sourceItem(on: false))
@@ -4863,7 +4864,9 @@ final class CoreModel {
                 "iso", "bin",
             ]
             let audio = core.audio_extensions().toString().split(separator: " ").map(String.init)
-            panel.allowedContentTypes = (exts + audio).compactMap { UTType(filenameExtension: $0) }
+            // Texts, books and scene art. The general type is for a README and others that the system knows as text without an ending.
+            let texts = core.text_extensions().toString().split(separator: " ").map(String.init)
+            panel.allowedContentTypes = (exts + audio + texts).compactMap { UTType(filenameExtension: $0) } + (texts.isEmpty ? [] : [.text])
         }
         panelOpen = true
         panel.begin { [weak self] response in

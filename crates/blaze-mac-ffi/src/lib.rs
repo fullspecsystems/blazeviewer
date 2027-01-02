@@ -3726,6 +3726,11 @@ impl AppCoreHandle {
         all.join(" ")
     }
 
+    /// The same for texts, books and scene art. There's no way to all files in the Mac's dialog, so it has every kind of text.
+    fn text_extensions(&self) -> String {
+        blaze_app_core::text_file::names::to_open(true).join(" ")
+    }
+
     /// The display link can be asleep during a long hover on a paused movie.
     fn set_video_controls_held(&mut self, held: bool) {
         self.core.now = Instant::now();
@@ -8610,6 +8615,7 @@ mod ffi {
         fn info_line_is_video(&self) -> bool;
         fn info_line_is_audio(&self) -> bool;
         fn audio_extensions(&self) -> String;
+        fn text_extensions(&self) -> String;
         fn song_card(&self) -> Vec<String>;
         fn module_notes(&self) -> ModuleNotesFfi;
         // -1 before the pattern's beginning and after its end.

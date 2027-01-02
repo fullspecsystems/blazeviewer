@@ -383,9 +383,23 @@ pub fn is_book(name: &str) -> bool {
     BOOKS.iter().any(|b| b.eq_ignore_ascii_case(ending))
 }
 
-/// Every ending that a text is known by.
+/// What the Open dialog offers beside photos and films: documents, books and scene art, and with `all`, code and data as well. There,
+/// somebody who wants those can have all files. Empty while texts are off.
+pub fn to_open(all: bool) -> Vec<&'static str> {
+    if !super::enabled() {
+        return Vec::new();
+    }
+    let mut some: Vec<_> = match all {
+        true => endings().collect(),
+        false => [DOCUMENTS, BOOKS].concat(),
+    };
+    some.extend(crate::scene_art::PICTURE_ENDINGS);
+    some
+}
+
+/// Every ending that a text or a book is known by.
 pub fn endings() -> impl Iterator<Item = &'static str> {
-    let all = [DOCUMENTS, DATA, CODE];
+    let all = [DOCUMENTS, DATA, CODE, BOOKS];
     all.into_iter().flatten().copied()
 }
 
@@ -420,6 +434,24 @@ pub fn kind_of(name: &str) -> Option<TextKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_open_dialog_offers_texts() {
+        {
+            let _off = super::super::force(false);
+            assert!(to_open(true).is_empty());
+        }
+        let _on = super::super::force(true);
+        for (ending, code) in [
+            ("txt", false),
+            ("epub", false),
+            ("ans", false),
+            ("rs", true),
+        ] {
+            assert!(to_open(true).contains(&ending), "{ending}");
+            assert_eq!(to_open(false).contains(&ending), !code, "{ending}");
+        }
+    }
 
     #[test]
     fn a_name_says_what_it_was_written_for() {

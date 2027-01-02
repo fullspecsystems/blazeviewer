@@ -668,7 +668,7 @@ import XCTest
         for (n, file) in files.enumerated() {
             for dark in [true, false] {
                 try open(URL(filePath: file), size: NSSize(width: 1000, height: 640), dark: dark)
-                if file.hasSuffix(".md") {
+                if file.hasSuffix(".md") || file.hasSuffix(".epub") {
                     try settle { core.text_page_number() != 0 }
                     let page = MarkdownView(source: source)
                     page.frame = NSRect(x: 0, y: 0, width: 1000, height: 1500)
@@ -676,7 +676,11 @@ import XCTest
                     window.isReleasedWhenClosed = false
                     window.contentView = page
                     page.follow()
-                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+                    for _ in 0..<50 {
+                        core.tick() // a book's pictures come through the core
+                        while core.next_effect() != nil {}
+                        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                    }
                     let it = try XCTUnwrap(page.bitmapImageRepForCachingDisplay(in: page.bounds))
                     page.cacheDisplay(in: page.bounds, to: it)
                     try XCTUnwrap(it.representation(using: .png, properties: [:])).write(to: URL(filePath: out).appending(path: "\(n)-page-\(dark ? "dark" : "light").png"))

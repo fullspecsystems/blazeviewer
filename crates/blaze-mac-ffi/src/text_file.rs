@@ -402,8 +402,11 @@ impl AppCoreHandle {
         self.core.toggle_text_numbers();
     }
 
-    /// The names for the menu. 0 says what's used while nobody has chosen, and "" comes after the last one.
+    /// The names for the menu. 0 says what's used while nobody has chosen, and "" comes after the last one. A book has none.
     pub(crate) fn text_encoding_name(&self, number: u32) -> String {
+        if self.core.text_is_book() {
+            return String::new();
+        }
         if let Some(at) = number.checked_sub(1) {
             let encoding = Encoding::ALL.get(at as usize);
             return encoding.map_or(String::new(), |e| e.name().into());

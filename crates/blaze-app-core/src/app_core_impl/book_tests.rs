@@ -167,8 +167,29 @@ fn a_book_is_one_file_among_others() {
     assert_eq!(b.texts(), ["words"]);
     b.core.mark_resolved(0);
     b.settle();
-    assert_eq!(
-        page(&b.core),
-        "The first chapter\nIt begins on a quiet morning.\n"
-    );
+    assert_eq!(page(&b.core), "The second chapter\nAnd here it ends.\n");
+    assert_eq!(b.core.page_begins(), Begins::Own, "the host knows where");
+}
+
+#[test]
+fn details_say_what_book_it_is() {
+    let mut b = open("everything");
+    let rows = b.core.text_rows(0).into_iter();
+    let rows = rows.filter_map(|row| match row {
+        DetailRow::Pair { label, value } => Some(format!("{label}: {value}")),
+        _ => None,
+    });
+    let rows: Vec<_> = rows.collect();
+    assert!(rows.contains(&"Format: EPUB 3".to_string()), "{rows:?}");
+    assert!(rows.contains(&"Parts: 2".to_string()), "{rows:?}");
+    assert!(!rows
+        .iter()
+        .any(|r| r.starts_with("Lines") || r.starts_with("Encoding")));
+    assert_eq!(b.core.text_size_in_line().as_deref(), Some("Part 1 of 2"));
+    // It says for itself which encoding each part has, and choosing one doesn't take its page away.
+    assert!(b.core.text_is_book() && b.core.text_encoding().is_none());
+    let other = Some(crate::text_file::encoding::Encoding::Utf8);
+    b.core.choose_text_encoding(other);
+    b.settle();
+    assert!(b.core.text_page().is_some());
 }

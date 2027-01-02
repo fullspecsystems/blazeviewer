@@ -5898,6 +5898,8 @@ impl App {
                         exts.extend_from_slice(&["iso", "bin"]);
                         // Audio files, while audio is switched on (task #179).
                         exts.extend(blaze_app_core::audio::extensions());
+                        // Documents, books and scene art (#173, #461). Code and data are under All files.
+                        exts.extend(blaze_app_core::text_file::names::to_open(false));
                         self.finish_picker(save_dialog::pick_files(&start_dir, &exts));
                     }
                     // Live Photo audio (task #38): the core decides when/where; the shell owns the
