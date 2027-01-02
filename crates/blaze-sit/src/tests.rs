@@ -164,7 +164,7 @@ fn listed(bytes: &[u8]) -> Archive {
 }
 
 /// A small archive of everything: a text at the top, a folder with a picture and a folder in it, and a file after it.
-fn small() -> Vec<u8> {
+pub(crate) fn small() -> Vec<u8> {
     Sit::new(2)
         .file(
             b"Read Me",

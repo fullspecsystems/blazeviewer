@@ -2294,6 +2294,35 @@ pub(crate) mod archive_video_tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// Most of the classic Mac's archives travelled inside MacBinary, and many of those files are called `.bin`. The
+    /// ending says nothing, so it's an archive once whoever lists the folder has looked into it, and not before.
+    #[test]
+    fn a_macbinary_archive_called_bin_opens_once_it_was_looked_into() {
+        const WRAPPED: &[u8] =
+            include_bytes!("../../blaze-source/tests/fixtures/stuffit/wrapped.sit.bin");
+        let path =
+            std::env::temp_dir().join(format!("blaze_scan_sit_bin_{}.bin", std::process::id()));
+        std::fs::write(&path, WRAPPED).unwrap();
+        assert_eq!(archive_kind(&path), None);
+        assert_eq!(crate::video::classify_library_file(&path), None);
+        crate::karaoke::look_into_bin(&path);
+        assert_eq!(archive_kind(&path), Some(ArchiveKind::StuffIt));
+        let kind = crate::video::classify_library_file(&path);
+        assert_eq!(kind, Some(LibraryItemKind::Archive(ArchiveKind::StuffIt)));
+        let r = open_archive(&path, None).expect("it must open");
+        let names: Vec<&str> = (0..r.source.len()).map(|i| r.source.name(i)).collect();
+        assert_eq!(
+            names,
+            [
+                "Cover.txt",
+                "Notebook/Page 1.txt",
+                "Notebook/Loose pages/Page 2.txt"
+            ]
+        );
+        assert_eq!(r.source.bytes(1).expect("a page").len(), 209);
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// A picture that somebody mailed, as BinHex: one file with the Mac type `GIFf` and no ending. From the `.hqx` to
     /// the picture's own pixels, it's found, called what it is, and decoded.
     #[test]

@@ -599,3 +599,22 @@ fn headers_that_lie_over_each_other_end_the_listing() {
         bytes.len()
     );
 }
+
+/// What a look at a file's first bytes says: an archive of either kind, by itself or inside MacBinary, and nothing else.
+#[test]
+fn the_first_bytes_say_whether_it_is_an_archive() {
+    use crate::begins_as_archive;
+    let five = trip();
+    let classic = crate::tests::small();
+    for archive in [&five, &classic] {
+        assert!(begins_as_archive(&archive[..160]));
+        assert!(begins_as_archive(
+            &crate::tests::in_macbinary(b"Trip.sit", archive)[..160]
+        ));
+        // Too little to say.
+        assert!(!begins_as_archive(&archive[..10]));
+    }
+    assert!(!begins_as_archive(b""));
+    assert!(!begins_as_archive(&[0u8; 300]));
+    assert!(!begins_as_archive(b"StuffIt! is another format, and so is a letter that begins with the word StuffIt and goes on for a while, until there are enough bytes to look at, here and a hundred and twenty-eight bytes further on."));
+}

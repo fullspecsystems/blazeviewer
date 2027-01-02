@@ -239,6 +239,14 @@ fn fill(file: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize> {
     Ok(filled)
 }
 
+/// Whether a file that begins with `head` is an archive that [`list`] reads: by itself, or inside MacBinary. For whoever
+/// has to decide by a look at the file, as for a `.bin` or a file without an ending. It takes the first 160 bytes, and
+/// says no to fewer.
+pub fn begins_as_archive(head: &[u8]) -> bool {
+    let here = |bytes: &[u8]| classic::begins(bytes) || five::begins(bytes);
+    here(head) || head.get(wrap::HEADER as usize..).is_some_and(here)
+}
+
 /// Lists what's in an archive: by itself, or inside MacBinary. Reads its headers and steps over everything else.
 pub fn list<R: Read + Seek>(file: &mut R, limits: &Limits) -> Result<Archive, Error> {
     let io = |e: std::io::Error| Error::Unreadable(e.kind());

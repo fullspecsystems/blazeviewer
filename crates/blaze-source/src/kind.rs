@@ -109,6 +109,7 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
         "bin" => match crate::RawBin::known(path)? {
             crate::RawBin::Disc => ArchiveKind::Disc,
             crate::RawBin::Song(_) => return None,
+            crate::RawBin::StuffIt => ArchiveKind::StuffIt,
         },
         "tgz" => ArchiveKind::TarGz,
         "tbz2" | "tbz" => ArchiveKind::TarBz2,
