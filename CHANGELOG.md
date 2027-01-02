@@ -90,6 +90,7 @@ with any pre-release suffix carried only by the tag.
 - Mac: RAW photos from newer cameras can be developed, with the system's own RAW support.
 - RAW portraits from newer Canon and Fuji cameras stand upright.
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
+- A video or song that breaks off in the middle plays as far as it goes. Some stopped a few seconds early, with an error from FFmpeg.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
 - The thumbnail strip no longer downloads photos from OneDrive or iCloud Drive that you haven't looked at. They have a cloud there
