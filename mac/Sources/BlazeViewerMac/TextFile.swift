@@ -386,7 +386,7 @@ final class TextFileView: NSView {
             columns: max(Int(room / style.cell.width), 8))
     }
 
-    /// Where the text begins: after the line numbers, or in the middle for a document.
+    /// Where the text begins: after the line numbers, or in the middle for a DOS screen.
     private var left: CGFloat {
         guard let page, let style else { return Self.space.width }
         let margin = CGFloat(page.margin) * style.cell.width

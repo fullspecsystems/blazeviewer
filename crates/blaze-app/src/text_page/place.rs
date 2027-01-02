@@ -61,7 +61,7 @@ impl Cell {
 pub struct Set {
     /// Columns for line numbers, with the space beside them.
     pub margin: u32,
-    /// A document's column in the middle is so many letters wide. 0: the text begins on the left.
+    /// The column of a DOS screen in the middle is so many letters wide. 0: the text begins on the left.
     pub measure: u32,
     pub widest: u32,
     /// Long lines go on below. If not, the page scrolls sideways.
@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn a_document_is_in_the_middle_and_code_on_the_left() {
+    fn a_dos_screen_is_in_the_middle_and_other_text_on_the_left() {
         let set = |margin, measure| Set {
             margin,
             measure,

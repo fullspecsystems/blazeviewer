@@ -211,7 +211,7 @@ fn line_numbers_are_on_except_for_short_documents() {
 fn documents_wrap_and_code_doesnt() {
     let long = "word ".repeat(40);
     let mut b = files(&[("a.txt", &long), ("a.rs", &long)]);
-    assert!(b.texts().len() > 1 && b.core.text_is_set());
+    assert!(b.texts().len() > 1 && b.core.text_wraps());
     b.core.text_resize(10.0, 500);
     b.settle();
     assert!(
@@ -224,7 +224,7 @@ fn documents_wrap_and_code_doesnt() {
     b.core.settings.text_wrap = AsFits::Always;
     b.core.text_settings_changed();
     b.settle();
-    assert!(!b.texts()[0].is_empty() && !b.core.text_is_set());
+    assert!(!b.texts()[0].is_empty() && b.texts().len() == 1);
 }
 
 #[test]
@@ -503,7 +503,6 @@ fn a_file_from_dos_looks_like_one() {
         let b = files(&[(name, text)]);
         assert!(!b.core.text_is_dos(), "{name}");
     }
-    assert_eq!(files(&[("a.txt", "words")]).core.text_measure(), MEASURE);
 }
 
 /// How long a key waits for a text, and a step of scrolling for its lines. To be read, in an optimized build:
@@ -847,5 +846,42 @@ fn a_caption_has_no_turn_once_somebody_has_left_it() {
                 assert!(photos.iter().all(|n| came.contains(n)), "{how}: {came:?}");
             }
         }
+    }
+}
+
+/// Every text begins at the left edge, as in an editor. Only the text of a DOS screen has its 80 columns in the middle (the owner, 2027-01-01).
+#[test]
+fn a_text_begins_at_the_left_edge() {
+    for name in ["a.txt", "README", "letter.text", "a.rs", "a.json", "a.log"] {
+        let b = files(&[(name, "some words")]);
+        assert_eq!(b.core.text_measure(), 0, "{name}");
+    }
+    let mut b = files(&[("page.md", "# A page\n\nwords")]);
+    b.core
+        .show_side(crate::app_core_impl::text_forms::Side::Source);
+    b.settle();
+    assert_eq!(b.core.text_measure(), 0, "the source of a page");
+    assert_eq!(files(&[("a.nfo", "words")]).core.text_measure(), DOS);
+}
+
+/// A line that's wrapped goes on below, and nothing of it is at the right. It was counted as a whole, and the text scrolled far into an empty room (the owner,
+/// 2027-01-01).
+#[test]
+fn wrapped_text_has_nothing_at_the_right() {
+    let long = "word ".repeat(60);
+    for name in ["a.txt", "a.rs"] {
+        let mut b = files(&[(name, &long)]);
+        let wide = |b: &Bench| b.core.text_frame().unwrap().widest;
+        if !b.core.text_wraps() {
+            assert_eq!(
+                wide(&b),
+                300,
+                "{name}: not wrapped, it goes on at the right"
+            );
+            b.core.toggle_text_wrap();
+            b.settle();
+        }
+        assert!(b.core.text_wraps() && b.texts().len() > 1, "{name}");
+        assert_eq!(wide(&b), 0, "{name}");
     }
 }

@@ -67,7 +67,7 @@ pub struct Frame {
     pub thumb: (f64, f64),
     /// Digits that the line numbers need.
     pub digits: u32,
-    /// The widest line that's loaded, in columns, for scrolling sideways.
+    /// The widest line that's loaded, in columns, for scrolling sideways. 0 where they're wrapped: nothing goes past the edge.
     pub widest: u32,
 }
 
@@ -573,12 +573,13 @@ impl View {
             off: position.fract(),
             thumb: self.thumb(&lines),
             digits: self.digits(),
-            widest: window
-                .lines
-                .iter()
-                .map(|l| l.shown.text.chars().count())
-                .max()
-                .unwrap_or(0) as u32,
+            widest: match self.columns {
+                0 => {
+                    let all = window.lines.iter().map(|l| l.shown.text.chars().count());
+                    all.max().unwrap_or(0) as u32
+                }
+                _ => 0,
+            },
             lines,
         }
     }

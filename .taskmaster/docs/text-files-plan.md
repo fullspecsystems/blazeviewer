@@ -265,7 +265,7 @@ Fuzz the encoding test, the ANSI player, SAUCE and XBIN. All of them read untrus
 
 JD said yes to a mock-up on 1 January 2027.
 
-- **Documents** wrap, in a centred column of about 84 characters, a point larger than code. **Code, data and logs** start at the left and don't wrap. The margin for line numbers grows with them.
+- **Documents** wrap at about 84 characters, also in a wide window, and begin at the left edge, as in an editor (JD, 2027-01-01: they were in the middle before). Only a Markdown page and the 80 columns of a DOS text are in the middle. Documents are a point larger than code. **Code, data and logs** start at the left and don't wrap. The margin for line numbers grows with them.
 - **Line numbers** are on, except for documents of fewer than 100 lines (JD). That's decided once, with the first look at the file, so that they don't come and go: a document whose first 256 KB hold fewer than 100 lines has none.
 - **Settings get a tab of their own, Text:** the font (the system's monospace, or any installed one with letters of equal width), its size, line numbers and wrapping, both as Automatic, Always and Never. Command or Ctrl with + and - changes the size while reading.
 - **More themes later** (JD: "eventually"). One light and one dark one come first. They're read from `.tmTheme` files from the beginning, so that another one is only another file.

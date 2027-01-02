@@ -243,11 +243,11 @@ impl AppCore {
         window.encoding == Encoding::Cp437 || shared && !window.markup
     }
 
-    /// The width of a document in the middle of the window, in columns. 0: the text begins at its left edge.
+    /// The width of a DOS screen, which is in the middle of the window, in columns. 0: the text begins at the left edge, as in an editor, also where it's wrapped
+    /// before the right one (the owner, 2027-01-01).
     pub fn text_measure(&self) -> u32 {
         match self.text_is_dos() {
             true => DOS,
-            false if self.text_is_set() => MEASURE,
             false => 0,
         }
     }
@@ -291,11 +291,6 @@ impl AppCore {
         let ending = path.extension()?.to_ascii_lowercase();
         let page = ["html", "htm", "xhtml"].iter().any(|e| ending == *e);
         page.then(|| path.to_path_buf())
-    }
-
-    /// Whether the text is set in a column in the middle, as a document is, and not from the left edge on.
-    pub fn text_is_set(&self) -> bool {
-        self.text_is_document() && self.text_wraps()
     }
 
     /// For a screen reader: the lines on the screen, with up to `most` of those that are loaded before and after them, and how many come before.
