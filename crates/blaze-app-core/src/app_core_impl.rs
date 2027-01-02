@@ -5862,7 +5862,7 @@ fn run_platform_video_producer(
 /// is read here, on the producer thread: 0.2 ms locally, 20–35 ms over SMB.
 #[cfg(all(windows, feature = "ffprobe"))]
 fn windows_ffmpeg_route(input: &crate::video::VideoInput, known: Option<bool>) -> bool {
-    known.unwrap_or_else(|| blaze_decode::ff_hevc_header_route(input))
+    known.unwrap_or_else(|| blaze_decode::ff_header_route(input))
 }
 
 #[cfg(test)]

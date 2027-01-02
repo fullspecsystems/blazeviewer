@@ -28,6 +28,11 @@ ffmpeg -f lavfi -i "testsrc2=size=160x96:rate=60000/1001" \
   -c:v mpeg2video -g 6 -bf 0 -q:v 4 -f avi fields-bff.avi
 ```
 
+## red.flv (#458)
+
+Two seconds of red in Flash's Sorenson H.263, 32 pixels wide, ten pictures a second. `ffmpeg/old_film_tests.rs` makes it bit by bit
+and checks the file: `WRITE_FIXTURES=1 cargo test -p blaze-decode --features ffprobe --lib old_film` on Windows.
+
 ## disc-still.m2ts (#198)
 
 Run `python3 generate-disc-still.py` to generate one 1080p MPEG-2 picture

@@ -130,14 +130,15 @@ impl HevcRoute {
     }
 }
 
-/// [`HevcRoute::takes`] for `input`, from its container header alone: 0.2 ms
+/// Whether FFmpeg plays `input`: HEVC ([`HevcRoute::takes`]), and the old films that
+/// Windows has nothing for (Flash and RealMedia). From its container header alone: 0.2 ms
 /// locally, 20–35 ms over SMB, against 0.1–0.5 s for the stream probe. Windows
 /// asks before playback, posters and Copy/Export frames, so all three use the
 /// same decoder. DVDs have their own route.
 #[cfg(all(windows, feature = "ffprobe"))]
 pub fn header_route(input: &crate::video::VideoInput) -> bool {
     let route = HevcRoute::current();
-    if route == HevcRoute::MediaFoundation || matches!(input, crate::video::VideoInput::Dvd(_)) {
+    if matches!(input, crate::video::VideoInput::Dvd(_)) {
         return false;
     }
     // An identified file (task #179, audio plan §4) has had its header read already, on the
@@ -146,13 +147,16 @@ pub fn header_route(input: &crate::video::VideoInput) -> bool {
         if let Some(id) = super::identify::identified(path)
             .filter(|id| id.identity == super::identify::Identity::RealVideo)
         {
-            return route.takes(id.hevc, id.dovi);
+            return id.old || route.takes(id.hevc, id.dovi);
         }
     }
     let Ok(mut opened) = super::io::FfInput::open_header(input, None) else {
         return false;
     };
     let ctx = opened.ctx();
+    if super::probe::is_old_film(ctx) {
+        return true;
+    }
     let hevc = super::probe::select_video_stream(ctx)
         .is_some_and(|s| s.parameters().id() == ffmpeg_next::codec::Id::HEVC);
     route.takes(hevc, header_dovi_in(ctx))

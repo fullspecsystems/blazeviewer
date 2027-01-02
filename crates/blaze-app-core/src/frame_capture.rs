@@ -441,7 +441,7 @@ fn video_frame_at(
         // DVDs and HEVC play through FFmpeg, so their frames come from it too:
         // the same timeline, and Dolby Vision's RPU colours.
         #[cfg(feature = "ffprobe")]
-        if matches!(input, VideoInput::Dvd(_)) || blaze_decode::ff_hevc_header_route(input) {
+        if matches!(input, VideoInput::Dvd(_)) || blaze_decode::ff_header_route(input) {
             return blaze_decode::ff_decode_frame_at(input, at, cancel);
         }
         let thumb = blaze_decode::FitBox {

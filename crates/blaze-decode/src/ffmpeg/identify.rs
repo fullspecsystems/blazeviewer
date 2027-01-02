@@ -45,6 +45,9 @@ pub struct Identified {
     pub hevc: bool,
     /// The Dolby Vision configuration the header declares, if any.
     pub dovi: Option<crate::DoviSummary>,
+    /// Windows itself can't play it, and FFmpeg does: an old film, such as RealMedia (task #456).
+    #[cfg(all(windows, feature = "ffprobe"))]
+    pub old: bool,
 }
 
 impl Identified {
@@ -53,6 +56,8 @@ impl Identified {
             identity: Identity::Inconclusive,
             hevc: false,
             dovi: None,
+            #[cfg(all(windows, feature = "ffprobe"))]
+            old: false,
         }
     }
 }
@@ -149,8 +154,11 @@ pub fn identify(path: &Path, cancel: Option<&AtomicBool>) -> Identified {
     let ending = path.extension().and_then(|e| e.to_str());
     if ending.is_some_and(|e| e.eq_ignore_ascii_case("flv")) {
         super::init::ff_init();
+        let identity = flash(path, cancel).unwrap_or(Identity::Inconclusive);
         return Identified {
-            identity: flash(path, cancel).unwrap_or(Identity::Inconclusive),
+            identity,
+            #[cfg(all(windows, feature = "ffprobe"))]
+            old: identity == Identity::RealVideo,
             ..Identified::inconclusive()
         };
     }
@@ -188,6 +196,8 @@ pub fn identify(path: &Path, cancel: Option<&AtomicBool>) -> Identified {
         identity,
         hevc,
         dovi,
+        #[cfg(all(windows, feature = "ffprobe"))]
+        old: super::probe::is_old_film(ctx),
     }
 }
 

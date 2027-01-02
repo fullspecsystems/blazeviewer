@@ -3244,8 +3244,8 @@ mod tests {
     }
 
     /// Real old films (#456, #458): `OLD_FILMS=<folder> cargo test --release -p blaze-app-core --features ffvideo old_films_of_a_folder -- --ignored
-    /// --nocapture`. Each one's poster, pictures and sound, read to its end or for some seconds.
-    #[cfg(all(unix, feature = "ffvideo"))]
+    /// --nocapture`, on Windows with `ffprobe`. Each one's poster, pictures and sound, read to its end or for some seconds.
+    #[cfg(any(all(unix, feature = "ffvideo"), all(windows, feature = "ffprobe")))]
     #[test]
     #[ignore = "needs OLD_FILMS pointing at a folder"]
     fn old_films_of_a_folder() {

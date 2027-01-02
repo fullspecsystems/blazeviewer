@@ -226,7 +226,7 @@ mod win {
     /// cross-platform recognition list (`blaze_app_core::video::VideoContainer`).
     const VIDEO_EXTS: &[&str] = &[
         ".mp4", ".m4v", ".mov", ".qt", ".mkv", ".webm", ".avi", ".wmv", ".asf", ".mpg", ".mpeg",
-        ".mts", ".m2ts", ".3gp", ".3g2",
+        ".mts", ".m2ts", ".3gp", ".3g2", ".f4v", ".flv", ".rm", ".rmvb",
     ];
     /// Audio files (task #179) → the `<APP_IDENT>.Audio` ProgId. Open-With candidacy only, never
     /// the default, as for videos. Mirrors `blaze_app_core::audio`'s list, the usual tracker
@@ -238,7 +238,7 @@ mod win {
         ".caf", ".au", ".snd", ".voc", ".ape", ".mpc", ".mp+", ".wv", ".tta", ".tak", ".shn",
         ".dsf", ".dff", ".wma", ".mka", ".weba", ".ac3", ".eac3", ".ec3", ".dts", ".dtshd", ".thd",
         ".mlp", ".amr", ".awb", ".gsm", ".mod", ".xm", ".it", ".s3m", ".mptm", ".mo3", ".cdg",
-        ".mcg",
+        ".mcg", ".ra",
     ];
     /// 3D models (task #151) → the `<APP_IDENT>.Model` ProgId. Open-With candidacy only,
     /// never the default (owner decision D5, 2026-11-23): a slicer owns `.3mf`, a CAD tool
@@ -616,6 +616,15 @@ mod win {
                     );
                 }
             }
+        }
+
+        /// Windows offers Blaze for the same films as its own Open dialog, without the parts of a disc.
+        #[test]
+        fn windows_offers_blaze_for_every_film_it_plays() {
+            let films = crate::VIDEO_FILTER_EXTS.iter().map(|ext| format!(".{ext}"));
+            let films: BTreeSet<_> = films.filter(|e| e != ".bdmv" && e != ".ifo").collect();
+            let ours = VIDEO_EXTS.iter().map(|ext| ext.to_string());
+            assert_eq!(ours.collect::<BTreeSet<_>>(), films);
         }
 
         /// 0.11.2 made Blaze one of .7z's programs. An update has to take that back, in the file type

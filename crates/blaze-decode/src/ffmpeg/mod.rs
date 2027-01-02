@@ -101,6 +101,8 @@ pub mod identify;
 pub mod ogg_guard;
 #[cfg(feature = "ffprobe")]
 pub(crate) mod ogg_links;
+#[cfg(all(test, windows, feature = "ffprobe"))]
+mod old_film_tests;
 #[cfg(feature = "ffprobe")]
 pub mod restricted;
 pub mod tracks;

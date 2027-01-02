@@ -59,9 +59,9 @@ with any pre-release suffix carried only by the tag.
   password or a few rare ways of packing, and says which it is. Nothing is unpacked to your disk.
 - **Page Up and Page Down turn the pages** of a PDF that you've opened with P.
 - **The arrow keys scroll smoothly** through books, Markdown and RTF while you hold them. Code and plain text move by whole lines.
-- **Flash and RealMedia films.** On the Mac and Linux, Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
-  years of YouTube and RealPlayer. Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name, and opens on
-  Windows, too.
+- **Flash and RealMedia films.** Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
+  years of YouTube and RealPlayer. On Windows, an .flv that holds H.264, as many since 2008 do, doesn't play yet and says so.
+  Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name.
 - Describe, Summarize and Read Text are buttons in their tabs, with their keys beside them. Before, a line of words named only the key.
 - In the Text tab, web addresses are links: from a photo of a poster, a QR code or a caption. Nothing is looked up before you click.
 - On Windows, Narrator reads a text line by line, and the page moves along. In a Markdown page it also finds the links, and in
