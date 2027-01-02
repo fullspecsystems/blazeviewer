@@ -64,7 +64,7 @@ with any pre-release suffix carried only by the tag.
   Thumbnails panel, and you can filter by the number.
 - **The arrow keys scroll smoothly** through books, Markdown and RTF while you hold them. Code and plain text move by whole lines.
 - **Flash and RealMedia films.** Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
-  years of YouTube and RealPlayer. On Windows, an .flv that holds H.264, as many since 2008 do, doesn't play yet and says so.
+  years of YouTube and RealPlayer.
   Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name.
 - Describe, Summarize and Read Text are buttons in their tabs, with their keys beside them. Before, a line of words named only the key.
 - In the Text tab, web addresses are links: from a photo of a poster, a QR code or a caption. Nothing is looked up before you click.

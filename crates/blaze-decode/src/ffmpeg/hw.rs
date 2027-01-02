@@ -253,7 +253,7 @@ pub fn bounded_software_threads(ctx: &mut ff::codec::context::Context, count: us
 /// before the first new packet belongs to the old position. Discard it
 /// here, before it can acquire the new seek generation or pair with a
 /// picture from the other layer.
-pub(super) fn flush_video(decoder: &mut ff::decoder::Video) {
+pub(super) fn flush_video(decoder: &mut super::picture_decoder::PictureDecoder) {
     decoder.flush();
     if decoder.id() == ff::codec::Id::HEVC {
         let mut stale = ff::frame::Video::empty();

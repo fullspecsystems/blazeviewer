@@ -51,16 +51,16 @@ fn sorenson(number: u32, [y, u, v]: [u32; 3]) -> Vec<u8> {
     bits.0
 }
 
-/// A Flash file with a picture every 100 ms. `kind`: the first byte of each one, what it is and how it's packed.
-fn flash(kind: u8, pictures: &[Vec<u8>]) -> Vec<u8> {
+/// A Flash file. Of each picture: its time in ms, the first byte (what it is and how it's packed), and the rest.
+fn flash(pictures: &[(u32, u8, Vec<u8>)]) -> Vec<u8> {
     let mut file = b"FLV\x01\x01\x00\x00\x00\x09\x00\x00\x00\x00".to_vec();
-    for (n, picture) in pictures.iter().enumerate() {
-        let (long, at) = (picture.len() as u32 + 1, n as u32 * 100);
+    for (at, kind, picture) in pictures {
+        let long = picture.len() as u32 + 1;
         file.push(9);
         file.extend(&long.to_be_bytes()[1..]);
         file.extend(&at.to_be_bytes()[1..]);
         file.extend([0; 4]);
-        file.push(kind);
+        file.push(*kind);
         file.extend(picture);
         file.extend((long + 11).to_be_bytes());
     }
@@ -68,20 +68,48 @@ fn flash(kind: u8, pictures: &[Vec<u8>]) -> Vec<u8> {
 }
 
 fn red_film() -> Vec<u8> {
-    let pictures: Vec<_> = (0..20).map(|n| sorenson(n, [81, 90, 240])).collect();
-    flash(0x12, &pictures)
+    let red = |n| (n * 100, 0x12, sorenson(n, [81, 90, 240]));
+    flash(&(0..20).map(red).collect::<Vec<_>>())
 }
 
-/// What a newer one holds. Nothing here can decode it, so there's only what says what it is.
-fn film_with_h264() -> Vec<u8> {
-    let begin = [
-        &[0, 0, 0, 0, 1, 66, 0, 10, 0xff, 0xe1, 0, 9][..],
-        &[0x67, 66, 0, 10, 0xf8, 0x41, 0xa2, 0, 0],
-        &[1, 0, 4, 0x68, 0xce, 0x38, 0x80],
-    ]
-    .concat();
-    let picture = vec![1, 0, 0, 0, 0, 0, 0, 4, 0x65, 0x88, 0x84, 0];
-    flash(0x17, &[begin, picture.clone(), picture])
+/// What most of them have held since about 2008, made from an MP4 of ours: the same H.264, packed as Flash packs it.
+fn film_with_h264(mp4: &str) -> Vec<u8> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video");
+    let input = VideoInput::Path(path.join(mp4));
+    let mut opened = super::io::FfInput::open(&input, None).unwrap();
+    let index = super::probe::video_facts(opened.ctx()).unwrap().index;
+    let stream = opened.ctx().stream(index).unwrap();
+    let (parameters, unit) = (stream.parameters(), f64::from(stream.time_base()));
+    let begin = unsafe {
+        let p = &*parameters.as_ptr();
+        std::slice::from_raw_parts(p.extradata, p.extradata_size as usize)
+    };
+    let mut all = vec![(0, 0x17, [&[0, 0, 0, 0], begin].concat())];
+    let (mut packet, mut first) = (ffmpeg_next::Packet::empty(), None);
+    while super::read_into_reused(&mut packet, opened.ctx()).is_ok() {
+        if packet.stream() != index {
+            continue;
+        }
+        let ms = |t: i64| (t as f64 * unit * 1000.0).round() as i64;
+        let (dts, pts) = (ms(packet.dts().unwrap()), ms(packet.pts().unwrap()));
+        let first = *first.get_or_insert(dts);
+        let (kind, wait) = (
+            if packet.is_key() { 0x17 } else { 0x27 },
+            (pts - dts) as u32,
+        );
+        let data = [&[1], &wait.to_be_bytes()[1..], packet.data().unwrap()].concat();
+        all.push(((dts - first) as u32, kind, data));
+    }
+    flash(&all)
+}
+
+/// Flash can hold codecs that came after it, which neither our FFmpeg nor what we ask of Windows covers.
+fn film_with_vp9() -> Vec<u8> {
+    let begin = b"vp09\x01\x00\x00\x00\x00\x0a\x80\x01\x01\x01\x00\x00".to_vec();
+    flash(&[
+        (0, 0x90, begin),
+        (0, 0x91, b"vp09\x00\x00\x00\x82\x49\x83\x42".to_vec()),
+    ])
 }
 
 struct File(PathBuf);
@@ -162,7 +190,10 @@ fn an_old_film_is_ffmpegs_whatever_its_name() {
     assert!(header_route(&film.input()));
     assert!(header_route(&packed("old/red.flv", red_film())));
     assert!(header_route(&packed("red.mp4", red_film())));
-    assert!(header_route(&packed("new.flv", film_with_h264())));
+    assert!(header_route(&packed(
+        "new.flv",
+        film_with_h264("frame_index.mp4")
+    )));
     // Nor once it has been looked at, which comes first in the app.
     super::identify::identify_once(&film.0, None);
     assert!(header_route(&film.input()));
@@ -200,14 +231,107 @@ fn a_flash_film_has_a_poster_and_plays() {
     }
 }
 
-/// Our FFmpeg for Windows has no H.264. Somebody with a newer film gets that in words, and not "Decoder not found".
+/// `frame_index.mp4` has 30 pictures in a second, each a grey of its own: the one numbered `n` is 16 + 8 `n`. Only the first is a key picture.
 #[test]
-fn a_newer_flash_film_says_why_it_doesnt_play() {
-    if ffmpeg_next::decoder::find(ffmpeg_next::codec::Id::H264).is_some() {
-        return;
+fn a_flash_film_with_h264_plays_and_every_picture_is_the_right_one() {
+    let number = |grey: u8| (f64::from(grey) - 16.0) / 8.0;
+    let input = packed("new.flv", film_with_h264("frame_index.mp4"));
+    let events = played(input.clone());
+    let mut frames = Vec::new();
+    for event in &events {
+        if let VideoProducerEvent::Frame(f) = event {
+            assert_eq!((f.width, f.height), (64, 48));
+            frames.push((f.pts.as_millis() as i64, number(f.pixels[0])));
+        }
     }
-    let says = "Blaze can't play Flash videos with H.264 on Windows yet.";
-    let input = packed("new.flv", film_with_h264());
+    assert_eq!(frames.len(), 30, "{events:?}");
+    for (n, (at, grey)) in frames.iter().enumerate() {
+        assert!((at - n as i64 * 1000 / 30).abs() <= 1, "{n} at {at} ms");
+        assert!((grey - n as f64).abs() < 0.5, "{n} is {grey}");
+    }
+    let end = events.last();
+    assert!(
+        matches!(end, Some(VideoProducerEvent::EndOfStream { .. })),
+        "{end:?}"
+    );
+    // Copy Frame, in any order.
+    for n in [15, 29, 2] {
+        let at = std::time::Duration::from_millis(n * 1000 / 30 + 5);
+        let one = super::frame_at::ff_decode_frame_at(&input, at, &AtomicBool::new(false));
+        let grey = number(one.unwrap().pixels[0]);
+        assert!((grey - n as f64).abs() < 0.5, "{n} is {grey}");
+    }
+}
+
+/// The time line, while it plays and after the end: the picture is the one of that time.
+#[test]
+fn a_flash_film_with_h264_goes_where_the_time_line_says() {
+    let input = packed("new.flv", film_with_h264("frame_index.mp4"));
+    let ((events, all), (msgs, from_us)) = (channel(), channel());
+    std::thread::spawn(move || {
+        let options = crate::VideoProducerOptions::default();
+        let (id, first) = (VideoSessionId(1), SeekGeneration::FIRST);
+        run_ff_video_producer(
+            &input,
+            None,
+            id,
+            first,
+            events,
+            from_us,
+            Default::default(),
+            options,
+        );
+    });
+    let mut now = SeekGeneration::FIRST;
+    for n in [20, 3, 29, 0, 11] {
+        now = now.next();
+        msgs.send(VideoProducerMsg::SeekTo {
+            target: std::time::Duration::from_millis(n * 1000 / 30),
+            generation: now,
+            preview_window: Default::default(),
+        })
+        .unwrap();
+        // So many that the film is over when the next one comes.
+        for _ in 0..if n == 20 { 15 } else { 2 } {
+            msgs.send(VideoProducerMsg::Credit).unwrap();
+        }
+        let frame = loop {
+            match all.recv_timeout(std::time::Duration::from_secs(20)) {
+                Ok(VideoProducerEvent::Frame(f)) if f.seek_generation == now => break f,
+                Ok(VideoProducerEvent::Failed { error, .. }) => panic!("{error}"),
+                Ok(_) => {}
+                Err(e) => panic!("{n}: {e}"),
+            }
+        };
+        let grey = (f64::from(frame.pixels[0]) - 16.0) / 8.0;
+        assert!((grey - n as f64).abs() < 0.5, "{n} is {grey}");
+    }
+}
+
+/// The size, the edge that's cut off and the colors are those of Windows' own player for the same film.
+#[test]
+fn a_flash_film_with_h264_looks_as_it_does_in_an_mp4() {
+    for name in ["black_then_color.mp4", "multitrack.mp4", "two-track.m2ts"] {
+        let never = AtomicBool::new(false);
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video");
+        let Ok(mp4) = crate::mf_poster::decode_video_poster(&path.join(name), None, &never) else {
+            panic!("{name}");
+        };
+        let input = packed("new.flv", film_with_h264(name));
+        let flash = ff_decode_video_poster(&input, None, &never).unwrap();
+        assert_eq!((flash.width, flash.height), (mp4.width, mp4.height));
+        let off = flash.pixels.iter().zip(&mp4.pixels);
+        let off = off.map(|(a, b)| a.abs_diff(*b)).max();
+        eprintln!("{name}: {} x {}, {off:?} off", mp4.width, mp4.height);
+        assert!(off.unwrap() <= 6, "{name}: {off:?}");
+    }
+}
+
+/// Our FFmpeg for Windows doesn't have every decoder. Somebody with such a film gets that in words, and not "Decoder not found".
+#[test]
+fn a_flash_film_that_nothing_decodes_says_so() {
+    let says = "Blaze can't play Flash videos with VP9 on Windows yet.";
+    let input = packed("new.flv", film_with_vp9());
     let poster = ff_decode_video_poster(&input, None, &AtomicBool::new(false));
     let Err(crate::DecodeError::Corrupt(why)) = poster else {
         panic!("it can't be decoded");

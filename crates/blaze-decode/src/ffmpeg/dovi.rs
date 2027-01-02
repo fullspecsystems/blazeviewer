@@ -217,6 +217,7 @@ pub(super) fn uhd_stream(
 
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub(super) mod layer {
+    use super::super::picture_decoder::PictureDecoder;
     use super::super::{convert::FrameConverter, hw, probe::VideoFacts};
     use blaze_color::dovi::{Enhancement, Picture};
     use ffmpeg_next as ff;
@@ -241,7 +242,7 @@ pub(super) mod layer {
         /// from the primary decoder. Stop decoding empty secondary pictures.
         minimal: bool,
         pub delayed: VecDeque<ff::Packet>,
-        decoder: ff::decoder::Video,
+        decoder: PictureDecoder,
         _hw: Option<hw::HwSession>,
         conv: FrameConverter,
         frames: VecDeque<ff::frame::Video>,
@@ -288,7 +289,7 @@ pub(super) mod layer {
             } else {
                 hw::software_threads(&mut c);
             }
-            let decoder = c.decoder().video().ok()?;
+            let decoder = PictureDecoder::ffmpeg(c.decoder().video().ok()?);
             let conv = FrameConverter::new((1920, 1080), (1920, 1080), 0, &decoder, true, true);
             Some(Self {
                 index,

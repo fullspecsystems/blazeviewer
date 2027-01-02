@@ -199,8 +199,9 @@ animation route. The Mac keeps automatic decoder selection. See the
 
 **Old films on Windows** (tasks #456 and #458). Flash and RealMedia go to FFmpeg, as Media Foundation can't even open them: by what
 the header says (`probe::is_old_film`), not by the name, so an MP4 called `.flv` stays with Media Foundation, and RealVideo in a Matroska file
-goes to FFmpeg. The small FFmpeg has no H.264, so a newer `.flv` ends in the sentence of `probe::why_no_decoder`, in the player and on the
-card. `OLD_FILMS=<folder>` with the ignored test `old_films_of_a_folder` of the shared core goes through real files.
+goes to FFmpeg. The small FFmpeg has no H.264, which most `.flv` files since 2008 hold, so there `PictureDecoder` gives FFmpeg's packets to Windows' own
+decoder (`ffmpeg/windows_h264.rs`). Size, pixel shape and colors then come from the stream's own header (`vui::h264_facts`), as FFmpeg would take
+them from its decoder. What neither decodes ends in the sentence of `probe::why_no_decoder`, in the player and on the card. `OLD_FILMS=<folder>` with the ignored test `old_films_of_a_folder` of the shared core goes through real files.
 
 D3D11VA reads every 4K frame back
 synchronously (~15 ms p50 at 4K, HDR10 alone), so the 5090 box decodes FEL in software slightly faster (frame threads, 14.5 ms p50); both

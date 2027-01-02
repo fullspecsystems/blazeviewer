@@ -106,8 +106,9 @@ changes the script applies to that tree's `ports\ffmpeg` on every run:
   needing `--enable-gpl`, `--enable-nonfree` or `--enable-version3`; macOS and Linux already ship
   them. Measured on ARM64 MSVC: avcodec 2.55 → 3.61 MB, avformat 619 → 656 KB, about +374 KB
   compressed. The list is the block for these tasks in `scripts/setup-libheif.ps1`. FFmpeg's H.264
-  decoder is not in it, so Windows can't play an `.flv` with H.264 yet. Flash Screen Video is not in
-  it either, as it needs zlib, which this build leaves out.
+  decoder is not in it: an `.flv` with H.264 is taken apart by FFmpeg and decoded by Windows
+  (`ffmpeg/windows_h264.rs`). Flash Screen Video is not in it either, as it needs zlib, which this
+  build leaves out.
 
 Shipped beside the exe: the import closure of `blazeviewer.exe`, which `release-windows.ps1`
 computes with dumpbin rather than a fixed list. Measured on x64 at 8.1.3 (2026-11-13):
