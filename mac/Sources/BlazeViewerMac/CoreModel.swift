@@ -6410,6 +6410,9 @@ final class CoreModel {
     /// keeps the mask that way if SwiftUI re-adds `.titled` mid-mode.
     @ObservationIgnored private var borderlessOK = false
 
+    /// Keeps the title in sight outside the quick full screen (task #463).
+    @ObservationIgnored private let titleLock = TitleLock()
+
     /// Window classes already patched keyable (once per class, app lifetime).
     private static var keyablePatched: Set<String> = []
 
@@ -6486,11 +6489,16 @@ final class CoreModel {
             log("chrome: titlebarAppearsTransparent ← \(wantTransparent)")
             window.titlebarAppearsTransparent = wantTransparent
         }
-        let vis: NSWindow.TitleVisibility = fs ? .hidden : .visible
+        // Hidden only where there's a title bar to hide it from. Everywhere else a watch keeps it in sight, so that nobody
+        // can hide it for a frame (`TitleLock`, task #463).
+        titleLock.mayHide = TitleLock.wantsHidden(quickFullScreen: fs, titled: window.styleMask.contains(.titled))
+        titleLock.adopt(window)
+        let vis: NSWindow.TitleVisibility = titleLock.mayHide ? .hidden : .visible
         if window.titleVisibility != vis {
-            log("chrome: titleVisibility ← \(fs ? "hidden" : "visible")")
+            log("chrome: titleVisibility ← \(titleLock.mayHide ? "hidden" : "visible")")
             window.titleVisibility = vis
         }
+        titleLock.report()
         let sep: NSTitlebarSeparatorStyle = (fs || glass) ? .none : .automatic
         if window.titlebarSeparatorStyle != sep {
             log("chrome: titlebarSeparatorStyle ← \((fs || glass) ? "none" : "automatic")")
