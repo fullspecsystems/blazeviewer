@@ -15,6 +15,8 @@ pub struct Looks {
     pub struck: bool,
     pub code: bool,
     pub hidden: bool,
+    pub raised: bool,
+    pub lowered: bool,
 }
 
 impl Looks {
@@ -25,6 +27,8 @@ impl Looks {
             struck: self.struck || other.struck,
             code: self.code || other.code,
             hidden: self.hidden || other.hidden,
+            raised: self.raised || other.raised,
+            lowered: self.lowered || other.lowered,
         }
     }
 
@@ -50,6 +54,10 @@ impl Looks {
                     looks.code |= says(&["monospace", "courier", "consolas", "monaco"])
                 }
                 "display" => looks.hidden |= says(&["none"]),
+                "vertical-align" | "font-variant-position" => {
+                    looks.raised |= value.contains("super");
+                    looks.lowered |= value.trim_start().starts_with("sub");
+                }
                 "font" => {
                     let all: Vec<&str> = words.collect();
                     let has = |one: &[&str]| one.iter().any(|w| all.contains(w));

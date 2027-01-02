@@ -461,6 +461,7 @@ impl AppCore {
             toast_native: None,
             toast_seq: 0,
             nav_tip: Default::default(),
+            page_from_its_end: false,
             passing: Default::default(),
             ends: Default::default(),
             slides: Default::default(),
@@ -1076,6 +1077,7 @@ impl AppCore {
                     // While Browse has the keys, nothing meant for a row there reaches the photo.
                     _ if self.browse_key(key, mods, repeat) => {}
                     _ if self.text_key(key, mods) => {}
+                    _ if self.pdf_page_key(key, mods, repeat) => {}
                     // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick, Enter =
                     // Export…) comes first.
                     _ if self.export_key(key, mods, repeat, res) => {}
@@ -1897,7 +1899,9 @@ impl AppCore {
             );
             let due = timing::elapsed_since(self.last_present, now, interval);
             if past_delay && caught_up && due {
-                self.take_step(dir, Step::Held);
+                if !self.held_page_key_is_at_the_end(dir) {
+                    self.take_step(dir, Step::Held);
+                }
             } else if !caught_up {
                 self.try_present_target();
             }

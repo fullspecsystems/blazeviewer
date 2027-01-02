@@ -21,6 +21,8 @@ struct MarkdownBlocks: Decodable {
         var words: [Run]
         var rows: [[[Run]]]
         var sides: [Int]
+        /// Only at the end of a book's page.
+        var ways: BookWays.What?
     }
 
     var blocks: [Block]
@@ -62,6 +64,11 @@ struct MarkdownPage: NSViewRepresentable {
     private(set) var pictures: [MarkdownPicture] = []
     private var folder = ""
     private var loading: Task<Void, Never>?
+    /// Another number for each page, and each time that somebody leaves it.
+    private var round = 0
+    /// The arrows at the end of a book's page, and the letter whose room they have.
+    private(set) var ways: BookWays?
+    private var waysAt: Int?
     /// The page isn't on the screen.
     private var away = false
     private var setting: Task<Void, Never>?
@@ -123,6 +130,7 @@ struct MarkdownPage: NSViewRepresentable {
             text.textContainerInset = NSSize(width: side, height: 20)
             fitPictures()
         }
+        placeWays()
         setTheRest()
     }
 
@@ -150,6 +158,7 @@ struct MarkdownPage: NSViewRepresentable {
         }
         // What's above the screen has another height now.
         if first < min(next, onTop) { keepingPlace {} }
+        if next >= count { placeWays() }
         return next < count
     }
 
@@ -179,6 +188,10 @@ struct MarkdownPage: NSViewRepresentable {
             let page = MarkdownSetter(look).set(blocks)
             (anchors, starts) = (page.anchors, page.starts)
             settles = true
+            // The old page's pictures go before its text does: their places mean nothing in the new one, and laying it out looks them up.
+            // What was found in it, too.
+            stopLoading()
+            (pictures, found, at) = ([], [], nil)
             text.textStorage?.setAttributedString(page.text)
             settles = false
             text.selectedTextAttributes = [.backgroundColor: look.selection]
@@ -187,6 +200,7 @@ struct MarkdownPage: NSViewRepresentable {
             scroll.verticalScroller?.knobStyle = look.background.brightnessComponent < 0.5 ? .light : .dark
             needsLayout = true
             layoutSubtreeIfNeeded()
+            showWays(page)
             keepingPlace {}
             // In a book somebody comes to a page from another one.
             if !same {
@@ -207,6 +221,42 @@ struct MarkdownPage: NSViewRepresentable {
         setTheRest()
         let moves = core.text_page_moves()
         for i in stride(from: 0, to: moves.count - 1, by: 2) { move(moves[i], CGFloat(moves[i + 1])) }
+    }
+
+    // MARK: The end of a book's page
+
+    private func showWays(_ page: MarkdownSetter.Page) {
+        waysAt = page.ways?.at
+        guard let what = page.ways?.what, let look else {
+            ways?.removeFromSuperview()
+            ways = nil
+            return
+        }
+        let ways = self.ways ?? BookWays()
+        if self.ways == nil {
+            ways.turn = { [weak self] on in
+                _ = self?.source.core.book_turn(on)
+                self?.source.kick()
+            }
+            text.addSubview(ways)
+            self.ways = ways
+        }
+        ways.show(what, ink: look.foreground)
+        placeWays()
+    }
+
+    /// Where its letter is. That's known once everything above it is laid out, and until then it isn't there.
+    private func placeWays() {
+        guard let ways, let waysAt, let manager = text.layoutManager, let count = text.textStorage?.length, waysAt < count else { return }
+        let done = manager.firstUnlaidCharacterIndex() >= count
+        if ways.isHidden == done { ways.isHidden = !done }
+        guard done else { return }
+        let glyphs = manager.glyphRange(forCharacterRange: NSRange(location: waysAt, length: 1), actualCharacterRange: nil)
+        let line = manager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        let wide = min(520, text.bounds.width - 2 * text.textContainerInset.width)
+        let place = CGRect(
+            x: ((text.bounds.width - wide) / 2).rounded(), y: (line.maxY + text.textContainerInset.height - BookWays.height).rounded(), width: wide, height: BookWays.height)
+        if ways.frame != place { ways.frame = place }
     }
 
     // MARK: Moving
@@ -241,7 +291,10 @@ struct MarkdownPage: NSViewRepresentable {
 
     private func scroll(to y: CGFloat) {
         // Below the part that's set, its height is a guess. The end has to be known for the End key.
-        if y > text.frame.height - 2 * scroll.frame.height, let box = text.textContainer { text.layoutManager?.ensureLayout(for: box) }
+        if y > text.frame.height - 2 * scroll.frame.height, let box = text.textContainer {
+            text.layoutManager?.ensureLayout(for: box)
+            placeWays()
+        }
         let last = max(text.frame.height - scroll.frame.height, 0)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(y, 0), last)))
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -334,9 +387,15 @@ struct MarkdownPage: NSViewRepresentable {
 
     // MARK: Pictures beside the file
 
-    private func loadPictures(_ all: [(range: NSRange, link: String)]) {
+    /// What's being loaded is for nobody any more, whoever still holds it.
+    private func stopLoading() {
         loading?.cancel()
         loading = nil
+        round += 1
+    }
+
+    private func loadPictures(_ all: [(range: NSRange, link: String)]) {
+        stopLoading()
         folder = source.core.text_page_folder().toString()
         // Most links to pictures lead to a server, and there's nothing to load for those.
         pictures = all.lazy.filter { !$0.link.contains("://") }.prefix(5000).compactMap {
@@ -348,8 +407,7 @@ struct MarkdownPage: NSViewRepresentable {
 
     /// Another file is on the screen, or this one's source. Nothing more is read for the page, and its pictures go. They come back with it.
     private func leave() {
-        loading?.cancel()
-        loading = nil
+        stopLoading()
         for n in pictures.indices { drop(n) }
         away = true
     }
@@ -360,12 +418,13 @@ struct MarkdownPage: NSViewRepresentable {
         let sight = scroll.contentView.bounds
         let bottom = text.characterIndexForInsertion(at: NSPoint(x: bounds.width, y: sight.maxY))
         let screen = topLetter..<max(bottom, topLetter + 1)
-        guard let n = MarkdownPicture.next(pictures, screen) else { return }
+        // Asking where a letter is can lay out the text, which scrolls, which comes here: one is loading by now then.
+        guard loading == nil, let n = MarkdownPicture.next(pictures, screen) else { return }
         let was = pictures[n].state
         pictures[n].state = .asked
         let path = pictures[n].path
         let file = URL(filePath: path, directoryHint: .notDirectory)
-        loading = Task { [weak self, folder] in
+        loading = Task { [weak self, folder, round] in
             var image: CGImage?
             if path.hasPrefix("book:") {
                 // The core takes it out of the book on a worker.
@@ -380,7 +439,7 @@ struct MarkdownPage: NSViewRepresentable {
             }
             guard let self else { return }
             // Somebody has left the page meanwhile.
-            if Task.isCancelled { return putBack(n, path, was) }
+            if Task.isCancelled || round != self.round { return putBack(n, path, was) }
             loading = nil
             if let image { put(image, n) }
             MarkdownPicture.tooMany(pictures, screen).forEach(drop)
@@ -451,7 +510,10 @@ struct MarkdownPage: NSViewRepresentable {
     }
 
     private func attachment(_ n: Int) -> NSTextAttachment? {
-        text.textStorage?.attribute(.attachment, at: pictures[n].range.location, effectiveRange: nil) as? NSTextAttachment
+        let at = pictures[n].range.location
+        // Asked for a place past the end, this raises an exception and ends Blaze.
+        guard let storage = text.textStorage, at < storage.length else { return nil }
+        return storage.attribute(.attachment, at: at, effectiveRange: nil) as? NSTextAttachment
     }
 
     /// The column has another width.

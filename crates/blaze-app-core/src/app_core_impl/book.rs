@@ -10,15 +10,18 @@ use super::*;
 use crate::book::html::Place as Spot;
 use crate::book::shelf::{Came, Shelf};
 use crate::book::{Book, Trouble, INSIDE};
-use crate::text_file::markdown::{Block, Kind, Leads, Page, Run};
+use crate::text_file::markdown::{Block, Kind, Leads, Page, Ways};
 use crate::text_file::session::{Input, Session};
 use crate::text_file::view::View;
 
-/// The links at the end of a page. No file of a book is called that, as its name would come without `#`.
-const NEXT: &str = "book:next";
-const BACK: &str = "book:back";
+/// What a host asks for when somebody clicks one of the arrows at the end of a page. No file of a book is called that, as its name would come without `#`.
+pub const NEXT: &str = "book:next";
+pub const BACK: &str = "book:back";
 /// All pictures of a page that are kept.
 const MOST_IN_ALL: usize = 128 << 20;
+/// Parts with nothing in them that are gone past for one press, and how long that may take.
+const MOST_PASSED: usize = 100;
+const LONGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Where a page begins when it comes up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -58,6 +61,9 @@ struct Asks {
     answer: Receiver<Result<Came, Trouble>>,
     part: usize,
     to: To,
+    /// Since when somebody waits, and how many parts with nothing in them were gone past.
+    since: Instant,
+    passed: usize,
 }
 
 /// A picture's link, and its bytes if it can be read.
@@ -126,33 +132,33 @@ impl Reading {
         (back, next)
     }
 
-    /// The page with a line at its end that leads on, for whoever reads with a mouse.
+    /// The name that the contents have for the part that's on the screen, and nothing for one that they leave out.
+    fn title(&self) -> String {
+        let lines = self.book.iter().flat_map(|b| &b.contents);
+        let here = lines.filter(|l| l.part == Some(self.part));
+        let title = here.map(|l| l.title.trim()).find(|t| !t.is_empty());
+        title.unwrap_or_default().to_string()
+    }
+
+    /// The page with the ways on at its end, for whoever reads with a mouse.
     fn with_ways_on(&self, page: &Arc<Page>) -> Arc<Page> {
         let (back, next) = self.ways_on();
         if !back && !next {
             return Arc::clone(page);
         }
-        let run = |text: &str, link: &str| Run {
-            text: text.into(),
-            link: link.into(),
-            ..Run::default()
-        };
-        let mut line = Vec::new();
-        if back {
-            line.extend([run("‹ Back", BACK), run("   ", "")]);
-        }
-        line.extend(self.says().map(|says| run(&says, "")));
-        if next {
-            line.extend([run("   ", ""), run("Next ›", NEXT)]);
-        }
-        let block = |kind, words| Block {
-            kind,
-            words,
-            ..Block::default()
+        let ways = Ways {
+            title: self.title(),
+            part: self.part + 1,
+            parts: self.book.as_ref().map_or(1, |b| b.parts.len()),
+            back,
+            next,
         };
         let mut page = Page::clone(page);
-        page.blocks.push(block(Kind::Rule, Vec::new()));
-        page.blocks.push(block(Kind::Paragraph, line));
+        page.blocks.push(Block {
+            kind: Kind::Ways,
+            ways: Some(ways),
+            ..Block::default()
+        });
         Arc::new(page)
     }
 }
@@ -360,6 +366,10 @@ impl AppCore {
     }
 
     fn ask_for_part(&mut self, part: usize, to: To) {
+        self.go_past_to(part, to, (self.now, 0));
+    }
+
+    fn go_past_to(&mut self, part: usize, to: To, (since, passed): (Instant, usize)) {
         let readers = self.text_view.readers.clone();
         let item = self.open_text().map(|o| o.item);
         let now = self.now;
@@ -384,6 +394,8 @@ impl AppCore {
             answer,
             part,
             to,
+            since,
+            passed,
         });
         self.effects.push(contract::CoreEffect::SetWake(Some(now)));
     }
@@ -428,7 +440,7 @@ impl AppCore {
         let Some(asked) = reading.asks.take() else {
             return;
         };
-        let came = match came {
+        let mut came = match came {
             Ok(came) => came,
             Err(why) => {
                 reading.trouble = Some(why);
@@ -436,18 +448,30 @@ impl AppCore {
                 return self.emit_panels_changed();
             }
         };
-        if let Some(book) = came.book {
+        if let Some(book) = came.book.take() {
             reading.book = Some(Arc::new(book));
         }
         let parts = reading.book.as_ref().map_or(0, |b| b.parts.len());
-        // A part without a word or a picture in it is gone past, in the direction that somebody is going.
+        // A part without a word or a picture in it is gone past, in the direction that somebody is going. But not for long: a book can have thousands of them.
+        let waited = self.now.saturating_duration_since(asked.since);
+        let enough = asked.passed >= MOST_PASSED || waited > LONGEST_WAIT;
+        let Some(reading) = self.reading_mut() else {
+            return;
+        };
+        if came.pages.is_empty() && enough {
+            let note = crate::book::shelf::note("There's nothing to show in this part.");
+            came.pages = note.pages.into_iter().map(Arc::new).collect();
+        }
         if came.pages.is_empty() {
             let next = match asked.to {
                 To::End => asked.part.checked_sub(1),
                 _ => Some(asked.part + 1).filter(|n| *n < parts),
             };
             match next {
-                Some(next) => return self.ask_for_part(next, asked.to),
+                Some(next) => {
+                    let so_far = (asked.since, asked.passed + 1);
+                    return self.go_past_to(next, asked.to, so_far);
+                }
                 None if reading.pages.is_empty() => reading.trouble = Some(Trouble::Damaged),
                 // There was only nothing on that side, and the line at the page's end doesn't lead there any more.
                 None => {

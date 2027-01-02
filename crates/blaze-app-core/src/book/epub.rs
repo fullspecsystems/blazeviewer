@@ -9,8 +9,8 @@ use quick_xml::Reader;
 
 use super::html::{self, Chapter, Links};
 use super::style::Styles;
+use super::{as_a_title, INSIDE, MOST_IN_A_NAME, MOST_IN_A_PART, MOST_LINES, MOST_PARTS};
 use super::{decode, resolve, Book, Container, Got, Line, Names, Trouble, Volume};
-use super::{INSIDE, MOST_IN_A_PART, MOST_LINES, MOST_PARTS};
 use crate::text_file::markdown;
 
 /// `container.xml` and `encryption.xml`.
@@ -38,6 +38,7 @@ impl<R: Read + Seek> Zipped<R> {
 impl<R: Read + Seek> Container for Zipped<R> {
     fn names(&self) -> Vec<String> {
         let names = self.0.file_names().flatten();
+        let names = names.filter(|name| name.len() <= MOST_IN_A_NAME);
         names.map(|name| name.into_owned()).collect()
     }
 
@@ -409,10 +410,9 @@ impl<C: Container> Epub<C> {
     fn line(&self, from: &str, title: &str, link: Option<&str>, level: usize) -> Line {
         let to = link.and_then(|link| resolve(from, link));
         let part = to.as_ref().and_then(|(name, _)| self.part_of(name));
-        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         Line {
             level: level.min(20) as u8,
-            title: title[..title.floor_char_boundary(500.min(title.len()))].to_string(),
+            title: as_a_title(title),
             part,
             name: to.map(|(_, name)| name).unwrap_or_default(),
         }
@@ -460,7 +460,7 @@ impl<C: Container> Epub<C> {
                 },
                 Token::String(text) => {
                     if let Some((title, _)) = item.as_mut().filter(|i| i.0.len() < 2000) {
-                        title.push_str(&String::from_utf8_lossy(&text));
+                        title.push_str(&String::from_utf8_lossy(&text[..text.len().min(4000)]));
                     }
                 }
                 Token::EndTag(tag) if inside => match &tag.name[..] {
@@ -495,10 +495,11 @@ impl<C: Container> Epub<C> {
                 }
                 _ => {}
             },
+            // One of some megabytes would be tidied again for each line that has it.
             Event::Text(text) if words && title.len() < 2000 => {
-                title.push_str(&text);
+                title.push_str(&text[..text.floor_char_boundary(4000.min(text.len()))]);
             }
-            Event::GeneralRef(name) if words => {
+            Event::GeneralRef(name) if words && title.len() < 2000 => {
                 title.push_str(&plain_signs(&format!("&{};", &*name)));
             }
             Event::End(tag) => match &*tag.local_name().as_ref().to_ascii_lowercase() {
@@ -543,7 +544,9 @@ impl<C: Container + Send> Volume for Epub<C> {
             epub: self,
             name: &name,
         };
-        Some((html::chapter(&text, strict, styles, &here), got.cut))
+        let chapter = html::chapter(&text, strict, styles, &here);
+        let more = got.cut || chapter.more;
+        Some((chapter, more))
     }
 
     fn picture(&mut self, word: &str, most: usize) -> Option<Vec<u8>> {

@@ -182,7 +182,7 @@ impl VideoContainer {
     }
 
     /// Whether a file in this container may hold only sound (audio plan §4): those are
-    /// identified on the restricted input before any video work. MPEG, AVCHD and Flash are left as
+    /// identified on the restricted input before any video work. MPEG and AVCHD are left as
     /// videos: their streams show only as packets arrive, so a header can't prove sound only.
     pub fn ambiguous(self) -> bool {
         match self {
@@ -193,8 +193,9 @@ impl VideoContainer {
             | VideoContainer::Wmv
             | VideoContainer::Avi
             | VideoContainer::ThreeGp
+            | VideoContainer::Flash
             | VideoContainer::Real => true,
-            VideoContainer::Mpeg | VideoContainer::Avchd | VideoContainer::Flash => false,
+            VideoContainer::Mpeg | VideoContainer::Avchd => false,
         }
     }
 
@@ -417,6 +418,7 @@ pub(crate) fn identified_audio_at(
             VideoContainer::Mkv | VideoContainer::Webm => crate::audio::AudioContainer::Matroska,
             VideoContainer::Wmv => crate::audio::AudioContainer::Wma,
             VideoContainer::Real => crate::audio::AudioContainer::Real,
+            VideoContainer::Flash => crate::audio::AudioContainer::Flash,
             // An AVI holding only sound is a RIFF file, as a WAV is.
             VideoContainer::Avi => crate::audio::AudioContainer::Wav,
             _ => crate::audio::AudioContainer::Mp4,

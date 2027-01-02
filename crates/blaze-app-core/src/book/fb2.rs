@@ -8,7 +8,8 @@ use quick_xml::events::{BytesStart, Event};
 use super::epub::{attribute, local, plain_signs, walk};
 use super::html::{self, Chapter, Links};
 use super::style::Styles;
-use super::{Book, Line, Trouble, Volume, INSIDE, MOST_LINES, MOST_PARTS};
+use super::{as_a_title, Book, Line, Trouble, Volume, INSIDE, MOST_LINES, MOST_PARTS};
+use super::{MOST_IN_A_NAME, MOST_IN_A_TITLE};
 use crate::text_file::markdown;
 
 /// A larger file isn't read.
@@ -55,7 +56,9 @@ impl Volume for Fb2 {
 
     fn chapter(&mut self, part: usize) -> Option<(Chapter, bool)> {
         let html = self.parts.get(part)?;
-        Some((html::chapter(html, true, Styles::default(), self), false))
+        let chapter = html::chapter(html, true, Styles::default(), self);
+        let more = chapter.more;
+        Some((chapter, more))
     }
 
     fn picture(&mut self, word: &str, most: usize) -> Option<Vec<u8>> {
@@ -196,7 +199,9 @@ impl Maker {
     }
 
     fn begins_in_a_body(&mut self, name: &str, tag: &BytesStart, empty: bool) {
-        let mut id = attribute(tag, "id").unwrap_or_default();
+        // Each line of the contents has the name of its section, and a file can have one of a megabyte.
+        let short = |id: &String| id.len() <= MOST_IN_A_NAME;
+        let mut id = attribute(tag, "id").filter(short).unwrap_or_default();
         if name == "section" {
             self.depth += usize::from(!empty);
             // Notes are short, and there can be thousands.
@@ -236,7 +241,9 @@ impl Maker {
             "subtitle" => format!("<p{place}><b>"),
             "a" => {
                 let to = attribute(tag, "href").unwrap_or_default();
-                format!("<a{place} href=\"{}\">", escaped(&to))
+                let note = attribute(tag, "type").is_some_and(|t| t == "note");
+                let what = if note { " role=\"doc-noteref\"" } else { "" };
+                format!("<a{place}{what} href=\"{}\">", escaped(&to))
             }
             "image" => {
                 let from = attribute(tag, "href").unwrap_or_default();
@@ -289,8 +296,14 @@ impl Maker {
         if let Some((_, letters)) = &mut self.picture {
             letters.extend(words.bytes().filter(|b| !b.is_ascii_whitespace()));
         } else if self.body {
-            if let Some(title) = &mut self.title {
-                title.push_str(words);
+            if let Some(title) = self
+                .title
+                .as_mut()
+                .filter(|t| t.len() < 4 * MOST_IN_A_TITLE)
+            {
+                title.push_str(
+                    &words[..words.floor_char_boundary(4 * MOST_IN_A_TITLE.min(words.len()))],
+                );
             }
             let words = escaped(words);
             self.html().push_str(&words);
@@ -313,7 +326,7 @@ impl Maker {
         let Some(title) = self.title.take() else {
             return;
         };
-        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = as_a_title(&title);
         // Each note has its number as a title, and the contents don't name those.
         let counts = !self.notes || self.depth == 0;
         let lines = &mut self.fb2.book.contents;
@@ -342,11 +355,11 @@ impl Maker {
     fn done(mut self) -> Fb2 {
         let fb2 = &mut self.fb2;
         let book = &mut fb2.book;
-        let tidy = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let tidy = |s: &str| as_a_title(s);
         (book.title, book.language) = (tidy(&book.title), tidy(&book.language));
         let authors = self.authors.iter().map(|a| tidy(a));
-        let authors: Vec<_> = authors.filter(|a| !a.is_empty()).collect();
-        book.author = authors.join(", ");
+        let authors: Vec<_> = authors.filter(|a| !a.is_empty()).take(50).collect();
+        book.author = as_a_title(&authors.join(", "));
         book.format = "FictionBook 2".into();
         // Its cover isn't in the text, so it comes before that.
         book.cover = (book.cover.take()).filter(|c| fb2.pictures.contains_key(c));

@@ -9,6 +9,7 @@ use egui::{pos2, Pos2, Rect};
 use super::pictures::Pictures;
 use super::roll::Heights;
 use super::sheet::{Letters, Piece, Shape, Sheet, PICTURE};
+use super::ways::{self, Placed};
 use super::Spot;
 
 /// The size of each heading, in the size of the page's letters.
@@ -88,7 +89,7 @@ impl Look {
                 let px = self.em(0.95);
                 (px, if head { 600 } else { 400 }, 1.4 * px)
             }
-            Shape::Words | Shape::Rule => (self.size, 400, 1.52 * self.size),
+            Shape::Words | Shape::Rule | Shape::Ways => (self.size, 400, 1.52 * self.size),
         };
         Manner {
             weight,
@@ -118,6 +119,8 @@ pub struct Cell {
 #[derive(Clone, Debug)]
 pub struct Laid {
     pub cells: Vec<Cell>,
+    /// Only at the end of a book's page.
+    pub ways: Option<Placed>,
     /// Where its box begins and ends. Above and below it there's only space.
     pub top: f32,
     pub bottom: f32,
@@ -212,6 +215,7 @@ pub fn guesses(sheet: &Sheet, look: &Look) -> Vec<f32> {
         let longest = piece.cells.iter().map(|(a, b)| b - a).max().unwrap_or(0);
         let lines = match piece.shape {
             Shape::Row { .. } => 1.0,
+            Shape::Ways => ways::height(look) / of.line,
             _ => (longest as f32 * each / room).ceil().max(1.0),
         };
         lines * of.line + look.em(piece.above) + look.em(piece.below) + padding(piece, look).0
@@ -273,9 +277,14 @@ impl Set<'_> {
         let mut cells = Vec::new();
         let (pads, pad) = padding(piece, look);
         let inset = look.inset(piece);
-        let mut inner = 0f32;
+        let (mut inner, mut ends) = (0f32, None);
         match piece.shape {
             Shape::Rule => inner = look.em(0.3).max(1.0),
+            Shape::Ways => {
+                let what = sheet.ends.as_ref().map(|e| &e.what);
+                ends = what.map(|what| ways::place(what, look, self.font, top));
+                inner = ways::height(look);
+            }
             Shape::Row { table, .. } => {
                 let columns = self.columns(table);
                 for (cell, (x, width)) in piece.cells.iter().zip(columns.iter()) {
@@ -318,6 +327,7 @@ impl Set<'_> {
         let bottom = top + (inner + pads).ceil();
         Laid {
             cells,
+            ways: ends,
             top,
             bottom,
             height: bottom + look.em(piece.below) + below,
@@ -584,6 +594,7 @@ mod tests {
             },
         };
         let laid = Laid {
+            ways: None,
             // The second cell is empty, and the third one has an empty line.
             cells: vec![
                 cell(&[(0, 4), (4, 9)]),

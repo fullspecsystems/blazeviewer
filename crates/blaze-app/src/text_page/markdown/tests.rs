@@ -544,3 +544,70 @@ fn the_page_is_placed_again_without_ligatures() {
     let joins = |look: Look| look.manner(&sheet.pieces[0]).ligatures;
     assert_eq!((joins(with), joins(without)), (true, false));
 }
+
+/// A book's page, with the line at its end.
+fn of_a_book(part: usize, parts: usize, width: f32, height: f32) -> Option<Bench> {
+    use blaze_app_core::text_file::markdown::{Block, Kind, Ways};
+    let mut b = bench("# The Title\n\nSome words.", width, height)?;
+    let mut page = markdown::page("# The Title\n\nSome words.").unwrap();
+    page.blocks.push(Block {
+        kind: Kind::Ways,
+        ways: Some(Ways {
+            title: "The long way home".into(),
+            part,
+            parts,
+            back: part > 1,
+            next: part < parts,
+        }),
+        ..Block::default()
+    });
+    b.page.sheet = Sheet::of(&page);
+    b.page.roll = Roll::new(lay::guesses(&b.page.sheet, &b.page.look.unwrap()));
+    Some(b)
+}
+
+#[test]
+fn the_arrows_at_the_end_of_a_page_turn_it() {
+    use blaze_app_core::app_core_impl::book::{BACK, NEXT};
+    for (part, back, next) in [
+        (1, None, Some(NEXT)),
+        (2, Some(BACK), Some(NEXT)),
+        (3, Some(BACK), None),
+    ] {
+        let Some(mut b) = of_a_book(part, 3, 1600.0, 2000.0) else {
+            return;
+        };
+        let (_, y, laid) = b.seen().pop().unwrap();
+        let (look, placed) = (b.page.look.unwrap(), laid.ways.clone().unwrap());
+        let from = egui::vec2(look.page.left() + look.left, look.page.top() + y);
+        for (arrow, leads) in placed.middles().into_iter().zip([back, next]) {
+            let at = arrow + from;
+            b.page.press(&mut b.font, at, 1, false);
+            let got = b.page.release(&mut b.font, at);
+            assert_eq!(got.as_deref(), leads);
+            // A second click soon after it is another one, and no word is selected.
+            b.page.press(&mut b.font, at, 2, false);
+            assert_eq!(b.page.release(&mut b.font, at).as_deref(), leads);
+            b.page.hovers(&mut b.font, at, Instant::now());
+            assert_eq!(b.page.is_on_link(), leads.is_some());
+            b.page.left();
+        }
+        // None of it is in what's copied or found.
+        b.page.chosen = Some(((0, 0), (2, 0)));
+        assert_eq!(
+            b.page.copied().unwrap().trim_end(),
+            "The Title\nSome words."
+        );
+        b.page.look_for(&mut b.font, "home", How::default());
+        assert!(b.page.find.found.is_empty());
+        // A reader hears where somebody is, and has the arrows that lead somewhere.
+        let (parts, _) = b.page.spoken(&mut b.font).unwrap();
+        let lines: Vec<&str> = (parts.last().unwrap().lines.iter())
+            .map(|l| l.text.as_str())
+            .collect();
+        let mut want = vec![format!("The long way home, part {part} of 3")];
+        want.extend(back.map(|_| "Previous Part".to_string()));
+        want.extend(next.map(|_| "Next Part".to_string()));
+        assert_eq!(lines, want);
+    }
+}

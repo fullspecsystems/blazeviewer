@@ -3,14 +3,22 @@
 //!
 //! Nothing that's embedded is opened: a picture is only its place, and an object is the picture or the words that the program has left for it.
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use encoding_rs::Encoding;
 
 use super::markdown::{self, Page};
 use crate::book::html::{self, Links};
 use crate::book::style::Styles;
+use crate::book::MOST_IN_A_PART;
 
 /// Groups in groups. Deeper ones count as the one around them.
 const DEEP: usize = 500;
+/// A longer address isn't one. Each piece of text with a look of its own has all of it again.
+const LONGEST_LINK: usize = 2_000;
+/// Paragraphs and cells. A page with more isn't made, whatever is in them.
+const MOST_PIECES: usize = 200_000;
 
 /// `None`: it isn't RTF, or there's too much in it for one page.
 pub fn page(text: &str) -> Option<Page> {
@@ -20,13 +28,16 @@ pub fn page(text: &str) -> Option<Page> {
     }
     let mut reader = Reader::default();
     reader.read(text);
-    let html = reader.html();
-    let pages = html::chapter(&html, true, Styles::default(), &Outside).pages;
-    // A book's page is half as long as one may be. An empty document is an empty page.
-    if pages.len() > 2 {
+    if reader.full() {
         return None;
     }
-    let blocks = pages.into_iter().flat_map(|p| p.blocks).collect();
+    let html = reader.html();
+    let chapter = html::chapter(&html, true, Styles::default(), &Outside);
+    // A book's page is half as long as one may be. An empty document is an empty page.
+    if chapter.more || chapter.pages.len() > 2 {
+        return None;
+    }
+    let blocks = chapter.pages.into_iter().flat_map(|p| p.blocks).collect();
     Some(Page { blocks })
 }
 
@@ -67,7 +78,8 @@ struct Look {
     struck: bool,
     raised: bool,
     lowered: bool,
-    link: String,
+    /// Every group in this one has it, too.
+    link: Rc<str>,
 }
 
 #[derive(Clone, Debug)]
@@ -112,15 +124,20 @@ struct Reader {
     look: Look,
     /// Letters in the font's old code, and halves of ones that take two `\u`.
     bytes: Vec<u8>,
+    /// The last of them begins a letter that the next sign ends, as in Japanese.
+    half: bool,
     halves: Vec<u16>,
     passes: usize,
     usual: &'static Encoding,
-    fonts: Vec<(i32, &'static Encoding)>,
+    fonts: HashMap<i32, &'static Encoding>,
     /// The font or the style that's being told about.
     told: i32,
     name: String,
-    headings: Vec<(i32, usize)>,
+    headings: HashMap<i32, usize>,
     field: String,
+    /// How much HTML there is by now, and how many paragraphs and cells.
+    written: usize,
+    pieces: usize,
 }
 
 impl Default for Reader {
@@ -142,14 +159,17 @@ impl Default for Reader {
             words: String::new(),
             look: Look::default(),
             bytes: Vec::new(),
+            half: false,
             halves: Vec::new(),
             passes: 0,
             usual: encoding_rs::WINDOWS_1252,
-            fonts: Vec::new(),
+            fonts: HashMap::new(),
             told: 0,
             name: String::new(),
-            headings: Vec::new(),
+            headings: HashMap::new(),
             field: String::new(),
+            written: 0,
+            pieces: 0,
         }
     }
 }
@@ -268,10 +288,15 @@ impl Reader {
         &mut self.groups[last]
     }
 
+    /// More than a page has room for. A small file can ask for gigabytes.
+    fn full(&self) -> bool {
+        self.written > MOST_IN_A_PART || self.pieces > MOST_PIECES
+    }
+
     fn read(&mut self, text: &str) {
         let bytes = text.as_bytes();
         let mut at = 0;
-        while at < bytes.len() {
+        while at < bytes.len() && !self.full() {
             match bytes[at] {
                 b'{' => {
                     self.passes = 0;
@@ -411,8 +436,7 @@ impl Reader {
             }
             "fcharset" if to == To::Fonts => {
                 let encoding = number.and_then(of_charset).unwrap_or(self.usual);
-                let told = self.told;
-                self.fonts.push((told, encoding));
+                self.fonts.entry(self.told).or_insert(encoding);
             }
             "f" => match to {
                 To::Fonts => self.told = number.unwrap_or(0),
@@ -421,8 +445,8 @@ impl Reader {
             "s" => match to {
                 To::Styles => self.told = number.unwrap_or(0),
                 _ => {
-                    let style = self.headings.iter().find(|(s, _)| Some(*s) == number);
-                    self.now.heading = style.map_or(self.now.heading, |(_, level)| *level);
+                    let style = number.and_then(|n| self.headings.get(&n));
+                    self.now.heading = style.copied().unwrap_or(self.now.heading);
                 }
             },
             "outlinelevel" if to == To::Page => {
@@ -463,10 +487,12 @@ impl Reader {
                 self.flush();
                 let cell = std::mem::take(&mut self.now).html;
                 self.row.push(cell);
+                self.pieces += 1;
             }
             "row" | "nestrow" => {
                 let row = std::mem::take(&mut self.row);
                 if !row.is_empty() {
+                    self.pieces += 1;
                     self.blocks.push(Block::Row(row));
                 }
             }
@@ -494,7 +520,7 @@ impl Reader {
         let was = self.groups.pop().map_or(To::Page, |g| g.to);
         if was == To::Field && self.group().to != To::Field {
             let field = std::mem::take(&mut self.field);
-            self.group().look.link = address(&field);
+            self.group().look.link = address(&field).into();
         }
         // A font or a style without the sign that ends its name.
         if matches!(was, To::Fonts | To::Styles) {
@@ -510,14 +536,13 @@ impl Reader {
         let level = name.strip_prefix("heading ").and_then(|n| n.parse().ok());
         let level = level.or((name == "title").then_some(1));
         if let Some(level) = level.filter(|n| (1..=6).contains(n)) {
-            self.headings.push((self.told, level));
+            self.headings.entry(self.told).or_insert(level);
         }
     }
 
     fn encoding(&mut self) -> &'static Encoding {
         let font = self.group().font;
-        let known = self.fonts.iter().find(|(f, _)| *f == font);
-        known.map_or(self.usual, |(_, encoding)| encoding)
+        self.fonts.get(&font).copied().unwrap_or(self.usual)
     }
 
     fn byte(&mut self, byte: u8) {
@@ -526,6 +551,7 @@ impl Reader {
             return;
         }
         self.new_letters();
+        self.half = !self.half && self.begins_a_letter(byte);
         self.bytes.push(byte);
         // Nobody writes megabytes of these in one piece, and this is a good place to go on from.
         if self.bytes.len() > 4096 && byte < 128 {
@@ -533,20 +559,19 @@ impl Reader {
         }
     }
 
-    /// Whether the last of the old bytes begins a letter that the next sign ends, as in Japanese.
-    fn is_half(&mut self) -> bool {
+    /// Whether another byte has to come before this one is a letter.
+    fn begins_a_letter(&mut self, byte: u8) -> bool {
         use encoding_rs::{BIG5, EUC_KR, GBK, SHIFT_JIS};
         let encoding = self.encoding();
         if ![BIG5, EUC_KR, GBK, SHIFT_JIS].contains(&encoding) {
             return false;
         }
-        let single = |b: u8| b < 0x81 || encoding == SHIFT_JIS && (0xA1..=0xDF).contains(&b);
-        let step = |half: bool, byte: &u8| !half && !single(*byte);
-        self.bytes.iter().fold(false, step)
+        byte >= 0x81 && !(encoding == SHIFT_JIS && (0xA1..=0xDF).contains(&byte))
     }
 
     fn old_letters(&mut self) {
         if !self.bytes.is_empty() {
+            self.half = false;
             let bytes = std::mem::take(&mut self.bytes);
             let words = self.encoding().decode_without_bom_handling(&bytes).0;
             self.put(&words);
@@ -572,7 +597,8 @@ impl Reader {
             self.passes -= 1;
         }
         if let Some(byte) = words.bytes().next().filter(u8::is_ascii) {
-            if self.is_half() {
+            if self.half {
+                self.half = false;
                 self.bytes.push(byte);
                 words = &words[1..];
             }
@@ -624,7 +650,7 @@ impl Reader {
         if words.is_empty() {
             return;
         }
-        let look = &self.look;
+        let (look, before) = (&self.look, self.now.html.len());
         let tags = [
             (look.bold, "b"),
             (look.italic, "i"),
@@ -651,6 +677,7 @@ impl Reader {
         if !look.link.is_empty() {
             html.push_str("</a>");
         }
+        self.written += html.len() - before;
     }
 
     /// What its style says goes on for the next one, until `\pard` ends that.
@@ -663,6 +690,7 @@ impl Reader {
             self.now.html = now.html;
             self.now.html.push_str("<br/>");
         } else if now.letters > 0 {
+            self.pieces += 1;
             self.blocks.push(Block::Words(now));
         }
         (self.now.heading, self.now.level) = (heading, level);
@@ -748,7 +776,11 @@ fn address(field: &str) -> String {
     let rest = link.map_or("", |_| field[9..].trim_start());
     let rest = rest.strip_prefix('"').unwrap_or(rest);
     let end = rest.find(['"', ' ']).unwrap_or(rest.len());
-    rest[..end].to_string()
+    let link = &rest[..end];
+    match link.len() > LONGEST_LINK {
+        true => String::new(),
+        false => link.to_string(),
+    }
 }
 
 #[cfg(test)]

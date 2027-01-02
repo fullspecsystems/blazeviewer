@@ -444,7 +444,7 @@ pub trait Renderer {
     /// Set or clear the top-right "loading" pie (shown while the next photo isn't
     /// ready). Its own overlay layer, composited above the photo and the panels;
     /// the caller animates the fill / fade by re-uploading. `margin` is the gap from
-    /// the top and right edges.
+    /// the top and right edges of what the picture has ([`Self::set_content_insets`]).
     fn set_pie(&mut self, panel: Option<(&[u8], u32, u32)>, margin: u32);
     /// Set or clear the **folder-tree panel** (`Shift+F`): an RGBA8 bitmap drawn
     /// alpha-blended `margin` px in from the **top-left corner** — the info

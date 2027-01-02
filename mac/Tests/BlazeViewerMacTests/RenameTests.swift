@@ -107,8 +107,12 @@ final class RenameTests: XCTestCase {
     }
 
     private func names() throws -> [String] {
-        let all = try FileManager.default.subpathsOfDirectory(atPath: root.path)
-        return all.filter { !$0.hasPrefix(".") }.sorted()
+        // A name that's only there for a moment, while the files change theirs, can go away in the middle of the listing, which is an error then.
+        for _ in 0..<50 {
+            if let all = try? FileManager.default.subpathsOfDirectory(atPath: root.path) { return all.filter { !$0.hasPrefix(".") }.sorted() }
+            usleep(2000)
+        }
+        return try FileManager.default.subpathsOfDirectory(atPath: root.path)
     }
 
     func testPhotosAreNamedByDateAndPlace() throws {

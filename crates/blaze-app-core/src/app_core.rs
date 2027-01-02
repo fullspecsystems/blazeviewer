@@ -1014,6 +1014,8 @@ pub struct AppCore {
     pub toast_seq: u64,
     /// Two dead key presses in a row name the keys that change photos (task #242).
     pub nav_tip: crate::nav_tip::NavTip,
+    /// The PDF's page that comes next begins at its end, as somebody has gone back to it with Page Up.
+    pub page_from_its_end: bool,
     /// Whether someone is moving fast, for the dates going by ([`AppCore::date_passing`]).
     pub passing: crate::dates::Passing,
     /// What moves in the slideshow, here and next.

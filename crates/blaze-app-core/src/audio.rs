@@ -54,6 +54,8 @@ pub enum AudioContainer {
     Matroska,
     /// .ra (RealAudio), and an .rm without a picture
     Real,
+    /// An .flv without a picture
+    Flash,
     /// .ac3 .eac3 .ec3
     Ac3,
     /// .dts .dtshd
@@ -184,6 +186,7 @@ impl AudioContainer {
             Wma => "WMA",
             Matroska => "Matroska",
             Real => "RealAudio",
+            Flash => "Flash",
             Ac3 => "AC-3",
             Dts => "DTS",
             TrueHd => "TrueHD",

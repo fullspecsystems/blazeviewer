@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use html5gum::{DefaultEmitter, StartTag, Token, Tokenizer};
 
 use super::style::Styles;
+use super::{MOST_IN_A_NAME, MOST_IN_A_PART};
 use crate::text_file::markdown::{Kind, Maker, Page, Run, Words};
 
 /// Open elements. Deeper ones count as their parent.
@@ -19,6 +20,12 @@ const BLOCKS: usize = 10_000;
 const COLUMNS: usize = 64;
 const CELLS: usize = 20_000;
 const TABLE: usize = 200 << 10;
+/// Cells once every row is as wide as the widest, as Markdown has it.
+const FILLED: usize = 50_000;
+/// What a whole chapter may have: blocks and cells, pieces of text with a look of their own, and names. A file of some kilobytes can ask for millions.
+const MOST_PIECES: usize = 250_000;
+const MOST_RUNS: usize = 600_000;
+const MOST_NAMES: usize = 200_000;
 
 /// Where something is in a chapter: in which of its pages, and in which block of that.
 pub type Place = (usize, usize);
@@ -29,6 +36,8 @@ pub struct Chapter {
     pub pages: Vec<Page>,
     /// Where its names are that a link can lead to.
     pub places: HashMap<String, Place>,
+    /// It goes on, and Blaze shows only as much as this.
+    pub more: bool,
 }
 
 /// What a book says about a link or a picture in this chapter: the word for it that Blaze uses in a page, or nothing if it leads nowhere.
@@ -78,6 +87,8 @@ struct Open {
 struct Table {
     rows: Vec<Vec<Words>>,
     cells: usize,
+    /// Cells in the row that has the most.
+    widest: usize,
     bytes: usize,
     /// It has become too large, and each row is a paragraph now.
     plain: bool,
@@ -113,6 +124,12 @@ struct Reader<'a, L> {
     /// Bytes in the block that's open, and in this page.
     said: usize,
     paged: usize,
+    /// Blocks and cells of the whole chapter, and runs on the pages that are done.
+    pieces: usize,
+    runs: usize,
+    /// Where elements with a name are among the open ones, and those that aren't only words. Looking through all of them for each tag takes long.
+    places: HashMap<Vec<u8>, Vec<usize>>,
+    solid: Vec<usize>,
 }
 
 /// `strict`: it's XHTML.
@@ -138,8 +155,14 @@ pub fn chapter(html: &str, strict: bool, styles: Styles, links: &impl Links) -> 
         space: false,
         said: 0,
         paged: 0,
+        pieces: 0,
+        runs: 0,
+        places: HashMap::new(),
+        solid: Vec::new(),
     };
-    let html = without_doctype(html);
+    let all = without_doctype(html);
+    let html = &all[..all.floor_char_boundary(MOST_IN_A_PART.min(all.len()))];
+    reader.chapter.more = html.len() < all.len();
     let mut emitter = DefaultEmitter::default();
     // `<title/>` and `<script/>` end themselves in a book. By HTML's rules they'd swallow the page.
     emitter.naively_switch_states(false);
@@ -150,12 +173,20 @@ pub fn chapter(html: &str, strict: bool, styles: Styles, links: &impl Links) -> 
             Token::String(text) => reader.hears(&String::from_utf8_lossy(&text)),
             _ => {}
         }
+        if reader.pieces > MOST_PIECES || reader.runs + reader.maker.counts.runs() > MOST_RUNS {
+            reader.chapter.more = true;
+            break;
+        }
     }
     while !reader.open.is_empty() {
         reader.pop();
     }
     reader.ends_page();
-    let Chapter { pages, mut places } = reader.chapter;
+    let Chapter {
+        pages,
+        mut places,
+        more,
+    } = reader.chapter;
     // A name with nothing after it, at the end of a page or of the chapter, leads to the last words before it.
     places.retain(|_, (page, block)| {
         *page = (*page).min(pages.len().saturating_sub(1));
@@ -163,7 +194,11 @@ pub fn chapter(html: &str, strict: bool, styles: Styles, links: &impl Links) -> 
         *block = (*block).min(blocks.saturating_sub(1));
         blocks > 0
     });
-    Chapter { pages, places }
+    Chapter {
+        pages,
+        places,
+        more,
+    }
 }
 
 /// A DOCTYPE can have a whole list of entities in it. None of them is ever filled in, and the list isn't part of the text.
@@ -248,6 +283,8 @@ impl<L: Links> Reader<'_, L> {
             struck: looks.struck,
             code: looks.code,
             hidden: looks.hidden || gone,
+            raised: looks.raised,
+            lowered: looks.lowered,
             ..Does::default()
         };
         let empty = matches!(
@@ -321,6 +358,12 @@ impl<L: Links> Reader<'_, L> {
                     does.after = ")";
                 }
                 b"a" => {
+                    // The number of a note, whether or not the book says what that looks like.
+                    let is = |name: &str, what: &str| {
+                        let says = attribute(tag, name).unwrap_or_default();
+                        says.split_whitespace().any(|w| w == what)
+                    };
+                    does.raised |= is("epub:type", "noteref") || is("role", "doc-noteref");
                     if let Some(to) = attribute(tag, "href") {
                         self.maker.links.push(self.links.link(to.trim()));
                         does.link = true;
@@ -368,9 +411,14 @@ impl<L: Links> Reader<'_, L> {
         self.hidden += u32::from(does.hidden);
         self.raised += u32::from(does.raised);
         self.lowered += u32::from(does.lowered);
+        let (at, what) = (self.open.len(), if shown { what } else { What::Words });
+        self.places.entry(name.to_vec()).or_default().push(at);
+        if what != What::Words {
+            self.solid.push(at);
+        }
         self.open.push(Open {
             name: name.to_vec(),
-            what: if shown { what } else { What::Words },
+            what,
             does,
         });
         if ended {
@@ -409,15 +457,18 @@ impl<L: Links> Reader<'_, L> {
             _ if what != What::Words => (&[b"p"], &[b"td", b"th", b"li", b"blockquote", b"table"]),
             _ => return,
         };
-        let found = self
-            .open
-            .iter()
-            .rposition(|o| ends.contains(&&o.name[..]) || stops.contains(&&o.name[..]));
-        if let Some(n) = found.filter(|n| ends.contains(&&self.open[*n].name[..])) {
+        let last = |names: &[&[u8]]| names.iter().filter_map(|name| self.last(name)).max();
+        let stop = last(stops);
+        if let Some(n) = last(ends).filter(|n| stop.is_none_or(|stop| *n > stop)) {
             while self.open.len() > n {
                 self.pop();
             }
         }
+    }
+
+    /// Where the last open element with this name is.
+    fn last(&self, name: &[u8]) -> Option<usize> {
+        self.places.get(name)?.last().copied()
     }
 
     fn ends(&mut self, name: &[u8]) {
@@ -431,7 +482,7 @@ impl<L: Links> Reader<'_, L> {
             return;
         }
         // One that was never open is no end. `</p>` and `</br>` by themselves happen.
-        let Some(n) = self.open.iter().rposition(|o| o.name == name) else {
+        let Some(n) = self.last(name) else {
             self.deeper = self.deeper.saturating_sub(1);
             return;
         };
@@ -440,11 +491,9 @@ impl<L: Links> Reader<'_, L> {
             return;
         }
         // The end of a word's look doesn't end the paragraph that it's in.
-        if self.open[n].what == What::Words {
-            let block = self.open[n..].iter().any(|o| o.what != What::Words);
-            if block {
-                return;
-            }
+        let has_blocks = self.solid.last().is_some_and(|solid| *solid > n);
+        if self.open[n].what == What::Words && has_blocks {
+            return;
         }
         while self.open.len() > n {
             self.pop();
@@ -452,9 +501,18 @@ impl<L: Links> Reader<'_, L> {
     }
 
     fn pop(&mut self) {
-        let Some(Open { what, does, .. }) = self.open.pop() else {
+        let Some(Open { what, does, name }) = self.open.pop() else {
             return;
         };
+        if let Some(places) = self.places.get_mut(&name) {
+            places.pop();
+            if places.is_empty() {
+                self.places.remove(&name);
+            }
+        }
+        if what != What::Words {
+            self.solid.pop();
+        }
         if !does.after.is_empty() && self.hidden == 0 {
             self.hears(does.after);
         }
@@ -496,6 +554,10 @@ impl<L: Links> Reader<'_, L> {
 
     /// A link can lead here.
     fn is_here(&mut self, name: String) {
+        let names = self.names.len() + self.chapter.places.len();
+        if name.len() > MOST_IN_A_NAME || names >= MOST_NAMES {
+            return;
+        }
         if self.maker.open.is_some() {
             let here = (self.chapter.pages.len(), self.maker.page.blocks.len());
             self.chapter.places.entry(name).or_insert(here);
@@ -514,6 +576,7 @@ impl<L: Links> Reader<'_, L> {
             self.names = names;
         }
         self.maker.block(kind);
+        self.pieces += 1;
         let here = (self.chapter.pages.len(), self.maker.page.blocks.len());
         for name in std::mem::take(&mut self.names) {
             self.chapter.places.entry(name).or_insert(here);
@@ -563,6 +626,7 @@ impl<L: Links> Reader<'_, L> {
                 self.chapter.places.entry(name).or_insert(here);
             }
         }
+        self.runs += self.maker.counts.runs();
         self.maker.counts = Default::default();
         self.paged = 0;
         if !page.blocks.is_empty() {
@@ -773,10 +837,14 @@ impl<L: Links> Reader<'_, L> {
         let bytes: usize = words.iter().map(|r| r.text.len()).sum();
         table.cells += 1;
         table.bytes += bytes;
+        // Once it's plain, each is a block, and those are counted.
+        self.pieces += usize::from(!table.plain);
         if let Some(row) = table.rows.last_mut() {
             row.push(words);
+            table.widest = table.widest.max(row.len());
         }
-        let wide = table.rows.last().map_or(0, Vec::len) > COLUMNS;
+        // Each row gets as many cells as the widest one has.
+        let wide = table.widest > COLUMNS || table.widest * table.rows.len() > FILLED;
         if wide || table.cells > CELLS || table.bytes > TABLE || table.plain {
             table.plain = true;
             self.plain_rows();
@@ -836,6 +904,7 @@ impl<L: Links> Reader<'_, L> {
         self.begins(Kind::Table);
         self.maker.counts.has_table(columns, table.cells);
         self.paged += table.bytes;
+        self.pieces += columns * rows.len();
         for row in &mut rows {
             row.resize(columns, Words::new());
         }

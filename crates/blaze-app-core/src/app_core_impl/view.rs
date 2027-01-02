@@ -226,6 +226,9 @@ impl AppCore {
         self.view.zoom = 1.0;
         self.view.pan = [0.0, 0.0];
         self.frame_long_art();
+        if let Some(item) = self.displayed_item {
+            self.start_pdf_page(item);
+        }
         self.push_view();
         if !changed {
             self.draw();
@@ -276,6 +279,7 @@ impl AppCore {
         // A long piece of scene art starts at its top (task #173), like every fresh framing.
         if carried.is_none() {
             self.start_long_art_at_its_top(item);
+            self.start_pdf_page(item);
         }
         self.view
     }

@@ -11,6 +11,8 @@ struct MarkdownSetter {
         /// The letter where each block begins.
         var starts: [Int] = []
         var pictures: [(range: NSRange, link: String)] = []
+        /// The end of a book's page, and the letter that keeps its room.
+        var ways: (at: Int, what: BookWays.What)?
     }
 
     let look: MarkdownLook
@@ -44,6 +46,16 @@ struct MarkdownSetter {
                 add(block.words, to: &page, style, look.mono, faint: block.kind == "raw", lines: true)
                 gap(size * 0.55, &page)
             case "table": add(table: block, to: &page, around)
+            case "ways":
+                guard let what = block.ways else { break }
+                // A sign that only keeps the room, like that of a picture. The arrows lie over it.
+                let room = NSTextAttachment()
+                room.image = NSImage(size: NSSize(width: 1, height: 1))
+                room.bounds = CGRect(x: 0, y: 0, width: 1, height: BookWays.height + size * 1.2)
+                let sign = NSMutableAttributedString(attachment: room)
+                sign.addAttribute(.font, value: NSFont.systemFont(ofSize: size), range: NSRange(location: 0, length: 1))
+                page.ways = (page.text.length, what)
+                page.text.append(sign)
             case "rule":
                 let box = wide()
                 box.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)

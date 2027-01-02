@@ -2040,16 +2040,18 @@ fn top_left_quad_vertices(
 }
 
 /// The four corners of the top-right pie quad: `panel_w`×`panel_h` px, placed
-/// `margin` px in from the top and right edges (the "loading" affordance corner).
+/// `margin` px in from the picture's top and right edges (the "loading" affordance corner). Counted from the window's,
+/// half of it was under the toolbar.
 fn top_right_quad_vertices(
     panel_w: u32,
     panel_h: u32,
     screen_w: u32,
     screen_h: u32,
     margin: u32,
+    insets: Insets,
 ) -> [Vertex; 4] {
-    // Same inset on both axes (the pie).
-    top_right_quad_xy(panel_w, panel_h, screen_w, screen_h, margin, margin)
+    let (right, top) = (margin + insets.right, margin + insets.top);
+    top_right_quad_xy(panel_w, panel_h, screen_w, screen_h, right, top)
 }
 
 /// Top-right anchored quad with **independent** right + top insets — lets the scan-count
@@ -3886,6 +3888,16 @@ impl Renderer for WgpuRenderer {
                 )),
             );
         }
+        if let Some(p) = &self.pie {
+            let (width, height) = (self.config.width, self.config.height);
+            self.queue.write_buffer(
+                &p.vbuf,
+                0,
+                bytemuck::cast_slice(&top_right_quad_vertices(
+                    p.panel_w, p.panel_h, width, height, p.margin, insets,
+                )),
+            );
+        }
     }
 
     /// Set or clear the transient bottom-center status toast (tasks.json #10). It
@@ -3939,7 +3951,7 @@ impl Renderer for WgpuRenderer {
     /// Set or clear the top-right "loading" pie (shown while the next photo isn't
     /// ready). Its own overlay layer, composited above the photo and the panels;
     /// the caller animates the fill / fade by re-uploading the rasterized bitmap.
-    /// `margin` is the gap from the top and right edges.
+    /// `margin` is the gap from the picture's top and right edges.
     fn set_pie(&mut self, panel: Option<(&[u8], u32, u32)>, margin: u32) {
         self.pie = match panel {
             Some((rgba, w, h)) => {
@@ -3967,6 +3979,7 @@ impl Renderer for WgpuRenderer {
                             self.config.width,
                             self.config.height,
                             margin,
+                            self.content_insets,
                         )),
                         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     });
@@ -4144,7 +4157,12 @@ impl Renderer for WgpuRenderer {
                 &p.vbuf,
                 0,
                 bytemuck::cast_slice(&top_right_quad_vertices(
-                    p.panel_w, p.panel_h, width, height, p.margin,
+                    p.panel_w,
+                    p.panel_h,
+                    width,
+                    height,
+                    p.margin,
+                    self.content_insets,
                 )),
             );
         }
@@ -5842,8 +5860,32 @@ pub fn test_pattern(w: u32, h: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// `BLAZE_GPU` forces one backend where the platform has it; unset or unknown keeps
-    /// `PRIMARY`, exactly as before the lever (task #224).
+    /// Under the toolbar it was half a pie (Armin, 2027-01-01).
+    #[test]
+    fn the_loading_pie_is_in_the_pictures_corner() {
+        // The right edge and the top one, in pixels.
+        let corner = |insets| {
+            let v = top_right_quad_vertices(46, 46, 1000, 600, 24, insets);
+            let (x, y) = (v[1].pos[0], v[1].pos[1]);
+            ((x + 1.0) * 500.0, (1.0 - y) * 300.0)
+        };
+        let near = |(x, y): (f32, f32), at: (f32, f32)| {
+            assert!(
+                (x - at.0).abs() < 0.01 && (y - at.1).abs() < 0.01,
+                "{x} {y}"
+            );
+        };
+        near(corner(Insets::default()), (976.0, 24.0));
+        near(corner(Insets::top(84)), (976.0, 108.0));
+        let pane = Insets {
+            left: 300,
+            top: 84,
+            right: 50,
+            bottom: 20,
+        };
+        near(corner(pane), (926.0, 108.0));
+    }
+
     /// A toast is centred on the photo's part of the window: with Browse open beside it, not under it.
     #[test]
     fn a_toast_is_centred_beside_a_pane() {
@@ -5879,6 +5921,8 @@ mod tests {
         assert!((a - 100.0).abs() < 0.5, "{a}");
     }
 
+    /// `BLAZE_GPU` forces one backend where the platform has it; unset or unknown keeps
+    /// `PRIMARY`, exactly as before the lever (task #224).
     #[test]
     fn blaze_gpu_picks_a_backend_or_keeps_primary() {
         assert_eq!(backends_from(None), wgpu::Backends::PRIMARY);

@@ -30,6 +30,8 @@ pub fn links(text: &str) -> Vec<(Range<usize>, String)> {
         }
         // The same rule for where it ends, as if it had the beginning that it lacks.
         let end = word.find(char::is_whitespace).unwrap_or(word.len());
+        // As there, nothing is looked for a second time in a word that's read already.
+        from = at + end;
         let whole = format!("https://{}", &word[..end]);
         let Some(found) = addresses(&whole)
             .into_iter()
@@ -48,7 +50,6 @@ pub fn links(text: &str) -> Vec<(Range<usize>, String)> {
         {
             let length = address.len() - "https://".len();
             all.push((at..at + length, address.to_string()));
-            from = at + length;
         }
     }
     all.sort_by_key(|(range, _)| range.start);

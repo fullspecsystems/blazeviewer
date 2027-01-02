@@ -90,6 +90,8 @@ const ALLOWED: &[(&str, blaze_tags::Format)] = {
         ("voc", Raw),
         // RealAudio, alone or in a RealMedia file (task #456). It has four short texts about itself and no pictures.
         ("rm", Raw),
+        // Flash holding only sound. Its one text is a list of numbers about the film.
+        ("flv", Raw),
         ("w64", Raw),
         ("flac", Flac),
         ("ogg", Ogg),

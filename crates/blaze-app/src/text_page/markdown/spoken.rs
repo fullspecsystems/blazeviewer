@@ -8,6 +8,7 @@ use super::super::access::{self, area, with_more, Line, Part, Read, What, LONG};
 use super::super::fonts::Opened;
 use super::lay::{Laid, Look};
 use super::sheet::{Letters, Piece, Shape, PICTURE};
+use super::ways::is_arrows;
 use super::{Markdown, Spot};
 
 /// The line with the dot, the number or the box in front of a piece isn't in its text.
@@ -58,6 +59,11 @@ impl Markdown {
         }
         let left = (look.page.left() + look.left).round();
         let place = |x: f32, y_in: f32| y.map(|y| (left + x, look.page.top() + y + y_in));
+        if let Some(ways) = &laid.ways {
+            let from = place(0.0, 0.0).map(|(x, y)| egui::pos2(x, y));
+            lines = self.spoken_ways(n, ways, from);
+            return Part { shape, lines };
+        }
         if !piece.marker.is_empty() {
             let inset = look.inset(piece);
             let wide = look.size.min(inset);
@@ -123,6 +129,7 @@ impl Markdown {
         let long = self.sheet.pieces.get(piece)?.text.len() as u32;
         let byte = match from {
             MARKER => 0,
+            _ if is_arrows(from) => 0,
             _ => (from + byte).min(long),
         };
         Some((piece, byte))
@@ -190,7 +197,8 @@ fn segments(
 /// The line that has this letter of a piece.
 fn spot_in(parts: &[Part], (piece, byte): Spot) -> Option<access::Spot> {
     let lines = parts.iter().flat_map(|p| &p.lines);
-    let of_piece = lines.filter(|l| l.key.0 == piece as u64 && l.key.1 != MARKER);
+    let has_text = |key: u32| key != MARKER && !is_arrows(key);
+    let of_piece = lines.filter(|l| l.key.0 == piece as u64 && has_text(l.key.1));
     let line = of_piece.take_while(|l| l.key.1 <= byte).last()?;
     Some((line.key, (byte - line.key.1).min(line.text.len() as u32)))
 }

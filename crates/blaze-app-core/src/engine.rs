@@ -2944,6 +2944,41 @@ mod tests {
         ));
     }
 
+    /// It was a black picture that nobody could play (the owner, 2027-01-01).
+    #[cfg(feature = "ffprobe")]
+    #[test]
+    fn flash_without_a_picture_is_a_song() {
+        use crate::video::{item_kind, LibraryItemKind, OLD_FILMS};
+        if !OLD_FILMS {
+            return;
+        }
+        let _on = crate::audio::force(true);
+        let song = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../blaze-decode/tests/fixtures/video/sound_only.flv");
+        let src = blaze_source::FsSource::new(vec![song.clone()]);
+        let never = AtomicBool::new(false);
+        let _ = select_item(&src, 0, None, true, None, &never);
+        let kind = LibraryItemKind::Audio(crate::audio::AudioContainer::Flash);
+        assert_eq!(item_kind(&src, 0), kind);
+        assert!(
+            decode_item(&src, 0, None, false).is_ok(),
+            "it has the look of a song"
+        );
+        let input = blaze_decode::AudioInput::file(song);
+        let mut sound = blaze_decode::FfAudioDecoder::open_audio(&input, 2).unwrap();
+        let (mut count, mut loud) = (0, 0f32);
+        while !sound.at_eof() {
+            let some = sound.read(4096).unwrap();
+            count += some.len();
+            loud = some.iter().fold(loud, |l, s| l.max(s.abs()));
+        }
+        let long = count as f32 / f32::from(sound.channels()) / sound.rate() as f32;
+        assert!(
+            (0.9..1.2).contains(&long) && loud > 0.05,
+            "{long} s, {loud}"
+        );
+    }
+
     /// A photo library says why it shows nothing, whoever asks, and is never read (task #256).
     #[test]
     fn a_photo_library_is_never_read_through_any_entry_point() {

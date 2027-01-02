@@ -1,7 +1,7 @@
 //! A book that stays open while somebody reads in it. Everything here asks a drive or unpacks something, so it runs on a worker and never on the window's thread.
 
 use std::collections::HashMap;
-use std::io::{BufReader, Cursor, Read, Seek};
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -25,6 +25,8 @@ pub(super) type Opened = Box<dyn Volume>;
 
 /// Opens it by what's in it. What it's called says only that it's a book.
 pub(super) fn open_book(mut file: Box<dyn File>) -> Result<Opened, Trouble> {
+    let size = file.seek(SeekFrom::End(0)).map_err(|_| Trouble::Damaged)?;
+    file.rewind().map_err(|_| Trouble::Damaged)?;
     let mut head = Vec::new();
     let read = file.by_ref().take(68).read_to_end(&mut head);
     read.and_then(|_| file.rewind())
@@ -35,7 +37,11 @@ pub(super) fn open_book(mut file: Box<dyn File>) -> Result<Opened, Trouble> {
         // One that somebody has packed to pass it on.
         let packed = names.iter().find(|n| n.to_lowercase().ends_with(".fb2"));
         return match packed.filter(|_| !names.iter().any(|n| n == "META-INF/container.xml")) {
-            Some(name) => fictionbook(zip.read(name, fb2::MOST).ok_or(Trouble::Damaged)?),
+            // Text and letters for pictures get a few times smaller in a ZIP, and not a thousand times.
+            Some(name) => {
+                let most = (50 * size as usize).clamp(8 << 20, fb2::MOST);
+                fictionbook(zip.read(name, most).ok_or(Trouble::Damaged)?)
+            }
             None => Ok(Box::new(Epub::open(zip)?)),
         };
     }
@@ -101,7 +107,7 @@ pub(super) fn open_item(source: &dyn ItemSource, item: usize) -> Option<Box<dyn 
 }
 
 /// A page of one sentence by Blaze.
-fn note(words: &str) -> Chapter {
+pub(crate) fn note(words: &str) -> Chapter {
     let words = vec![Run {
         text: words.into(),
         italic: true,
@@ -117,7 +123,7 @@ fn note(words: &str) -> Chapter {
     }];
     Chapter {
         pages,
-        places: HashMap::new(),
+        ..Chapter::default()
     }
 }
 

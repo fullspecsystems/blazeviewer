@@ -148,7 +148,14 @@ pub fn stays(sides: &Sides, text: bool) -> bool {
 
 /// When the pointer was last moved near the switch's place, and whether it's on the switch.
 #[derive(Default)]
-pub struct Near(Option<(Instant, bool)>);
+pub struct Near(Option<Seen>);
+
+struct Seen {
+    when: Instant,
+    at: egui::Pos2,
+    /// `None`: a finger, which is never on it.
+    on: Option<bool>,
+}
 
 impl Near {
     /// It rests somewhere on the picture, and somebody looks at what's there.
@@ -156,11 +163,18 @@ impl Near {
     const WIDE: f32 = 560.0;
     const BELOW: f32 = 120.0;
 
-    /// `at`: in points, as `photo`. The bars above the picture belong to what's near. `on`: the mouse is on the switch.
-    pub fn moved(&mut self, at: egui::Pos2, photo: Rect, on: bool, now: Instant) {
+    /// `at`: in points, as `photo`. The bars above the picture belong to what's near. `on`: the mouse is on the switch, `None` for a finger.
+    pub fn moved(&mut self, at: egui::Pos2, photo: Rect, on: Option<bool>, when: Instant) {
         let near =
             at.y < photo.top() + Self::BELOW && (at.x - photo.center().x).abs() <= Self::WIDE / 2.0;
-        self.0 = (near || on).then_some((now, on));
+        self.0 = (near || on == Some(true)).then_some(Seen { when, at, on });
+    }
+
+    /// The mouse may have been at its place before the switch came, and nobody moves it since. It went away under the mouse then (Armin, 2027-01-01).
+    pub fn look(&mut self, on_it: impl FnOnce(egui::Pos2) -> bool) {
+        if let Some(seen) = self.0.as_mut().filter(|seen| seen.on == Some(false)) {
+            seen.on = Some(on_it(seen.at));
+        }
     }
 
     pub fn left(&mut self) {
@@ -168,13 +182,13 @@ impl Near {
     }
 
     pub fn is(&self, now: Instant) -> bool {
-        self.0.is_some_and(|(at, on)| on || at + Self::REST > now)
+        (self.0.as_ref()).is_some_and(|s| s.on == Some(true) || s.when + Self::REST > now)
     }
 
     /// When it won't be near any more, if nobody moves it.
     pub fn until(&self, now: Instant) -> Option<Instant> {
-        let (at, on) = self.0?;
-        Some(at + Self::REST).filter(|&end| !on && end > now)
+        let seen = self.0.as_ref().filter(|s| s.on != Some(true))?;
+        Some(seen.when + Self::REST).filter(|&end| end > now)
     }
 }
 
@@ -267,18 +281,18 @@ mod tests {
         let (mut near, t0) = (Near::default(), Instant::now());
         let later = |ms| t0 + Duration::from_millis(ms);
         assert!(!near.is(t0));
-        near.moved(pos2(700., 100.), photo, false, t0);
+        near.moved(pos2(700., 100.), photo, Some(false), t0);
         assert!(near.is(later(2499)));
         assert_eq!(near.until(later(2499)), Some(later(2500)));
         assert!(!near.is(later(2500)), "it rests");
         assert_eq!(near.until(later(2500)), None);
-        near.moved(pos2(710., 20.), photo, false, later(3000));
+        near.moved(pos2(710., 20.), photo, Some(false), later(3000));
         assert!(near.is(later(5000)), "on the toolbar");
-        near.moved(pos2(710., 181.), photo, false, later(5100));
+        near.moved(pos2(710., 181.), photo, Some(false), later(5100));
         assert!(!near.is(later(5100)), "down in the picture");
-        near.moved(pos2(419., 100.), photo, false, later(5200));
+        near.moved(pos2(419., 100.), photo, Some(false), later(5200));
         assert!(!near.is(later(5200)), "in the corner");
-        near.moved(pos2(421., 100.), photo, false, later(5300));
+        near.moved(pos2(421., 100.), photo, Some(false), later(5300));
         near.left();
         assert!(!near.is(later(5300)), "out of the window");
     }
@@ -289,15 +303,35 @@ mod tests {
         let photo = Rect::from_min_max(pos2(200., 60.), pos2(1200., 800.));
         let (mut near, t0) = (Near::default(), Instant::now());
         let later = |ms| t0 + Duration::from_millis(ms);
-        near.moved(pos2(700., 90.), photo, true, t0);
+        near.moved(pos2(700., 90.), photo, Some(true), t0);
         assert!(near.is(later(60_000)));
         assert_eq!(near.until(later(1000)), None, "nothing to wake up for");
         // Beside Details it can be far from the middle.
-        near.moved(pos2(300., 90.), photo, true, later(61_000));
+        near.moved(pos2(300., 90.), photo, Some(true), later(61_000));
         assert!(near.is(later(90_000)));
-        near.moved(pos2(700., 130.), photo, false, later(91_000));
+        near.moved(pos2(700., 130.), photo, Some(false), later(91_000));
         assert!(near.is(later(93_000)));
         assert!(!near.is(later(93_500)), "beside it, it rests as before");
+    }
+
+    /// It comes where the mouse already is, and nobody moves that.
+    #[test]
+    fn it_stays_if_it_comes_under_the_pointer() {
+        let photo = Rect::from_min_max(pos2(200., 60.), pos2(1200., 800.));
+        let t0 = Instant::now();
+        let after = |on, there: bool| {
+            let mut near = Near::default();
+            near.moved(pos2(700., 90.), photo, on, t0);
+            near.look(|at| {
+                assert_eq!(at, pos2(700., 90.));
+                there
+            });
+            near.is(t0 + Near::REST)
+        };
+        assert!(after(Some(false), true));
+        assert!(!after(Some(false), false), "beside it");
+        assert!(!after(None, true), "a finger that has gone again");
+        Near::default().look(|_| panic!("nothing is near"));
     }
 
     #[test]

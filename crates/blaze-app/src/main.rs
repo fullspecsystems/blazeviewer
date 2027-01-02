@@ -1423,6 +1423,7 @@ impl App {
             toast_native: None,
             toast_seq: 0,
             nav_tip: Default::default(),
+            page_from_its_end: false,
             passing: Default::default(),
             ends: Default::default(),
             slides: Default::default(),

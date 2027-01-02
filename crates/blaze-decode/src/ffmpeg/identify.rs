@@ -91,8 +91,69 @@ pub fn identify_once(path: &Path, cancel: Option<&AtomicBool>) -> Identified {
     id
 }
 
+/// Flash's header only promises, and its streams begin with their first packets. So the packets' heads are read: sound, and no picture among this many.
+const FLASH_PACKETS: usize = 2_000;
+
+/// `None`: it isn't Flash, or its packets make no sense.
+fn flash(path: &Path, cancel: Option<&AtomicBool>) -> Option<Identity> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::io::BufReader::with_capacity(4 << 10, std::fs::File::open(path).ok()?);
+    let mut head = [0; 9];
+    file.read_exact(&mut head).ok()?;
+    if !head.starts_with(b"FLV") {
+        return None;
+    }
+    let first = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
+    file.seek(SeekFrom::Start(u64::from(first) + 4)).ok()?;
+    let (begun, mut sound) = (std::time::Instant::now(), None);
+    for _ in 0..FLASH_PACKETS {
+        let stopped = cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+        if stopped || begun.elapsed() > Duration::from_secs(1) {
+            return Some(Identity::Inconclusive);
+        }
+        // Its kind, its size in three bytes, its time, a number, and its first byte.
+        let mut packet = [0; 12];
+        if file.read_exact(&mut packet).is_err() {
+            break;
+        }
+        let size = i64::from(u32::from_be_bytes([0, packet[1], packet[2], packet[3]]));
+        match packet[0] & 0x1F {
+            9 => return Some(Identity::RealVideo),
+            8 if size > 0 => sound = sound.or(Some(packet[11] >> 4)),
+            8 | 18 => {}
+            _ => return Some(Identity::Inconclusive),
+        }
+        // The rest of it, and its size once more.
+        file.seek_relative(size - 1 + 4).ok()?;
+    }
+    use ff::codec::Id;
+    let id = match sound? {
+        0 | 3 => Id::PCM_S16LE,
+        1 => Id::ADPCM_SWF,
+        2 | 14 => Id::MP3,
+        4..=6 => Id::NELLYMOSER,
+        7 => Id::PCM_ALAW,
+        8 => Id::PCM_MULAW,
+        10 => Id::AAC,
+        11 => Id::SPEEX,
+        _ => return Some(Identity::Undecodable),
+    };
+    Some(match ff::codec::decoder::find(id) {
+        Some(_) => Identity::AudioOnly,
+        None => Identity::Undecodable,
+    })
+}
+
 /// Identify the file at `path` (an item on disk) from its header, on the restricted input.
 pub fn identify(path: &Path, cancel: Option<&AtomicBool>) -> Identified {
+    let ending = path.extension().and_then(|e| e.to_str());
+    if ending.is_some_and(|e| e.eq_ignore_ascii_case("flv")) {
+        super::init::ff_init();
+        return Identified {
+            identity: flash(path, cancel).unwrap_or(Identity::Inconclusive),
+            ..Identified::inconclusive()
+        };
+    }
     let Ok(mut opened) = open_restricted(&AudioInput::file(path), IDENTIFY, cancel) else {
         return Identified::inconclusive();
     };
@@ -156,6 +217,40 @@ mod tests {
                 "{f}"
             );
         }
+    }
+
+    /// A Flash file of these packets: their kind and their first byte.
+    fn flash_of(name: &str, packets: &[(u8, u8)]) -> std::path::PathBuf {
+        let mut bytes = b"FLV\x01\x05\0\0\0\x09\0\0\0\0".to_vec();
+        for (kind, first) in packets {
+            bytes.extend([*kind, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, *first]);
+            bytes.extend([0; 19 + 4]);
+        }
+        let path = std::env::temp_dir().join(format!("blaze-{}-{name}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn flash_goes_by_its_packets() {
+        // The header says sound and pictures in all of them.
+        let is = |name: &str, packets: &[(u8, u8)]| {
+            let path = flash_of(name, packets);
+            let got = identify(&path, None).identity;
+            std::fs::remove_file(path).unwrap();
+            got
+        };
+        let (about, mp3, film) = ((18, 2), (8, 0x2F), (9, 0x22));
+        assert_eq!(is("song.flv", &[about, mp3, mp3, mp3]), Identity::AudioOnly);
+        let late: Vec<_> = std::iter::repeat_n(mp3, 500).chain([film]).collect();
+        assert_eq!(is("late.flv", &late), Identity::RealVideo);
+        assert_eq!(is("film.flv", &[film, mp3]), Identity::RealVideo);
+        assert_eq!(is("nothing.flv", &[about]), Identity::Inconclusive);
+        assert_eq!(is("nonsense.flv", &[mp3, (3, 0)]), Identity::Inconclusive);
+        let path = flash_of("no.flv", &[]);
+        std::fs::write(&path, b"something else").unwrap();
+        assert_eq!(identify(&path, None).identity, Identity::Inconclusive);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

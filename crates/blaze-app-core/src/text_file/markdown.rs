@@ -64,6 +64,25 @@ pub enum Kind {
     Raw,
     Table,
     Rule,
+    /// The end of a book's page, with the ways on ([`Ways`]).
+    Ways,
+}
+
+/// What stands at the end of a book's page: an arrow to each side, the chapter's name, and how far into the book it is. Each host draws it itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Ways {
+    /// Empty if the contents have none.
+    pub title: String,
+    /// From 1 on, and how many there are.
+    pub part: usize,
+    pub parts: usize,
+    pub back: bool,
+    pub next: bool,
+}
+
+impl Ways {
+    /// Up to so many parts have a piece of the line each. With more, it's one line with a dot (the owner, 2027-01-01).
+    pub const PIECES: usize = 30;
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -84,6 +103,8 @@ pub struct Block {
     pub sides: Vec<i8>,
     /// Where a link in the page leads, for a heading.
     pub anchor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ways: Option<Ways>,
 }
 
 pub type Words = Vec<Run>;
@@ -265,6 +286,10 @@ impl Counts {
     pub(crate) fn has_table(&mut self, columns: usize, cells: usize) {
         self.columns = self.columns.max(columns);
         self.cells += cells;
+    }
+
+    pub(crate) fn runs(&self) -> usize {
+        self.runs
     }
 
     fn lines(&mut self, text: &str) {

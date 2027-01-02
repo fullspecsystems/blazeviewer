@@ -42,7 +42,8 @@ with any pre-release suffix carried only by the tag.
 - **RTF files** open as a page with their headings, lists, tables and links, and Option-Command-U or Ctrl+U shows the source. Pictures
   in them aren't shown yet.
 - **Ebooks (EPUB, MOBI, AZW and FictionBook).** A book opens as a page that you scroll through, with its headings, pictures, tables and links.
-  Page Down goes on to the next part, and Page Up goes back. Its cover is its small picture, and Details shows the title, the author and the
+  Page Down goes on to the next part, and Page Up goes back. So do the arrows at the end of a part, where a line shows how far into the book
+  you are. Its cover is its small picture, and Details shows the title, the author and the
   language. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
   doesn't keep what you read.
 - **Pictures from old Macs (PICT).** .pict and .pct files open on Windows, Linux and the Mac: photos, scans, screenshots,
@@ -56,6 +57,7 @@ with any pre-release suffix carried only by the tag.
   file, so "Sunset" shows as the picture it is. An archive that's called only "Summer Pictures" is known as one when you open
   it from the file browser with All Files on. Blaze doesn't read StuffIt X (.sitx), Compact Pro, archives locked with a
   password or a few rare ways of packing, and says which it is. Nothing is unpacked to your disk.
+- **Page Up and Page Down turn the pages** of a PDF that you've opened with P.
 - **Flash and RealMedia films.** On the Mac and Linux, Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
   years of YouTube and RealPlayer. Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name, and opens on
   Windows, too.
@@ -93,6 +95,7 @@ with any pre-release suffix carried only by the tag.
   until you do.
 - Windows and Linux: a sign typed with AltGr, as on German and French keyboards, no longer counts as the bare key beside a photo.
   AltGr+E, the euro, opened Export.
+- Windows and Linux: the loading circle at the top right is below the toolbar. Half of it was hidden there.
 - While a drive was busy, the folders beside the file browser could stay away until you pressed a key or moved the mouse.
 - Mac: after full screen with F, the window's title went away for a moment with every photo, and the toolbar jumped. It stays now.
 

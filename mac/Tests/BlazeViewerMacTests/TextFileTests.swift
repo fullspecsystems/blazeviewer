@@ -609,6 +609,92 @@ import XCTest
         }
     }
 
+    /// Files, sizes, sides, words and keys in any order, for some seconds. Nothing may fall over. `BLAZE_MONKEY=seed,steps` for more.
+    func testAMonkeyOnThePages() throws {
+        struct Dice: RandomNumberGenerator {
+            var at: UInt64
+            mutating func next() -> UInt64 {
+                at ^= at << 13
+                at ^= at >> 7
+                at ^= at << 17
+                return at
+            }
+        }
+        let wish = (ProcessInfo.processInfo.environment["BLAZE_MONKEY"] ?? "").split(separator: ",").compactMap { UInt64($0) }
+        let (seed, steps) = (wish.first ?? 42, Int(wish.dropFirst().first ?? 400))
+        var dice = Dice(at: seed)
+        let image = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        for name in ["a.png", "b.png"] { try png.write(to: folder.appending(path: name)) }
+        let words = String(repeating: "Words that go on for a while, and then some more words.\n\n", count: 60)
+        let files = [
+            "long.md": "# Top\n\n" + words + "![a](a.png)\n\n" + words + "![b](b.png) ![a](a.png)\n", "short.md": "Short\n", "empty.md": "",
+            "table.md": "| a | b |\n|-|-|\n| ![a](a.png) | words |\n\n- [x] done\n\n[there](#top)\n\n## Top\n", "plain.txt": words, "a.json": "{\"a\":[1,2,3],\"words\":\"words\"}",
+            "note.rtf": "{\\rtf1 {\\b Words}\\par more words\\par}",
+        ]
+        for (name, text) in files { try Data(text.utf8).write(to: folder.appending(path: name)) }
+        let books = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../crates/blaze-app-core/tests/fixtures/books")
+        let all = files.keys.sorted().map { folder.appending(path: $0) } + ["everything.epub", "mimetype-last.epub"].map { books.appending(path: $0) }
+        let page = try page("first.md", "# First\n\n" + words)
+        window.contentView = page
+        for _ in 0..<steps {
+            switch Int.random(in: 0..<12, using: &dice) {
+            case 0, 1, 2: core.open_path(all.randomElement(using: &dice)!.path)
+            case 3, 4: page.frame.size = NSSize(width: Int.random(in: 0..<1400, using: &dice), height: Int.random(in: 0..<900, using: &dice))
+            case 5: core.menu_action("show_source")
+            case 6: page.find(["words", "", "nothing like it", "W"].randomElement(using: &dice)!)
+            case 7: page.findNext(back: Bool.random(using: &dice))
+            case 8: _ = core.book_turn(Bool.random(using: &dice))
+            case 9: core.os_theme_changed(Bool.random(using: &dice))
+            case 10: page.top = CGFloat(Int.random(in: 0..<80, using: &dice))
+            default: [page.text.scrollToEndOfDocument, page.text.scrollToBeginningOfDocument, page.text.selectAll, page.text.pageDown].randomElement(using: &dice)!(nil)
+            }
+            for _ in 0..<Int.random(in: 0..<6, using: &dice) {
+                core.tick()
+                while core.next_effect() != nil {}
+                if Bool.random(using: &dice) { page.follow() } else { page.layoutSubtreeIfNeeded() }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: Double.random(in: 0..<0.008, using: &dice)))
+            }
+        }
+    }
+
+    /// A page with a picture near its end, then another size, and a shorter page: the old page's places were looked up in the new one's text, past its end. Blaze
+    /// crashed with F and then Space (the owner, 2027-01-01). Another file in between changes nothing.
+    func testAShortPageAfterALongOneWithPictures() throws {
+        let image = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        for name in ["a.png", "b.png"] { try png.write(to: folder.appending(path: name)) }
+        try Data("Plain\n".utf8).write(to: folder.appending(path: "plain.txt"))
+        try Data("Short\n".utf8).write(to: folder.appending(path: "short.md"))
+        // One with a picture of its own where the old one had its own: it keeps its size.
+        try Data("Next\n\n![b](b.png)\n".utf8).write(to: folder.appending(path: "other.md"))
+        let long = String(repeating: "Words that go on for a while.\n\n", count: 30) + "![a](a.png)\n"
+        for between in [false, true] {
+            for next in ["short.md", "other.md"] {
+                let page = try page("long.md", long)
+                let here = { page.pictures.contains { if case .here = $0.state { true } else { false } } }
+                let end = Date(timeIntervalSinceNow: 20)
+                page.text.scrollToEndOfDocument(nil)
+                while !here(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+                XCTAssertTrue(here())
+                if between {
+                    core.open_path(folder.appending(path: "plain.txt").path)
+                    try settle { core.text_page_number() == 0 }
+                    page.follow()
+                }
+                let number = core.text_page_number()
+                page.frame.size = NSSize(width: 560, height: 380)
+                core.open_path(folder.appending(path: next).path)
+                try settle { core.text_page_number() != 0 && core.text_page_number() != number }
+                page.follow()
+                XCTAssertTrue(page.text.string.hasPrefix(next == "short.md" ? "Short" : "Next"), page.text.string)
+                XCTAssertEqual(page.pictures.count, next == "short.md" ? 0 : 1)
+                page.frame.size = NSSize(width: 1000, height: 700)
+                page.layoutSubtreeIfNeeded()
+            }
+        }
+    }
+
     func testAPageHasThePicturesInItsFolder() throws {
         let image = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
         try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
@@ -661,8 +747,8 @@ import XCTest
     func testABookGoesOnAtTheEndOfAPage() throws {
         let page = try book("everything", size: NSSize(width: 900, height: 300))
         let first = page.text.string
-        XCTAssertTrue(first.contains("Next ›"))
-        XCTAssertFalse(first.contains("‹ Back"))
+        XCTAssertEqual(page.ways?.next.isEnabled, true)
+        XCTAssertEqual(page.ways?.back.isEnabled, false, "nothing is before the first part")
         var number = core.text_page_number()
         for _ in 0..<60 where core.text_page_number() == number {
             core.key_down("PageDown", false, false, false, false, false)
@@ -671,7 +757,7 @@ import XCTest
         }
         XCTAssertNotEqual(core.text_page_number(), number, "it stays at the end of the first part")
         page.follow()
-        XCTAssertTrue(page.text.string.contains("‹ Back"))
+        XCTAssertEqual(page.ways?.back.isEnabled, true)
         let sight = { page.text.enclosingScrollView!.contentView.bounds }
         XCTAssertEqual(sight().minY, 0, "the next part begins at its top")
         number = core.text_page_number()
@@ -680,6 +766,58 @@ import XCTest
         try turned(page, from: number)
         XCTAssertEqual(page.text.string, first)
         XCTAssertEqual(sight().maxY, page.text.frame.maxY, accuracy: 2, "whoever goes back is at the end")
+    }
+
+    /// The arrows at the end of a part are where the page ends, in the middle, and as wide as the window lets them.
+    func testTheArrowsAtTheEndOfABooksPage() throws {
+        let page = try book("everything", size: NSSize(width: 900, height: 500))
+        let ends = {
+            let end = Date(timeIntervalSinceNow: 20)
+            while page.ways?.isHidden != false, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        }
+        ends()
+        let ways = try XCTUnwrap(page.ways)
+        XCTAssertEqual(ways.frame.width, 520)
+        XCTAssertEqual(ways.frame.midX, page.text.bounds.midX, accuracy: 1)
+        XCTAssertEqual(ways.frame.maxY, page.text.frame.height - 20, accuracy: 3, "the page ends below it")
+        ways.layoutSubtreeIfNeeded()
+        for arrow in [ways.back, ways.next] { XCTAssertEqual(arrow.frame.size, NSSize(width: 44, height: 44)) }
+        XCTAssertEqual(ways.what?.part, 1)
+        XCTAssertEqual(ways.accessibilityLabel()?.hasSuffix("Part 1 of \(ways.what?.parts ?? 0)"), true)
+        // A narrow window has a narrow line, and it's still at the end.
+        page.frame.size.width = 380
+        page.layoutSubtreeIfNeeded()
+        ends()
+        XCTAssertEqual(ways.frame.width, 380 - 2 * 28)
+        XCTAssertEqual(ways.frame.maxY, page.text.frame.height - 20, accuracy: 3)
+        let number = core.text_page_number()
+        ways.next.performClick(nil)
+        try turned(page, from: number)
+        XCTAssertEqual(page.ways?.what?.part, 2)
+        XCTAssertTrue(page.ways === ways, "and nobody sees it come and go")
+        // What's copied has none of it.
+        page.text.selectAll(nil)
+        let board = NSPasteboard(name: .init("blaze-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        page.copy(to: board)
+        XCTAssertEqual(board.string(forType: .string)?.contains("\u{FFFC}"), false)
+    }
+
+    func testTheLineBetweenTheArrows() {
+        let line = CGRect(x: 62, y: 36, width: 396, height: 4)
+        let of = { (part: Int, parts: Int) in BookWays.places(.init(title: "", part: part, parts: parts, back: true, next: true), line) }
+        let few = of(3, 12)
+        XCTAssertEqual(few.map(\.0), [-1, -1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+        XCTAssertEqual(few[0].1.minX, line.minX)
+        XCTAssertEqual(few[11].1.maxX, line.maxX, accuracy: 0.01)
+        XCTAssertEqual(of(30, 30).count, 30)
+        XCTAssertGreaterThan(of(30, 30)[0].1.width, 8)
+        // More than that is one line with a dot, which stays on it from the first part to the last.
+        for (part, kinds) in [(1, [1, 0]), (200, [-1, 1, 0]), (400, [-1, 0])] {
+            let many = of(part, 400)
+            XCTAssertEqual(many.map(\.0), kinds)
+            for place in many.map(\.1) { XCTAssertTrue(line.insetBy(dx: -0.01, dy: -4).contains(place), "\(place)") }
+        }
     }
 
     func testTheLinksOfABook() throws {

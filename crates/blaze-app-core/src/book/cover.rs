@@ -33,8 +33,7 @@ pub fn small(
         .ok_or_else(none)?;
     let bytes = book.picture(&link, MOST_IN_A_PICTURE).ok_or_else(none)?;
     goes_on()?;
-    let name = link.strip_prefix(INSIDE).unwrap_or(&link);
-    blaze_decode::decode_named_bytes(name, &bytes, fit, true)
+    blaze_decode::decode_named_bytes(&super::decode_name(&link), &bytes, fit, true)
 }
 
 /// The only picture there, if there's hardly anything else.
