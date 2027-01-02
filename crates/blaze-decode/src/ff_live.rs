@@ -175,7 +175,7 @@ fn stream_video_inner(
         FALLBACK_DELAY
     };
 
-    let ctx = ff::codec::context::Context::from_parameters(stream.parameters())?;
+    let ctx = crate::ffmpeg::picture_size::context(stream.parameters())?;
     let mut decoder = ctx.decoder().video()?;
     let (dw, dh) = (decoder.width(), decoder.height());
     if dw == 0 || dh == 0 {
@@ -316,7 +316,7 @@ fn decode_video_inner(
     let time_base = f64::from(stream.time_base());
     let rotation = rotation_degrees(&stream);
 
-    let ctx = ff::codec::context::Context::from_parameters(stream.parameters())?;
+    let ctx = crate::ffmpeg::picture_size::context(stream.parameters())?;
     let mut decoder = ctx.decoder().video()?;
     let (dw, dh) = (decoder.width(), decoder.height());
     if dw == 0 || dh == 0 {

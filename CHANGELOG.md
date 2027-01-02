@@ -108,6 +108,8 @@ with any pre-release suffix carried only by the tag.
 - A PNG, JPEG, GIF or WebP is shown whatever it's called. With the ending of a RAW photo, a PDF or a 3D model it gave an error.
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
 - A video or song that breaks off in the middle plays as far as it goes. Some stopped a few seconds early, with an error from FFmpeg.
+- A specially made video can no longer take gigabytes of memory by saying that its picture is enormous. Its card says that the picture is
+  too large for Blaze.
 - Windows: some .mpg, .mpeg and .avi videos never appeared, and Blaze then took seconds to close. They play now, and interlaced ones play smoothly.
 - The picture of an interlaced video before you play it, and a frame that you copy from it, no longer have jagged edges, also from a DVD. Copying a frame
   from an AVI could give the one before it.

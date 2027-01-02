@@ -83,6 +83,7 @@ pub mod dovi;
 pub mod init;
 pub mod io;
 pub mod pcm;
+pub(crate) mod picture_size;
 #[cfg(feature = "ffprobe")]
 pub mod pictures;
 pub mod probe;

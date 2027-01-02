@@ -239,8 +239,8 @@ impl Reader {
                 .ok_or("video stream vanished")?;
             let params = stream.parameters();
             let id = params.id();
-            let ctx = ff::codec::context::Context::from_parameters(params)
-                .map_err(|e| format!("FFmpeg decoder: {e}"))?;
+            let ctx =
+                super::picture_size::context(params).map_err(|e| format!("FFmpeg decoder: {e}"))?;
             (ctx, id)
         };
         // Software frame threads only where they win: HEVC up to 1920x1440 coded pixels
@@ -279,7 +279,7 @@ impl Reader {
                     .streams()
                     .find(|s| s.index() == facts.index)
                     .ok_or("video stream vanished")?;
-                ff::codec::context::Context::from_parameters(stream.parameters())
+                super::picture_size::context(stream.parameters())
                     .and_then(|mut c| {
                         super::hw::software_threads(&mut c);
                         c.decoder().video()

@@ -99,7 +99,7 @@ pub(super) fn decoder_for(
         let decoder = PictureDecoder::without_ffmpeg(ctx, index).map_err(corrupt)?;
         return Ok((decoder, None));
     }
-    let mut cctx = ff::codec::context::Context::from_parameters(params)
+    let mut cctx = super::picture_size::context(params)
         .map_err(|e| corrupt(format!("FFmpeg decoder: {e}")))?;
     // On a tiny H.264 source, starting VideoToolbox can use up the
     // entire Quick Look deadline. Use the coded size, never the fit box:
@@ -141,7 +141,7 @@ pub(super) fn decoder_for(
                 .find(|s| s.index() == index)
                 .ok_or_else(|| DecodeError::Corrupt("video stream vanished".into()))?
                 .parameters();
-            let d = ff::codec::context::Context::from_parameters(params)
+            let d = super::picture_size::context(params)
                 .and_then(|c| open(c, false))
                 .map_err(|e| corrupt(format!("FFmpeg decoder: {e}")))?;
             Ok((PictureDecoder::ffmpeg(d), hw))

@@ -125,6 +125,8 @@ pub fn video_facts(ctx: &ff::format::context::Input) -> Result<VideoFacts, Strin
         };
         ((*p).width.max(0) as u32, (*p).height.max(0) as u32, sar)
     };
+    // Before anybody opens a decoder for it: a header names any size in a few bytes.
+    super::picture_size::check(par.id(), width, height)?;
     let fr = stream.avg_frame_rate();
     let fps = if fr.numerator() > 0 && fr.denominator() > 0 {
         fr.numerator() as f64 / fr.denominator() as f64

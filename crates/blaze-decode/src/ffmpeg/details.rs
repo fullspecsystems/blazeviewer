@@ -179,7 +179,7 @@ fn decoder_for(
         let film = super::picture_decoder::unopened(stream.parameters());
         return film.map_err(DecodeError::Corrupt);
     }
-    ff::codec::context::Context::from_parameters(stream.parameters())
+    super::picture_size::context(stream.parameters())
         .and_then(|c| c.decoder().video())
         .map_err(|e| DecodeError::Corrupt(format!("FFmpeg decoder: {e}")))
 }

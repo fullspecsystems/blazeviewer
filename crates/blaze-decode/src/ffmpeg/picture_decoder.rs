@@ -71,8 +71,7 @@ impl PictureDecoder {
 
 /// The facts about a film in the form in which a decoder gives them, without one.
 pub(super) fn unopened(of: ff::codec::Parameters) -> Result<ff::decoder::Video, String> {
-    let context = ff::codec::context::Context::from_parameters(of)
-        .map_err(|e| format!("FFmpeg decoder: {e}"))?;
+    let context = super::picture_size::context(of).map_err(|e| format!("FFmpeg decoder: {e}"))?;
     Ok(ff::decoder::Video(ff::decoder::Opened(context.decoder())))
 }
 

@@ -44,9 +44,12 @@ impl H264 {
             return None;
         }
         let header = Header::read(extradata(&parameters))?;
-        if !header.facts()?.windows_can {
+        let facts = header.facts()?;
+        if !facts.windows_can {
             return None;
         }
+        // Windows' decoder is told no limit, so the size that the header says is held to ours here.
+        super::picture_size::check(ff::codec::Id::H264, facts.width, facts.height).ok()?;
         crate::mf_poster::mf_hidden_codec("H.264").ok()?;
         crate::mf_video::ensure_mf();
         let unit = stream.time_base();

@@ -262,8 +262,7 @@ pub(super) mod layer {
             let index = super::uhd_stream(ctx, base);
             let (mut c, length_size) = if let Some(i) = index {
                 (
-                    ff::codec::context::Context::from_parameters(ctx.stream(i)?.parameters())
-                        .ok()?,
+                    super::super::picture_size::context(ctx.stream(i)?.parameters()).ok()?,
                     0,
                 )
             } else {
@@ -287,7 +286,9 @@ pub(super) mod layer {
                     (*p.extradata.add(21) & 3) as usize + 1
                 };
                 let codec = ff::decoder::find(ff::codec::Id::HEVC)?;
-                (ff::codec::context::Context::new_with_codec(codec), len)
+                let mut context = ff::codec::context::Context::new_with_codec(codec);
+                super::super::picture_size::hold(&mut context, ff::codec::Id::HEVC);
+                (context, len)
             };
             let hw = hw::try_enable(&mut c, ff::codec::Id::HEVC);
             if hw.is_some() {

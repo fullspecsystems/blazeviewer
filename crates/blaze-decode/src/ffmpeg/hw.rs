@@ -362,7 +362,7 @@ mod tests {
         let idx = stream.index();
         let params = stream.parameters();
         let id = params.id();
-        let mut ctx = ff::codec::context::Context::from_parameters(params).expect("ctx");
+        let mut ctx = crate::ffmpeg::picture_size::context(params).expect("ctx");
         let hw = try_enable(&mut ctx, id);
         eprintln!(
             "codec {id:?} — hw device attached: {}",
