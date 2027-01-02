@@ -21,6 +21,7 @@
 
 mod first_bytes;
 mod kinds;
+mod old_office;
 mod zipped;
 
 #[cfg(test)]
@@ -187,6 +188,8 @@ pub fn read<R: Read + Seek>(
     }
     if head.starts_with(b"PK\x03\x04") {
         zipped::read(&mut file, limits, &mut facts);
+    } else if head.starts_with(old_office::BEGINS) {
+        old_office::read(head, &mut file, &mut facts);
     } else {
         first_bytes::read(&ending, size, head, &mut file, &mut facts);
     }

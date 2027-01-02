@@ -204,10 +204,10 @@ fn photoshop<R: Read + Seek>(head: &[u8], file: &mut Within<R>, facts: &mut File
     // Height first, then width.
     dimensions(facts, number(4), number(0));
     // After the colours' table come the notes: each with "8BIM", a number, a name and a length.
-    let mut window = Window::default();
+    let mut window = Window::new(WINDOW, MOST_WINDOWS);
     let at = 30 + number(12);
     small_picture(file, &mut window, at, facts);
-    facts.cut_short |= window.moved == MOST_WINDOWS;
+    facts.cut_short |= window.moved == window.most;
 }
 
 /// Goes through a Photoshop document's notes, which begin at `at` with their length, for the small picture.
@@ -258,17 +258,29 @@ const WINDOW: usize = 64 << 10;
 const MOST_WINDOWS: usize = 64;
 
 /// A stretch of the file in memory, for small things that lie close together: one read for many of them.
-#[derive(Default)]
-struct Window {
+pub(super) struct Window {
     from: u64,
     bytes: Vec<u8>,
+    /// How many bytes it holds, and how often it may be moved.
+    size: usize,
+    most: usize,
     moved: usize,
 }
 
 impl Window {
+    pub(super) fn new(size: usize, most: usize) -> Self {
+        Window {
+            from: 0,
+            bytes: Vec::new(),
+            size,
+            most,
+            moved: 0,
+        }
+    }
+
     /// `count` bytes at a place in the file. The window is moved there if they aren't in it. None: the file ends
     /// before, a limit does, or the window has been moved too often.
-    fn get<R: Read + Seek>(
+    pub(super) fn get<R: Read + Seek>(
         &mut self,
         file: &mut Within<R>,
         at: u64,
@@ -279,11 +291,11 @@ impl Window {
             at >= window.from && at.checked_add(count as u64).is_some_and(|to| to <= end)
         };
         if !inside(self) {
-            if self.moved == MOST_WINDOWS || file.seek(SeekFrom::Start(at)).is_err() {
+            if self.moved == self.most || file.seek(SeekFrom::Start(at)).is_err() {
                 return None;
             }
             self.moved += 1;
-            self.bytes.resize(WINDOW, 0);
+            self.bytes.resize(self.size.max(count), 0);
             let got = fill(file, &mut self.bytes);
             self.bytes.truncate(got);
             self.from = at;
@@ -305,6 +317,6 @@ impl Window {
 }
 
 /// Reads `into` full from a place in the file. False if the file ends before, or a limit does.
-fn read_at<R: Read + Seek>(file: &mut Within<R>, at: u64, into: &mut [u8]) -> bool {
+pub(super) fn read_at<R: Read + Seek>(file: &mut Within<R>, at: u64, into: &mut [u8]) -> bool {
     file.seek(SeekFrom::Start(at)).is_ok() && fill(file, into) == into.len()
 }

@@ -175,7 +175,7 @@ impl Default for Reader {
 }
 
 /// An encoding by Windows' number for it. The ones of DOS aren't among these.
-fn code_page(number: i32) -> Option<&'static Encoding> {
+pub(crate) fn code_page(number: i32) -> Option<&'static Encoding> {
     use encoding_rs::*;
     Some(match number {
         874 => WINDOWS_874,
