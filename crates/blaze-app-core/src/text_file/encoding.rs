@@ -383,21 +383,14 @@ fn mostly_utf8(sample: &[u8]) -> bool {
     good > bad * 4
 }
 
-/// Lines and blocks in rows, as in NFO files. Nobody writes the same capital letter with an accent four times in a row.
+/// Lines and blocks in rows, as in NFO files. Nobody writes four capital letters with an accent in a row out of these few, and in Chinese,
+/// Japanese and Korean it happens now and then, but not with a fifth of all signs.
 fn draws_boxes(sample: &[u8]) -> bool {
-    let mut drawn = 0;
-    let mut high = 0;
-    for run in sample.chunk_by(|a, b| a == b) {
-        if run[0] >= 0x80 {
-            high += run.len();
-            if run.len() >= 4
-                && matches!(run[0], 0xB0..=0xB3 | 0xBA | 0xC4 | 0xCD | 0xDB..=0xDF | 0xFE)
-            {
-                drawn += run.len();
-            }
-        }
-    }
-    drawn * 5 > high
+    let draws = |b: u8| matches!(b, 0xB0..=0xB3 | 0xBA | 0xC4 | 0xCD | 0xDB..=0xDF | 0xFE);
+    let runs = sample.chunk_by(|a, b| draws(*a) && draws(*b));
+    let drawn = runs.filter(|run| run.len() >= 4).map(<[u8]>::len);
+    let high = sample.iter().filter(|b| **b >= 0x80).count();
+    drawn.sum::<usize>() * 5 > high
 }
 
 /// Firefox's guess, except for the two old encodings that no web page ever had.
