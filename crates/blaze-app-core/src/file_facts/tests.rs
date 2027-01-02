@@ -1178,6 +1178,35 @@ fn a_powerpoint_presentation_of_1999_shows_its_first_slide() {
     assert_eq!(picture[2..6], (slide.len() as u32 + 14).to_le_bytes());
     assert_eq!(picture[10..14], 54u32.to_le_bytes());
     assert_eq!(picture[14..], slide[..]);
+    // What's handed on is decoded by its own header, so a bitmap whose header says more than is there ends in no
+    // picture, in a metafile as well as straight: absurd sizes, more colours than its bits can name, bits that
+    // aren't a bitmap's, a packing, a header of another length, and one that's cut off.
+    let absurd = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut bitmap = slide.clone();
+        change(&mut bitmap);
+        let mut draws = vec![0u8; 22];
+        draws.extend(&bitmap);
+        let in_a_metafile = small_picture(3, &metafile(&[(0x0F43, &draws)]));
+        for kept in [in_a_metafile, small_picture(8, &bitmap)] {
+            let file = container(&[("\u{5}SummaryInformation", &properties(&[(17, kept)]))]);
+            assert_eq!(facts_of("a.ppt", &file).picture, None);
+        }
+    };
+    absurd(&|b| b[4..8].copy_from_slice(&i32::MAX.to_le_bytes()));
+    absurd(&|b| b[8..12].copy_from_slice(&i32::MAX.to_le_bytes()));
+    absurd(&|b| b[8..12].copy_from_slice(&i32::MIN.to_le_bytes()));
+    absurd(&|b| b[4..8].copy_from_slice(&(-96i32).to_le_bytes()));
+    absurd(&|b| b[4..8].copy_from_slice(&97u32.to_le_bytes()));
+    absurd(&|b| b[8..12].copy_from_slice(&0u32.to_le_bytes()));
+    absurd(&|b| {
+        b[14] = 4;
+        b[32..36].copy_from_slice(&17u32.to_le_bytes());
+    });
+    absurd(&|b| b[14] = 16);
+    absurd(&|b| b[16] = 1);
+    absurd(&|b| b[0] = 124);
+    absurd(&|b| b.truncate(b.len() - 1));
+    absurd(&|b| b.truncate(39));
     // A bitmap straight from the clipboard is one too.
     let summary = properties(&[(17, small_picture(8, &slide))]);
     let file = container(&[("\u{5}SummaryInformation", &summary)]);

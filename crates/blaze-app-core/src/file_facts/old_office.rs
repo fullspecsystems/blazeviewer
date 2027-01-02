@@ -386,11 +386,14 @@ fn as_a_file(bitmap: &[u8]) -> Option<Vec<u8>> {
     if !plain || width <= 0 || height == 0 {
         return None;
     }
-    // Up to 8 bits a pixel there's a table of colours: as many as it says, or all that the bits can name.
+    // Up to 8 bits a pixel there's a table of colours: as many as it says, or all that the bits can name. The
+    // header goes into the file as it is, and whoever decodes that goes by it: one that says more colours than its
+    // bits can name isn't handed on.
     let colours = match (bits <= 8, u64::from(number(&header[32..]))) {
         (false, _) => 0,
         (true, 0) => 1 << bits,
-        (true, said) => said.min(256),
+        (true, said) if said <= 1 << bits => said,
+        (true, _) => return None,
     };
     let row = (u64::from(width.unsigned_abs()) * bits).div_ceil(32) * 4;
     let pixels = 40 + colours * 4;

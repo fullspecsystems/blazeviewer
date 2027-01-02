@@ -607,11 +607,12 @@ fn attack_facts_09_properties_and_pictures_that_lie() {
     let mut colours = bitmap(64, 48);
     colours[14] = 8;
     colours[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
-    look(
+    let facts = look(
         &mut over,
         "a bitmap with four billion colours",
         &properties(&[(17, small_picture(8, &colours))]),
     );
+    assert_eq!(facts.picture, None);
     let facts = look(
         &mut over,
         "a bitmap of 2 MB",
