@@ -313,6 +313,15 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   the table's own colour comes out as a lighter bar. Drawn off screen there's no blending: the same view is invisible, and a mask that's right in the window turns the headings black in dark. And a header
   view with a `draw` of its own gets an older look altogether. Anything about a table's headings needs a picture of a real window, in dark and in light. (Hit 2026-12-31.)
 
+- **A fault that one person sees "often" and no test run ever shows, with a logger or without.** The window's title blinked with every photo, on one
+  Mac, in some sittings. Three hundred changes of file in a test Mac showed nothing, and neither did three logged runs on that Mac: in none of them had
+  anybody been in full screen before. SwiftUI repeats whatever `titleVisibility` it once found on its window, so after the first F the title was hidden
+  again with every update and shown again a frame later, for the rest of the sitting. When a fault comes in some sittings and not in others, it's
+  something done earlier in that sitting: ask for everything since the app was started, and try those things one at a time before the step that shows
+  the fault. Here a recording read frame by frame said that no new title was needed, which ruled out everything about files. And anything set on a
+  SwiftUI window "only for a while" may be written back by SwiftUI later: look at who calls the setter, with its stack
+  (`scripts/mac-title-log.m`). (Hit 2027-01-01, task #463.)
+
 - **A blink that somebody sees while dragging never shows in the test Mac.** Made-up drags with an event every 6 ms keep the virtual Mac so busy that it draws hardly any frames in between, and a watcher on a
   timer hardly runs. With one every 30 ms everything is drawn. Before trusting a run that shows nothing, put the fault in on purpose and see that the watcher finds it. (Hit 2026-12-31.)
 
