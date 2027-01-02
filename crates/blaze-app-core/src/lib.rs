@@ -176,6 +176,7 @@ pub mod secret;
 pub mod selection;
 pub mod settings;
 mod settings_text;
+pub(crate) mod summary;
 pub mod tools;
 pub mod trashed;
 // Sidecar subtitle discovery (task #90.1): pure matching rules over a list of sibling

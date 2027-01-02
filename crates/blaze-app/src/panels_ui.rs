@@ -5041,14 +5041,14 @@ fn describe_body(
     }
     // A stable "Description" heading carrying the **Ask** button (matches the SwiftUI kind-0
     // header): always present so the Ask affordance doesn't jump as the body state changes.
-    describe_header(ui, p, actions);
+    describe_header(ui, p, d, actions);
     match &d.body {
         DescribeBody::NoPhoto => {}
         DescribeBody::Idle(offer) => {
             ui.label(RichText::new(offer).color(panel_secondary(p)));
         }
-        DescribeBody::Busy => {
-            ui.label(RichText::new("Describing…").color(panel_secondary(p)));
+        DescribeBody::Busy(what) => {
+            ui.label(RichText::new(*what).color(panel_secondary(p)));
         }
         DescribeBody::Ready(text) => {
             // Render the AI text as block-level Markdown (headings / lists / emphasis), like
@@ -5071,18 +5071,26 @@ fn describe_body(
 /// (`Action::AskImage`). Mirrors the SwiftUI header's Ask affordance. Laid out **by hand**
 /// (like the panel headers) so the 14pt heading, the 13pt "Ask", and the icon all sit on one
 /// centerline — egui's `horizontal` won't center mixed sizes + an icon.
-fn describe_header(ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<PanelAction>) {
+fn describe_header(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    d: &DescribePanel,
+    actions: &mut Vec<PanelAction>,
+) {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
     let cy = rect.center().y;
     let title = galley(
         ui,
-        "Description",
+        d.title,
         FontId::new(14.0, FontFamily::Name(blaze_ui::SEMIBOLD.into())),
         p.text,
         f32::INFINITY,
     );
     paint_vtext(ui, rect.left(), cy, &title);
+    if !d.asks {
+        return;
+    }
     // Ask affordance on the right: [icon · "Ask"], both accent, one click target.
     let ask = galley(
         ui,

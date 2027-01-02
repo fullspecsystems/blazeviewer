@@ -333,17 +333,12 @@ fn colours_follow_the_scrolling() {
     }
 }
 
-/// Nothing of a text is recognized, described, turned or exported, and nothing is sent for it.
+/// Nothing of a text is recognized, asked about, turned or exported, and nothing is sent for it.
 #[test]
 fn commands_for_pictures_leave_a_text_alone() {
     let mut b = files(&[("a.txt", "one")]);
     assert!(b.core.no_picture().is_some());
-    for action in [
-        Action::DescribeImage,
-        Action::AskImage,
-        Action::CopyImageText,
-        Action::RotateCw,
-    ] {
+    for action in [Action::AskImage, Action::CopyImageText, Action::RotateCw] {
         b.core.dispatch_action(action);
         assert!(
             b.core.describe_scan.is_none() && b.core.rotations.is_empty(),
@@ -884,4 +879,131 @@ fn wrapped_text_has_nothing_at_the_right() {
         assert!(b.core.text_wraps() && b.texts().len() > 1, "{name}");
         assert_eq!(wide(&b), 0, "{name}");
     }
+}
+
+/// A model that says what it was asked.
+#[derive(Default)]
+struct Reader {
+    asked: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl crate::describe::HostDescriber for Reader {
+    fn availability(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn describe(
+        &self,
+        about: crate::describe::About,
+        prompt: &str,
+        _: u32,
+    ) -> Result<String, crate::describe::DescribeError> {
+        let crate::describe::About::Text(text) = about else {
+            panic!("a text is no picture");
+        };
+        self.asked
+            .lock()
+            .unwrap()
+            .push((prompt.into(), text.into()));
+        Ok("It's about ferries.".into())
+    }
+}
+
+fn with_reader(texts: &[(&str, &str)]) -> (Bench, Arc<Reader>) {
+    let mut b = files(texts);
+    let reader = Arc::new(Reader::default());
+    b.core.host_describer = Some(reader.clone());
+    b.core.native_inspector = true;
+    (b, reader)
+}
+
+/// Until there's an answer, or nobody is asked.
+fn until_said(b: &mut Bench) -> crate::panels::DescribePanel {
+    use crate::panels::DescribeBody;
+    for _ in 0..1000 {
+        b.core.poll_describe_scan();
+        b.core.tick_tools(false);
+        b.settle();
+        let panel = b.core.describe_panel();
+        if !matches!(panel.body, DescribeBody::Busy(_)) && b.core.describe_scan.is_none() {
+            return panel;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("no answer");
+}
+
+/// D on a text asks for a summary, and the panel says whose words they are (task #450).
+#[test]
+fn a_text_is_summarized_when_somebody_asks() {
+    use crate::panels::{DescribeBody, DescribePanel};
+    let long = "The ferry leaves at nine and comes back in the evening. ".repeat(20);
+    let huge = "The ferry leaves at nine and comes back in the evening.\n".repeat(20_000);
+    let (mut b, reader) =
+        with_reader(&[("ferry.txt", &long), ("all.log", &huge), ("a.txt", "one")]);
+    let ready = DescribeBody::Ready("It's about ferries.".into());
+    b.core.dispatch_action(Action::DescribeImage);
+    let panel = until_said(&mut b);
+    assert_eq!(
+        (panel.title, panel.asks, &panel.body),
+        (DescribePanel::SUMMARY, false, &ready)
+    );
+    let asked = || reader.asked.lock().unwrap().clone();
+    assert_eq!(asked().len(), 1);
+    assert!(asked()[0].0.contains("ferry.txt") && !asked()[0].1.contains("ferry.txt"));
+    assert_eq!(asked()[0].1, long.trim());
+
+    // Of a large one it's the beginning, and the panel says so.
+    b.core.displayed_item = Some(1);
+    b.core.mark_resolved(1);
+    b.settle();
+    let offer = DescribeBody::Idle("Press D to summarize this text.".into());
+    assert_eq!(
+        b.core.describe_panel().body,
+        offer,
+        "nothing begins by itself"
+    );
+    b.core.dispatch_action(Action::DescribeImage);
+    let panel = until_said(&mut b);
+    assert_eq!(
+        (panel.title, &panel.body),
+        (DescribePanel::OF_THE_BEGINNING, &ready)
+    );
+    assert!(asked()[1].1.chars().count() <= crate::summary::LETTERS);
+    assert!(asked()[1].0.contains("only the beginning"));
+
+    // A short one is sent to nobody.
+    b.core.displayed_item = Some(2);
+    b.core.mark_resolved(2);
+    b.settle();
+    b.core.dispatch_action(Action::DescribeImage);
+    let panel = until_said(&mut b);
+    assert_eq!(
+        panel.body,
+        DescribeBody::Error(crate::summary::TOO_SHORT.into())
+    );
+    assert_eq!(asked().len(), 2);
+}
+
+/// A text can hold passwords and keys. The switch that describes each photo by itself doesn't count for it, and nobody can ask anything else about it.
+#[test]
+fn no_text_goes_to_a_model_by_itself() {
+    let long = "password: made up, and some more words around it. ".repeat(20);
+    let (mut b, reader) = with_reader(&[("a.txt", &long), ("b.txt", &long)]);
+    b.core.settings.describe_auto = true;
+    b.core.panels.open_inspector(InspectorTab::Describe);
+    for item in [0, 1, 0] {
+        b.core.displayed_item = Some(item);
+        b.core.mark_resolved(item);
+        for _ in 0..20 {
+            b.core.tick_tools(false);
+            b.core.show_overlay();
+            b.settle();
+        }
+        assert!(b.core.describe_scan.is_none());
+    }
+    b.core.dispatch_action(Action::AskImage);
+    b.core.ask_describe("What's the password?".into());
+    assert!(b.core.describe_scan.is_none());
+    assert!(reader.asked.lock().unwrap().is_empty());
 }

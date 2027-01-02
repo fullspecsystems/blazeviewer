@@ -42,7 +42,7 @@ impl AppCore {
     /// `Tab`-hidden it reveals (never closes).
     pub fn describe_image(&mut self) {
         if !self.inspector_tabs().contains(&InspectorTab::Describe) {
-            self.show_toast("Describe is for photos and videos");
+            self.show_toast("Describe is for photos, videos and text");
             return;
         }
         let was_showing = self.slot_content() == Some(SlotContent::Describe);
@@ -125,7 +125,7 @@ impl AppCore {
     /// shows the answer in the same panel.
     pub fn ask_describe(&mut self, question: String) {
         let q = question.trim().to_string();
-        if q.is_empty() || self.asked_about_is_gone() {
+        if q.is_empty() || self.asked_about_is_gone() || self.says_its_a_text() {
             return;
         }
         if let Some(item) = self.displayed_item {
@@ -153,16 +153,23 @@ impl AppCore {
     /// opt-in auto-describe with the panel open — waits for playback to stop: the tick
     /// checks [`frame_is_moving`](Self::frame_is_moving) before calling this.)
     pub(super) fn ensure_describe_scan(&mut self, prompt_override: Option<String>) {
-        if self.no_picture().is_some() {
+        if self.nothing_to_describe().is_some() {
             return;
         }
         let Some(item) = self.displayed_item else {
             return;
         };
+        let text = self.item_is_text(item);
         // A folder or an archive has just been opened: the last photo is still on screen, and this would be about the first one in there, which nobody has seen.
         // That matters most with a service somewhere else. It begins once it's there (`tick_tools`).
         if self.target_pending() && self.next_not_shown_yet() && !self.source.remote() {
             self.frame_capture.describe_soon = Some(prompt_override);
+            return;
+        }
+        // A text is on the screen as soon as its first lines have come, and only then is it known how to read it.
+        let open = self.text_view.open.as_ref().filter(|o| o.item == item);
+        if text && open.is_none_or(|o| o.of_the_file().1.window().is_none()) {
+            self.frame_capture.describe_soon = Some(None);
             return;
         }
         self.frame_capture.describe_soon = None;
@@ -202,6 +209,9 @@ impl AppCore {
                 return;
             }
         };
+        if text {
+            return self.summarize(item, describer, cancel);
+        }
         let question = prompt_override.clone();
         let frame = self.frame_target(item);
         // A photo's file is read for its pixels anyway, so the worker takes what it says from the same read. Then both
@@ -265,6 +275,47 @@ impl AppCore {
             question,
             backend: self.settings.describe_backend,
             copy_when_done: false,
+            partly: Default::default(),
+            cancel,
+            rx,
+        });
+    }
+
+    /// Ask for a summary of the text on the screen, or of its beginning. Somebody has asked for it just now.
+    fn summarize(
+        &mut self,
+        item: usize,
+        describer: Box<dyn crate::describe::Describer>,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let open = self.text_view.open.as_ref().filter(|o| o.item == item);
+        let Some((session, view)) = open.map(|o| o.of_the_file()) else {
+            return;
+        };
+        let Some(window) = view.window() else {
+            return;
+        };
+        let (beginning, more) = session.beginning(window, crate::summary::BYTES);
+        let name = self.source.name(item).to_string();
+        let long = self.settings.describe_max_tokens;
+        let partly = Arc::<std::sync::atomic::AtomicBool>::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (cuts, stop) = (partly.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let text = || beginning.poll(None);
+            let about = (name.as_str(), long);
+            let flags = (&*cuts, &*stop);
+            let by = describer.as_ref();
+            let _ = tx.send(crate::describe::summary_job(text, more, about, by, flags));
+        });
+        self.describe_scan = Some(crate::describe::DescribeScan {
+            gen: self.describe_gen,
+            item,
+            frame: self.frame_key(item),
+            question: None,
+            backend: self.settings.describe_backend,
+            copy_when_done: false,
+            partly,
             cancel,
             rx,
         });
@@ -281,6 +332,10 @@ impl AppCore {
             };
             match s.rx.try_recv() {
                 Ok(result) => {
+                    match s.partly.load(std::sync::atomic::Ordering::Relaxed) {
+                        true => self.text_view.partly.insert(s.item),
+                        false => self.text_view.partly.remove(&s.item),
+                    };
                     let asked = (s.question.take(), s.backend);
                     Some((s.gen, s.item, s.frame, s.copy_when_done, asked, result))
                 }
@@ -330,7 +385,7 @@ impl AppCore {
                     self.effects.push(contract::CoreEffect::WriteClipboard(
                         contract::ClipboardPayload::Text {
                             text: text.clone(),
-                            toast: Some("Copied description".to_string()),
+                            toast: Some(self.copied_description(item).to_string()),
                         },
                     ));
                 }
@@ -492,6 +547,9 @@ impl AppCore {
         };
         let then = match question {
             Some(_) => "Your answer comes by itself once the model is ready.",
+            None if self.item_is_text(item) => {
+                "Your summary starts by itself once the model is ready."
+            }
             None => "Your description starts by itself once the model is ready.",
         };
         self.describe_wait = Some(crate::describe::WaitingForModel {
@@ -614,6 +672,13 @@ impl AppCore {
         }
     }
 
+    fn copied_description(&self, item: usize) -> &'static str {
+        match self.item_is_text(item) {
+            true => "Copied summary",
+            false => "Copied description",
+        }
+    }
+
     /// **Copy AI description** (Edit / context menu, task #44): put the current photo's
     /// description on the clipboard. Uses the cached description when present; otherwise
     /// kicks the describe off-thread and copies when it lands (`copy_when_done`, the
@@ -627,11 +692,12 @@ impl AppCore {
             self.show_toast("Nothing to copy");
             return;
         };
+        let copied = self.copied_description(item);
         if let Some(Ok(text)) = self.descriptions.get(&item) {
             self.effects.push(contract::CoreEffect::WriteClipboard(
                 contract::ClipboardPayload::Text {
                     text: text.clone(),
-                    toast: Some("Copied description".to_string()),
+                    toast: Some(copied.to_string()),
                 },
             ));
             return;
@@ -643,7 +709,12 @@ impl AppCore {
         match self.describe_scan.as_mut() {
             Some(scan) if scan.item == item => {
                 scan.copy_when_done = true;
-                self.show_toast("Describing…");
+                let text = self.item_is_text(item);
+                self.show_toast(if text {
+                    "Summarizing…"
+                } else {
+                    "Describing…"
+                });
             }
             // No backend → `ensure_describe_scan` cached the setup-hint error instead of
             // spawning; surface it rather than leaving the user without feedback.
@@ -678,6 +749,7 @@ mod tests {
             item,
             frame: Default::default(),
             question: None,
+            partly: Default::default(),
             backend: core.settings.describe_backend,
             copy_when_done: false,
             rx,
@@ -797,7 +869,7 @@ mod tests {
         }
         fn describe(
             &self,
-            _image: &crate::describe::PreparedImage,
+            _about: crate::describe::About,
             _prompt: &str,
             max_tokens: u32,
         ) -> Result<String, crate::describe::DescribeError> {
@@ -823,7 +895,7 @@ mod tests {
     fn describe_with_policy(core: &AppCore) -> Result<Result<String, DescribeError>, String> {
         let image = crate::describe::PreparedImage { jpeg: Vec::new() };
         core.describer_from_settings(&Default::default())
-            .map(|d| d.describe(&image, "Describe it."))
+            .map(|d| d.describe((&image).into(), "Describe it."))
     }
 
     use crate::describe::DescribeError;
@@ -871,7 +943,7 @@ mod tests {
             let setup = setup.to_string();
             let image = PreparedImage { jpeg: Vec::new() };
             let told = Untouched { server, setup }
-                .describe(&image, "?")
+                .describe((&image).into(), "?")
                 .unwrap_err();
             // The same words as with no address at all.
             assert_eq!(told.user_message(), describe_with_policy(core).unwrap_err());
@@ -933,7 +1005,7 @@ mod tests {
         }
         fn describe(
             &self,
-            _image: &crate::describe::PreparedImage,
+            _about: crate::describe::About,
             prompt: &str,
             _: u32,
         ) -> Result<String, crate::describe::DescribeError> {

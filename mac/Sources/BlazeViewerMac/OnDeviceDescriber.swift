@@ -9,8 +9,8 @@ import ImageIO
 /// Foundation Models is Swift-only, so this `@objc` shim is what the Rust describe worker
 /// calls, **by class name through the Objective-C runtime** (the way the core's OCR calls
 /// Vision). ⚠ Keep the class name and the selectors in step with
-/// `crates/blaze-mac-ffi/src/on_device.rs`: `unavailableReason`, `modelComing` and
-/// `describeJPEG:prompt:maxTokens:error:`.
+/// `crates/blaze-mac-ffi/src/on_device.rs`: `unavailableReason`, `modelComing`,
+/// `describeJPEG:prompt:maxTokens:error:` and `summarize:instructions:maxTokens:error:`.
 ///
 /// The core hands over the same prepared image the LM Studio path gets (the frame on screen,
 /// rotated, HDR tone-mapped, ≤1024 px, JPEG), so stills, video and animation frames and
@@ -79,48 +79,59 @@ final class OnDeviceDescriber: NSObject {
         else {
             throw failure("Couldn't prepare the image for Apple's on-device model.")
         }
+        return try wait("this image") {
+            // A fresh session per request: each describe stands alone (no chat history to
+            // carry between photos), and sessions don't serialize against each other.
+            let session = LanguageModelSession(model: SystemLanguageModel.default)
+            let options = GenerationOptions(maximumResponseTokens: maxTokens)
+            return try await session.respond(options: options) {
+                prompt
+                Attachment(image)
+            }.content
+        }
+    }
+
+    /// Sum up the words of a text file (task #450), as `describeJPEG` does with a picture. They come from a stranger's file, so they're never part of the
+    /// instructions, which the model follows more than what somebody says to it.
+    @objc static func summarize(_ text: String, instructions: String, maxTokens: Int) throws -> String {
+        guard #available(macOS 27, *) else {
+            throw failure(unavailableReason() ?? "Apple's on-device model needs macOS 27 or later.")
+        }
+        return try wait("this text") {
+            let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: instructions)
+            return try await session.respond(to: text, options: GenerationOptions(maximumResponseTokens: maxTokens)).content
+        }
+    }
+
+    /// Ask, and hold this thread until there's an answer. `what` it's about, for a message.
+    @available(macOS 27, *)
+    private static func wait(_ what: String, _ ask: @escaping @Sendable () async throws -> String) throws -> String {
         let box = ResultBox()
         let done = DispatchSemaphore(value: 0)
         Task.detached(priority: .userInitiated) {
-            box.result = await respond(image: image, prompt: prompt, maxTokens: maxTokens)
+            do {
+                let text = try await ask().trimmingCharacters(in: .whitespacesAndNewlines)
+                box.result = text.isEmpty ? .failure(failure("Apple's on-device model returned an empty answer.")) : .success(text)
+            } catch {
+                box.result = .failure(failure(message(for: error, what)))
+            }
             done.signal()
         }
         done.wait()
         return try box.result.get()
     }
 
-    @available(macOS 27, *)
-    private static func respond(image: CGImage, prompt: String, maxTokens: Int) async
-        -> Result<String, Error>
-    {
-        do {
-            // A fresh session per request: each describe stands alone (no chat history to
-            // carry between photos), and sessions don't serialize against each other.
-            let session = LanguageModelSession(model: SystemLanguageModel.default)
-            let options = GenerationOptions(maximumResponseTokens: maxTokens)
-            let response = try await session.respond(options: options) {
-                prompt
-                Attachment(image)
-            }
-            let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty
-                ? .failure(failure("Apple's on-device model returned an empty description."))
-                : .success(text)
-        } catch {
-            return .failure(failure(message(for: error)))
-        }
-    }
-
     /// One user-facing sentence for a model error — the panel shows it verbatim.
     @available(macOS 27, *)
-    private static func message(for error: Error) -> String {
+    private static func message(for error: Error, _ what: String) -> String {
         if let error = error as? LanguageModelError {
             switch error {
             case .guardrailViolation, .refusal:
-                return "Apple's on-device model declined to describe this image."
+                return "Apple's on-device model declined to describe \(what)."
             case .contextSizeExceeded:
-                return "The prompt is too long for Apple's on-device model. Shorten the custom "
-                    + "prompt in Settings ▸ AI."
+                return what == "this text"
+                    ? "This text is too long for Apple's on-device model."
+                    : "The prompt is too long for Apple's on-device model. Shorten the custom prompt in Settings ▸ AI."
             case .rateLimited:
                 return "Apple's on-device model is busy. Try again in a moment."
             case .unsupportedLanguageOrLocale:
@@ -131,7 +142,7 @@ final class OnDeviceDescriber: NSObject {
                 break
             }
         }
-        return "Apple's on-device model couldn't describe this image (\(error.localizedDescription))."
+        return "Apple's on-device model couldn't describe \(what) (\(error.localizedDescription))."
     }
 
     private static func failure(_ message: String) -> NSError {

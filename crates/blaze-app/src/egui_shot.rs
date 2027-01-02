@@ -901,6 +901,8 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             })
         }
         InspectorTab::Describe => InspectorSnapshot::Describe(DescribePanel {
+            title: DescribePanel::TITLE,
+            asks: true,
             body: DescribeBody::Ready(
                 "Here are some interesting details from the image:\n\n\
                  1. **Bed Design**: The bed features a unique black headboard with rectangular \

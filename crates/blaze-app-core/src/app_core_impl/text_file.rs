@@ -55,6 +55,8 @@ pub struct TextViewing {
     pub(super) drawing: super::text_forms::DrawingLook,
     /// The texts that somebody has picked in this folder, and whether each is only about the photo beside it, once that's asked.
     pub(super) picked: std::collections::HashMap<String, Option<bool>>,
+    /// The texts whose summary is only about their beginning.
+    pub(super) partly: std::collections::HashSet<usize>,
     /// A drawing that nobody had seen when it changed its side.
     pub(super) turning: Option<usize>,
     pub(super) moves: Vec<super::text_forms::PageMove>,
@@ -455,6 +457,7 @@ impl AppCore {
         if self.text_view.places_of != self.content_gen {
             self.text_view.places.clear();
             self.text_view.places_of = self.content_gen;
+            self.text_view.partly.clear();
         }
         let top = self.text_view.places.get(&item).copied().unwrap_or(0);
         let stays = Arc::new(AtomicBool::new(self.held_nav().is_none()));

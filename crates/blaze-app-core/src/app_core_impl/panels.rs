@@ -478,19 +478,29 @@ impl AppCore {
     /// for the displayed photo. Pure projection of the RAM-only caches.
     pub fn describe_panel(&self) -> DescribePanel {
         self.tools.built(crate::tools::Tool::Describe);
+        let text = self.displayed_item.is_some_and(|i| self.item_is_text(i));
         let body = match self.displayed_item {
             None => DescribeBody::NoPhoto,
-            Some(_) if self.no_picture().is_some() => {
-                DescribeBody::Error(self.no_picture().unwrap_or_default())
+            Some(_) if self.nothing_to_describe().is_some() => {
+                DescribeBody::Error(self.nothing_to_describe().unwrap_or_default())
             }
             Some(item) => match self.descriptions.get(&item) {
                 Some(Ok(text)) => DescribeBody::Ready(text.clone()),
                 Some(Err(msg)) => DescribeBody::Error(msg.clone()),
                 None if self.describe_scan.as_ref().is_some_and(|s| s.item == item) => {
-                    DescribeBody::Busy
+                    DescribeBody::Busy(if text {
+                        "Summarizing…"
+                    } else {
+                        "Describing…"
+                    })
                 }
                 None => match self.waits_for_model(item) {
                     Some(w) => DescribeBody::Waiting(w.text.clone(), w.by_itself),
+                    None if text => DescribeBody::Idle(self.how_to_begin(
+                        Action::DescribeImage,
+                        "summarize this text.",
+                        "This text hasn't been summarized.",
+                    )),
                     None => DescribeBody::Idle(self.how_to_begin(
                         Action::DescribeImage,
                         "describe this image.",
@@ -499,7 +509,17 @@ impl AppCore {
                 },
             },
         };
-        DescribePanel { body }
+        let partly = |i: usize| self.text_view.partly.contains(&i);
+        let title = match (&body, self.displayed_item) {
+            _ if !text => DescribePanel::TITLE,
+            (DescribeBody::Ready(_), Some(item)) if partly(item) => DescribePanel::OF_THE_BEGINNING,
+            _ => DescribePanel::SUMMARY,
+        };
+        DescribePanel {
+            title,
+            asks: !text,
+            body,
+        }
     }
 
     /// The Inspector ▸ Details tab model (task #54): the full metadata table.
@@ -904,18 +924,27 @@ impl AppCore {
         if self.current_nothing_to_show() {
             return Some(self.current_decode_error());
         }
-        // Its words are text already, and nothing of it is sent anywhere.
+        // Its words are text already.
         if self.displayed_item.is_some_and(|i| self.item_is_text(i)) {
-            return Some("Only pictures can be described".into());
+            return Some("Only pictures have text to read".into());
         }
         self.song_card().map(|_| NO_COVER.into())
     }
 
-    /// Describe and Ask are about pictures. Says so for a text, and whether it's one.
+    /// Why nothing can be said about it. A text has words, and a summary is about those.
+    pub(super) fn nothing_to_describe(&self) -> Option<String> {
+        let text = self.displayed_item.is_some_and(|i| self.item_is_text(i));
+        match text && !self.current_nothing_to_show() {
+            true => None,
+            false => self.no_picture(),
+        }
+    }
+
+    /// Ask is about pictures. Says so for a text, and whether it's one.
     pub(super) fn says_its_a_text(&mut self) -> bool {
         let text = self.displayed_item.is_some_and(|i| self.item_is_text(i));
         if text {
-            self.show_toast("Only pictures can be described");
+            self.show_toast("Ask is for pictures. Describe sums up a text");
         }
         text
     }

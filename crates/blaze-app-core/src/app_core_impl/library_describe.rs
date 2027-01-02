@@ -39,7 +39,9 @@ pub(super) struct Kept {
 impl AppCore {
     /// Whether an open Describe tab describes by itself.
     pub(super) fn describes_by_itself(&self) -> bool {
-        self.settings.describe_auto && !self.source.remote()
+        // A text can hold passwords and keys, so it's only ever summarized when somebody asks (task #450).
+        let text = self.displayed_item.is_some_and(|i| self.item_is_text(i));
+        self.settings.describe_auto && !self.source.remote() && !text
     }
 
     /// Whether what a library calls the photo on screen is really on screen. While an album is coming

@@ -1027,13 +1027,13 @@ fn generation_data_is_about_the_file_that_is_there_now() {
 /// the file says, and each of them reads it once.
 #[test]
 fn a_description_and_an_export_dont_wait_for_details() {
-    use crate::describe::{DescribeError, HostDescriber, PreparedImage};
+    use crate::describe::{About, DescribeError, HostDescriber};
     struct Echo;
     impl HostDescriber for Echo {
         fn availability(&self) -> Result<(), String> {
             Ok(())
         }
-        fn describe(&self, _: &PreparedImage, ask: &str, _: u32) -> Result<String, DescribeError> {
+        fn describe(&self, _: About, ask: &str, _: u32) -> Result<String, DescribeError> {
             Ok(ask.into())
         }
     }

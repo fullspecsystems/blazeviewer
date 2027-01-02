@@ -267,6 +267,8 @@ mod tests {
     fn text(body: &str) -> InspectorSnapshot {
         use crate::panels::{DescribeBody, DescribePanel};
         InspectorSnapshot::Describe(DescribePanel {
+            title: DescribePanel::TITLE,
+            asks: true,
             body: DescribeBody::Ready(body.into()),
         })
     }

@@ -61,8 +61,8 @@ impl std::fmt::Debug for Reading {
 }
 
 impl AppCore {
-    /// Which tools the file on screen has something for, in [`Tool::ALL`]'s order. Text and Describe are about
-    /// pictures, and Transcript is about sound.
+    /// Which tools the file on screen has something for, in [`Tool::ALL`]'s order. Text is about pictures, Describe about those and about texts,
+    /// and Transcript is about sound.
     pub(super) fn item_has(&self) -> [bool; 4] {
         let item = self.displayed_item;
         let sound = item.is_some_and(|i| self.item_is_audio(i));
@@ -75,9 +75,10 @@ impl AppCore {
         // The words of a karaoke song need no engine, so they're there in every build.
         let words = lyrics()
             || shell && !silent && (sound || film) && (own || self.transcription_available());
-        // A text file has its words on the screen, and isn't described (the owner, 2027-01-01).
-        let pictures = (!sound || !words) && !item.is_some_and(|i| self.item_is_text(i));
-        [true, pictures, pictures, words]
+        // A text file has its words on the screen, and Describe sums them up.
+        let pictures = !sound || !words;
+        let text = item.is_some_and(|i| self.item_is_text(i));
+        [true, pictures && !text, pictures, words]
     }
 
     /// The tabs for the file on screen.

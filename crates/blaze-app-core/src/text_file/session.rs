@@ -1014,10 +1014,26 @@ impl Session {
         window: &Window,
         make: impl FnOnce(Result<String, Trouble>) -> T + Send + 'static,
     ) -> Asking<T> {
+        self.make_from(window, window.len, make)
+    }
+
+    /// The text of its first bytes, if there are so many. And whether it goes on after them.
+    pub fn beginning(&self, window: &Window, most: u64) -> (Asking<Option<String>>, bool) {
+        let to = (window.first + most).min(window.len);
+        let text = |text: Result<String, Trouble>| text.ok();
+        (self.make_from(window, to, text), to < window.len)
+    }
+
+    fn make_from<T: Send + 'static>(
+        &self,
+        window: &Window,
+        to: u64,
+        make: impl FnOnce(Result<String, Trouble>) -> T + Send + 'static,
+    ) -> Asking<T> {
         let (tell, answer) = mpsc::channel();
         let off = Arc::<AtomicBool>::default();
         let (input, seen, stop) = (self.input.clone(), self.seen.clone(), off.clone());
-        let (from, to, encoding) = (window.first, window.len, window.encoding);
+        let (from, encoding) = (window.first, window.encoding);
         let shown = window.shown();
         self.readers
             .run(self.input.place(), Arc::clone(&off), move || {

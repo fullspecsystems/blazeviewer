@@ -303,7 +303,7 @@ struct ToolRowsView: View {
     @ViewBuilder
     private func rowView(_ row: InspectorRow) -> some View {
         switch row.kind {
-        case 0:
+        case 0, 8:
             // A bold heading (the filename, or a Details section title). On the Describe tab
             // the heading is the always-present "Description" title, so it carries the Ask
             // button — a stable spot (the tab bar resized as the button showed/hid per tab).
@@ -312,7 +312,10 @@ struct ToolRowsView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.a)
                     .font(.headline)
-                if tool == InspectorTool.describe {
+                if row.kind == 8 {
+                    // The summary of a text. Ask is about pictures.
+                    Spacer(minLength: 0)
+                } else if tool == InspectorTool.describe {
                     Spacer(minLength: 8)
                     Button(action: { model.panelAction("ask_image") }) {
                         Label("Ask", systemImage: "questionmark.bubble")

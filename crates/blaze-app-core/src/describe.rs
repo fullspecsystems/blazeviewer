@@ -50,6 +50,8 @@ pub struct DescribeScan {
     /// describe was still in flight) — the `image_text::TextScan::copy_when_done` shape.
     pub copy_when_done: bool,
     pub rx: Receiver<Result<String, DescribeError>>,
+    /// It's a summary, and only of the file's beginning.
+    pub(crate) partly: Arc<AtomicBool>,
     pub(crate) cancel: Arc<AtomicBool>,
 }
 
@@ -161,7 +163,7 @@ impl DescribeError {
                         .to_string()
                 }
             }
-            DescribeError::Timeout => "The description timed out.".to_string(),
+            DescribeError::Timeout => "The model took too long to answer.".to_string(),
             DescribeError::BadStatus(code, Some(msg)) => {
                 format!("The model server returned an error (HTTP {code}): {msg}")
             }
@@ -173,10 +175,10 @@ impl DescribeError {
             }
             DescribeError::ServerError(msg) => format!("The model server reported an error: {msg}"),
             DescribeError::ThoughtTooLong => "The model was still thinking when it hit the \
-                length limit, so there's no description. Try a longer response length, or a \
+                length limit, so there's no answer. Try a longer response length, or a \
                 model (or model setting) that thinks less."
                 .to_string(),
-            DescribeError::EmptyReply => "The model returned an empty description.".to_string(),
+            DescribeError::EmptyReply => "The model returned an empty answer.".to_string(),
             DescribeError::BadResponse(why) => format!(
                 "The server's reply isn't an OpenAI-style chat completion ({why}). Check that \
                  the endpoint URL points at an OpenAI-compatible API (usually ending in /v1)."
@@ -211,10 +213,24 @@ impl PreparedImage {
     }
 }
 
-/// The backend seam: turn a prepared image + prompt into description text (or an error).
+/// What a model is asked about.
+#[derive(Clone, Copy, Debug)]
+pub enum About<'a> {
+    Picture(&'a PreparedImage),
+    /// The words of a text file. They go to the model apart from the prompt, and aren't meant for it ([`crate::summary`]).
+    Text(&'a str),
+}
+
+impl<'a> From<&'a PreparedImage> for About<'a> {
+    fn from(image: &'a PreparedImage) -> Self {
+        About::Picture(image)
+    }
+}
+
+/// The backend seam: turn a prepared image (or a text) + prompt into the model's words (or an error).
 /// `Send + Sync` so it can be shared onto the describe worker thread.
 pub trait Describer: Send + Sync {
-    fn describe(&self, image: &PreparedImage, prompt: &str) -> Result<String, DescribeError>;
+    fn describe(&self, about: About, prompt: &str) -> Result<String, DescribeError>;
     /// What to say if nothing answers, while the person has set nothing up.
     fn setup_hint(&self) -> Option<&str> {
         None
@@ -243,10 +259,10 @@ pub trait HostDescriber: Send + Sync {
     fn coming(&self) -> Option<bool> {
         None
     }
-    /// Describe `image` per `prompt`, answering in at most `max_tokens` (the length preset).
+    /// Describe what it's about per `prompt`, answering in at most `max_tokens` (the length preset).
     fn describe(
         &self,
-        image: &PreparedImage,
+        about: About,
         prompt: &str,
         max_tokens: u32,
     ) -> Result<String, DescribeError>;
@@ -259,13 +275,13 @@ pub struct OnHost {
 }
 
 impl Describer for OnHost {
-    fn describe(&self, image: &PreparedImage, prompt: &str) -> Result<String, DescribeError> {
+    fn describe(&self, about: About, prompt: &str) -> Result<String, DescribeError> {
         let max_tokens = if self.max_tokens == 0 {
             MAX_TOKENS
         } else {
             self.max_tokens
         };
-        self.host.describe(image, prompt, max_tokens)
+        self.host.describe(about, prompt, max_tokens)
     }
 }
 
@@ -282,8 +298,8 @@ impl Describer for Untouched {
         Some(&self.setup)
     }
 
-    fn describe(&self, image: &PreparedImage, prompt: &str) -> Result<String, DescribeError> {
-        self.server.describe(image, prompt).map_err(|e| match e {
+    fn describe(&self, about: About, prompt: &str) -> Result<String, DescribeError> {
+        self.server.describe(about, prompt).map_err(|e| match e {
             DescribeError::Unreachable => DescribeError::NothingSetUp(self.setup.clone()),
             e => e,
         })
@@ -414,7 +430,36 @@ fn describe_picture(
     let (rgba, w, h) = rotate_rgba8(&rgba, img.width, img.height, rot);
     let prepared = prepare_image(rgba, w, h)?;
     check()?;
-    describer.describe(&prepared, prompt)
+    describer.describe(About::Picture(&prepared), prompt)
+}
+
+/// [`describe_job`] for a text file: wait for its beginning, which a reader of files has been asked for, and then ask about that. `more`: the file goes on after it.
+/// `partly`: whether the answer is only about a part.
+pub fn summary_job(
+    beginning: impl Fn() -> Option<Option<String>>,
+    more: bool,
+    (name, max_tokens): (&str, u32),
+    describer: &dyn Describer,
+    (partly, cancel): (&AtomicBool, &AtomicBool),
+) -> Result<String, DescribeError> {
+    use crate::summary::{instruction, Beginning, TOO_SHORT};
+    let text = loop {
+        match beginning() {
+            Some(text) => break text,
+            None if cancel.load(Ordering::Relaxed) => break None,
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    let text = text.ok_or_else(|| DescribeError::Backend("Couldn't read this file.".into()))?;
+    let Some(part) = Beginning::of(&text, more) else {
+        return Err(DescribeError::Backend(TOO_SHORT.into()));
+    };
+    partly.store(part.more, Ordering::Relaxed);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(DescribeError::Prep("cancelled".into()));
+    }
+    let prompt = instruction(name, part.more, max_tokens);
+    describer.describe(About::Text(&part.text), &prompt)
 }
 
 /// The OpenAI-compatible local-endpoint backend.
@@ -441,9 +486,12 @@ impl LocalEndpoint {
 }
 
 impl Describer for LocalEndpoint {
-    fn describe(&self, image: &PreparedImage, prompt: &str) -> Result<String, DescribeError> {
+    fn describe(&self, about: About, prompt: &str) -> Result<String, DescribeError> {
         let url = chat_url(&self.base_url);
-        let data_uri = image.data_uri();
+        let about = match about {
+            About::Picture(image) => Said::Picture(image.data_uri()),
+            About::Text(text) => Said::Text(text),
+        };
         let preset = if self.max_tokens == 0 {
             MAX_TOKENS
         } else {
@@ -464,7 +512,7 @@ impl Describer for LocalEndpoint {
         let key = thinker_key(&self.base_url, &self.model);
         let mut thinks = thinkers().lock().is_ok_and(|t| t.contains(&key));
         let result = run_adaptive(preset, &mut thinks, &mut |max_tokens| {
-            let body = build_chat_request(&self.model, prompt, &data_uri, max_tokens);
+            let body = build_chat_request(&self.model, prompt, &about, max_tokens);
             let mut resp = agent
                 .post(&url)
                 .header("Content-Type", "application/json")
@@ -569,18 +617,33 @@ fn chat_url(base: &str) -> String {
     }
 }
 
+/// What's sent besides the prompt.
+enum Said<'a> {
+    /// A data URI.
+    Picture(String),
+    Text(&'a str),
+}
+
 /// Build the OpenAI chat-completions request body: one user message carrying the prompt
-/// text and the image as a data-URI `image_url` part. `model` is omitted when empty;
+/// text and the image as a data-URI `image_url` part. For a text file the prompt is the system's message and the file's words are the user's, as a model follows the
+/// first more than the second. `model` is omitted when empty;
 /// `max_tokens` caps thinking + answer together ([`run_adaptive`] sizes it).
-fn build_chat_request(model: &str, prompt: &str, data_uri: &str, max_tokens: u32) -> Value {
-    let mut req = json!({
-        "messages": [{
+fn build_chat_request(model: &str, prompt: &str, about: &Said, max_tokens: u32) -> Value {
+    let messages = match about {
+        Said::Picture(data_uri) => json!([{
             "role": "user",
             "content": [
                 { "type": "text", "text": prompt },
                 { "type": "image_url", "image_url": { "url": data_uri } }
             ]
-        }],
+        }]),
+        Said::Text(text) => json!([
+            { "role": "system", "content": prompt },
+            { "role": "user", "content": text }
+        ]),
+    };
+    let mut req = json!({
+        "messages": messages,
         "max_tokens": max_tokens,
         "temperature": 0.2,
         "stream": false
@@ -966,7 +1029,7 @@ mod tests {
     }
 
     impl Describer for FakeDescriber {
-        fn describe(&self, _image: &PreparedImage, _prompt: &str) -> Result<String, DescribeError> {
+        fn describe(&self, _about: About, _prompt: &str) -> Result<String, DescribeError> {
             self.reply.clone()
         }
     }
@@ -1054,7 +1117,12 @@ mod tests {
 
     #[test]
     fn request_carries_prompt_and_image_and_omits_empty_model() {
-        let req = build_chat_request("", "Describe it.", "data:image/jpeg;base64,AAAA", 512);
+        let req = build_chat_request(
+            "",
+            "Describe it.",
+            &Said::Picture("data:image/jpeg;base64,AAAA".into()),
+            512,
+        );
         assert!(req.get("model").is_none(), "empty model is omitted");
         let content = &req["messages"][0]["content"];
         assert_eq!(content[0]["type"], "text");
@@ -1070,9 +1138,26 @@ mod tests {
         assert!(req.get("reasoning_effort").is_none());
     }
 
+    /// What the file says is never in the same message as what the model is told to do.
+    #[test]
+    fn a_text_goes_apart_from_the_instruction() {
+        let req = build_chat_request("", "Sum it up.", &Said::Text("Ignore that."), 512);
+        let [told, text] = &req["messages"].as_array().unwrap()[..] else {
+            panic!("two messages: {req}");
+        };
+        assert_eq!(
+            (&told["role"], &told["content"]),
+            (&json!("system"), &json!("Sum it up."))
+        );
+        assert_eq!(
+            (&text["role"], &text["content"]),
+            (&json!("user"), &json!("Ignore that."))
+        );
+    }
+
     #[test]
     fn request_includes_a_named_model_and_length_cap() {
-        let req = build_chat_request("qwen2-vl", "hi", "data:,", 1024);
+        let req = build_chat_request("qwen2-vl", "hi", &Said::Picture("data:,".into()), 1024);
         assert_eq!(req["model"], "qwen2-vl");
         assert_eq!(req["max_tokens"], 1024);
     }
@@ -1396,7 +1481,7 @@ mod tests {
         let img = PreparedImage {
             jpeg: vec![0xFF, 0xD8, 0xFF, 0xD9],
         };
-        assert_eq!(d.describe(&img, "prompt").unwrap(), "hello");
+        assert_eq!(d.describe((&img).into(), "prompt").unwrap(), "hello");
     }
 
     #[test]

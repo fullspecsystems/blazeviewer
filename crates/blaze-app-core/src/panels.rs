@@ -250,8 +250,8 @@ pub enum DescribeBody {
     /// No cached result and no scan running. The line is the invitation, with the key that describes as the
     /// user has it ("Press D to describe this image.").
     Idle(String),
-    /// The vision backend is generating.
-    Busy,
+    /// The model is at it: "Describing…", or "Summarizing…" for a text.
+    Busy(&'static str),
     /// The description (or the Ask answer) — the model's raw text, which may be
     /// Markdown. The native presenter renders it as Markdown; the HUD shows it as-is.
     Ready(String),
@@ -266,11 +266,18 @@ pub enum DescribeBody {
 /// The Inspector ▸ Describe tab: the AI description/answer for the displayed photo.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DescribePanel {
+    /// "Description", or whose summary of a text it is.
+    pub title: &'static str,
+    /// Whether somebody can ask something else about it. Only about pictures, so far.
+    pub asks: bool,
     pub body: DescribeBody,
 }
 
 impl DescribePanel {
     pub const TITLE: &'static str = "Description";
+    /// For a text file. A file can steer the model, so its words have to be known as such.
+    pub const SUMMARY: &'static str = "AI Summary";
+    pub const OF_THE_BEGINNING: &'static str = "AI Summary of the Beginning";
 
     /// The copy payload (Copy AI Description): only a real result copies.
     pub fn copy_text(&self) -> Option<&str> {
@@ -283,10 +290,10 @@ impl DescribePanel {
     /// Interim HUD projection, mirroring the pre-extraction panel. Retires with
     /// the HUD tab.
     pub fn lines(&self) -> Vec<(String, bool)> {
-        let mut lines = vec![(Self::TITLE.to_string(), true)];
+        let mut lines = vec![(self.title.to_string(), true)];
         match &self.body {
             DescribeBody::NoPhoto => {}
-            DescribeBody::Busy => lines.push(("Describing…".to_string(), false)),
+            DescribeBody::Busy(what) => lines.push((what.to_string(), false)),
             DescribeBody::Idle(text)
             | DescribeBody::Ready(text)
             | DescribeBody::Error(text)
@@ -383,26 +390,34 @@ mod tests {
 
     #[test]
     fn describe_panel_copies_only_real_results() {
-        let ready = DescribePanel {
-            body: DescribeBody::Ready("A red bird on a wire.".into()),
+        let panel = |body| DescribePanel {
+            title: DescribePanel::TITLE,
+            asks: true,
+            body,
         };
+        let ready = panel(DescribeBody::Ready("A red bird on a wire.".into()));
         assert_eq!(ready.copy_text(), Some("A red bird on a wire."));
         for body in [
             DescribeBody::NoPhoto,
             DescribeBody::Idle("Press D to describe this image.".into()),
-            DescribeBody::Busy,
+            DescribeBody::Busy("Describing…"),
             DescribeBody::Error("endpoint down".into()),
         ] {
-            assert_eq!(DescribePanel { body }.copy_text(), None);
+            assert_eq!(panel(body).copy_text(), None);
         }
     }
 
     #[test]
     fn describe_panel_lines_cover_all_states() {
-        let line1 = |body: DescribeBody| DescribePanel { body }.lines()[1].0.clone();
+        let panel = |body| DescribePanel {
+            title: DescribePanel::TITLE,
+            asks: true,
+            body,
+        };
+        let line1 = |body: DescribeBody| panel(body).lines()[1].0.clone();
         let offer = DescribeBody::Idle("Press D to describe this image.".into());
         assert_eq!(line1(offer), "Press D to describe this image.");
-        assert_eq!(line1(DescribeBody::Busy), "Describing…");
+        assert_eq!(line1(DescribeBody::Busy("Describing…")), "Describing…");
         assert_eq!(line1(DescribeBody::Ready("text".into())), "text");
         assert_eq!(line1(DescribeBody::Error("oops".into())), "oops");
     }

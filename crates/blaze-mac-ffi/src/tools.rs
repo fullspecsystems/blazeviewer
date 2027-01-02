@@ -83,11 +83,12 @@ impl ToolRows {
                 }
             }
             InspectorSnapshot::Describe(panel) => {
-                rows.push(line(0, "Description"));
+                // 8 = such a heading without Ask.
+                rows.push(line(if panel.asks { 0 } else { 8 }, panel.title));
                 match &panel.body {
                     DescribeBody::NoPhoto => {}
                     DescribeBody::Idle(offer) => rows.push(line(3, offer)),
-                    DescribeBody::Busy => rows.push(line(3, "Describing…")),
+                    DescribeBody::Busy(what) => rows.push(line(3, what)),
                     DescribeBody::Ready(text) => rows.push(line(2, text)),
                     DescribeBody::Error(msg) => rows.push(line(3, msg)),
                     // 6 = a status line with something turning beside it.

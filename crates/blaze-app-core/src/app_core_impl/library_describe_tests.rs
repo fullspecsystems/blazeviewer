@@ -1,7 +1,7 @@
 use super::*;
 use crate::app_core_impl::library_fetch::tests::{rig, Does, Rig, LAPTOP};
 use crate::app_core_impl::library_view::tests::{opened, opening_quickly, Rig as Library};
-use crate::describe::{DescribeError, HostDescriber, PreparedImage, NO_PICTURE};
+use crate::describe::{About, DescribeError, HostDescriber, NO_PICTURE};
 use crate::library_fetch::{Downloads, Event, Reach};
 use std::sync::Mutex;
 
@@ -18,7 +18,10 @@ impl HostDescriber for Model {
         Ok(())
     }
 
-    fn describe(&self, img: &PreparedImage, prompt: &str, _: u32) -> Result<String, DescribeError> {
+    fn describe(&self, about: About, prompt: &str, _: u32) -> Result<String, DescribeError> {
+        let About::Picture(img) = about else {
+            panic!("a library has no texts");
+        };
         drop(self.thinks.lock().unwrap());
         self.prompts.lock().unwrap().push(prompt.into());
         let decoded = blaze_decode::decode_bytes(&img.jpeg, None, false).unwrap();
@@ -63,7 +66,7 @@ fn a_photo_is_described_without_its_original() {
     let (mut r, _model) = resting(Does::Answers, Does::Answers);
     let (seen, before) = (r.on_screen(), r.started(Want::Middle).len());
     r.core.describe_image();
-    assert_eq!(panel(&r), DescribeBody::Busy);
+    assert_eq!(panel(&r), DescribeBody::Busy("Describing…"));
     wait(&mut r);
     assert_eq!(panel(&r), ready("1024 x 768"));
     assert_eq!(r.started(Want::Middle).len(), before + 1);
@@ -284,7 +287,10 @@ fn a_video_is_described_as_its_on_screen() {
         // An answer to some earlier question.
         r.core.library_frame_ready(asked[0].0 - 1, 1, 1, vec![0; 4]);
         r.pass(20);
-        assert_eq!(r.core.describe_panel().body, DescribeBody::Busy);
+        assert_eq!(
+            r.core.describe_panel().body,
+            DescribeBody::Busy("Describing…")
+        );
         let frame = picture(1024, 576).pixels;
         r.core.library_frame_ready(asked[0].0, 1024, 576, frame);
         assert_eq!(finish(&mut r), ready("1024 x 576"), "{id}");
@@ -360,7 +366,10 @@ fn a_description_goes_on_while_the_album_is_still_coming_in() {
     assert_ne!(Some(item), was);
     let scan = r.core.describe_scan.as_ref().map(|s| s.item);
     assert_eq!(scan, Some(item));
-    assert_eq!(r.core.describe_panel().body, DescribeBody::Busy);
+    assert_eq!(
+        r.core.describe_panel().body,
+        DescribeBody::Busy("Describing…")
+    );
     assert!(r.core.library.as_ref().unwrap().describes(item));
 }
 

@@ -431,14 +431,15 @@ fn a_design_has_no_small_picture_while_its_source_shows() {
     assert_eq!(img.unwrap().width, 1, "OpenSCAD isn't started");
 }
 
-/// A text has its words on the screen, so there's no tab for them, and none that describes it (the owner, 2027-01-01).
+/// A text has its words on the screen, so there's no tab for them. Describe sums them up when somebody asks (task #450).
 #[test]
-fn a_text_only_has_details() {
+fn a_text_has_details_and_describe() {
     use crate::overlay::InspectorTab;
     let mut b = files(&[("a.txt", "words"), ("b.svg", DRAWING)]);
-    assert_eq!(b.core.inspector_tabs(), [InspectorTab::Details]);
+    let tabs = [InspectorTab::Details, InspectorTab::Describe];
+    assert_eq!(b.core.inspector_tabs(), tabs);
     land(&mut b, 1);
-    assert!(b.core.inspector_tabs().contains(&InspectorTab::Describe));
+    assert!(b.core.inspector_tabs().contains(&InspectorTab::Text));
 }
 
 /// What's still being recognized or described is about the picture that was there before.
