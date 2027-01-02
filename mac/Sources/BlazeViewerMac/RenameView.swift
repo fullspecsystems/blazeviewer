@@ -94,6 +94,7 @@ struct RenameView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if $0 > 0 { buttonHeight = $0 } }
             }
             HStack(spacing: 6) {
+                Toggle("Match case", isOn: $rename.matchesCase).padding(.trailing, 10)
                 Toggle("Regular expression", isOn: $rename.regex)
                 CommonSignsButton(rename: rename)
             }

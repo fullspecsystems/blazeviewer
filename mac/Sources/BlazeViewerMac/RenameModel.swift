@@ -125,6 +125,7 @@ final class RenameModel {
     var find = "" { didSet { if find != oldValue { ask() } } }
     var with = "" { didSet { if with != oldValue { ask() } } }
     var regex = false { didSet { ask() } }
+    var matchesCase = false { didSet { ask() } }
     var added = "" { didSet { if added != oldValue { ask() } } }
     var addAfter = true { didSet { ask() } }
     var name = "" { didSet { if name != oldValue { ask() } } }
@@ -217,7 +218,7 @@ final class RenameModel {
     private func ask() {
         guard state.shown else { return }
         switch way {
-        case .replace: core.rename_replace(find, with, regex, choices)
+        case .replace: core.rename_replace(find, with, regex, matchesCase, choices)
         case .add: core.rename_add(added, addAfter, choices)
         case .number: core.rename_number(name, UInt64(max(0, start)), UInt(digits), choices)
         case .metadata: core.rename_pattern(pattern, choices)

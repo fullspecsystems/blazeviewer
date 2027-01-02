@@ -8332,7 +8332,14 @@ mod ffi {
         fn rename_view(&self) -> RenameViewFfi;
         fn rename_row(&self, n: usize, marked: bool) -> RenameRowFfi;
         // `choices`: 1 to skip duplicates, plus 2 times the number of the capitals, plus 16 times that of the endings.
-        fn rename_replace(&mut self, find: &str, with: &str, regex: bool, choices: usize);
+        fn rename_replace(
+            &mut self,
+            find: &str,
+            with: &str,
+            regex: bool,
+            capitals: bool,
+            choices: usize,
+        );
         fn rename_add(&mut self, text: &str, after: bool, choices: usize);
         fn rename_number(&mut self, name: &str, start: u64, digits: usize, choices: usize);
         fn rename_pattern(&mut self, text: &str, choices: usize);

@@ -10,6 +10,8 @@ use std::ops::Range;
 use blaze_pattern::{composed, fit, parse, tidy, Fields, Pattern, Rules, Value};
 use regex::{Regex, RegexBuilder};
 
+use crate::text_file::pattern::How;
+
 /// Fields a pattern can have, and whether a file could have them. `%name%` and `%counter%` are everybody's.
 pub const FIELDS: [&str; 34] = [
     "title",
@@ -78,9 +80,11 @@ pub enum Way {
     Replace {
         find: String,
         with: String,
-        /// `find` is a regular expression, which tells capitals from small letters unless it starts with `(?i)`. Otherwise it's plain text, in which `*` is any text, and each `*` in `with` puts back what the one
+        /// `find` is a regular expression. Otherwise it's plain text, in which `*` is any text, and each `*` in `with` puts back what the one
         /// at its place found (the owner, 2026-12-29: for everybody who doesn't know expressions).
         regex: bool,
+        /// Capitals count, in both. Off at first, as in Find (the owner, 2027-01-01).
+        capitals: bool,
     },
     Add {
         text: String,
@@ -403,7 +407,7 @@ enum Doing {
     Pattern(Pattern),
     Replace {
         find: String,
-        regex: bool,
+        how: How,
         with: Pattern,
     },
     Same,
@@ -445,13 +449,13 @@ fn put_back(with: &str, find: &str) -> String {
 /// The expression for this file. A field in it stands for what the file has. `None`: it doesn't have that, so there's nothing to find.
 fn expression(
     find: &str,
-    regex: bool,
+    how: How,
     file: &Filling,
     last: &mut Option<(String, Regex)>,
 ) -> Result<Option<Regex>, regex::Error> {
     let mut text = String::new();
     let mut rest = find;
-    let own = |t: &str| match regex {
+    let own = |t: &str| match how.pattern {
         true => t.to_string(),
         false => any_text(t),
     };
@@ -475,7 +479,7 @@ fn expression(
     }
     text += &own(rest);
     // The last star goes to the end of the name, and every other one to what comes after it.
-    if let Some(start) = text.strip_suffix(ANY).filter(|_| !regex) {
+    if let Some(start) = text.strip_suffix(ANY).filter(|_| !how.pattern) {
         text = format!("{start}(.*)");
     }
     // Without a field in it, it's the same for all of them.
@@ -484,7 +488,7 @@ fn expression(
     }
     let mut builder = RegexBuilder::new(&text);
     let re = builder
-        .case_insensitive(!regex)
+        .case_insensitive(!how.capitals)
         .size_limit(1 << 20)
         .build()?;
     *last = Some((text, re.clone()));
@@ -513,9 +517,17 @@ pub fn new_names(
             Doing::Pattern(read(&format!("{}$num(%counter%,{digits})", plain(name)))?)
         }
         Way::Replace { find, .. } if find.is_empty() => Doing::Same,
-        Way::Replace { find, with, regex } => Doing::Replace {
+        Way::Replace {
+            find,
+            with,
+            regex,
+            capitals,
+        } => Doing::Replace {
             find: composed(find),
-            regex: *regex,
+            how: How {
+                capitals: *capitals,
+                pattern: *regex,
+            },
             with: match regex {
                 true => read(&found_by_backslash(with, find)?)?,
                 false => read(&put_back(with, find))?,
@@ -562,9 +574,9 @@ pub fn new_names(
             rows[n] = match &doing {
                 Doing::Same => same(),
                 Doing::Pattern(pattern) => row(pattern.fill(&filling))?,
-                Doing::Replace { find, regex, with } => {
+                Doing::Replace { find, how, with } => {
                     let wrong = |_| crate::rename_signs::whats_wrong(find).to_string();
-                    match expression(find, *regex, &filling, &mut last).map_err(wrong)? {
+                    match expression(find, *how, &filling, &mut last).map_err(wrong)? {
                         Some(re) if re.is_match(stem) => {
                             let (filled, found) = replace(&re, with, &filling);
                             let row = row(filled)?;

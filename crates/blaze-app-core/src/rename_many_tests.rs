@@ -79,6 +79,7 @@ fn regex(find: &str, with: &str) -> Way {
         find: find.into(),
         with: with.into(),
         regex: true,
+        capitals: true,
     }
 }
 
@@ -87,6 +88,30 @@ fn text(find: &str, with: &str) -> Way {
         find: find.into(),
         with: with.into(),
         regex: false,
+        capitals: false,
+    }
+}
+
+/// Match case decides for plain text and for expressions. Off at first, as in Find, and an expression can still say it for itself.
+#[test]
+fn capitals_count_when_somebody_wants_them_to() {
+    let files = [file("Live at the LIVE house.mp3", &[])];
+    for (find, regex, capitals, name) in [
+        ("live", false, false, "x at the x house.mp3"),
+        ("LIVE", false, true, "Live at the x house.mp3"),
+        ("l(i)ve", true, false, "x at the x house.mp3"),
+        ("L(I)VE", true, true, "Live at the x house.mp3"),
+        ("(?i)live", true, true, "x at the x house.mp3"),
+        ("(?-i)LIVE", true, false, "Live at the x house.mp3"),
+    ] {
+        let way = Way::Replace {
+            find: find.into(),
+            with: "x".into(),
+            regex,
+            capitals,
+        };
+        let names = show(&files, &way, Duplicates::Number);
+        assert_eq!(names, [name], "{find}, {regex}, {capitals}");
     }
 }
 
