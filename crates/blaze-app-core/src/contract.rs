@@ -582,6 +582,8 @@ pub enum CoreEffect {
     OpenFilePanel { start_dir: PathBuf },
     /// Open the native folder picker at `start_dir`.
     OpenFolderPanel { start_dir: PathBuf },
+    /// Let the system connect to a folder on another computer (task #432). Who signs in there and with what stays between it and the system.
+    ConnectToServer,
     /// Run the native **save** dialog for an export (task #89): start in `start_dir`, offer
     /// `suggested_name`, and allow only `extension`'s file type (`"png"` / `"jpg"`, no dot).
     /// The shell answers via `AppCore::save_panel_resolved` with the same `request_id`

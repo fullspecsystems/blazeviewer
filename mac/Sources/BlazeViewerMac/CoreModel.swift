@@ -1606,7 +1606,6 @@ final class CoreModel {
     }
 
     private func dispatchMenuAction(_ id: String) {
-        if id == "connect_server" { return connectToServer("") }
         flushExportSizeEdit()
         tellAboutNativeFullScreen()
         if id == "fullscreen" { fullscreenHintFromMouse = !inNativeFullScreen }
@@ -4719,6 +4718,7 @@ final class CoreModel {
             log("RevealPath")
         case .AskOpenElsewhere(let path): askToOpenElsewhere(path.toString())
         case .OpenElsewhere(let path): openElsewhere(path.toString())
+        case .ConnectToServer: connectToServer("")
         case .StartLiveAudio(let path, let atSecs):
             startLiveAudio(path: path.toString(), atSecs: atSecs)
         case .StopLiveAudio:

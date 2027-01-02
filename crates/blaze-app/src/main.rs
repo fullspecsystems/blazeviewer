@@ -92,6 +92,8 @@ mod motion;
 #[cfg(target_os = "linux")]
 #[path = "motion_linux.rs"]
 mod motion;
+mod network_drive;
+mod network_sheet;
 mod open_with;
 mod panels_ui;
 mod passing;
@@ -668,6 +670,9 @@ struct App {
     elsewhere_asked: Option<ElsewhereAsked>,
     /// The card of a selected file that Blaze can't show (task #452), and what the system says about its ending.
     other_card: Option<(panels_ui::other_card::Shown, open_with::Usual)>,
+    /// What the system is asked about a folder on another computer (task #432), and the sheet that's about to open for one.
+    network: network_drive::Network,
+    network_sheet: Option<network_sheet::Sheet>,
     /// The folders Browse lists are watched for new files (task #362).
     browse_watch: Option<browse_watch::Watcher>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
@@ -1588,6 +1593,8 @@ impl App {
             menu_told_open: false,
             elsewhere_asked: None,
             other_card: None,
+            network: Default::default(),
+            network_sheet: None,
             browse_watch: None,
             browse_menu_shown: None,
             browse_menu_layout: None,
@@ -2384,6 +2391,8 @@ impl App {
                         self.browse_egui.set_address_text(text);
                     }
                 }
+                #[cfg(windows)]
+                browse_pane::Event::AwayDrive(root) => self.ask_about_away(root),
                 event => browse_pane::apply(&mut self.core, event),
             }
         }
@@ -2405,6 +2414,11 @@ impl App {
         let drives = browse_places::drives_version();
         if self.told_own_drives.replace(drives) != Some(drives) {
             self.core.browse_may_offer_in(browse_places::own_drives());
+            // A share that the file manager has connected, on Linux, shows up now and not at the next move of the mouse (task #432).
+            if browse_pane::kind() == Some(browse_pane::Kind::Egui) {
+                self.browse_egui.places_changed();
+                self.browse_redraw();
+            }
         }
         if self.content_insets_px() != self.core.host_insets() {
             self.refresh_chrome_inset();
@@ -5308,6 +5322,18 @@ impl App {
                 self.core.set_code_shown(code);
             }
         }
+        // A folder on another computer (task #432): the sheet stays while the system connects.
+        let network = [
+            dialog::DialogKind::NetworkDrive,
+            dialog::DialogKind::ConnectServer,
+        ];
+        if let (Some(connect), true) = (answer, kind.is_some_and(|k| network.contains(&k))) {
+            match connect {
+                true => self.network_connect(),
+                false => self.route_dialog_outcome(DialogOutcome::Dismissed(kind)),
+            }
+            return;
+        }
         // Rename for the file on screen (task #369): the core tries the name; what's wrong with it stays in the dialog, and a
         // good one has closed it. Cancel is the same as Esc.
         if let (Some(confirmed), Some(dialog::DialogKind::NameFile)) = (answer, kind) {
@@ -5949,6 +5975,7 @@ impl App {
                         let picked = save_dialog::pick_folder(Some(&start_dir));
                         self.finish_picker(picked.map(|dir| vec![dir]));
                     }
+                    contract::CoreEffect::ConnectToServer => self.connect_to_server(),
                     contract::CoreEffect::OpenFilePanel { start_dir } => {
                         // Offer archives alongside images in the default filter (opening a zip
                         // to view its photos is the same use case), plus an All-files escape
@@ -6174,6 +6201,9 @@ impl App {
                     if let Some(d) = dlg.as_mut() {
                         d.show_quick_sort_tab();
                     }
+                }
+                if let (Some(sheet), Some(d)) = (self.network_sheet.take(), dlg.as_mut()) {
+                    d.seed_network(sheet);
                 }
                 if kind == dialog::DialogKind::GoToPage {
                     if let Some(d) = dlg.as_mut() {
@@ -7812,6 +7842,7 @@ impl ApplicationHandler for App {
                 }
             }
         }
+        self.network_turn();
         // A speech model downloading (task #305): its row in Settings moves on. The core's tick wakes the loop
         // for it, a few times a second.
         if self.core.speech_downloading() {
@@ -8348,7 +8379,10 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
         dialog::DialogKind::Confirm
         | dialog::DialogKind::ConfirmTrash
         | dialog::DialogKind::DeleteTrashed => contract::DialogKind::Confirm,
-        dialog::DialogKind::OpenElsewhere => contract::DialogKind::Message,
+        // The shell's own, which the core knows nothing of.
+        dialog::DialogKind::OpenElsewhere
+        | dialog::DialogKind::NetworkDrive
+        | dialog::DialogKind::ConnectServer => contract::DialogKind::Message,
         dialog::DialogKind::Message => contract::DialogKind::Message,
         dialog::DialogKind::Password => contract::DialogKind::Password,
         dialog::DialogKind::AskImage => contract::DialogKind::AskImage,

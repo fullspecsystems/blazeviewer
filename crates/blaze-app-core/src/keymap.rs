@@ -375,6 +375,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::BrowseGrid,
             Action::BrowseList,
             Action::GoToFolder,
+            Action::ConnectToServer,
             Action::FolderTree,
             Action::Thumbnails,
             Action::TogglePanels,
@@ -1107,6 +1108,8 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::GoToFolder, "Cmd+Shift+G"),
         #[cfg(not(target_os = "macos"))]
         (Action::GoToFolder, vec![p("Ctrl+L"), p("Alt+D")]),
+        // Finder's Command-K checks a photo here, and Explorer has no key for it: whoever wants one gives it one (task #432).
+        (Action::ConnectToServer, vec![]),
         // The folder-tree overlay — Shift+F beside bare-F fullscreen (distinct chords).
         one(Action::FolderTree, "Shift+F"),
         // The Thumbnails strip — Shift+T beside Shift+F: the left pane's tab pair

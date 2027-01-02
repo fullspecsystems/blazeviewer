@@ -145,6 +145,8 @@ pub enum Icon {
     Home,
     /// Browse's sidebar: a drive (matches SF `internaldrive`).
     Drive,
+    /// Connecting to a folder on another computer (task #432), drawn for Blaze.
+    Network,
     /// Browse's sidebar: a pinned folder (matches SF `pin`).
     Pin,
     /// Browse: the photo that's in the viewer (matches SF `eye`).
@@ -255,6 +257,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Expand => glyph!("up-right-and-down-left-from-center"),
         Icon::Home => glyph!("house"),
         Icon::Drive => glyph!("hard-drive"),
+        Icon::Network => glyph!("network"),
         Icon::Pin => glyph!("thumbtack"),
         Icon::Eye => glyph!("eye"),
         Icon::EyeSlash => glyph!("eye-slash"),
@@ -566,6 +569,7 @@ mod tests {
             Icon::Expand,
             Icon::Home,
             Icon::Drive,
+            Icon::Network,
             Icon::Pin,
             Icon::Eye,
             Icon::EyeSlash,

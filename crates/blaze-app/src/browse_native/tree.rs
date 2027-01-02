@@ -36,6 +36,10 @@ pub(super) enum Node {
     Heading(&'static str),
     /// One of the user's own folders, or a drive: it can be gone to, but not dragged out.
     Place(PathBuf),
+    /// A mapped drive that isn't connected (task #432), by its root. Nothing of it can be read, so it isn't gone to.
+    Away(PathBuf),
+    /// "Map Network Drive", the last row under the drives.
+    Connect,
     /// The folder above the tree, to begin it there.
     Up,
     Folder {
@@ -48,7 +52,7 @@ impl Node {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Node::Pin(path) | Node::Folder { path, .. } | Node::Place(path) => Some(path),
-            Node::Pinned | Node::Heading(_) | Node::Up => None,
+            Node::Pinned | Node::Heading(_) | Node::Up | Node::Away(_) | Node::Connect => None,
         }
     }
 
@@ -217,9 +221,13 @@ impl Tree {
                         && nested_root.is_none()
                 });
                 if let Some(r) = tree_root {
-                    let node = Node::Folder {
-                        path: r.path.to_path_buf(),
-                        here: r.is_current,
+                    // One that went away while it was listed stays where it was, in gray, with what was open in it.
+                    let node = match place.kind {
+                        crate::browse_places::Kind::Away => Node::Away(place.path),
+                        _ => Node::Folder {
+                            path: r.path.to_path_buf(),
+                            here: r.is_current,
+                        },
                     };
                     let item = add(Some(header), &place.name, icon, r.has_children, node);
                     if r.expanded {
@@ -239,12 +247,20 @@ impl Tree {
                         | crate::browse_places::Kind::Removable
                         | crate::browse_places::Kind::Network
                 );
+                let node = match place.kind {
+                    crate::browse_places::Kind::Away => Node::Away(place.path),
+                    _ => Node::Place(place.path),
+                };
+                add(Some(header), &place.name, icon, drive, node);
+            }
+            if title == "This PC" {
+                let icon = connect_icon().unwrap_or(folder_icon);
                 add(
                     Some(header),
-                    &place.name,
+                    crate::menu::CONNECT_TO_SERVER,
                     icon,
-                    drive,
-                    Node::Place(place.path),
+                    false,
+                    Node::Connect,
                 );
             }
             if !folded(title) {
@@ -576,6 +592,8 @@ fn key(spec: &Spec) -> (u8, String) {
         Node::Heading(title) => (3, title.to_string()),
         Node::Pinned => (4, String::new()),
         Node::Up => (6, spec.name.clone()),
+        Node::Away(path) => (7, path.to_string_lossy().into_owned()),
+        Node::Connect => (8, String::new()),
     }
 }
 
@@ -770,6 +788,8 @@ unsafe fn tree_proc_body(
                 Some((node, false)) => {
                     let click = match &node {
                         Node::Pinned | Node::Heading(_) => None,
+                        Node::Away(path) => Some(Event::AwayDrive(path.clone())),
+                        Node::Connect => Some(Event::ConnectToServer),
                         Node::Place(path) => Some(Event::TreeClick {
                             path: Some(path.clone()),
                             here: false,
@@ -853,7 +873,7 @@ unsafe fn tree_proc_body(
     DefSubclassProc(h, msg, wp, lp)
 }
 
-/// The tree's own drawing: the way up and "Pinned" in grey.
+/// The tree's own drawing: the way up, "Pinned" and a drive that isn't connected in grey.
 pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
     let cd = &mut *(lp.0 as *mut NMTVCUSTOMDRAW);
     match cd.nmcd.dwDrawStage.0 {
@@ -868,7 +888,8 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
             // Headings are dim; This PC is a row of its own, as in Explorer.
             let heading = matches!(&node, Some(Node::Heading(title)) if *title != "This PC");
             let contrast = SHARED.with(|s| s.borrow().contrast_text);
-            if contrast.is_none() && (heading || matches!(node, Some(Node::Up | Node::Pinned))) {
+            let dim = matches!(node, Some(Node::Up | Node::Pinned | Node::Away(_)));
+            if contrast.is_none() && (heading || dim) {
                 let dark = SHARED.with(|s| s.borrow().dark);
                 cd.clrText = super::rgb(if dark {
                     super::DARK.dim
@@ -979,16 +1000,30 @@ fn _types(_: &NMHDR, _: &NMCUSTOMDRAW) {}
 fn stock_icon(kind: crate::browse_places::Kind) -> Option<i32> {
     use crate::browse_places::Kind;
     use windows::Win32::UI::Shell::{
-        SHGetStockIconInfo, SHGSI_SMALLICON, SHGSI_SYSICONINDEX, SHSTOCKICONID, SHSTOCKICONINFO,
-        SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET, SIID_DRIVEREMOVE, SIID_FOLDER, SIID_USERS,
+        SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET, SIID_DRIVENETDISABLED, SIID_DRIVEREMOVE,
+        SIID_FOLDER, SIID_USERS,
     };
-    let id: SHSTOCKICONID = match kind {
+    let id = match kind {
         Kind::Home => SIID_USERS,
         Kind::Folder => SIID_FOLDER,
         Kind::Drive => SIID_DRIVEFIXED,
         Kind::Removable => SIID_DRIVEREMOVE,
         Kind::Network => SIID_DRIVENET,
+        // With a cross, as File Explorer shows it.
+        Kind::Away => SIID_DRIVENETDISABLED,
         Kind::Disc => SIID_DRIVECD,
+    };
+    stock(id)
+}
+
+/// For the row that maps a drive: Windows' own sign for connecting to a network.
+fn connect_icon() -> Option<i32> {
+    stock(windows::Win32::UI::Shell::SIID_NETWORKCONNECT)
+}
+
+fn stock(id: windows::Win32::UI::Shell::SHSTOCKICONID) -> Option<i32> {
+    use windows::Win32::UI::Shell::{
+        SHGetStockIconInfo, SHGSI_SMALLICON, SHGSI_SYSICONINDEX, SHSTOCKICONINFO,
     };
     let mut info = SHSTOCKICONINFO {
         cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32,
