@@ -42,8 +42,8 @@ with any pre-release suffix carried only by the tag.
 - **RTF files** open as a page with their headings, lists, tables and links, and Option-Command-U or Ctrl+U shows the source. Pictures
   in them aren't shown yet.
 - **Ebooks (EPUB, MOBI, AZW and FictionBook).** A book opens as a page that you scroll through, with its headings, pictures, tables and links.
-  Page Down goes on to the next part, and Page Up goes back. So do the arrows at the end of a part, where a line shows how far into the book
-  you are. Its cover is its small picture, and Details shows the title, the author and the
+  Page Down goes on to the next part, and Page Up goes back. So do the arrows at the end of a part, and each piece of
+  the line between them leads to its part. A page that's only a picture fits the window and zooms like a photo. Its cover is its small picture, and Details shows the title, the author and the
   language. Press P in a comic, and its pages open as pictures that you go through like those in a CBZ. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
   doesn't keep what you read.
 - **Pictures from old Macs (PICT).** .pict and .pct files open on Windows, Linux and the Mac: photos, scans, screenshots,
@@ -90,6 +90,7 @@ with any pre-release suffix carried only by the tag.
 - Developed RAW photos look much closer to the camera's own pictures. They were too dark and had a pink tint.
 - Mac: RAW photos from newer cameras can be developed, with the system's own RAW support.
 - RAW portraits from newer Canon and Fuji cameras stand upright.
+- A PNG, JPEG, GIF or WebP is shown whatever it's called. With the ending of a RAW photo, a PDF or a 3D model it gave an error.
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
 - A video or song that breaks off in the middle plays as far as it goes. Some stopped a few seconds early, with an error from FFmpeg.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a

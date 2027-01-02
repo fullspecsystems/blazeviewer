@@ -3570,6 +3570,7 @@ impl App {
             A::TextFindHow(how) => self.find_by(how),
             A::ShowSide(side) => self.core.show_side(side),
             A::TurnBook(on) => _ = self.core.book_turn(on),
+            A::BookPart(part) => self.core.book_go_to(part, ""),
             A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),
             // The Describe tab's "Ask" button opens the ask-a-question dialog

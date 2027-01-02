@@ -558,6 +558,7 @@ fn of_a_book(part: usize, parts: usize, width: f32, height: f32) -> Option<Bench
             parts,
             back: part > 1,
             next: part < parts,
+            ..Ways::default()
         }),
         ..Block::default()
     });
@@ -592,6 +593,11 @@ fn the_arrows_at_the_end_of_a_page_turn_it() {
             assert_eq!(b.page.is_on_link(), leads.is_some());
             b.page.left();
         }
+        // A piece of the line leads to its part.
+        let (b2, n2) = (placed.middles()[0], placed.middles()[1]);
+        let at = b2.lerp(n2, 0.5) + from;
+        b.page.press(&mut b.font, at, 1, false);
+        assert_eq!(b.page.release(&mut b.font, at).as_deref(), Some("book:1#"));
         // None of it is in what's copied or found.
         b.page.chosen = Some(((0, 0), (2, 0)));
         assert_eq!(

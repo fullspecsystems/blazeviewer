@@ -55,7 +55,7 @@ impl Ink {
 
 /// What the letters are drawn with.
 pub(super) struct Pen<'a> {
-    font: &'a mut Opened,
+    pub(super) font: &'a mut Opened,
     atlas: &'a mut Atlas,
     /// From top to bottom: what's under the letters, and they themselves.
     pub(super) under: Mesh,
@@ -208,6 +208,7 @@ impl Markdown {
                     Some(says) => says,
                     None => self.sheet.links[link as usize].as_str(),
                 },
+                Click::Part(_) => "",
                 Click::Fetch(_) => "This picture isn't on this computer. Click to load it.",
             };
             address(pen.font, pen.atlas, words, h.at, &look, &ink)

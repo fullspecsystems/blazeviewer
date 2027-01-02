@@ -182,6 +182,8 @@ pub enum PanelAction {
     TextFindHow(blaze_app_core::text_file::pattern::How),
     /// An arrow below a book's page that's a photo: on, or back.
     TurnBook(bool),
+    /// A piece of the line between them: this part of the book, counted from 0.
+    BookPart(usize),
     /// A click on the switch between a file's sides (task #173).
     ShowSide(blaze_app_core::app_core_impl::text_forms::Side),
     /// Read the file's own subtitles, or what's heard.

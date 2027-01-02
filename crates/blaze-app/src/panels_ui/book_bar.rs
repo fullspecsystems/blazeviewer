@@ -7,7 +7,7 @@ use blaze_ui::icon::{self, Icon};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke};
 
 use super::PanelAction;
-use crate::text_page::ways_line;
+use crate::text_page::{piece_under, way_at, ways_line};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BookBar {
@@ -121,8 +121,23 @@ pub(super) fn bar(ctx: &egui::Context, photo: Rect, it: &BookBar, actions: &mut 
                 let corner = Rounding::same(place.height() / 2.0);
                 ui.painter().rect_filled(place, corner, it.ink(part));
             }
+            let reach = line.expand2(vec2(4.0, 10.0));
+            let on_line = ui
+                .interact(reach, ui.id().with("line"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let there = on_line.hover_pos().filter(|_| on_line.hovered());
+            let near = there.and_then(|at| way_at(&it.ways, line, 1.0, at));
+            if let Some(place) = near.and_then(|n| piece_under(&it.ways, line, 1.0, n)) {
+                let corner = Rounding::same(place.height() / 2.0);
+                ui.painter().rect_filled(place, corner, it.ink(0.7));
+            }
+            if let Some(part) = near.filter(|_| on_line.clicked()) {
+                actions.push(PanelAction::BookPart(part));
+            }
+            // While the mouse is on a piece, its part's name stands here.
+            let name = near.map_or(it.ways.title.clone(), |n| it.ways.says(n));
             let mut name = egui::text::LayoutJob::simple_singleline(
-                it.ways.title.clone(),
+                name,
                 FontId::new(14.0, semibold()),
                 it.ink(1.0),
             );
@@ -155,6 +170,7 @@ mod tests {
                 parts: 3,
                 back: part > 1,
                 next: part < 3,
+                ..Ways::default()
             },
             background: [background; 3],
         }
@@ -182,6 +198,7 @@ mod tests {
             (1, left, None),
             (3, right, None),
             (2, 450.0, None),
+            (2, 450.0 + 190.0, None),
         ] {
             let ctx = egui::Context::default();
             blaze_ui::install_fonts(&ctx);
@@ -209,6 +226,16 @@ mod tests {
                 _ => None,
             });
             assert_eq!(got, turns, "part {part} at {x}");
+            let went = actions.iter().find_map(|a| match a {
+                PanelAction::BookPart(part) => Some(*part),
+                _ => None,
+            });
+            let want = match x {
+                450.0 => Some(1),
+                640.0 => Some(2),
+                _ => None,
+            };
+            assert_eq!(went, want, "the line at {x}");
         }
     }
 }

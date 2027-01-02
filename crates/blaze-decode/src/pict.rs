@@ -19,23 +19,9 @@ pub struct PictInfo {
     pub not_drawn: Option<String>,
 }
 
-/// The endings a PICT has where it has one. `.pic` is many other things too, so that one is asked. A PNG that somebody has called `.pict` is shown as what it is. Only
-/// these few go on from here: a damaged PICT never gets to the system's reader, which draws a white page.
+/// The endings a PICT has where it has one. `.pic` is many other things too, so that one is asked.
 pub(crate) fn is_pict_name(ext: &str, bytes: &[u8]) -> bool {
-    let others = [
-        &b"\x89PNG\r\n\x1a\n"[..],
-        b"\xff\xd8\xff",
-        b"GIF87a",
-        b"GIF89a",
-        b"II*\0",
-        b"MM\0*",
-    ];
-    let another =
-        || others.iter().any(|o| bytes.starts_with(o)) && !blaze_pict::looks_like_pict(bytes);
-    match ext {
-        "pict" | "pct" => !another(),
-        _ => ext == "pic" && blaze_pict::looks_like_pict(bytes),
-    }
+    matches!(ext, "pict" | "pct") || (ext == "pic" && blaze_pict::looks_like_pict(bytes))
 }
 
 /// Whether bytes without a telling name begin as a PICT does.
@@ -310,7 +296,9 @@ mod tests {
         let mut png = std::io::Cursor::new(Vec::new());
         let red = image::RgbImage::from_pixel(7, 5, image::Rgb([200, 0, 0]));
         red.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        for name in ["a.pict", "b.PCT"] {
+        for name in [
+            "a.pict", "b.PCT", "c.nef", "d.stl", "e.svg", "f.ans", "g.pdf", "h.tga", "i.dxf",
+        ] {
             let got = crate::decode_named_bytes(name, png.get_ref(), None, false).unwrap();
             assert_eq!(
                 (got.width, got.height, got.pixels[0]),

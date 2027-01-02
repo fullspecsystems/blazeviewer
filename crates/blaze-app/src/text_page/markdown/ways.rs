@@ -59,6 +59,8 @@ pub struct Placed {
     radius: f32,
     line: Rect,
     title: Flow,
+    /// How the title is set, for the name of another part while the mouse is on its piece.
+    of: Manner,
     count: Flow,
     /// The tops of the two.
     tops: [f32; 2],
@@ -105,6 +107,7 @@ pub fn place(what: &Ways, look: &Look, font: &mut TextFont, top: f32) -> Placed 
         radius,
         line,
         title: in_one_line(font, &what.title, of(14.0, 600)),
+        of: of(14.0, 600),
         count: font.flow(&count, &[bold], &[], of(12.5, 400)),
         tops: [line.top() - px(27.0), line.bottom() + px(9.0)],
     }
@@ -152,6 +155,38 @@ pub(crate) fn pieces(what: &Ways, line: Rect, scale: f32) -> Vec<(i8, Rect)> {
     all.into_iter().filter(|(_, r)| r.width() > 0.0).collect()
 }
 
+/// Much higher than the line looks, in points.
+const REACH: f32 = 24.0;
+
+/// The part that a click on the line leads to, counted from 0. The gaps belong to it, so that no click falls between two pieces.
+pub(crate) fn part_at(what: &Ways, line: Rect, scale: f32, at: Pos2) -> Option<usize> {
+    let there = line.expand2(vec2(4.0, (REACH - 4.0) / 2.0) * scale);
+    if what.parts < 2 || line.width() <= 0.0 || !there.contains(at) {
+        return None;
+    }
+    let across = (at.x - line.left()) / line.width();
+    let part = match what.parts <= Ways::PIECES {
+        true => (across * what.parts as f32).floor(),
+        false => (across * (what.parts - 1) as f32).round(),
+    };
+    Some((part.max(0.0) as usize).min(what.parts - 1))
+}
+
+/// Where the piece under the mouse is drawn, a little thicker. On one line with a dot it's a second and smaller one.
+pub(crate) fn piece_under(what: &Ways, line: Rect, scale: f32, part: usize) -> Option<Rect> {
+    if part + 1 == what.part {
+        return None;
+    }
+    if what.parts <= Ways::PIECES {
+        let piece = pieces(what, line, scale).get(part)?.1;
+        return Some(piece.expand2(vec2(0.0, 2.0 * scale)));
+    }
+    let size = 8.0 * scale;
+    let x = line.left() + (line.width() - size) * part as f32 / (what.parts - 1) as f32;
+    let middle = pos2(x + size / 2.0, line.center().y);
+    Some(Rect::from_center_size(middle, vec2(size, size)))
+}
+
 impl Placed {
     #[cfg(test)]
     pub fn middles(&self) -> [Pos2; 2] {
@@ -185,6 +220,16 @@ impl Placed {
             let corner = Rounding::same(place.height() / 2.0);
             round.tessellate_rect(&RectShape::filled(place, corner, colour), &mut pen.under);
         }
+        let near = match hover {
+            Some(Click::Part(part)) => Some(part),
+            _ => None,
+        };
+        let under = near.and_then(|n| piece_under(&ends.what, self.line, look.scale, n));
+        if let Some(place) = under.map(|r| r.translate(from)) {
+            let corner = Rounding::same(place.height() / 2.0);
+            let piece = RectShape::filled(place, corner, ink.pale(0.7));
+            round.tessellate_rect(&piece, &mut pen.under);
+        }
         let icons = [Icon::ChevronLeft, Icon::ChevronRight];
         for (n, (middle, icon)) in self.arrows.iter().zip(icons).enumerate() {
             let link = ends.links[n];
@@ -214,7 +259,10 @@ impl Placed {
                 ink.pale(0.9 * strong),
             );
         }
-        for ((flow, top), part) in [&self.title, &self.count]
+        // The name of the part that a click leads to, in the place of this one's.
+        let other = near.map(|n| in_one_line(&mut pen.font.font, &ends.what.says(n), self.of));
+        let title = other.as_ref().unwrap_or(&self.title);
+        for ((flow, top), part) in [title, &self.count]
             .into_iter()
             .zip(self.tops)
             .zip([1.0, 0.6])
@@ -234,7 +282,7 @@ impl Placed {
 }
 
 impl Markdown {
-    /// The arrow at this place of the page.
+    /// The arrow at this place of the page, or a piece of the line.
     pub(super) fn arrow_at(&mut self, font: &mut super::Opened, at: Pos2) -> Option<Click> {
         let ends = self.sheet.ends.as_ref()?;
         let links = ends.links;
@@ -246,14 +294,22 @@ impl Markdown {
             Some((set.top_of(last, (first, off), view)?, set.lay(last)))
         })??;
         let from = vec2(look.page.left() + look.left, top);
-        let arrow = laid.ways.as_ref()?.arrow_at(at - from)?;
-        links[arrow].map(Click::Link)
+        let placed = laid.ways.as_ref()?;
+        if let Some(arrow) = placed.arrow_at(at - from) {
+            return links[arrow].map(Click::Link);
+        }
+        let what = &self.sheet.ends.as_ref()?.what;
+        part_at(what, placed.line, look.scale, at - from).map(Click::Part)
     }
 
     /// Whether a click there turns to another part.
     pub(super) fn is_arrow(&self, click: Click) -> bool {
         let ends = self.sheet.ends.as_ref();
-        matches!(click, Click::Link(n) if ends.is_some_and(|e| e.links.contains(&Some(n))))
+        match click {
+            Click::Link(n) => ends.is_some_and(|e| e.links.contains(&Some(n))),
+            Click::Part(_) => true,
+            Click::Fetch(_) => false,
+        }
     }
 
     /// What the arrow does, for a resting mouse and for a screen reader.
@@ -322,6 +378,7 @@ mod tests {
             parts,
             back: part > 1,
             next: part < parts,
+            ..Ways::default()
         }
     }
 
@@ -341,6 +398,33 @@ mod tests {
             assert_eq!(kinds(&many), want);
             let room = line.expand2(vec2(0.01, 4.0));
             assert!(many.iter().all(|(_, r)| room.contains_rect(*r)), "{many:?}");
+        }
+    }
+
+    #[test]
+    fn each_piece_leads_to_its_part() {
+        let line = Rect::from_min_max(pos2(62.0, 36.0), pos2(458.0, 40.0));
+        let at = |parts, x, y| part_at(&ways(3, parts), line, 1.0, pos2(x, y));
+        for (parts, x, part) in [
+            (12, 62.0, 0),
+            (12, 194.5, 4),
+            (12, 460.0, 11),
+            (400, 60.0, 0),
+            (400, 460.0, 399),
+        ] {
+            for y in [38.0, 28.0, 48.0] {
+                assert_eq!(at(parts, x, y), Some(part), "{x} {y} of {parts}");
+            }
+            assert_eq!(at(parts, x, 20.0), None, "the name is above it");
+        }
+        assert_eq!(at(1, 200.0, 38.0), None);
+        assert!(
+            piece_under(&ways(3, 12), line, 1.0, 2).is_none(),
+            "the one that's here"
+        );
+        for parts in [12, 400] {
+            let last = piece_under(&ways(3, parts), line, 1.0, parts - 1).unwrap();
+            assert!((last.right() - line.right()).abs() < 0.01 && last.height() == 8.0);
         }
     }
 
