@@ -17,6 +17,12 @@
 //! over the rest, so it costs the same for an archive of a megabyte as for one of a gigabyte. Nothing is allocated by a
 //! number in a header, what comes out of a packed fork is counted while it comes out, and no name in an archive is ever a
 //! path: names are what they were, with their slashes and colons, for whoever shows them.
+//!
+//! **Whoever calls this says what one file may cost.** [`Limits::default`] allows a gigabyte a fork, and a header of a few
+//! bytes can ask for that much. The viewer's door is `blaze-source/src/stuffit.rs` (`SitSource`): it passes what an
+//! entry of its kind may have, decides which entries are files to show, and makes names that are safe to show as paths.
+//! [`begins_as_archive`] is for a caller who has to decide by a file's first bytes, as for a `.bin` or a file without an
+//! ending.
 
 #![forbid(unsafe_code)]
 

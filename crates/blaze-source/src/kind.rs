@@ -43,6 +43,8 @@ impl ArchiveKind {
     pub fn eager(&self) -> bool {
         // Rar counts as eager: whether a given .rar is solid is only knowable
         // after the container scan, so budget/progress plumbing must be there.
+        // StuffIt does for the same reason: what's inside BinHex is held in memory,
+        // and only the open knows whether a file is that.
         !matches!(
             self,
             ArchiveKind::Zip | ArchiveKind::Tar | ArchiveKind::Disc

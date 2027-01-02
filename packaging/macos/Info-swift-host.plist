@@ -152,6 +152,11 @@
 				<string>public.zip-archive</string>
 				<string>public.iso-image</string>
 				<string>org.7-zip.7-zip-archive</string>
+				<!-- The old Macs' archives (task #423): .sit and .sea, and .hqx (BinHex) around one. macOS
+				     knows all three types itself. Not their parent, com.allume.stuffit-archive: .sitx is
+				     one of those too, and Blaze doesn't read it. -->
+				<string>com.stuffit.archive.sit</string>
+				<string>com.apple.binhex-archive</string>
 			</array>
 		</dict>
 		<!-- Video containers the library lists (task #79) — same Viewer/Alternate
