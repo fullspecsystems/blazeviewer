@@ -29,9 +29,9 @@ const MOST_OTHERWISE: u64 = 16_000_000;
 pub(crate) fn most_pixels(codec: ff::codec::Id) -> u64 {
     use ff::codec::Id;
     match codec {
-        Id::H264 | Id::HEVC | Id::AV1 | Id::VP8 | Id::VP9 | Id::PRORES | Id::DNXHD | Id::MJPEG => {
-            MOST_TODAY
-        }
+        Id::H264 | Id::HEVC | Id::VVC | Id::AV1 | Id::VP8 | Id::VP9 => MOST_TODAY,
+        // What cameras and editing programs write.
+        Id::PRORES | Id::DNXHD | Id::CFHD | Id::MJPEG | Id::JPEG2000 | Id::FFV1 => MOST_TODAY,
         _ => MOST_OTHERWISE,
     }
 }
@@ -264,7 +264,16 @@ mod tests {
     fn the_limit_goes_by_the_codec() {
         use ff::codec::Id;
         // 12K in what films are made with today, and 4K in what they were made with.
-        for codec in [Id::H264, Id::HEVC, Id::AV1, Id::VP9, Id::PRORES, Id::MJPEG] {
+        for codec in [
+            Id::H264,
+            Id::HEVC,
+            Id::VVC,
+            Id::AV1,
+            Id::VP9,
+            Id::PRORES,
+            Id::CFHD,
+            Id::MJPEG,
+        ] {
             assert_eq!(check(codec, 12_288, 6_480), Ok(()));
             assert_eq!(check(codec, 10_000, 10_000), Ok(()));
             assert_eq!(check(codec, 10_001, 10_000), Err(TOO_LARGE.into()));
