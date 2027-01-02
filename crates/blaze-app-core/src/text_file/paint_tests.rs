@@ -54,6 +54,27 @@ fn words_have_the_themes_colours() {
     assert_eq!(painted[1].1[0].from, 4);
 }
 
+/// A file's name may have spaces in Markdown, between `<` and `>`. The grammar takes them for a mistake, and they had a red line under them.
+#[test]
+fn a_space_in_a_name_is_no_mistake() {
+    let text = "![a picture](<on the beach.jpg>) and [notes](<my notes.md>)\n";
+    let painted = paint(&mut painter("a.md"), text, 0, 100);
+    let of = |at: usize| {
+        let spans = painted[0].1.iter();
+        spans
+            .clone()
+            .find(|s| (s.from as usize..s.to as usize).contains(&at))
+            .copied()
+    };
+    for name in ["on the beach", "my notes"] {
+        let at = text.find(name).unwrap();
+        for (n, _) in name.match_indices(' ') {
+            let space = of(at + n);
+            assert!(space.is_none_or(|s| !s.underlined), "{name}: {space:?}");
+        }
+    }
+}
+
 /// From the middle of a comment that began long before, and it's the same as from the beginning.
 #[test]
 fn the_middle_of_a_file_is_painted_as_if_from_its_beginning() {

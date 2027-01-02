@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use syntect::highlighting::{Color, Theme, ThemeSet};
+use syntect::highlighting::{Color, FontStyle, StyleModifier, Theme, ThemeItem, ThemeSet};
 
 const DARK: &str = include_str!("../../../../assets/themes/jDracula.tmTheme");
 const LIGHT: &str = include_str!("../../../../assets/themes/jAlucard.tmTheme");
@@ -31,6 +31,15 @@ pub(super) fn of(dark: bool) -> &'static Theme {
 fn load(theme: &str) -> Theme {
     let mut theme =
         ThemeSet::load_from_reader(&mut std::io::Cursor::new(theme)).unwrap_or_default();
+    // Between `<` and `>` a name may have spaces in Markdown, and the grammar says that they're a mistake.
+    if let Ok(scope) = "invalid.illegal.unexpected-whitespace.markdown".parse() {
+        let style = StyleModifier {
+            foreground: theme.settings.foreground,
+            background: None,
+            font_style: Some(FontStyle::empty()),
+        };
+        theme.scopes.push(ThemeItem { scope, style });
+    }
     // jAlucard is made for white paper, and Blaze's light background is a little darker. What's too pale on that gets darker here, so the theme's file
     // stays as its author made it.
     let light = crate::settings::Settings::default().letterbox_light;
