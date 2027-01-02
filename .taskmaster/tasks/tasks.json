@@ -3592,7 +3592,7 @@
           173
         ],
         "subtasks": [],
-        "details": " **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page, with a table of 158 endings and their names (local). Recommended: an Open button named after the program, and none for what could start something. Word and Excel files with macros and Director's files (`docm`, `xlsm`, `dir`, `dcr`, `dxr`) belong in `STARTS`. Flash's `ZWS` gets no facts."
+        "details": " **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page, with a table of 158 endings and their names (local). Recommended: an Open button named after the program, and none for what could start something. Word and Excel files with macros (`docm`, `xlsm`) and Director's keep the button: they aren't in `STARTS` today, Office leaves macros off until somebody allows them, and such a spreadsheet is ordinary work. Flash's `ZWS` gets no facts."
       },
       {
         "id": 453,
