@@ -571,6 +571,22 @@ struct ContentView: View {
                 .padding(.top, edge)
                 .padding(.trailing, selectedSignInset)
             }
+            // A file that Blaze can't show, whose row is selected (task #452). It covers all that's in the viewer, a song's card and a book's
+            // line included, and the panels lie over it. It comes and goes at once, as the photo would.
+            .overlay {
+                if let card = model.otherCard {
+                    ZStack {
+                        Color(cgColor: model.videoLetterboxCGColor).ignoresSafeArea().accessibilityHidden(true)
+                        OtherCardView(
+                            card: card, picture: model.otherCardPicture, opacity: model.panelOpacity, available: doorCardArea,
+                            onOpen: { model.openOtherCard() }
+                        )
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.otherCardFrame = $0 }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.identity)
+                }
+            }
             // Native rich panels (task #54, mac-first) layer over the canvas here. The
             // core suppresses their HUD rasterization, so there's no double-draw; the
             // panel receives its own pointer/scroll (SwiftUI hit-tests it above the
@@ -695,7 +711,8 @@ struct ContentView: View {
             // The native one-line info readout (`i`), in the bottom corner the Settings
             // alignment picks (right by default). Non-interactive; the toast rides above it.
             .overlay(alignment: infoLineAlignment(model.infoLineAlign)) {
-                if model.infoLineVisible {
+                // It's about the photo, and so is the playback row in it.
+                if model.infoLineVisible, model.otherCard == nil {
                     // Capture the layout at the transition boundary. SwiftUI retains the
                     // outgoing view while its opacity falls, even after controls turn off.
                     let playbackRow = model.videoControlsVisible
@@ -735,7 +752,7 @@ struct ContentView: View {
             // keeps hit-testing. They rarely co-occur; the toast layers above it when they do.
             .overlay(alignment: .bottom) {
                 passing(.easeInOut(duration: 0.22), model.playHintVisible) {
-                    if model.playHintVisible {
+                    if model.playHintVisible, model.otherCard == nil {
                         PlayHintView(model: model)
                             .padding(.bottom, toastBottomInset)
                             .transition(.opacity)

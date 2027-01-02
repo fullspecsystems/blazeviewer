@@ -187,6 +187,32 @@ pub const SHOW: &str = if cfg!(target_os = "macos") {
     "Show in File Manager"
 };
 
+/// What the card says that stands in the viewer for such a file (task #452), and its button.
+pub(crate) fn card_words(name: &str, usual: Usual) -> (String, Option<String>) {
+    let app = crate::APP_NAME;
+    let place = SHOW.trim_start_matches("Show in ");
+    if usual.starts || starts_something(name) {
+        let why = match Path::new(name).extension() {
+            Some(_) => "It could start something on this computer.",
+            None => "Its name has no ending, so it could be a program.",
+        };
+        return (
+            format!("{why} If you trust it, open it from {place}."),
+            None,
+        );
+    }
+    match usual.program {
+        Some(program) => (
+            format!("{app} can’t show this file. {program} may remember that you opened it."),
+            Some(format!("Open in {program}")),
+        ),
+        None => (
+            format!("{app} can’t show this file, and no other app is set to open it. You can choose one in {place}."),
+            None,
+        ),
+    }
+}
+
 pub(crate) fn question(path: &Path, usual: Usual) -> Question {
     let app = crate::APP_NAME;
     let whole = crate::engine::file_name_of(&path.to_string_lossy());

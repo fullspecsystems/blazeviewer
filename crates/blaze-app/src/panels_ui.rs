@@ -246,6 +246,8 @@ pub enum PanelAction {
     OpenFolder,
     /// The play hint was clicked — play the motion item (same as the `P` key).
     PlayPause,
+    /// The button on the card of a file that Blaze can't show.
+    OpenOther,
     /// A failure card's **Open Microsoft Store**: open this `ms-windows-store:` page.
     OpenStore(String),
     /// The info line's playback bar was clicked/dragged (task #79 follow-up):
@@ -562,6 +564,8 @@ pub struct PanelFrame {
     /// The archive **door card** (task #105), when a door is presented. A door's frame is a
     /// 1×1 transparent sentinel, so this is the entire on-screen presence of an archive.
     pub door: Option<blaze_app_core::app_core::DoorCard>,
+    /// A selected file that Blaze can't show (task #452). It covers what's in the viewer. Shell-owned, as the system is asked about the file's ending.
+    pub other: Option<other_card::Shown>,
     /// A song's waveform (task #179): content, like the door card, drawn below every panel.
     pub waveform: Option<WaveformPanel>,
     /// A tracker module's notes, in place of its card while it plays (task #294).
@@ -597,6 +601,21 @@ pub struct PanelFrame {
 }
 
 impl PanelFrame {
+    /// A card covers what's in the viewer, and then nothing that belongs to that is drawn. What's drawn later could be above the card, as both are on the same level.
+    pub fn cover(&mut self, card: other_card::Shown) {
+        (
+            self.door,
+            self.song,
+            self.song_words,
+            self.waveform,
+            self.notes,
+        ) = Default::default();
+        (self.book, self.sides, self.text_find, self.text_trouble) = Default::default();
+        (self.failure, self.play_hint, self.info, self.date) = Default::default();
+        self.selected = false;
+        self.other = Some(card);
+    }
+
     pub fn snapshot(core: &AppCore) -> Self {
         let help = core.help_panel_visible().then(|| core.help_panel());
         let inspector = core.inspector_panel_visible().then(|| {
@@ -718,6 +737,7 @@ impl PanelFrame {
             selected: core.selected_here(),
             selected_count: Count::snapshot(core),
             door: core.door_card(),
+            other: None,
             notes: module_notes::NotesPanel::of(core),
             waveform: WaveformPanel::of(core),
             song_words: core.song_words().filter(|w| !w.lines.is_empty()),
@@ -905,6 +925,10 @@ pub fn build(
         door_card(ctx, &p, alpha, content, card, actions);
     } else {
         diz::forget(ctx);
+    }
+    // Over whatever is in the viewer, and below the panels.
+    if let Some(other) = &frame.other {
+        other_card::show(ctx, &p, alpha, content, other, actions);
     }
     // A song's card and waveform are its content too (task #179).
     if let Some(notes) = &frame.notes {
@@ -1494,6 +1518,7 @@ mod contents;
 mod date_pill;
 mod diz;
 mod module_notes;
+pub mod other_card;
 mod playback;
 mod selection;
 pub mod sides;

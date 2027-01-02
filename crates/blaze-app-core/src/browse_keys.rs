@@ -207,8 +207,26 @@ pub fn of_command(action: Action) -> Meaning {
     }
 }
 
+/// The commands that do something to the file itself, or put it somewhere.
+pub(crate) fn changes_the_file(action: Action) -> bool {
+    use Action::*;
+    matches!(
+        action,
+        Delete
+            | DeletePermanent
+            | Rename
+            | AdvancedRename
+            | SaveRotation
+            | AddToAlbum
+            | RemoveFromAlbum
+            | ToggleFavorite
+            | ToggleSelected
+            | QuickSort(_)
+    )
+}
+
 /// The commands that change neither the photo in the viewer, nor its file, nor which one it is.
-fn leaves_the_photo_alone(action: Action) -> bool {
+pub(crate) fn leaves_the_photo_alone(action: Action) -> bool {
     use Action::*;
     matches!(
         action,

@@ -897,6 +897,10 @@ pub struct AppCore {
     pub trashed: crate::trashed::Trashed,
     /// The file that somebody is being asked about, whether another program may open it (task #411).
     pub elsewhere: Option<PathBuf>,
+    /// The card of a selected file that Blaze can't show.
+    pub other: crate::app_core_impl::other_card::Other,
+    /// The network drives that are connected, for the folders on them that are pinned.
+    pub browse_shares: crate::app_core_impl::browse_shares::Shares,
     /// The file awaiting a permanent-delete confirmation: set when the (themed egui) confirm
     /// dialog opens, consumed when it answers Yes. The dialog itself stays shell-owned.
     /// A path, never an index: the deck can change while the question is on screen, and the

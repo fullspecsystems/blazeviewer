@@ -482,4 +482,4 @@ or how often a pinned folder was opened. Finder's Favorites and the drives are s
 - The system connects, asks for the name and password, and keeps them if somebody wants that. Blaze sees neither. A password written into an address is dropped before it goes anywhere.
 - There's no list of servers used. The sheet opens empty, and the address is gone with it.
 - The network is only asked for servers after a click on Look for Servers, and only while the sheet is open.
-- A share that somebody pins is the one exception, as with any pin (ADR-026). It will keep its server and its folder, never the user's name. Until that's built, a pinned share is its path, as before.
+- A share that somebody pins is the one exception, as with any pin (ADR-026). Its server and its share are in the settings (`pinned_shares`) for as long as a folder on that drive is pinned, and never the user's name. Of any other network drive, nothing is kept. While the drive is away, the pin is grey, and the list says where it is and offers to connect it.

@@ -455,6 +455,13 @@ final class CoreModel {
     /// not a nag about it, so it stays put — including while blazing, where suppressing it
     /// would leave an entirely blank screen.
     private(set) var doorVisible = false
+    /// The card of a selected file that Blaze can't show (task #452), and the picture in that file.
+    private(set) var otherCard: OtherCard?
+    private(set) var otherCardPicture: CGImage?
+    /// Where it is in the window. A click on it is about the file in the list, and the list keeps the keys.
+    @ObservationIgnored var otherCardFrame = CGRect.zero
+    @ObservationIgnored private var otherCardSeq: UInt64 = 0
+    @ObservationIgnored private var otherCardUsual = Elsewhere.Usual()
     /// A text file is on the screen (task #173), and the view that draws it.
     private(set) var textVisible = false
     /// The page that was made from it, such as Markdown's. 0: its source is on the screen.
@@ -3100,6 +3107,30 @@ final class CoreModel {
     /// The program that the question names.
     private var elsewhereApp: URL?
 
+    private func syncOtherCard() {
+        let seq = core.other_card_seq()
+        guard seq != otherCardSeq else { return }
+        otherCardSeq = seq
+        let path = core.other_card_path().toString()
+        guard !path.isEmpty else {
+            (otherCard, otherCardPicture, otherCardFrame) = (nil, nil, .zero)
+            return
+        }
+        otherCardUsual = Elsewhere.usual(for: (path as NSString).lastPathComponent)
+        let card = try? JSONDecoder().decode(OtherCard.self, from: Data(core.other_card(otherCardUsual.name, otherCardUsual.starts).toString().utf8))
+        otherCard = card
+        let bytes = core.other_card_picture()
+        otherCardPicture = OtherCard.picture(
+            width: Int(core.other_card_picture_width()), rgba: Data(bytes: UnsafeRawPointer(bytes.as_ptr()), count: bytes.len()))
+    }
+
+    func openOtherCard() {
+        elsewhereApp = otherCardUsual.app
+        core.other_card_open(otherCardUsual.name, otherCardUsual.starts)
+        kick()
+        drainEffects()
+    }
+
     private func askToOpenElsewhere(_ path: String) {
         let usual = Elsewhere.usual(for: (path as NSString).lastPathComponent)
         let ask = core.elsewhere_question(usual.name, usual.starts)
@@ -4176,6 +4207,7 @@ final class CoreModel {
         // There at once and gone at once, like the photo it stands in for. It faded as the panels do, 0.2 s each way: while blazing it was never quite there, and it lay over the
         // next photo for a dozen frames (the owner, 2026-12-31).
         if door.visible != doorVisible { doorVisible = door.visible }
+        syncOtherCard()
         if core.text_presented() != textVisible {
             textVisible.toggle()
             // A text can't be rotated, and that shows in both.
@@ -6125,6 +6157,9 @@ final class CoreModel {
     /// One rule here, as each new button forgot it (the owner, 2027-01-02). The toolbar goes by a rule of its own ([`browse_gives_way_to`]).
     func pressed(in window: NSWindow?, at point: NSPoint) {
         guard browse.state.hasKeys, let canvas = canvasView, let window, window === canvas.window, !canvas.isInToolbar(point) else { return }
+        // The card of the selected file is the list's: its button opens that file.
+        let down = (window.contentView?.bounds.height ?? 0) - point.y
+        if otherCard != nil, otherCardFrame.contains(CGPoint(x: point.x, y: down)) { return }
         // The edge that Browse is made wider with isn't the viewer's.
         let half = canvas.bounds.insetBy(dx: ResizeEdge.outside, dy: 0)
         if half.contains(canvas.convert(point, from: nil)) { browse.leave() }

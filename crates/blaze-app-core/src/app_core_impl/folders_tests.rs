@@ -1203,18 +1203,22 @@ fn whoever_stops_at_an_unknown_file_sees_it_if_its_a_text() {
         }
     }
     let (opens, said) = stop_at(&mut core, "blob.zzz");
-    assert!(opens.is_none());
-    assert!(said, "it says that it can't");
+    assert!(opens.is_none() && !said);
+    assert_eq!(
+        core.other_card_path(),
+        Some(&*root.join("trip").join("blob.zzz")),
+        "its card says it"
+    );
 }
 
 /// A folder with photos, texts whose names say nothing, and files that Blaze can't show. The viewer has the photos, and everything is listed.
-struct Steps {
-    dir: tempfile::TempDir,
-    core: AppCore,
+pub(crate) struct Steps {
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) core: AppCore,
 }
 
 impl Steps {
-    fn new(names: &[&str]) -> Self {
+    pub(crate) fn new(names: &[&str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         for name in names {
             let what: &[u8] = match name.ends_with("blob") {
@@ -1238,7 +1242,7 @@ impl Steps {
     }
 
     /// The viewer has these files now.
-    fn view(&mut self, names: &[&str], start: usize) {
+    pub(crate) fn view(&mut self, names: &[&str], start: usize) {
         let root = self.dir.path().to_path_buf();
         let deck = names.iter().map(|n| root.join(n)).collect();
         self.core.scan_root = Some(root.clone());
@@ -1247,17 +1251,17 @@ impl Steps {
         self.core.displayed_item = Some(start);
     }
 
-    fn focus(&self) -> String {
+    pub(crate) fn focus(&self) -> String {
         let row = self.core.browse_view().focus.unwrap();
         self.core.browse_row(row).unwrap().name
     }
 
-    fn click(&mut self, name: &str) {
+    pub(crate) fn click(&mut self, name: &str) {
         self.core.browse_click(at(&self.core, name, 0));
     }
 
     /// The photo that's on its way is there.
-    fn turn(&mut self) {
+    pub(crate) fn turn(&mut self) {
         let core = &mut self.core;
         core.displayed_item = core.playlist.current();
         core.target_item = core.displayed_item;
@@ -1265,7 +1269,7 @@ impl Steps {
         core.tick_browse(core.now);
     }
 
-    fn wait(&mut self) {
+    pub(crate) fn wait(&mut self) {
         for _ in 0..2000 {
             self.turn();
             let ahead = self.core.browse.ahead.as_ref();
@@ -1276,19 +1280,19 @@ impl Steps {
         }
     }
 
-    fn down(&mut self, key: BlazeKey, repeat: bool) {
+    pub(crate) fn down(&mut self, key: BlazeKey, repeat: bool) {
         let mods = contract::Modifiers::NONE;
         self.core.now = Instant::now();
         (self.core).handle(crate::CoreEvent::KeyDown { key, mods, repeat });
     }
 
-    fn press(&mut self, key: BlazeKey) {
+    pub(crate) fn press(&mut self, key: BlazeKey) {
         self.down(key, false);
         self.core.handle(crate::CoreEvent::KeyUp { key });
     }
 
     /// The names it comes to. The viewer gets a text that's opened, as it does when its folder is read again.
-    fn goes(&mut self, key: BlazeKey, times: usize) -> Vec<String> {
+    pub(crate) fn goes(&mut self, key: BlazeKey, times: usize) -> Vec<String> {
         let mut went = Vec::new();
         for _ in 0..times {
             self.press(key);

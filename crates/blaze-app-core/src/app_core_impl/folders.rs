@@ -95,4 +95,4 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "folders_tests.rs"]
-mod tests;
+pub(super) mod tests;

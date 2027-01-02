@@ -1154,6 +1154,7 @@ impl AppCore {
         const SOON: Duration = Duration::from_millis(250);
         const LATER: Duration = Duration::from_millis(100);
         if !self.browse.visible {
+            self.leave_other_card();
             return None;
         }
         self.follow_in_browse();
@@ -1183,6 +1184,7 @@ impl AppCore {
         self.tick_browse_ahead();
         self.look_into_where_they_stay();
         self.open_whats_looked_into();
+        self.tick_other_card();
         // The row on screen is marked. While somebody holds a key and photos go by, only that moves ([`Follow`]), and the
         // host has a whole view again with the last one.
         // After an undo another photo can have the number that the last one had.
@@ -1222,6 +1224,7 @@ impl AppCore {
             b.address.asking.as_ref().map(|a| a.asked),
             b.address.going.as_ref().map(|a| a.asked),
             b.looking.as_ref().map(|_| self.now),
+            self.other_card_waits().then_some(self.now),
             b.lands.as_ref().map(|l| l.1),
             b.ahead.as_ref().and_then(|a| a.waits()),
             tree_asked,
@@ -1258,6 +1261,13 @@ impl AppCore {
         let (opens, can_view) = self.browse_opens_words();
         let (empty, offers_all_files) =
             self.browse_empty_words(rows.map_or(0, |r| r.entries.len()));
+        // A folder that can't be read because its network drive isn't connected.
+        let unread = match &b.place {
+            Place::Folder(folder) if b.trouble.is_some() => Some(folder),
+            _ => None,
+        };
+        let away = unread.and_then(|folder| self.browse_away(folder));
+        let away_folder = unread.filter(|_| away.is_some());
         View {
             all_files: self.all_files(),
             empty,
@@ -1283,13 +1293,15 @@ impl AppCore {
             checks: self.selection.changes(),
             reading: b.reading.is_some() && b.listing.is_none(),
             trouble: match b.trouble {
+                _ if away.is_some() => away.map(|away| away.words()),
                 Some(Trouble::Gone) if b.is_nested() => {
                     Some("None of them is there anymore".into())
                 }
                 Some(t) => Some(t.words().to_string()),
                 None => self.nothing_checked_words(),
             },
-            not_allowed: b.trouble == Some(Trouble::NotAllowed),
+            connect: away_folder.and_then(|folder| self.browse_away_address(folder)),
+            not_allowed: b.trouble == Some(Trouble::NotAllowed) && away_folder.is_none(),
             can_go_back: b.back.iter().rev().any(|stop| self.leads_elsewhere(stop)),
             can_go_forward: b
                 .forward
@@ -1812,6 +1824,7 @@ impl AppCore {
         if !row.is_other && !unnamed() {
             self.show_row(at);
         } else if let Some(path) = path.filter(|_| crate::text_file::enabled()) {
+            self.other_card_goes_along(&path);
             self.browse.lands = Some((path, self.now));
         }
     }
@@ -1833,7 +1846,7 @@ impl AppCore {
     }
 
     /// Whether this file's row is still the selected one, in rows that are as somebody has asked for them, and nothing plays that it would end.
-    fn is_at_the_row_of(&self, path: &Path) -> bool {
+    pub(super) fn is_at_the_row_of(&self, path: &Path) -> bool {
         let view = self.browse_view();
         let at = |row| At {
             version: view.version,
@@ -1913,7 +1926,7 @@ impl AppCore {
     }
 
     /// If that changes, somebody has gone on.
-    fn what_is_looked_at(&self) -> (u64, Option<usize>, Option<usize>, Place) {
+    pub(super) fn what_is_looked_at(&self) -> (u64, Option<usize>, Option<usize>, Place) {
         let place = self.browse.place.clone();
         (
             self.content_gen,
@@ -1944,9 +1957,8 @@ impl AppCore {
         let (path, opens) = (looking.path.clone(), looking.opens);
         self.browse.looking = None;
         if !text && !opens {
-            // The viewer keeps what it has, and that isn't the file that's selected.
-            let name = crate::browse_picks::short(&crate::fs_tree::display_name(&path));
-            self.show_toast(&format!("Blaze can't show “{name}”"));
+            // The viewer has another file, and that isn't the one that's selected.
+            self.show_other_card(path);
         } else if !text {
             self.open_elsewhere(path);
         } else if self.browse.is_nested() {

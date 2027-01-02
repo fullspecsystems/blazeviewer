@@ -2172,6 +2172,10 @@ impl AppCoreHandle {
     /// The current theme-aware letterbox/background fill (sRGB), packed `0x00RRGGBB` — the
     /// same color photos letterbox with. The video presentation uses it so a letterboxed /
     /// Original video sits on the user's background, consistent with stills (task 79.9).
+    fn other_card_seq(&self) -> u64 {
+        self.core.other_card_seq()
+    }
+
     fn effective_letterbox_rgb(&self) -> u32 {
         let [r, g, b] = self.core.effective_letterbox();
         (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
@@ -7282,6 +7286,8 @@ mod ffi {
         trouble: String,
         // Blaze isn't allowed to look in there, which can be changed in the Mac's settings.
         not_allowed: bool,
+        // The address that brings back the network drive that this folder is on. Empty: it isn't that.
+        connect: String,
         can_go_back: bool,
         can_go_forward: bool,
         can_go_up: bool,
@@ -8027,6 +8033,9 @@ mod ffi {
         // Connect to Server: what an address says, as JSON, whether a text in Browse's bar is one, and what to say when macOS hasn't connected to it.
         fn server_place(text: &str) -> String;
         fn is_server_address(text: &str) -> bool;
+        // The network drives that are connected: a path and what the system says it comes from, in turns.
+        fn browse_shares_are(&mut self, drives: Vec<String>);
+        fn browse_pin_is_away(&self, i: usize) -> bool;
         fn server_refused(status: i32, text: &str) -> String;
         fn playback_speed_label(speed: f32) -> String;
         fn media_name(media: u8) -> String;
@@ -8403,6 +8412,13 @@ mod ffi {
         fn elsewhere_question(&self, program: &str, starts: bool) -> ElsewhereFfi;
         // 0 open it, 1 show it in Finder, 2 neither.
         fn elsewhere_answer(&mut self, answer: u8, starts: bool);
+        // The card of a selected file that Blaze can't show. Another number: it says something else, or is gone.
+        fn other_card_seq(&self) -> u64;
+        fn other_card_path(&self) -> String;
+        fn other_card(&self, program: &str, starts: bool) -> String;
+        fn other_card_picture(&self) -> Vec<u8>;
+        fn other_card_picture_width(&self) -> u32;
+        fn other_card_open(&mut self, program: &str, starts: bool);
         // The button beside View Folder that leads to the viewer's place, with the eye and this name ("": they're together), and the folder in
         // the tree that has the eye ("": none).
         fn browse_viewed_tip(&self) -> String;

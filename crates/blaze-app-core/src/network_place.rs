@@ -184,6 +184,11 @@ impl Place {
         self.folders.first().map(String::as_str)
     }
 
+    /// Further into the share.
+    pub fn go_into(&mut self, folders: impl Iterator<Item = String>) {
+        self.folders.extend(folders);
+    }
+
     /// The folders in the share, for after it's connected.
     pub fn inside(&self) -> &[String] {
         self.folders.get(1..).unwrap_or_default()

@@ -130,6 +130,45 @@ import XCTest
         XCTAssertNil(model.activeSheet)
     }
 
+    /// The system's own list, in turns: where a drive is, and what it comes from. This Mac may have some or none, and neither is looked at here.
+    func testTheNetworkDrivesAreReadInPairs() {
+        XCTAssertEqual(BrowsePlaces.shares().count % 2, 0)
+    }
+
+    /// A pinned folder whose drive isn't connected is grey, and the list says where it is and offers to connect it.
+    func testAPinnedFolderOnADriveThatsAway() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path
+        let drive = folder + "/photos"
+        var shares = [drive, "//robin@attic.local/photos"]
+        let places = BrowsePlaces(reading: { [] }, { [] }, shares: { [] })
+        let model = CoreModel(testPlaces: places)
+        model.browse.toggle()
+        places.sharesAre(shares)
+        model.browse.pin(drive + "/Spring Trip")
+        XCTAssertEqual(model.browse.pinsAway, [])
+        shares = []
+        places.sharesAre(shares)
+        XCTAssertEqual(model.browse.pinsAway, [drive + "/Spring Trip"])
+        let row = BrowseSideRow.all(model.browse).compactMap { if case .place(let place, pinned: true) = $0 { place } else { nil } }
+        XCTAssertEqual(row.map(\.away), [true])
+        model.browse.goTo(drive + "/Spring Trip")
+        let end = Date(timeIntervalSinceNow: 20)
+        while model.browse.state.connect.isEmpty, Date() < end {
+            model.pump()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        XCTAssertEqual(model.browse.state.connect, "smb://attic.local/photos/Spring%20Trip")
+        XCTAssertTrue(model.browse.state.trouble.hasPrefix("“photos” isn't connected\nIt's on attic.local"), model.browse.state.trouble)
+        // Its button connects the share, and goes on to the folder in it.
+        model.server.mount = { url, done in
+            self.asked.append(url)
+            self.answer = done
+            return {}
+        }
+        model.browse.connectToServer(model.browse.state.connect)
+        XCTAssertEqual(asked.map(\.absoluteString), ["smb://attic.local/photos"])
+    }
+
     /// To look at: `BLAZE_TEXT_SHOTS=folder`.
     func testTheSheetToLookAt() throws {
         guard let out = ProcessInfo.processInfo.environment["BLAZE_TEXT_SHOTS"] else { throw XCTSkip("no folder") }

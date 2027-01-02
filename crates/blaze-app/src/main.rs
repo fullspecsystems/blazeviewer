@@ -666,6 +666,8 @@ struct App {
     /// A file Blaze can't show, while somebody is asked whether it opens elsewhere (task #411), with what Windows said
     /// about its ending then; and after an Open, the program's class, until the core says to open it.
     elsewhere_asked: Option<ElsewhereAsked>,
+    /// The card of a selected file that Blaze can't show (task #452), and what the system says about its ending.
+    other_card: Option<(panels_ui::other_card::Shown, open_with::Usual)>,
     /// The folders Browse lists are watched for new files (task #362).
     browse_watch: Option<browse_watch::Watcher>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
@@ -1383,6 +1385,8 @@ impl App {
             pending_delete: None,
             trashed: Default::default(),
             elsewhere: None,
+            other: Default::default(),
+            browse_shares: Default::default(),
             pending_confirm_delete: None,
             info_line: false,
             info_line_shown: false,
@@ -1583,6 +1587,7 @@ impl App {
             menus_seen: 0,
             menu_told_open: false,
             elsewhere_asked: None,
+            other_card: None,
             browse_watch: None,
             browse_menu_shown: None,
             browse_menu_layout: None,
@@ -1844,6 +1849,58 @@ impl App {
             .take_if(|d| matches!(d, DialogRequest::Loading { .. }));
         self.dialog
             .take_if(|d| d.kind() == dialog::DialogKind::Loading);
+    }
+
+    /// The card of a selected file that Blaze can't show (task #452). The system is asked about its ending once for each time that the card says something else.
+    fn other_card(&mut self) -> Option<panels_ui::other_card::Shown> {
+        let seq = self.core.other_card_seq();
+        let path = self.core.other_card_path();
+        let Some(path) = path else {
+            self.other_card = None;
+            return None;
+        };
+        let ground = self.core.effective_letterbox();
+        if let Some((shown, _)) = self.other_card.as_mut().filter(|(s, _)| s.seq == seq) {
+            shown.ground = ground;
+            return Some(shown.clone());
+        }
+        let usual = open_with::usual(path);
+        let card = self.core.other_card(blaze_app_core::elsewhere::Usual {
+            program: usual.program.as_deref(),
+            starts: usual.starts,
+        })?;
+        let shown = panels_ui::other_card::Shown {
+            seq,
+            card,
+            picture: self.core.other_card_picture().map(|p| {
+                let size = [p.width as usize, p.height as usize];
+                let image = egui::ColorImage::from_rgba_unmultiplied(size, &p.pixels);
+                Arc::new(image)
+            }),
+            ground,
+        };
+        self.other_card = Some((shown.clone(), usual));
+        Some(shown)
+    }
+
+    /// Its button. It has said which program it is, so nothing more is asked.
+    fn open_other_card(&mut self) {
+        let Some((_, usual)) = self.other_card.clone() else {
+            return;
+        };
+        let Some(path) = self.core.other_card_path().map(Path::to_path_buf) else {
+            return;
+        };
+        self.elsewhere_asked = Some(ElsewhereAsked {
+            path,
+            starts: usual.starts,
+            open: true,
+            class: usual.class,
+        });
+        self.core.other_card_open(blaze_app_core::elsewhere::Usual {
+            program: usual.program.as_deref(),
+            starts: usual.starts,
+        });
     }
 
     /// Ask whether a file Blaze can't show opens in its usual program (task #411). Windows is asked about the ending only;
@@ -3264,6 +3321,9 @@ impl App {
         frame.text_find = self.find_field();
         frame.sides = self.side_switch();
         frame.sides_fade = self.side_fade.resolve(&mut frame.sides, now);
+        if let Some(card) = self.other_card() {
+            frame.cover(card);
+        }
         if let Some(welcome) = frame.welcome.as_mut() {
             welcome.drops = self.drops_arrive;
         }
@@ -3601,6 +3661,7 @@ impl App {
             A::DiscNotice { id, browse } => self.core.answer_disc_notice(id, browse),
             A::OpenFile => self.core.dispatch_action(Action::OpenFile),
             A::OpenFolder => self.core.dispatch_action(Action::OpenFolder),
+            A::OpenOther => self.open_other_card(),
             A::PlayPause => {
                 // Click the hint → play (like the P key) and dismiss it (done its job).
                 self.play_hint_fade_out = Some(Instant::now());
@@ -6693,6 +6754,13 @@ impl ApplicationHandler for App {
             let on_popup = self.last_pointer.is_some_and(|(x, y)| {
                 (self.egui_overlay.as_ref()).is_some_and(|o| o.is_over_popup(x, y))
             });
+            // The card of the selected file is the list's: its button opens that file.
+            let card = egui::Id::new(panels_ui::other_card::AREA);
+            let on_card = self.core.other_card_path().is_some()
+                && self.last_pointer.is_some_and(|(x, y)| {
+                    (self.egui_overlay.as_ref()).is_some_and(|o| o.is_over(card, x, y))
+                });
+            let on_popup = on_popup || on_card;
             let top = f64::from(self.core.content_insets.top);
             if press_gives_the_photo_keys(self.last_pointer, top, on_popup, pane) {
                 self.core.browse_take_keys(false);
@@ -8199,8 +8267,13 @@ impl ApplicationHandler for App {
 
         // The event loop's next wake: the earliest of the core's requested wake, the shell's
         // own dialog-repaint deadline, and the overlay's egui repaint; `None` = idle.
+        // What this very tick has asked for was started after the core had named its wake, such as the walk through a folder for a text that somebody stopped at. Its answer
+        // would have waited for the next key or for the mouse (2027-01-02).
+        let begun = self.core.work_pending();
+        let begun = begun.then(|| now + self.core.frame_interval);
         let wake = [
             self.requested_wake,
+            begun,
             dialog_wake,
             overlay_wake,
             text_wake,

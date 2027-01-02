@@ -3236,11 +3236,11 @@
         "id": 423,
         "title": "StuffIt archives (.sit)",
         "description": "JD asked on 2026-12-31 whether Blaze opens them. It doesn't. Two crates in Rust read the classic format: stuffit 0.4.2 (MIT or Apache-2.0) and sit-rs 0.3.0 (Apache-2.0). To check first: which compression methods they read, how they behave with damaged files, and their size. Files in there have a resource fork as well, many old names have no ending, and pictures of that time are often PICT, which Blaze can't show. .sitx is another, closed format. **Plan and sources (Fabio with Rowan, 2027-01-01):** a crate of our own, `blaze-sit`, written from descriptions of the format, with `sit-algos` 0.3.0 (Apache-2.0, the decoders behind `sit-rs`) as a second opinion and named in the notices if anything of it is taken. Nothing is copied or ported from The Unarchiver (LGPL-2.1); its written descriptions of the formats may be read. **Keep away from the crate `stuffit` 0.4.2:** it says MIT or Apache-2.0, but its comments name The Unarchiver's source files as where its headers, tables and decoders come from. `unsit`, macutils and the write-ups of methods 13 and 15 weren't used: the second opinion for every decoder was `sit-algos` and `sit-rs` 0.3.0 (Apache-2.0), and the only things taken from there are numbers the format dictates, as data: method 13's five sets of code lengths and its code for codes, and method 15's table for randomized blocks (named above each table and in THIRD-PARTY-NOTICES). Whoever leans on the others notes their terms here first. **Where it stands (2027-01-01, crate `blaze-sit` on `scene-art`):** the classic container (StuffIt 1.5 to 4.5) and StuffIt 5's are listed by their headers alone, each by itself, inside MacBinary (also with a sloppy header), or inside BinHex, which is unwrapped into memory. Forks are read that are stored or packed by method 1, 2, 3, 13 or 15. Compact Pro, DiskDoubler and StuffIt X say what they are in one sentence. On Rach's samples (`.taskmaster/local/old-formats/stuffit`, never in the repo) 1,422 real archives are listed, none cut short, and 9,844 of 10,264 forks come out with the right sum; 246 are locked and say so, 165 are in methods not read (5: 149, 8: 14, 6: 2), 9 are damaged. Both fuzz targets were run with `scripts/fuzz.sh`, minutes each and millions of runs, and found nothing: `sit` (the reader) and `sit_open` (through the door, with every item read). `blaze-oldmac` has the one table from a Mac's four-letter type to today's ending. **The door is in (2027-01-01, `blaze-source/src/stuffit.rs`):** `.sit`, `.sea` and `.hqx` by their endings, a `.bin` and a file without an ending by a look into them. Listing reads no fork, an entry has its kind's ceiling, a name never becomes a path, and a file inside gets the ending its Mac type stands for. A reviewer attacked the reader for time and memory first; the one finding (headers of a StuffIt 5 archive lying over each other) is repaired. The Open dialogs and the Mac's and Windows' lists have the endings. **Still to do:** a look at it in the running apps on all three systems, then methods 5 and 8 when somebody has such a file. Listed with one plain sentence each, not read: locked entries, methods 6 and 14, `.sitx`, and content that's only in a resource fork. PICT from a resource fork would be a task of its own.",
-        "status": "pending",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n **2027-01-02:** Built by Fabio, on `next`. The owner has tried it on the Mac (2027-01-02)."
       },
       {
         "id": 424,
@@ -3400,7 +3400,7 @@
             "status": "review"
           }
         ],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page. Recommended: one row, \"Connect to Server…\" (\"Map Network Drive…\" on Windows), and the servers nearby in its sheet, not as a place of their own. A pinned share keeps its server and share until it's unpinned, never a user name. To be tried before it's promised: Linux, and a mapped Windows drive that's away.\n **2027-01-02, Mac half built:** `ConnectToServer.swift` with `network_place.rs`: the row, the Go menu, an address in Browse's bar, and the servers nearby. Tried in the macOS 27 test Mac against a made-up Samba share: macOS's first question, Blaze's Cancel, a share that's connected already (the sheet closes and Browse goes in), and macOS's question about the local network. Not tried: a name and password typed into macOS's own window, and a list with real servers, as both need a person. Cancel doesn't take macOS's first question away, and an answer to it afterwards is ignored. Left: Windows and Linux (Armin), and a pinned share that's away, in the core for all three."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page. Recommended: one row, \"Connect to Server…\" (\"Map Network Drive…\" on Windows), and the servers nearby in its sheet, not as a place of their own. A pinned share keeps its server and share until it's unpinned, never a user name. To be tried before it's promised: Linux, and a mapped Windows drive that's away.\n **2027-01-02, Mac half built:** `ConnectToServer.swift` with `network_place.rs`: the row, the Go menu, an address in Browse's bar, and the servers nearby. Tried in the macOS 27 test Mac against a made-up Samba share: macOS's first question, Blaze's Cancel, a share that's connected already (the sheet closes and Browse goes in), and macOS's question about the local network. Not tried: a name and password typed into macOS's own window, and a list with real servers, as both need a person. Cancel doesn't take macOS's first question away, and an answer to it afterwards is ignored. Left: Windows and Linux (Armin), and a pinned share that's away, in the core for all three.\n **Pinned shares, 2027-01-02:** `browse_shares.rs` in the core and the Mac's half. The host says which network drives are connected. A pin on one that's away is grey, and the list says where it is, with a Connect button. Windows and Linux: Armin."
       },
       {
         "id": 433,
@@ -3542,13 +3542,13 @@
         "id": 448,
         "title": "RTF files as formatted text",
         "description": "JD, 2027-01-01, for the backlog with low priority. In the text files plan under \"Later: RTF\", after Markdown (#173), as both need the same formatted page. Embedded objects are never opened, and Word files stay out of scope. No parser has been tried for it.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [
           173
         ],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Built on 2027-01-01** (`text_file/rtf.rs`): RTF becomes the small HTML that the reader for books knows, and shows as a page with its source beside it. On 67 real files it gives the same 149,752 words as Apple's `textutil`, none different. Not shown: pictures (their place says Picture), fonts, colours and sizes. To see in the real windows of all three systems."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Built on 2027-01-01** (`text_file/rtf.rs`): RTF becomes the small HTML that the reader for books knows, and shows as a page with its source beside it. On 67 real files it gives the same 149,752 words as Apple's `textutil`, none different. Not shown: pictures (their place says Picture), fonts, colours and sizes. To see in the real windows of all three systems.\n **2027-01-02:** Built, on `next`. The owner hasn't tried it yet. Pictures inside aren't shown."
       },
       {
         "id": 449,
@@ -3592,7 +3592,7 @@
           173
         ],
         "subtasks": [],
-        "details": " **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page, with a table of 158 endings and their names (local). Recommended: an Open button named after the program, and none for what could start something. Word and Excel files with macros (`docm`, `xlsm`) and Director's keep the button: they aren't in `STARTS` today, Office leaves macros off until somebody allows them, and such a spreadsheet is ordinary work. Flash's `ZWS` gets no facts."
+        "details": " **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page, with a table of 158 endings and their names (local). Recommended: an Open button named after the program, and none for what could start something. Word and Excel files with macros (`docm`, `xlsm`) and Director's keep the button: they aren't in `STARTS` today, Office leaves macros off until somebody allows them, and such a spreadsheet is ordinary work. Flash's `ZWS` gets no facts.\n **Built on 2027-01-02, on all three:** `other_card.rs` in the core (when it comes and goes, and what a button behind it may do), `file_facts` by Fabio (names, ZIP packages, first bytes), `OtherCardView.swift` on the Mac, `panels_ui/other_card.rs` for Windows and Linux. A command that would do something to the photo behind the card first brings the photo back, and only the next press does it. Left: Windows' own icon for the file (Armin), and a look in the real window there."
       },
       {
         "id": 453,
@@ -3621,13 +3621,13 @@
         "id": 455,
         "title": "Web addresses in the Text tab can be clicked",
         "description": "The owner's idea, 2027-01-01, \"detect phone numbers (or websites) and make them clickable\". For every kind of file: a photo of a poster, a screenshot, a piece of ANSI art. Markdown pages find bare addresses already (`text_file/markdown.rs`, `addresses`), so the same rule can serve here. Nothing is looked up before somebody clicks, and the whole address is seen before it opens: it comes from a stranger's file, or from text recognition that may have misread it. Phone numbers stay text that can be copied, in Giz's view and mine: the ones in old ANSI art are BBS numbers of the 1990s, and many belong to somebody else by now. The owner hasn't answered that yet.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [
           173
         ],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). Built the same evening: `web_links.rs` finds `https://`, `http://` and `www.`, in recognized text, QR codes and captions. To see in the real windows."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). Built the same evening: `web_links.rs` finds `https://`, `http://` and `www.`, in recognized text, QR codes and captions. To see in the real windows.\n **2027-01-02:** Built, on `next`. To be tried by the owner."
       },
       {
         "id": 456,
@@ -3643,11 +3643,11 @@
         "id": 457,
         "title": "Apple PICT pictures (.pict, .pct)",
         "description": "The owner, 2027-01-01, for the backlog with low priority. Blaze should read old drives (#423 is about StuffIt archives, where many pictures are PICT). The system's `sips` on macOS 27 lists `com.apple.pict`; nobody has opened one with it, and older versions of macOS have to be tried. From memory and to be checked: a PICT is a list of QuickDraw's drawing commands, with vectors, bitmaps or both, often with a JPEG in it, and a file begins with 512 bytes that say nothing. FFmpeg's decoder reads only the bitmaps, as far as we know. Windows and Linux have nothing for it, so drawings there need a reader of our own, with the usual limits for files from strangers. Many old files have no ending, only the Mac's type `PICT`. **The system can't be trusted with it** (Rach, the same day, with 81 files from public test collections on macOS 27.2): `sips` draws 28 as a blank white page without an error, and 4 fail. The other 49 show something, which nobody has compared with what they should look like. FFmpeg gives a picture for 27, and 6 of those are blank in `sips`. In two of the blank ones that were looked into there's a whole JPEG that can be cut out. So a reader of our own may be worth it on the Mac, too. There's a small crate `pict` (0.1.1), not tried. The samples are kept outside the repository, as most have no clear licence: the tests here need files that we make ourselves. **Where it stands (Fabio, 2027-01-01):** built as the crate `blaze-pict` with its door in `blaze-decode/src/pict.rs`: bitmaps, pictures in other formats inside a PICT, QuickDraw's lines, shapes, patterns and regions, and text. 81 of the 82 collected files are drawn, 75 of them whole; the six others are packed with QuickTime's old video formats (Cinepak, Road Pizza, Animation), which aren't built, and show the note a Mac without them showed. A file without an ending is found by a look into its beginning (`text_file/proven.rs`). **For later, not for 0.13:** text is drawn with cosmic-text, which has its own set of the system's fonts beside the one for subtitles in `blaze-hud`; one shared set could live in `blaze-fonts`. Still to do: the hosts' lists (Finder, Explorer, the Open dialogs), Quick Look on the Mac, the fuzzer's first run, and outlined and shadowed text, which is drawn plain.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n **2027-01-02:** Built by Fabio, on `next`. The owner has tried it on the Mac (2027-01-02). Repairs against files that use up memory or time are merged."
       },
       {
         "id": 458,

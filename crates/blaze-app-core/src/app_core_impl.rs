@@ -48,6 +48,7 @@ mod clipboard;
 pub(crate) mod command_target;
 pub(crate) mod compare;
 pub(crate) use compare::item_id;
+pub mod browse_shares;
 mod caption;
 mod dates;
 mod delete;
@@ -81,6 +82,7 @@ mod module_notes;
 mod nav;
 mod open;
 mod opening;
+pub mod other_card;
 mod page_glide;
 mod panels;
 mod parked;
@@ -436,6 +438,8 @@ impl AppCore {
             pending_delete: None,
             trashed: Default::default(),
             elsewhere: None,
+            other: Default::default(),
+            browse_shares: Default::default(),
             pending_confirm_delete: None,
             info_line: false,
             info_line_shown: false,
@@ -743,6 +747,9 @@ impl AppCore {
     /// moves a single step here. The hold loop drives continuous navigation,
     /// panning and zooming.
     pub fn dispatch_action(&mut self, action: Action) {
+        if self.is_behind_the_card(action) {
+            return;
+        }
         // A full-resolution image can still be decoding when the user copies something
         // else. Drop its receiver before a late result can overwrite the newer clipboard.
         if matches!(

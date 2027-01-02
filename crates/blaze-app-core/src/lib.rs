@@ -244,6 +244,7 @@ pub use app_core::{
     AppCore, ArchivePdf, ArchiveScope, FitStash, Nav, PanInertia, PreviewWatchdog, Viewport,
     ZoomEase, ZoomInertia,
 };
+pub use app_core_impl::other_card::OtherCard;
 /// The FFmpeg video-audio decoder (task #84 §7), re-exported so the macOS FFI
 /// crate can feed its AVAudioEngine sink without a direct blaze-decode edge.
 #[cfg(feature = "ffvideo")]

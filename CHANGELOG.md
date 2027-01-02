@@ -9,9 +9,13 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- **A card for files that Blaze can't show.** With All Files on, selecting one shows what it is, when it was last changed, and what Blaze can
+  find out about it, such as the title, the sheets of a spreadsheet, or the small picture that its program has put into it. A button opens it in
+  its usual program. Programs and scripts never get that button, and Space still goes past all of these files.
 - **Connect to Server**, on the Mac. The last row of Locations in the file browser's sidebar and the Go menu connect a folder on another
   computer. You can type its address, such as smb://server/share, there or into the address bar, or look for servers nearby. macOS asks for
-  the name and password. Blaze never sees them, and keeps no list of servers.
+  the name and password. Blaze never sees them, and keeps no list of servers. A folder that you've pinned on such a drive stays in the sidebar
+  while the drive is away, in gray, and Connect brings it back.
 - **Text files.** Blaze opens documents, program code, logs and data, as fast as it opens photos. Even a log of many
   gigabytes is there at once. Code has colors for more than 200 languages, in a light and a dark theme, on the same
   background as your photos. You can select and copy, but not edit. Settings has a Text tab for the font, its size, line
