@@ -173,6 +173,8 @@ fn decoder_for(
         .streams()
         .find(|s| s.index() == index)
         .ok_or_else(|| DecodeError::Corrupt("video stream vanished".into()))?;
+    // Where pictures are decoded at all, a film can have a decoder besides FFmpeg's.
+    #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
     if ff::decoder::find(stream.parameters().id()).is_none() {
         let film = super::picture_decoder::unopened(stream.parameters());
         return film.map_err(DecodeError::Corrupt);

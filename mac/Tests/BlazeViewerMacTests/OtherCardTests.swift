@@ -61,15 +61,24 @@ import XCTest
                 model.pump()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
             }
-            XCTAssertTrue(done(), what)
+            // It failed once among all tests, and never again (2027-01-02). Should it come back, this says more.
+            let b = model.browse.state
+            XCTAssertTrue(done(), "\(what): row \(b.focus ?? -1) of \(b.rows), all \(b.allFiles ?? false), keys \(b.hasKeys), reading \(b.reading), pending \(b.pending), \(b.trouble)")
         }
         wait("both are listed") { model.browse.state.rows == 2 }
-        model.browse.click(1)
+        // A click goes by the list that was drawn. One that has changed since then is drawn first, and somebody clicks again.
+        func click(_ row: Int) {
+            wait("row \(row) is selected") {
+                model.browse.click(row)
+                return model.browse.state.focus == row
+            }
+        }
+        click(1)
         wait("its card") { model.otherCard?.about.isEmpty == false }
         XCTAssertEqual(model.otherCard?.kind, "QZX File")
         XCTAssertEqual(model.otherCard?.name, "b thing.qzx")
         XCTAssertNil(model.otherCard?.open)
-        model.browse.click(0)
+        click(0)
         wait("the photo is back") { model.otherCard == nil }
     }
 

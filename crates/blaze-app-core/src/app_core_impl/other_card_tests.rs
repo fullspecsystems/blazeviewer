@@ -202,6 +202,44 @@ fn a_text_opens_after_a_card() {
     }
 }
 
+/// The list is sorted anew while somebody is at a file, as it is when its sizes and dates come in, or its folder is read again. Whenever that happens, they're still at that file, and its card comes or stays.
+#[test]
+fn a_list_thats_sorted_meanwhile_changes_nothing() {
+    let _on = crate::text_file::force(true);
+    let mut s = drive();
+    for steps in 0..40 {
+        s.click("1.jpg");
+        s.turn();
+        s.click("3 letter.wpd");
+        let mut began = false;
+        let end = Instant::now() + Duration::from_secs(10);
+        for step in 0.. {
+            // Each time at another moment: while they've only just stopped, while the file is looked into, and with the card up.
+            if step == steps {
+                let mut other = s.core.browse_view().sort;
+                other.reversed = !other.reversed;
+                match steps % 2 {
+                    0 => s.core.browse_set_sort(other),
+                    _ => s.core.browse_refresh(),
+                }
+                began = true;
+            }
+            let was = s.core.other_card_path().is_some();
+            s.turn();
+            let is = s.core.other_card_path().is_some();
+            assert!(!was || is, "it was there, and is gone after {step} steps");
+            if began && is && s.core.browse.rows_match() {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "no card, with another order after {steps} steps"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 /// A button of the toolbar is about the photo, and that's behind the card. Nothing happens to a file that nobody sees.
 #[test]
 fn a_photo_behind_the_card_isnt_deleted() {
