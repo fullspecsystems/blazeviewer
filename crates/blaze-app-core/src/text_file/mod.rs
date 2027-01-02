@@ -3,6 +3,7 @@
 //! Nothing in here asks for a whole file, and nothing maps one into memory: if a mapped file is cut short or its drive goes
 //! away, touching it ends the process.
 
+pub mod aloud;
 pub mod beside;
 pub mod drawing;
 pub mod encoding;

@@ -350,6 +350,48 @@ import XCTest
         }
     }
 
+    /// VoiceOver reads on past the last line of the window, and the page goes along with it.
+    func testVoiceOverHasMoreThanTheScreen() throws {
+        try open("notes.txt", numbered(900))
+        var told: [NSAccessibility.Notification] = []
+        (view.listens, view.tell) = ({ true }, { told.append($0) })
+        let shown = Int(source.textPage().lines)
+        let value = { try XCTUnwrap(self.view.accessibilityValue() as? NSString) }
+        XCTAssertTrue(try value().hasPrefix("line 1\nline 2\n"))
+        XCTAssertTrue(try value().contains("line \(shown + 60)\n"), "more than the window has")
+        XCTAssertEqual(view.accessibilityNumberOfCharacters(), try value().length)
+        let visible = try XCTUnwrap(view.accessibilityString(for: view.accessibilityVisibleCharacterRange()))
+        XCTAssertEqual(visible.split(separator: "\n").map(String.init), texts.filter { !$0.isEmpty })
+        // Line by line, to one below the window.
+        let below = shown + 20
+        let there = view.accessibilityRange(forLine: below)
+        XCTAssertEqual(view.accessibilityString(for: there), "line \(below + 1)\n")
+        XCTAssertEqual(view.accessibilityLine(for: there.location + 3), below)
+        XCTAssertLessThan(view.accessibilityFrame(for: there).maxY, window.frame.minY, "below the window")
+        view.setAccessibilitySelectedTextRange(NSRange(location: there.location, length: 0))
+        try settle { self.texts.contains("line \(below + 1)") }
+        XCTAssertFalse(told.isEmpty)
+        let now = view.accessibilityInsertionPointLineNumber()
+        XCTAssertEqual(view.accessibilityString(for: view.accessibilityRange(forLine: now)), "line \(below + 1)\n", "VoiceOver is still at that line")
+        let frame = view.accessibilityFrame(for: view.accessibilityRange(forLine: now))
+        XCTAssertTrue(window.frame.insetBy(dx: -1, dy: -1).contains(NSPoint(x: frame.minX + 1, y: frame.midY)), "\(frame) in \(window.frame)")
+        XCTAssertEqual(view.accessibilitySelectedTextRange().length, 0, "and nothing is selected")
+        // Somebody scrolls far away: the reader is where the page is.
+        source.textScroll(lines: 400)
+        try settle { !self.texts.contains("line \(below + 1)") }
+        XCTAssertEqual(
+            view.accessibilityString(for: view.accessibilityRange(forLine: view.accessibilityInsertionPointLineNumber())), texts[0] + "\n")
+    }
+
+    /// For people who don't listen, nothing is made of the text a second time.
+    func testNothingIsReadForNobody() throws {
+        try open("notes.txt", numbered(900))
+        view.tell = { _ in XCTFail("nobody listens") }
+        view.listens = { false }
+        source.textScroll(lines: 30)
+        try settle()
+    }
+
     private func describePanel() -> String {
         let describe: UInt8 = 2
         _ = core.tool_refresh(describe)

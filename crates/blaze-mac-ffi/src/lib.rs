@@ -7730,6 +7730,20 @@ mod ffi {
         ligatures: bool,
     }
 
+    // The lines on the screen and around it, for VoiceOver. Places are in UTF-16.
+    #[swift_bridge(swift_repr = "struct")]
+    pub struct TextAloudFfi {
+        text: String,
+        // Three for each line: where it begins in the text, its row in the file, and where in that it begins.
+        lines: Vec<u64>,
+        // The first line on the screen, and how many are there.
+        first: u32,
+        shown: u32,
+        // The same place twice: nothing is selected.
+        selected_from: u32,
+        selected_to: u32,
+    }
+
     // One line of it. Places are in UTF-16, as AppKit counts.
     #[swift_bridge(swift_repr = "struct")]
     pub struct TextLineFfi {
@@ -8655,6 +8669,7 @@ mod ffi {
         fn text_line(&self, line: usize) -> TextLineFfi;
         fn text_line_string(&self, line: usize) -> String;
         // From, to, and 0 for a sign that can't be seen or 1 for broken bytes, again and again.
+        fn text_aloud(&self) -> TextAloudFfi;
         fn text_line_marks(&self, line: usize) -> Vec<u32>;
         // From, to, 0xRRGGBBAA, and 1 for bold, 2 for italic and 4 for underlined, again and again.
         fn text_line_spans(&self, line: usize) -> Vec<u32>;

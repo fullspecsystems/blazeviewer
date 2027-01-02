@@ -318,6 +318,16 @@ impl AppCore {
         Some((lines, before))
     }
 
+    /// The same for VoiceOver, as one string.
+    pub fn text_aloud(&self) -> crate::text_file::aloud::Aloud {
+        use crate::text_file::aloud::{of, MORE};
+        let shown = self.text_frame().map_or(0, |f| f.lines.len());
+        let around = self.text_lines_around(MORE);
+        around.map_or_else(Default::default, |(lines, before)| {
+            of(&lines, before, shown)
+        })
+    }
+
     /// What to draw. Nothing until the first rows have come.
     pub fn text_frame(&self) -> Option<Frame> {
         let open = self.open_text()?;
