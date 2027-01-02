@@ -13,6 +13,8 @@ mod place;
 mod reading;
 mod window;
 
+pub(crate) use markdown::ways_line;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

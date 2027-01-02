@@ -12,6 +12,8 @@ mod sheet;
 mod spoken;
 mod ways;
 
+pub(crate) use ways::pieces as ways_line;
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
