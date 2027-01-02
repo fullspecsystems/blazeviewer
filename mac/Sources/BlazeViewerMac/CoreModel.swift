@@ -594,7 +594,8 @@ final class CoreModel {
     /// What each tool beside the picture shows, by the core's number for it: 0 Details, 1 Text, 2 Describe,
     /// 3 Transcript, which has a view of its own and no rows (task #351). A tool's rows are its own: they're
     /// laid out again only when the core has others for it, and another tool's stay as they are.
-    private(set) var toolRows: [[InspectorRow]] = Array(repeating: [], count: 4)
+    /// Only this class and its tests write them.
+    var toolRows: [[InspectorRow]] = Array(repeating: [], count: 4)
     /// Whether a tool can be shown alongside the Inspector's tabs: a trial behind a switch, off for everybody
     /// (task #351, `ToolsTrial.swift`). The trial copy says so in its Info.plist, and a test sets it.
     @ObservationIgnored var toolsTrial = ProcessInfo.processInfo.environment["BLAZE_TOOLS"] == "1"

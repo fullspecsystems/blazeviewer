@@ -318,6 +318,38 @@ import XCTest
     }
 
     /// The Describe tab's rows.
+    /// The Describe and Text tabs' rows with their button and links, as pictures: `BLAZE_TEXT_SHOTS=folder`.
+    func testTheButtonsOfTheTabsToLookAt() throws {
+        guard let out = ProcessInfo.processInfo.environment["BLAZE_TEXT_SHOTS"] else { throw XCTSkip("no folder") }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        let button = { (label: String, key: String, id: String) in
+            InspectorRow(id: 1, kind: 9, a: label, b: key, actions: [InspectorRowAction(id: id, label: label)])
+        }
+        let heading = { (words: String) in InspectorRow(id: 0, kind: 0, a: words, b: "") }
+        let tabs: [(Int, [InspectorRow], String)] = [
+            (InspectorTool.describe, [heading("Description"), button("Describe", "D", "describe")], "describe"),
+            (InspectorTool.text, [button("Read Text", "T", "show_image_text")], "read"),
+            (InspectorTool.text, [InspectorRow(id: 1, kind: 2, a: "Harbour Festival\nTickets: www.example.com or https://example.org/tickets. Call 555-0134.", b: "")], "links"),
+        ]
+        for dark in [true, false] {
+            for (tool, rows, name) in tabs {
+                while model.toolRows.count <= tool { model.toolRows.append([]) }
+                model.toolRows[tool] = rows
+                let view = ToolRowsView(model: model, tool: tool, maxHeight: 200, contentHeight: .constant(0)).frame(width: 320, height: 160)
+                let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+                host.frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+                let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = host
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+                let it = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: it)
+                try XCTUnwrap(it.representation(using: .png, properties: [:])).write(to: URL(filePath: out).appending(path: "tab-\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
     private func describePanel() -> String {
         let describe: UInt8 = 2
         _ = core.tool_refresh(describe)
