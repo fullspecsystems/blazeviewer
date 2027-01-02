@@ -97,6 +97,8 @@ miniz_oxide = "0.8"
 pulldown-cmark = { version = "0.13", default-features = false }
 
 [features]
+# The readers' insides for the targets in `fuzz/`. Never in a build for people.
+fuzz-internals = []
 # Linux AppImage builds link the pinned PDFium shared library.
 linux-pdf = ["blaze-decode/linux-pdf"]
 # Linux Live Photo motion + audio: forwards to blaze-decode's FFmpeg backend and flips on the

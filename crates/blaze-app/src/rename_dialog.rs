@@ -58,6 +58,7 @@ pub struct RenameDialog {
     find: String,
     with: String,
     regex: bool,
+    match_case: bool,
     added: String,
     add_after: bool,
     name: String,
@@ -144,6 +145,7 @@ impl Default for RenameDialog {
             find: String::new(),
             with: String::new(),
             regex: false,
+            match_case: false,
             added: String::new(),
             add_after: true,
             name: String::new(),
@@ -358,6 +360,7 @@ impl RenameDialog {
                 find: self.find.clone(),
                 with: self.with.clone(),
                 regex: self.regex,
+                capitals: self.match_case,
             },
             Tab::Add => Way::Add {
                 text: self.added.clone(),
@@ -632,6 +635,8 @@ impl RenameDialog {
             });
         });
         ui.horizontal(|ui| {
+            ui.checkbox(&mut self.match_case, "Match case");
+            ui.add_space(SPACE_2);
             ui.checkbox(&mut self.regex, "Regular expression");
             self.signs_button(ui, p);
         });

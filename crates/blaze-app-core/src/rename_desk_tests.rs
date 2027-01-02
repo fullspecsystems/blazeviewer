@@ -61,6 +61,7 @@ fn text(find: &str, with: &str) -> Way {
         find: find.into(),
         with: with.into(),
         regex: false,
+        capitals: false,
     }
 }
 

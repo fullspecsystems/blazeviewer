@@ -58,6 +58,8 @@ pub struct TextViewing {
     /// Which files open as they're meant to be read.
     pub(super) opens: super::text_forms::Opens,
     pub(super) drawing: super::text_forms::DrawingLook,
+    /// The file that was looked into last, and whether a program has squeezed it.
+    pub(super) was_squeezed: Option<(PathBuf, bool)>,
     /// The texts that somebody has picked in this folder, and whether each is only about the photo beside it, once that's asked.
     pub(super) picked: std::collections::HashMap<String, Option<bool>>,
     /// The texts whose summary is only about their beginning.
@@ -316,6 +318,16 @@ impl AppCore {
         Some((lines, before))
     }
 
+    /// The same for VoiceOver, as one string.
+    pub fn text_aloud(&self) -> crate::text_file::aloud::Aloud {
+        use crate::text_file::aloud::{of, MORE};
+        let shown = self.text_frame().map_or(0, |f| f.lines.len());
+        let around = self.text_lines_around(MORE);
+        around.map_or_else(Default::default, |(lines, before)| {
+            of(&lines, before, shown)
+        })
+    }
+
     /// What to draw. Nothing until the first rows have come.
     pub fn text_frame(&self) -> Option<Frame> {
         let open = self.open_text()?;
@@ -386,7 +398,18 @@ impl AppCore {
         self.take_copied_text();
         let open = self.text_view.open.as_mut()?;
         if let Some(got) = open.session.poll() {
-            if open.view.take(got) {
+            let of = |view: &View| view.window().map(|w| (w.edition, w.len));
+            let was = of(&open.view);
+            let took = open.view.take(got);
+            // Another program has written to the file, and nobody has said so yet: a page that was made from the old one isn't its page.
+            let another = was.is_some() && of(&open.view).is_some_and(|now| Some(now) != was);
+            if another && !open.made && open.reading.is_none() {
+                (open.page, open.other) = (None, None);
+                if let Some(making) = open.making.take() {
+                    self.make_text(making.hides);
+                }
+            }
+            if took {
                 self.fit_text();
                 self.text_changed();
                 self.emit_panels_changed();

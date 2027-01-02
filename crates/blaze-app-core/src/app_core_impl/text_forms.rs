@@ -4,6 +4,7 @@
 //!   other. The source comes first, and for a file that a program has squeezed into a few endless lines the formatted one.
 //! - **XML, SVG and CSS** in the same way, and only where they're squeezed: a tidy file has nothing to gain (`text_file/pretty.rs`).
 //! - **Markdown** as a page. The host draws it with its system's own letters, and the page comes first.
+//! - **RTF** in the same way (`text_file/rtf.rs`, task #448).
 //! - **Drawings**, an `.svg` or a `.scad`: the picture, and the source that somebody wrote. The picture comes first, and for the viewer the
 //!   file is one or the other (`text_file/drawing.rs`).
 //! - **Art** (task #173): an `.nfo`, `.diz` or `.asc` with colour codes, or with a record that says it's a picture for a text screen. Its other
@@ -15,6 +16,7 @@ use super::*;
 use crate::text_file::json::{self, Broken};
 use crate::text_file::markdown::{self, Leads, Page};
 use crate::text_file::pretty;
+use crate::text_file::rtf;
 use crate::text_file::session::{Asking, Input, Session, Trouble, Window};
 use crate::text_file::view::View;
 
@@ -32,6 +34,7 @@ pub(super) enum Form {
     Markup,
     Css,
     Markdown,
+    Rtf,
     /// A picture for a text screen that has a text's ending.
     Art,
 }
@@ -44,6 +47,7 @@ pub(super) struct Opens {
     markup: Option<bool>,
     css: Option<bool>,
     markdown: Option<bool>,
+    rtf: Option<bool>,
     art: Option<bool>,
 }
 
@@ -54,6 +58,7 @@ impl Opens {
             Form::Markup => &mut self.markup,
             Form::Css => &mut self.css,
             Form::Markdown => &mut self.markdown,
+            Form::Rtf => &mut self.rtf,
             Form::Art => &mut self.art,
         }
     }
@@ -63,7 +68,7 @@ impl Opens {
         self.of(form).unwrap_or(match form {
             Form::Json | Form::Markup | Form::Css => squeezed,
             Form::JsonLines => false,
-            Form::Markdown | Form::Art => true,
+            Form::Markdown | Form::Rtf | Form::Art => true,
         })
     }
 
@@ -121,6 +126,8 @@ impl Form {
         let is = |all: &[&str]| all.iter().any(|e| e.eq_ignore_ascii_case(ending));
         if is(&["md", "markdown", "mdown", "mkd", "mkdn"]) {
             Some(Form::Markdown)
+        } else if is(&["rtf"]) {
+            Some(Form::Rtf)
         } else if is(&["json", "geojson", "topojson", "webmanifest", "har", "ipynb"]) {
             Some(Form::Json)
         } else if is(&["jsonl", "ndjson"]) {
@@ -140,7 +147,7 @@ impl Form {
             Form::Json => Some(pretty::Kind::Json),
             Form::Markup => Some(pretty::Kind::Markup),
             Form::Css => Some(pretty::Kind::Css),
-            Form::JsonLines | Form::Markdown | Form::Art => None,
+            Form::JsonLines | Form::Markdown | Form::Rtf | Form::Art => None,
         }
     }
 }
@@ -187,7 +194,7 @@ enum Not {
 pub(super) struct Making {
     asking: Asking<Result<Made, Not>>,
     /// The file has only just opened, and would show its source for a moment.
-    hides: bool,
+    pub(super) hides: bool,
     since: Instant,
 }
 
@@ -195,6 +202,9 @@ fn make(form: Form, text: Result<String, Trouble>) -> Result<Made, Not> {
     let text = text.map_err(|_| Not::Unread)?;
     if form == Form::Markdown {
         return markdown::page(&text).map(Made::Page).ok_or(Not::TooMuch);
+    }
+    if form == Form::Rtf {
+        return rtf::page(&text).map(Made::Page).ok_or(Not::TooMuch);
     }
     if form == Form::Art {
         return Err(Not::Unread); // never asked for: its picture isn't made from the text
@@ -248,7 +258,7 @@ impl AppCore {
     fn text_form(&self) -> Option<Form> {
         let form = Form::of(self.source.name(self.open_text()?.item));
         form.filter(|f| match f {
-            Form::Markdown => self.text_view.draws_pages,
+            Form::Markdown | Form::Rtf => self.text_view.draws_pages,
             // Only one that a look has found to be art. Most files with these endings are plain text.
             Form::Art => self.text_on_screen_is_art(),
             // A tidy one would look nearly the same.
@@ -278,9 +288,14 @@ impl AppCore {
         // Also while it's being made, so that a host's switch doesn't jump to and fro.
         let other = open.is_some_and(|o| o.made || o.making.is_some());
         if let Some(item) = self.drawing_on_screen() {
-            let squeezed = match open {
+            // Each side finds out for itself, and until it has, the other one's answer counts. Without that the switch lost one of
+            // its buttons for a frame whenever somebody changed the side (the owner, 2027-01-01).
+            let squeezed = match open.filter(|o| o.asked_form) {
                 Some(open) => open.squeezed,
-                None => self.text_view.drawing.says(self.content_gen, item),
+                None if self.text_view.drawing.has_looked(self.content_gen, item) => {
+                    self.text_view.drawing.squeezed
+                }
+                None => self.was_squeezed(item),
             };
             if !crate::text_file::drawing::as_source() {
                 return sides(true, squeezed, Side::Preview, true);
@@ -298,7 +313,7 @@ impl AppCore {
             return sides(true, squeezed, now, true);
         }
         let page = match self.text_form()? {
-            Form::Markdown => true,
+            Form::Markdown | Form::Rtf => true,
             Form::Art => return sides(true, false, Side::Source, true),
             _ => false,
         };
@@ -503,12 +518,27 @@ impl AppCore {
                 .zip(window)
                 .is_some_and(|(kind, window)| pretty::is_squeezed(kind, &beginning(window)));
         }
+        self.keep_whether_squeezed();
         // Whether a text with one of scene art's endings is a picture, only a look into it says. Its answer turns it.
         self.look_for_art();
         let form = self.text_form().filter(|f| *f != Form::Art);
         let squeezed = self.open_text().is_some_and(|o| o.squeezed);
         if form.is_some_and(|f| self.text_view.opens.other(f, squeezed)) {
             self.make_text(true);
+        }
+    }
+
+    /// What the last look into this file said, from whichever side it was taken.
+    fn was_squeezed(&self, item: usize) -> bool {
+        let known = self.text_view.was_squeezed.as_ref();
+        known.is_some_and(|(path, was)| *was && self.source.path(item) == Some(path))
+    }
+
+    fn keep_whether_squeezed(&mut self) {
+        let open = self.text_view.open.as_ref();
+        let one = open.and_then(|o| Some((self.source.path(o.item)?.to_path_buf(), o.squeezed)));
+        if one.is_some() {
+            self.text_view.was_squeezed = one;
         }
     }
 
@@ -557,7 +587,11 @@ impl AppCore {
             return Some(now + self.frame_interval);
         }
         (look.coming, look.squeezed) = (None, answer == Ok(true));
-        if look.squeezed {
+        let squeezed = look.squeezed;
+        if let Some(path) = self.source.path(item) {
+            self.text_view.was_squeezed = Some((path.to_path_buf(), squeezed));
+        }
+        if squeezed {
             self.emit_panels_changed(); // the switch has one side more
         }
         None
@@ -615,7 +649,7 @@ impl AppCore {
         self.ring.evict_where(is_one, None);
     }
 
-    fn make_text(&mut self, hides: bool) {
+    pub(super) fn make_text(&mut self, hides: bool) {
         let now = self.now;
         let Some(open) = &mut self.text_view.open else {
             return;
@@ -773,8 +807,9 @@ impl DrawingLook {
         self.of == Some((deck, item))
     }
 
-    fn says(&self, deck: u64, item: usize) -> bool {
-        self.knows(deck, item) && self.squeezed
+    /// Its answer is there.
+    fn has_looked(&self, deck: u64, item: usize) -> bool {
+        self.knows(deck, item) && self.coming.is_none()
     }
 }
 

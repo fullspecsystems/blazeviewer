@@ -180,6 +180,9 @@
 				<string>public.mpeg-2-transport-stream</string>
 				<string>public.3gpp</string>
 				<string>public.3gpp2</string>
+				<string>com.adobe.flash.video</string>
+				<string>com.real.realmedia</string>
+				<string>com.real.realmedia-vbr</string>
 			</array>
 		</dict>
 		<!-- Audio files (task #179), a candidate like the videos. It's only the default where
@@ -232,6 +235,7 @@
 				<string>org.3gpp.amr-wb</string>
 				<string>org.etsi.gsm</string>
 				<string>com.creative.voc</string>
+				<string>com.real.realaudio</string>
 				<string>ch.ebu.rf64</string>
 				<string>org.iso.mpeg-audio</string>
 				<string>org.openmpt.mod</string>

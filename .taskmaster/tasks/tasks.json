@@ -3400,7 +3400,7 @@
             "status": "pending"
           }
         ],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page. Recommended: one row, \"Connect to Server…\" (\"Map Network Drive…\" on Windows), and the servers nearby in its sheet, not as a place of their own. A pinned share keeps its server and share until it's unpinned, never a user name. To be tried before it's promised: Linux, and a mapped Windows drive that's away."
       },
       {
         "id": 433,
@@ -3507,7 +3507,8 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " The privacy side, for the owner's decision: a drag can't know where it ends. Into a mail or a chat it would take along the `.xmp` and the Live Photo's video as well, without a word."
       },
       {
         "id": 445,
@@ -3541,13 +3542,13 @@
         "id": 448,
         "title": "RTF files as formatted text",
         "description": "JD, 2027-01-01, for the backlog with low priority. In the text files plan under \"Later: RTF\", after Markdown (#173), as both need the same formatted page. Embedded objects are never opened, and Word files stay out of scope. No parser has been tried for it.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           173
         ],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Built on 2027-01-01** (`text_file/rtf.rs`): RTF becomes the small HTML that the reader for books knows, and shows as a page with its source beside it. On 67 real files it gives the same 149,752 words as Apple's `textutil`, none different. Not shown: pictures (their place says Picture), fonts, colours and sizes. To see in the real windows of all three systems."
       },
       {
         "id": 449,
@@ -3590,7 +3591,8 @@
         "dependencies": [
           173
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page, with a table of 158 endings and their names (local). Recommended: an Open button named after the program, and none for what could start something. Word and Excel files with macros (`docm`, `xlsm`) and Director's keep the button: they aren't in `STARTS` today, Office leaves macros off until somebody allows them, and such a spreadsheet is ordinary work. Flash's `ZWS` gets no facts."
       },
       {
         "id": 453,
@@ -3619,29 +3621,29 @@
         "id": 455,
         "title": "Web addresses in the Text tab can be clicked",
         "description": "The owner's idea, 2027-01-01, \"detect phone numbers (or websites) and make them clickable\". For every kind of file: a photo of a poster, a screenshot, a piece of ANSI art. Markdown pages find bare addresses already (`text_file/markdown.rs`, `addresses`), so the same rule can serve here. Nothing is looked up before somebody clicks, and the whole address is seen before it opens: it comes from a stranger's file, or from text recognition that may have misread it. Phone numbers stay text that can be copied, in Giz's view and mine: the ones in old ANSI art are BBS numbers of the 1990s, and many belong to somebody else by now. The owner hasn't answered that yet.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           173
         ],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). Built the same evening: `web_links.rs` finds `https://`, `http://` and `www.`, in recognized text, QR codes and captions. To see in the real windows."
       },
       {
         "id": 456,
         "title": "RealMedia files (.rm, .rmvb, .ra)",
         "description": "The owner, 2027-01-01, for the backlog with low priority: old drives are where people find them, .rmvb above all. Rach looked at what's there, by the names in the libraries; nobody has decoded or played one yet. The Mac's FFmpeg has the container, RealVideo 1 to 4 and 6, and RealAudio 1, 2, Cook, SIPR and Lossless, so the Mac may mostly need the file types. The Windows build is a list of what's allowed (`scripts/setup-libheif.ps1`) and has neither the demuxer nor the decoders: measure what they add to the download first. The Linux libraries have to be looked at. This replaces what the audio plan says about RealAudio (`audio-plan.md`, \"out\"), and `audio_corpus_tests.rs` expects that `obscure/realaudio_14k4.ra` isn't a file type of Blaze's: both change with it. `.ram` is only a text with an address on the web, and Blaze fetches nothing, so it stays out unless there's a reason. Rach found samples from public test collections the same day: 17 files, and Homebrew's FFmpeg decodes all of them, a few with errors. Blaze's own FFmpeg build hasn't been tried. They're kept outside the repository, as most have no clear licence, so the tests here need files that we make ourselves. `Identity::RealVideo` in `identify.rs` means a real video, not this format: give it another name then.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01** (`OLD_FILMS` in `video.rs`): 16 of the 17 samples play, with their posters and sound, from RealVideo 1 to 4 and RealAudio 1 to 5 and Cook. The last one, with four qualities inside and a damaged end, stops FFmpeg itself. An `.rm` without a picture is a song. To try a folder: the ignored test `old_films_of_a_folder`. Left: Windows (its FFmpeg has to get the demuxer and decoders, Armin measures them), the real window on both systems, and the title and author that a file says about itself."
       },
       {
         "id": 457,
         "title": "Apple PICT pictures (.pict, .pct)",
         "description": "The owner, 2027-01-01, for the backlog with low priority. Blaze should read old drives (#423 is about StuffIt archives, where many pictures are PICT). The system's `sips` on macOS 27 lists `com.apple.pict`; nobody has opened one with it, and older versions of macOS have to be tried. From memory and to be checked: a PICT is a list of QuickDraw's drawing commands, with vectors, bitmaps or both, often with a JPEG in it, and a file begins with 512 bytes that say nothing. FFmpeg's decoder reads only the bitmaps, as far as we know. Windows and Linux have nothing for it, so drawings there need a reader of our own, with the usual limits for files from strangers. Many old files have no ending, only the Mac's type `PICT`. **The system can't be trusted with it** (Rach, the same day, with 81 files from public test collections on macOS 27.2): `sips` draws 28 as a blank white page without an error, and 4 fail. The other 49 show something, which nobody has compared with what they should look like. FFmpeg gives a picture for 27, and 6 of those are blank in `sips`. In two of the blank ones that were looked into there's a whole JPEG that can be cut out. So a reader of our own may be worth it on the Mac, too. There's a small crate `pict` (0.1.1), not tried. The samples are kept outside the repository, as most have no clear licence: the tests here need files that we make ourselves. **Where it stands (Fabio, 2027-01-01):** built as the crate `blaze-pict` with its door in `blaze-decode/src/pict.rs`: bitmaps, pictures in other formats inside a PICT, QuickDraw's lines, shapes, patterns and regions, and text. 81 of the 82 collected files are drawn, 75 of them whole; the six others are packed with QuickTime's old video formats (Cinepak, Road Pizza, Animation), which aren't built, and show the note a Mac without them showed. A file without an ending is found by a look into its beginning (`text_file/proven.rs`). **For later, not for 0.13:** text is drawn with cosmic-text, which has its own set of the system's fonts beside the one for subtitles in `blaze-hud`; one shared set could live in `blaze-fonts`. Still to do: the hosts' lists (Finder, Explorer, the Open dialogs), Quick Look on the Mac, the fuzzer's first run, and outlined and shadowed text, which is drawn plain.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
@@ -3651,11 +3653,11 @@
         "id": 458,
         "title": "Flash video files (.flv)",
         "description": "The owner, 2027-01-01, for the backlog beside #456: old downloads from YouTube are the main use. Flash programs (.swf) are out of scope, by the owner's decision. By the names in the libraries, the Mac's FFmpeg has the container and the decoders for Sorenson Spark, VP6 and Flash Screen Video; nobody has played a file yet. The Windows build (`scripts/setup-libheif.ps1`) has neither, so add them together with the ones for RealMedia and measure the size once. To test, from memory: older downloads have Sorenson Spark with MP3, later ones H.264 with AAC. `.f4v` is really MP4 and may come nearly for free. FFmpeg can make test files of our own.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01,** with made-up files: Sorenson with MP3, H.264 with AAC, Flash Screen Video, and one without sound. `.f4v` is an MP4 everywhere. Left: real files from old drives (VP6, Nellymoser and Speex haven't been tried), and Windows. Armin has shown that Media Foundation plays H.264 from an `.flv` as an MP4 that's made in memory while it's read, and that an ordinary `.mpg` could use the FFmpeg decoders that Blaze ships for DVDs."
       },
       {
         "id": 459,
@@ -3714,6 +3716,16 @@
         "id": 464,
         "title": "ANSI art: draw the still picture for the room without the bars",
         "description": "The still picture of a piece is drawn for the whole window and shrunk into the room that the toolbar and panels leave. So its half tones are uneven, and differ from the played screen's, which is drawn for the room: 35% of the pixels, by 4 of 255 on average (Fabio, 2027-01-01). Drawing it for the room needs a new picture whenever a bar comes or goes.",
+        "details": "",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 465,
+        "title": "Ask about a text or code",
+        "description": "The owner, 2027-01-01: \"retaining the 'ask' button could be pretty neat for code\". Ask About Image is left out for texts today. The same limits as for a summary: only when somebody asks, the file's words kept apart from the question, and nothing on the disk. A long file needs an honest line that only its beginning was read. For code, what's on the screen or selected would often be the better part. A wish, and nothing that 0.13 waits for.",
         "details": "",
         "status": "pending",
         "priority": "low",

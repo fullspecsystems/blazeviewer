@@ -19,7 +19,7 @@ impl TextKind {
 
 const DOCUMENTS: &[&str] = &[
     "txt", "text", "md", "markdown", "mdown", "mkd", "rst", "adoc", "asciidoc", "org", "nfo",
-    "diz", "asc", "1st", "me",
+    "diz", "asc", "1st", "me", "rtf",
 ];
 
 const DATA: &[&str] = &[
@@ -475,7 +475,7 @@ mod tests {
             ("server.log", Some(Data)),
             ("film.srt", Some(Data)),
             (".DS_Store", None),
-            ("letter.rtf", None),
+            ("letter.rtf", Some(Document)),
             ("notes.docx", None),
             ("IMG_1234", None),
             ("readmes", None),

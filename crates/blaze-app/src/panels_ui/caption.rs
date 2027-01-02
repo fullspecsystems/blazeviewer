@@ -39,8 +39,7 @@ pub fn section(
         });
     });
     // Ctrl+C doesn't reach what would be selected here. Copy takes all of it.
-    let words = egui::Label::new(RichText::new(&caption.text).color(p.text));
-    ui.add(words.wrap().selectable(false));
+    super::with_links(ui, p, &caption.text, false);
     if caption.more {
         ui.label(RichText::new("The file goes on after this.").color(panel_secondary(p)));
     }

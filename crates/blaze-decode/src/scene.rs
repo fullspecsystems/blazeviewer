@@ -361,17 +361,7 @@ impl ScenePicture {
                 .size_within(look, (fit.max_width.max(1), fit.max_height.max(1))),
             None => (own_width, own_height),
         };
-        // Within the most pixels of one picture, and no side longer than can be drawn: a piece
-        // of 20,000 rows is 400,000 pixels tall.
-        let pixels = width as u64 * height as u64;
-        let longest = width.max(height) as f64;
-        let smaller = (MAX_PIXELS as f64 / pixels as f64)
-            .sqrt()
-            .min(blaze_ansi::MAX_SIDE as f64 / longest);
-        if smaller < 1.0 {
-            width = ((width as f64 * smaller).floor() as u32).max(1);
-            height = ((height as f64 * smaller).floor() as u32).max(1);
-        }
+        (width, height) = as_drawn((width, height));
         let mut img = self.drawn(look, [0.0, 0.0, 1.0, 1.0], (width, height))?;
         // What Details shows comes along with the picture, as a label's does, so that nobody
         // reads the file a second time for it.
@@ -429,6 +419,30 @@ pub fn scene_text_and_words(name: &str, bytes: &[u8]) -> Result<(String, String)
     Ok((piece.text(), piece.words()))
 }
 
+/// The size a piece that should be this large is drawn at: within the most pixels of one picture, and no side longer than can be drawn. A piece
+/// of 20,000 rows is 400,000 pixels tall.
+fn as_drawn((width, height): (u32, u32)) -> (u32, u32) {
+    let pixels = width.max(1) as u64 * height.max(1) as u64;
+    let longest = width.max(height).max(1) as f64;
+    let smaller = (MAX_PIXELS as f64 / pixels as f64)
+        .sqrt()
+        .min(blaze_ansi::MAX_SIDE as f64 / longest);
+    if smaller >= 1.0 {
+        return (width, height);
+    }
+    let side = |side: u32| ((side as f64 * smaller).floor() as u32).max(1);
+    (side(width), side(height))
+}
+
+/// The size to export a piece at whose own size is `own` and that's `shown` so large: as many times its own as makes it at least as large as on
+/// the screen. At a whole multiple each of its dots is a block of the same size, and the patterns of its half tones stay even.
+pub fn scene_export_size(own: (u32, u32), shown: (u32, u32)) -> (u32, u32) {
+    let times = shown.0.div_ceil(own.0.max(1)).clamp(1, 8);
+    let size = |n: u32| (own.0.saturating_mul(n), own.1.saturating_mul(n));
+    let whole = (1..=times).rev().map(size).find(|s| as_drawn(*s) == *s);
+    whole.unwrap_or_else(|| as_drawn(own))
+}
+
 pub(crate) fn decode(name: &str, req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
     ScenePicture::open(name, req.bytes)?.draw_whole(req.fit)
 }
@@ -438,6 +452,25 @@ mod tests {
     use super::*;
     use crate::{decode_named_bytes, VectorPicture};
     use blaze_ansi::sauce;
+
+    #[test]
+    fn a_piece_is_exported_at_a_whole_multiple() {
+        let own = (640, 992);
+        for (shown, size) in [
+            ((1779, 2758), (1920, 2976)),
+            ((640, 992), (640, 992)),
+            ((641, 994), (1280, 1984)),
+            ((200, 310), (640, 992)),
+            ((0, 0), (640, 992)),
+        ] {
+            assert_eq!(scene_export_size(own, shown), size, "{shown:?}");
+        }
+        // A very long one stays within what can be drawn, and is as large as its decode makes it.
+        let long = (640, 400_000);
+        let size = scene_export_size(long, (1600, 1_000_000));
+        assert_eq!(size, as_drawn(long));
+        assert!(size.0 as u64 * size.1 as u64 <= MAX_PIXELS);
+    }
 
     /// Two rows: a white block and a blue one, then a red one under the first.
     const ANSI: &[u8] = b"\x1b[1;37m\xdb\x1b[0;34m\xdb\r\n\x1b[31m\xdb";

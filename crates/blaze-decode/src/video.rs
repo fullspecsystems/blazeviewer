@@ -98,7 +98,7 @@ impl std::fmt::Debug for VideoInput {
 pub fn video_content_type(name: &str) -> Option<&'static str> {
     let ext = name.rsplit_once('.').map(|(_, e)| e)?;
     Some(match ext.to_ascii_lowercase().as_str() {
-        "mp4" | "m4v" => "video/mp4",
+        "mp4" | "m4v" | "f4v" => "video/mp4",
         "mov" | "qt" => "video/quicktime",
         "mkv" => "video/x-matroska",
         "webm" => "video/webm",

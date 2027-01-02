@@ -31,6 +31,8 @@ struct TextFile: NSViewRepresentable {
     var textNumber: UInt64 { get }
     func textPage() -> TextPageFfi
     func textLine(_ line: Int) -> TextLine
+    /// For VoiceOver.
+    func textAloud() -> TextAloud
     var textFont: String { get }
     var textTrouble: [String] { get }
     func textResize(lines: CGFloat, columns: Int)
@@ -315,6 +317,7 @@ final class TextFileView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.textArea)
         setAccessibilityLabel("Text")
+        tell = { [unowned self] in NSAccessibility.post(element: self, notification: $0) }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -426,8 +429,41 @@ final class TextFileView: NSView {
             free.append(layer)
         }
         placeBar(page)
-        setAccessibilityValue(lines.map(\.text).joined(separator: "\n"))
+        tellReader()
     }
+
+    // MARK: VoiceOver
+
+    /// The text as it's read aloud, and the state of the text it was made from. Most people never need it, so nothing is made for them.
+    private var read: (seq: UInt64, aloud: TextAloud)?
+    var aloud: TextAloud {
+        let seq = source.textSeq
+        if let read, read.seq == seq { return read.aloud }
+        let new = source.textAloud()
+        read = (seq, new)
+        return new
+    }
+    /// Where VoiceOver went last: a line, and a letter in it.
+    var cursor: (line: TextLine.Name, at: Int)?
+    /// The line that was the first on the screen when VoiceOver was told last.
+    private var told: TextLine.Name?
+    /// Whether somebody listens, and how they're told. Tests have their own.
+    var listens: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
+    var tell: (NSAccessibility.Notification) -> Void = { _ in }
+
+    /// The text has moved or is another one.
+    private func tellReader() {
+        guard listens() else { return (told, cursor) = (nil, nil) }
+        let first = lines.first?.name
+        guard first != told else { return }
+        told = first
+        tell(.valueChanged)
+        tell(.selectedTextChanged)
+    }
+
+    /// Where the first line on the screen begins, from the top.
+    var firstLine: CGFloat { top + Self.space.height - CGFloat(page?.off ?? 0) * (style?.cell.height ?? 0) + spring.over }
+    func scroll(lines: CGFloat) { _ = source.textScroll(lines: lines) }
 
     /// For tests: the size of a letter, where the text begins, and how many lines were drawn so far.
     var cellSize: CGSize? { style?.cell }
@@ -556,10 +592,9 @@ final class TextFileView: NSView {
 
     /// The line at this place, and the letter in it. Above the first line it's that one's beginning.
     private func place(of event: NSEvent) -> (line: Int, at: Int)? {
-        guard let style, let page, !lines.isEmpty else { return nil }
+        guard let style, page != nil, !lines.isEmpty else { return nil }
         let point = convert(event.locationInWindow, from: nil)
-        let first = top + Self.space.height - CGFloat(page.off) * style.cell.height + spring.over
-        let line = Int(((point.y - first) / style.cell.height).rounded(.down))
+        let line = Int(((point.y - firstLine) / style.cell.height).rounded(.down))
         if line < 0 { return (0, 0) }
         if line >= lines.count { return (lines.count - 1, (lines[lines.count - 1].text as NSString).length) }
         return (line, drawn[lines[line].name]?.letter(at: point.x - left + sideways) ?? 0)
@@ -680,6 +715,7 @@ final class TextTroubleView: NSView {
     var textSeq: UInt64 { core.text_seq() }
     var textNumber: UInt64 { core.text_number() }
     func textPage() -> TextPageFfi { core.text_take() }
+    func textAloud() -> TextAloud { TextAloud(core.text_aloud()) }
     var textFont: String { core.text_font().toString() }
     var textTrouble: [String] { core.text_trouble().map { $0.as_str().toString() } }
 

@@ -63,6 +63,11 @@ const SAMPLES: &[(Encoding, &str)] = &[
         Encoding::Cp437,
         "╔═══════╗\r\n║ ░▒▓█ ║ Café ½ ñ\r\n╚═══════╝\r\n",
     ),
+    // Shades and nothing else, where no sign stands beside itself (Fabio, 2027-01-01: it came up as Chinese).
+    (
+        Encoding::Cp437,
+        "█▓▒░ A MADE-UP GROUP ░▒▓█\r\n█▓▒░ presents      ░▒▓█\r\n",
+    ),
     (
         Encoding::Cp437,
         "Grüße aus Köln, schöne Straße, große Äpfel und Öl für Übermut.\r\n",

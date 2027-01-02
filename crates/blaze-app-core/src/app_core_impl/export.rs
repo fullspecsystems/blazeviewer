@@ -670,6 +670,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&out);
     }
 
+    /// A piece of scene art is exported as large as on the screen or a little larger, and every one of its dots has the same width. Their heights differ by a pixel, as
+    /// those of a DOS screen are taller than wide. (The
+    /// owner, 2027-01-01: "so far it ain't happening".)
+    #[test]
+    fn scene_art_exports_with_even_dots() {
+        let lib = sandbox("art-lib");
+        let out = sandbox("art-out");
+        // Thirty rows of half tones in two colours.
+        let row = [&b"\x1b[1;36m"[..], &[0xB0; 40], b"\x1b[0;31m", &[0xB1; 40]].concat();
+        std::fs::write(lib.join("a.ans"), row.repeat(30)).unwrap();
+        let mut core = test_core();
+        core.persist_prefs = false;
+        core.source = Arc::new(blaze_source::FsSource::new(vec![lib.join("a.ans")]));
+        core.displayed_item = Some(0);
+        let screen = blaze_decode::FitBox {
+            max_width: 1779,
+            max_height: 4000,
+        };
+        let shown = blaze_decode::decode_image_file(&lib.join("a.ans"), Some(screen), false);
+        let meta = crate::engine::meta_for(core.source.as_ref(), 0, &lib, &shown.unwrap());
+        assert_eq!((meta.w, meta.h), (1779, 1601));
+        core.meta_cache.insert(0, meta);
+        assert_eq!(core.export_blocked(0), None);
+        assert_eq!(core.export_source_dims(0), Some((2160, 1944)));
+        core.export_cmd(png());
+        pump_until(&mut core, |c| {
+            c.effects
+                .iter()
+                .any(|e| matches!(e, contract::CoreEffect::ShowSavePanel { .. }))
+        });
+        let (id, _, name) = take_save_panel(&mut core).unwrap();
+        assert_eq!(name, "a.png");
+        core.save_panel_resolved(id, Some(out.join(&name)));
+        pump_until(&mut core, |c| !c.export.busy());
+        let img = blaze_decode::decode_image_file(&out.join(name), None, false).unwrap();
+        assert_eq!((img.width, img.height), (2160, 1944));
+        let wide = img.pixels.len() / (2160 * 1944);
+        let dot = |x: usize, y: usize| &img.pixels[(y * 2160 + x) * wide..][..wide];
+        let uneven = (0..1944).flat_map(|y| (0..2160).map(move |x| (x, y)));
+        let uneven = uneven.filter(|&(x, y)| dot(x, y) != dot(x / 3 * 3, y));
+        assert_eq!(uneven.count(), 0);
+        let marks = (0..80).filter(|x| dot(x * 3, 0) != dot(0, 0)).count();
+        assert!((10..70).contains(&marks), "half tones: {marks}");
+        let _ = std::fs::remove_dir_all(&lib);
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
     /// A 3D model nobody has turned exports its still (the turned view is a frame capture;
     /// see `frame_capture`). It used to fail with "couldn't decode the image (unsupported
     /// format)": export decodes through its own entry point, which had no route for models.

@@ -87,6 +87,7 @@ fn regex(find: &str, with: &str) -> Way {
         find: find.into(),
         with: with.into(),
         regex: true,
+        capitals: true,
     }
 }
 
@@ -734,6 +735,7 @@ fn a_heading_sorts_the_list_and_nothing_else() {
         find: "a*".into(),
         with: "c".into(),
         regex: false,
+        capitals: false,
     };
     core.rename_ask(way, Duplicates::Number);
     until(&mut core, "the names", |c| c.rename_can_go());

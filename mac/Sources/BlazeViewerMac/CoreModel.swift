@@ -594,7 +594,8 @@ final class CoreModel {
     /// What each tool beside the picture shows, by the core's number for it: 0 Details, 1 Text, 2 Describe,
     /// 3 Transcript, which has a view of its own and no rows (task #351). A tool's rows are its own: they're
     /// laid out again only when the core has others for it, and another tool's stay as they are.
-    private(set) var toolRows: [[InspectorRow]] = Array(repeating: [], count: 4)
+    /// Only this class and its tests write them.
+    var toolRows: [[InspectorRow]] = Array(repeating: [], count: 4)
     /// Whether a tool can be shown alongside the Inspector's tabs: a trial behind a switch, off for everybody
     /// (task #351, `ToolsTrial.swift`). The trial copy says so in its Info.plist, and a test sets it.
     @ObservationIgnored var toolsTrial = ProcessInfo.processInfo.environment["BLAZE_TOOLS"] == "1"
@@ -4842,7 +4843,7 @@ final class CoreModel {
                 "tga", "qoi", "jxl", "svg", "svgz", "heic", "heif", "avif", "hdr", "exr",
                 "arw", "nef", "cr2", "cr3", "dng", "raf", "rw2", "orf", "srw", "pef", "raw",
                 "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg",
-                "mts", "m2ts", "bdmv", "ifo", "3gp", "3g2",
+                "mts", "m2ts", "bdmv", "ifo", "3gp", "3g2", "f4v", "flv", "rm", "rmvb",
                 // 3D models, rendered to a still (#151). `3mf` and `step` resolve to whichever
                 // app's UTI owns them on this Mac (Bambu Studio's, or our imported one).
                 // OpenSCAD designs (#171) are built by the user's OpenSCAD; it declares no

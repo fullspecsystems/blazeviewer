@@ -7,6 +7,7 @@
 // switches and ✕ route back to the core, which re-signals `PanelsChanged` — including when
 // an async OCR / describe result lands.
 
+import BlazeMacFfi
 import SwiftUI
 
 /// Measures the content's natural height so the panel fits its content up to the window's
@@ -367,6 +368,21 @@ struct ToolRowsView: View {
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+        case 9:
+            // What the tool can do for this picture or text, with its key: "Describe", and a D. Words alone said it once, and nobody could begin
+            // it with the mouse there (the owner, 2027-01-01).
+            if let action = row.actions.first {
+                Button(action: { model.panelAction(action.id) }) {
+                    HStack(spacing: 8) {
+                        Label(row.a, systemImage: tool == InspectorTool.text ? "text.viewfinder" : "sparkles")
+                        if !row.b.isEmpty { Keycap(text: row.b) }
+                    }
+                }
+                .controlSize(.large)
+                .accessibilityLabel(row.a)
+                .textSelection(.disabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         case 3:
             // A muted status line (scanning / idle / error).
             Text(OnDeviceReadiness.linked(row.a))
@@ -404,11 +420,27 @@ struct ToolRowsView: View {
                 MarkdownBlocksView(text: row.a)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text(row.a)
+                Text(WebLinks.linked(row.a))
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+}
+
+/// Words with their web addresses as links, which a click opens in the browser.
+enum WebLinks {
+    static func linked(_ words: String) -> AttributedString {
+        let found = web_links(words)
+        guard found.len() > 0 else { return AttributedString(words) }
+        let text = NSMutableAttributedString(string: words)
+        for link in found {
+            let parts = link.as_str().toString().split(separator: " ", maxSplits: 2).map(String.init)
+            guard parts.count == 3, let from = Int(parts[0]), let length = Int(parts[1]), from + length <= text.length else { continue }
+            guard let to = URL(string: parts[2]) else { continue }
+            text.addAttribute(.link, value: to, range: NSRange(location: from, length: length))
+        }
+        return (try? AttributedString(text, including: \.foundation)) ?? AttributedString(words)
     }
 }
 

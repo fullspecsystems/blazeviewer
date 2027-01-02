@@ -225,8 +225,17 @@ pub fn look(path: &Path) {
     };
     match found.filter(|_| still) {
         Some(kind) => say_of(path, kind, Some(was)),
+        // Somebody else may have looked into the new file meanwhile, and that answer stays.
+        None if !still && is_known_as_it_is(path) => {}
         None => unsay(path),
     }
+}
+
+/// What's said of it was read from the file that's there now.
+fn is_known_as_it_is(path: &Path) -> bool {
+    let was = said_of(path).and_then(|said| said.was);
+    let now = Revision::at(path).ok();
+    was.zip(now).is_some_and(|(was, now)| was.holds(&now))
 }
 
 /// A file that's being looked into, because somebody has opened it in Browse, or has come to its row.

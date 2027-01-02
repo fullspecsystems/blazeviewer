@@ -183,11 +183,19 @@ impl AppCoreHandle {
         }
     }
 
-    pub(crate) fn rename_replace(&mut self, find: &str, with: &str, regex: bool, choices: usize) {
+    pub(crate) fn rename_replace(
+        &mut self,
+        find: &str,
+        with: &str,
+        regex: bool,
+        capitals: bool,
+        choices: usize,
+    ) {
         let way = Way::Replace {
             find: find.into(),
             with: with.into(),
             regex,
+            capitals,
         };
         self.core.rename_ask(way, extras(choices));
     }

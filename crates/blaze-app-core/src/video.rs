@@ -124,7 +124,15 @@ pub enum VideoContainer {
     Avchd,
     /// .3gp / .3g2 (old phones)
     ThreeGp,
+    /// .flv (Flash video, task #458). Only FFmpeg reads it, and so the next one.
+    Flash,
+    /// .rm / .rmvb (RealMedia, task #456)
+    Real,
 }
+
+/// Whether this build plays the films and songs that only FFmpeg reads: .flv, .rm, .rmvb and .ra. The FFmpeg for Windows is a small one
+/// without them so far, and a file that can't be shown stays with the other files there.
+pub(crate) const OLD_FILMS: bool = cfg!(all(feature = "ffvideo", not(windows)));
 
 impl VideoContainer {
     /// Classify a file extension (no dot, any case) as a recognized video container.
@@ -133,7 +141,8 @@ impl VideoContainer {
     /// so videos inside a ZIP/7z are indexed and typed like loose ones.
     pub fn from_extension(ext: &str) -> Option<VideoContainer> {
         Some(match ext.to_ascii_lowercase().as_str() {
-            "mp4" | "m4v" => VideoContainer::Mp4,
+            // .f4v is an MP4 by another name.
+            "mp4" | "m4v" | "f4v" => VideoContainer::Mp4,
             "mov" | "qt" => VideoContainer::Mov,
             "mkv" => VideoContainer::Mkv,
             "webm" => VideoContainer::Webm,
@@ -142,6 +151,8 @@ impl VideoContainer {
             "mpg" | "mpeg" => VideoContainer::Mpeg,
             "mts" | "m2ts" => VideoContainer::Avchd,
             "3gp" | "3g2" => VideoContainer::ThreeGp,
+            "flv" if OLD_FILMS => VideoContainer::Flash,
+            "rm" | "rmvb" if OLD_FILMS => VideoContainer::Real,
             _ => return None,
         })
     }
@@ -164,12 +175,14 @@ impl VideoContainer {
             | VideoContainer::Webm
             | VideoContainer::Wmv
             | VideoContainer::Mpeg
-            | VideoContainer::Avchd => false,
+            | VideoContainer::Avchd
+            | VideoContainer::Flash
+            | VideoContainer::Real => false,
         }
     }
 
     /// Whether a file in this container may hold only sound (audio plan §4): those are
-    /// identified on the restricted input before any video work. MPEG and AVCHD are left as
+    /// identified on the restricted input before any video work. MPEG, AVCHD and Flash are left as
     /// videos: their streams show only as packets arrive, so a header can't prove sound only.
     pub fn ambiguous(self) -> bool {
         match self {
@@ -179,8 +192,9 @@ impl VideoContainer {
             | VideoContainer::Webm
             | VideoContainer::Wmv
             | VideoContainer::Avi
-            | VideoContainer::ThreeGp => true,
-            VideoContainer::Mpeg | VideoContainer::Avchd => false,
+            | VideoContainer::ThreeGp
+            | VideoContainer::Real => true,
+            VideoContainer::Mpeg | VideoContainer::Avchd | VideoContainer::Flash => false,
         }
     }
 
@@ -196,6 +210,8 @@ impl VideoContainer {
             VideoContainer::Mpeg => "MPEG",
             VideoContainer::Avchd => "AVCHD",
             VideoContainer::ThreeGp => "3GP",
+            VideoContainer::Flash => "Flash",
+            VideoContainer::Real => "RealMedia",
         }
     }
 }
@@ -400,6 +416,7 @@ pub(crate) fn identified_audio_at(
         (id.identity == blaze_decode::Identity::AudioOnly).then_some(match c {
             VideoContainer::Mkv | VideoContainer::Webm => crate::audio::AudioContainer::Matroska,
             VideoContainer::Wmv => crate::audio::AudioContainer::Wma,
+            VideoContainer::Real => crate::audio::AudioContainer::Real,
             // An AVI holding only sound is a RIFF file, as a WAV is.
             VideoContainer::Avi => crate::audio::AudioContainer::Wav,
             _ => crate::audio::AudioContainer::Mp4,
@@ -751,6 +768,24 @@ mod tests {
                 "{not_video}"
             );
         }
+    }
+
+    /// Only where something plays them (#456, #458).
+    #[test]
+    fn old_films_are_films_where_ffmpeg_reads_them() {
+        let of = VideoContainer::from_extension;
+        assert_eq!(of("F4V"), Some(VideoContainer::Mp4), "an MP4 everywhere");
+        for (ending, film) in [
+            ("flv", VideoContainer::Flash),
+            ("rm", VideoContainer::Real),
+            ("RMVB", VideoContainer::Real),
+        ] {
+            assert_eq!(of(ending), OLD_FILMS.then_some(film), "{ending}");
+        }
+        let _on = crate::audio::force(true);
+        let song = crate::audio::AudioContainer::from_extension("ra");
+        assert_eq!(song.is_some(), OLD_FILMS);
+        assert!(!VideoContainer::Real.macos_native() && !VideoContainer::Flash.macos_native());
     }
 
     #[test]

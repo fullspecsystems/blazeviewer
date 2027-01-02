@@ -52,6 +52,8 @@ pub enum AudioContainer {
     Wma,
     /// .mka .weba (Matroska or WebM holding only audio)
     Matroska,
+    /// .ra (RealAudio), and an .rm without a picture
+    Real,
     /// .ac3 .eac3 .ec3
     Ac3,
     /// .dts .dtshd
@@ -128,7 +130,8 @@ const EXTENSIONS: &[(&str, AudioContainer)] = {
 pub fn extensions() -> impl Iterator<Item = &'static str> {
     let on = enabled();
     let all = EXTENSIONS.iter().map(|&(ext, _)| ext);
-    all.chain(modules()).filter(move |_| on)
+    let old = crate::video::OLD_FILMS.then_some("ra");
+    all.chain(old).chain(modules()).filter(move |_| on)
 }
 
 /// Those of tracker modules, in a build that plays them.
@@ -150,6 +153,8 @@ impl AudioContainer {
             .iter()
             .find(known)
             .map(|&(_, container)| container)
+            .or((crate::video::OLD_FILMS && ext.eq_ignore_ascii_case("ra"))
+                .then_some(AudioContainer::Real))
             .or(modules()
                 .any(|e| e.eq_ignore_ascii_case(ext))
                 .then_some(AudioContainer::Module))
@@ -178,6 +183,7 @@ impl AudioContainer {
             Dsd => "DSD",
             Wma => "WMA",
             Matroska => "Matroska",
+            Real => "RealAudio",
             Ac3 => "AC-3",
             Dts => "DTS",
             TrueHd => "TrueHD",

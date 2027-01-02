@@ -90,7 +90,13 @@ impl AppCore {
         // A long piece of scene art comes on screen many times magnified, so its first redraw
         // is asked for at once, and reaches further up and down, where it's scrolled to.
         let long = self.long_art_on_screen();
-        let at_once = long && self.vector_detail.shown.is_none();
+        // Any other piece shows blurred shades while it waits, and then other ones (the owner, 2027-01-01). Its redraw takes a few
+        // milliseconds, so it's asked for whenever the one before is there.
+        let detail = &self.vector_detail;
+        let at_once = match long {
+            true => detail.shown.is_none(),
+            false => self.art_on_screen() && detail.in_flight.is_none(),
+        };
         if (now < since + SETTLE && !at_once) || self.vector_detail.asked == Some(key) {
             return;
         }

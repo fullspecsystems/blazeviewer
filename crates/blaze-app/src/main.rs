@@ -5883,7 +5883,13 @@ impl App {
                         // — so a single picked `.zip` opens as an archive instead of being
                         // mistaken for one file inside its folder.
                         let mut exts: Vec<&str> = IMAGE_FILTER_EXTS.to_vec();
-                        exts.extend_from_slice(VIDEO_FILTER_EXTS);
+                        // Without those that this build doesn't play.
+                        let films = VIDEO_FILTER_EXTS.iter().filter(|ext| {
+                            matches!(**ext, "bdmv" | "ifo")
+                                || blaze_app_core::video::VideoContainer::from_extension(ext)
+                                    .is_some()
+                        });
+                        exts.extend(films);
                         exts.push("zip");
                         exts.push("7z");
                         // The tar family (#102). rfd matches on the FINAL extension,
@@ -8412,7 +8418,7 @@ const IMAGE_FILTER_EXTS: &[&str] = &[
 /// images. Mirrors `blaze_app_core::video::VideoContainer`'s recognition list.
 const VIDEO_FILTER_EXTS: &[&str] = &[
     "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg", "mts", "m2ts",
-    "bdmv", "ifo", "3gp", "3g2",
+    "bdmv", "ifo", "3gp", "3g2", "f4v", "flv", "rm", "rmvb",
 ];
 
 /// On Windows, point the window's title-bar/taskbar icon at the multi-size icon

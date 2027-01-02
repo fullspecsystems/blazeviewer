@@ -147,6 +147,12 @@ impl AppCore {
         self.tools.presented_as(tool) == Some(Shown::ByLayout)
     }
 
+    /// What such a tool has instead: a button that begins it, with its key.
+    pub(super) fn offers(&self, label: &'static str, action: Action) -> crate::panels::Offer {
+        let key = self.shortcut_for(action);
+        crate::panels::Offer { label, key, action }
+    }
+
     /// What such a tool says instead: how to begin, with the key that does it ("Press T to read the text in
     /// this image."), or `otherwise` when the command has no key.
     pub(super) fn how_to_begin(&self, action: Action, what: &str, otherwise: &str) -> String {

@@ -172,9 +172,8 @@ pub enum TextBody {
     NoPhoto,
     /// The OCR/QR scan is in flight (or about to start).
     Scanning,
-    /// Nothing has been read and nothing is reading: the tool came with a layout, and nobody has asked yet
-    /// (task #351). The line says how to begin.
-    Idle(String),
+    /// A layout brought the tool, and nothing has been read.
+    Idle(Offer),
     /// Scan finished: QR payloads + recognized paragraphs (either may be empty).
     /// `ocr_error` carries the engine's failure line when recognition failed.
     Ready {
@@ -211,7 +210,7 @@ impl TextPanel {
         match &self.body {
             TextBody::NoPhoto => {}
             TextBody::Scanning => lines.push(("Reading text…".to_string(), false)),
-            TextBody::Idle(how) => lines.push((how.clone(), false)),
+            TextBody::Idle(offer) => lines.push((offer.line(), false)),
             TextBody::Ready {
                 qr,
                 paragraphs,
@@ -242,14 +241,30 @@ impl TextPanel {
     }
 }
 
+/// What a tool can do for the picture or the text, as a button with its key beside it: "Describe", and a D. It was a line of words once,
+/// "Press D to describe this image", and nobody could begin it with the mouse there (the owner, 2027-01-01).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Offer {
+    pub label: &'static str,
+    /// As the user has it, or empty.
+    pub key: String,
+    pub action: crate::action::Action,
+}
+
+impl Offer {
+    /// As one line, for the HUD.
+    pub fn line(&self) -> String {
+        format!("{}  {}", self.label, self.key).trim_end().into()
+    }
+}
+
 /// The Inspector ▸ Describe tab's semantic state (task #44).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum DescribeBody {
     /// Empty deck — nothing to describe.
     NoPhoto,
-    /// No cached result and no scan running. The line is the invitation, with the key that describes as the
-    /// user has it ("Press D to describe this image.").
-    Idle(String),
+    /// No cached result and no scan running.
+    Idle(Offer),
     /// The model is at it: "Describing…", or "Summarizing…" for a text.
     Busy(&'static str),
     /// The description (or the Ask answer) — the model's raw text, which may be
@@ -294,8 +309,8 @@ impl DescribePanel {
         match &self.body {
             DescribeBody::NoPhoto => {}
             DescribeBody::Busy(what) => lines.push((what.to_string(), false)),
-            DescribeBody::Idle(text)
-            | DescribeBody::Ready(text)
+            DescribeBody::Idle(offer) => lines.push((offer.line(), false)),
+            DescribeBody::Ready(text)
             | DescribeBody::Error(text)
             | DescribeBody::Waiting(text, _) => lines.push((text.clone(), false)),
         }
@@ -306,6 +321,14 @@ impl DescribePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn describe() -> Offer {
+        Offer {
+            label: "Describe",
+            key: "D".into(),
+            action: crate::action::Action::DescribeImage,
+        }
+    }
 
     #[test]
     fn details_copy_text_is_every_row_untruncated() {
@@ -399,7 +422,7 @@ mod tests {
         assert_eq!(ready.copy_text(), Some("A red bird on a wire."));
         for body in [
             DescribeBody::NoPhoto,
-            DescribeBody::Idle("Press D to describe this image.".into()),
+            DescribeBody::Idle(describe()),
             DescribeBody::Busy("Describing…"),
             DescribeBody::Error("endpoint down".into()),
         ] {
@@ -415,8 +438,8 @@ mod tests {
             body,
         };
         let line1 = |body: DescribeBody| panel(body).lines()[1].0.clone();
-        let offer = DescribeBody::Idle("Press D to describe this image.".into());
-        assert_eq!(line1(offer), "Press D to describe this image.");
+        let offer = DescribeBody::Idle(describe());
+        assert_eq!(line1(offer), "Describe  D");
         assert_eq!(line1(DescribeBody::Busy("Describing…")), "Describing…");
         assert_eq!(line1(DescribeBody::Ready("text".into())), "text");
         assert_eq!(line1(DescribeBody::Error("oops".into())), "oops");

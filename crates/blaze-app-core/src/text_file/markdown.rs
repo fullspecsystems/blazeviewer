@@ -292,7 +292,7 @@ pub fn is_picture(path: &Path) -> bool {
 }
 
 /// The web addresses in plain words, as GitHub finds them: from `https://` on up to the next space, without what ends the sentence.
-fn addresses(text: &str) -> Vec<Range<usize>> {
+pub(crate) fn addresses(text: &str) -> Vec<Range<usize>> {
     let (mut all, mut from) = (Vec::new(), 0);
     while let Some(at) = text[from..].find("http").map(|i| from + i) {
         from = at + 4;

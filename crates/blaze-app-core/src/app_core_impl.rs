@@ -1680,6 +1680,10 @@ impl AppCore {
         }
         // A long piece of scene art is read by scrolling (task #173), whatever the wheel does to
         // photos. Ctrl still zooms.
+        let (ScrollDelta::Pixels { y, .. } | ScrollDelta::Lines { y, .. }) = delta;
+        if y * GESTURE_PAN_DIR > 0.0 && !self.mods.ctrl {
+            self.reads_on_after_the_end();
+        }
         let zooms = self.settings.scroll_action == settings::ScrollAction::Zoom
             && !self.long_art_on_screen();
         let zoom = zooms != self.mods.ctrl;

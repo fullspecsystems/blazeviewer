@@ -40,6 +40,9 @@ Thumbs.db
 
 # Local scratch/smoke-test image sets (generated, not the pinned benchmark corpus)
 scratch-corpus/
+# What scripts/fuzz.sh has learned, and what broke something.
+fuzz/corpus/
+fuzz/artifacts/
 # Per-machine private notes: repro file paths on the owner's NAS, local network details, and
 # anything else that shouldn't land in this PUBLIC repo. A tracked task says "see
 # .taskmaster/local/notes.md" instead of quoting the path. Not shared between machines; each

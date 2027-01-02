@@ -295,11 +295,7 @@ fn a_squeezed_drawing_has_three_sides() {
 
     // The key leads to the text in the form that's easier to read, and the switch is there before the text is.
     b.core.dispatch_action(Action::ShowSource);
-    assert_eq!(
-        now(&b).0,
-        Side::Source,
-        "nobody has looked at this reading yet"
-    );
+    assert_eq!(now(&b), (Side::Formatted, true), "as the picture knew it");
     land(&mut b, 0);
     assert_eq!((now(&b), b.texts().len()), ((Side::Formatted, true), 5));
     b.core.show_side(Side::Source);
@@ -324,6 +320,47 @@ fn a_squeezed_drawing_has_three_sides() {
     land(&mut b, 2);
     look(&mut b);
     assert_eq!(now(&b), (Side::Preview, false));
+}
+
+/// The switch has the same three sides in every frame while somebody goes to and fro. "Formatted" was missing for one, and the switch jumped.
+#[test]
+fn the_switch_of_a_drawing_never_loses_a_side() {
+    let small = "<svg viewBox=\"0 0 4 4\"><g><rect width=\"4\" height=\"4\"/></g></svg>";
+    let mut b = files(&[("a.svg", small)]);
+    let steps = |b: &mut super::super::text_file::tests::Bench, to: Side| {
+        for _ in 0..200 {
+            let now = Instant::now();
+            b.core.now = now;
+            let busy = b.core.tick_drawing_look(now, false).is_some();
+            let sides = b.core.text_sides().expect("three sides");
+            assert!(sides.preview && sides.formatted, "to {to:?}: {sides:?}");
+            assert_eq!(sides.now, to);
+            let reads = b.core.tick_text_file(now).is_some();
+            let sides = b.core.text_sides().expect("three sides");
+            assert!(sides.formatted && sides.now == to, "to {to:?}: {sides:?}");
+            if !busy && !reads {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    land(&mut b, 0);
+    let end = Instant::now() + Duration::from_secs(20);
+    while b.core.tick_drawing_look(Instant::now(), false).is_some() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for to in [
+        Side::Formatted,
+        Side::Preview,
+        Side::Formatted,
+        Side::Preview,
+    ] {
+        b.core.show_side(to);
+        steps(&mut b, to);
+        b.core.mark_resolved(0); // its other side has come
+        steps(&mut b, to);
+    }
 }
 
 /// Another encoding is read anew, from whichever side.
@@ -524,4 +561,23 @@ fn a_drawing_further_away_is_decoded_anew_too() {
         "the text on the screen isn't read again"
     );
     assert!(!there(&b, 0) && there(&b, 1));
+}
+
+/// Another program writes to the file while its source is on the screen. The page is made anew, and isn't the one from before.
+#[test]
+fn a_page_from_the_old_file_isnt_shown_again() {
+    let mut b = files(&[("a.md", "# Before\n\nwords\n")]);
+    let title = |core: &AppCore| core.text_page().unwrap().blocks[0].words[0].text.clone();
+    assert_eq!(title(&b.core), "Before");
+    b.core.show_side(Side::Source);
+    b.settle();
+    std::fs::write(b.folder().join("a.md"), "# After that\n\nother words\n").unwrap();
+    // It's noticed when more of it is read, before anybody has said that the file is another one.
+    b.core.go_on_reading(true);
+    b.settle();
+    assert_eq!(b.texts()[0], "# After that");
+    b.core.show_side(Side::Formatted);
+    b.core.show_side(Side::Preview);
+    b.settle();
+    assert_eq!(title(&b.core), "After that");
 }

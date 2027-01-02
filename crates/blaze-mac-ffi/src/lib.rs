@@ -42,7 +42,7 @@ mod tools;
 #[cfg(feature = "ffvideo")]
 mod voice_networks;
 use pdf_text::PdfTextInput;
-use text_file::{page_picture_is_inside, text_dos_font, text_enabled, text_switch};
+use text_file::{page_picture_is_inside, text_dos_font, text_enabled, text_switch, web_links};
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
 #[cfg(feature = "ffvideo")]
@@ -7730,6 +7730,20 @@ mod ffi {
         ligatures: bool,
     }
 
+    // The lines on the screen and around it, for VoiceOver. Places are in UTF-16.
+    #[swift_bridge(swift_repr = "struct")]
+    pub struct TextAloudFfi {
+        text: String,
+        // Three for each line: where it begins in the text, its row in the file, and where in that it begins.
+        lines: Vec<u64>,
+        // The first line on the screen, and how many are there.
+        first: u32,
+        shown: u32,
+        // The same place twice: nothing is selected.
+        selected_from: u32,
+        selected_to: u32,
+    }
+
     // One line of it. Places are in UTF-16, as AppKit counts.
     #[swift_bridge(swift_repr = "struct")]
     pub struct TextLineFfi {
@@ -7841,6 +7855,8 @@ mod ffi {
         fn text_enabled() -> bool;
         // Whether a page's picture is really in its folder. Asks the disk, so never on the main thread.
         fn page_picture_is_inside(folder: &str, picture: &str) -> bool;
+        // Where each web address is in these words, in UTF-16, how long it is, and where it leads: "12 30 https://…".
+        fn web_links(text: &str) -> Vec<String>;
         fn text_dos_font() -> Vec<u8>;
         fn rename_capitals(n: usize) -> String;
         fn rename_endings(n: usize) -> String;
@@ -8330,7 +8346,14 @@ mod ffi {
         fn rename_view(&self) -> RenameViewFfi;
         fn rename_row(&self, n: usize, marked: bool) -> RenameRowFfi;
         // `choices`: 1 to skip duplicates, plus 2 times the number of the capitals, plus 16 times that of the endings.
-        fn rename_replace(&mut self, find: &str, with: &str, regex: bool, choices: usize);
+        fn rename_replace(
+            &mut self,
+            find: &str,
+            with: &str,
+            regex: bool,
+            capitals: bool,
+            choices: usize,
+        );
         fn rename_add(&mut self, text: &str, after: bool, choices: usize);
         fn rename_number(&mut self, name: &str, start: u64, digits: usize, choices: usize);
         fn rename_pattern(&mut self, text: &str, choices: usize);
@@ -8646,6 +8669,7 @@ mod ffi {
         fn text_line(&self, line: usize) -> TextLineFfi;
         fn text_line_string(&self, line: usize) -> String;
         // From, to, and 0 for a sign that can't be seen or 1 for broken bytes, again and again.
+        fn text_aloud(&self) -> TextAloudFfi;
         fn text_line_marks(&self, line: usize) -> Vec<u32>;
         // From, to, 0xRRGGBBAA, and 1 for bold, 2 for italic and 4 for underlined, again and again.
         fn text_line_spans(&self, line: usize) -> Vec<u32>;

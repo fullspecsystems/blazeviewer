@@ -435,6 +435,7 @@ fn live_becomes_pier(core: &mut AppCore) {
         find: "live".into(),
         with: "pier".into(),
         regex: false,
+        capitals: false,
     };
     core.rename_ask(way, crate::rename_many::Extras::default());
     let end = std::time::Instant::now() + std::time::Duration::from_secs(10);

@@ -37,8 +37,10 @@ with any pre-release suffix carried only by the tag.
 - **FILE_ID.DIZ.** The card of an old ZIP shows the small picture made of text that came in it.
 - **ANSI art.** .ans, .ice, .xb, .bin, .idf, .tnd and .adf files are drawn as they looked on a DOS screen, blinking
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
-  old modem. Shift+, and Shift+. choose 2,400, 14,400, 28,800 or 56,000 baud. An .nfo with color codes is drawn that way, too, and
-  Option-Command-U or Ctrl+U shows its text.
+  old modem, and scroll up at its end to read it again. Shift+, and Shift+. choose 2,400, 14,400, 28,800 or 56,000 baud. An .nfo with color codes is drawn that way, too, and
+  Option-Command-U or Ctrl+U shows its text. Export saves a piece as a picture, with every dot the same size.
+- **RTF files** open as a page with their headings, lists, tables and links, and Option-Command-U or Ctrl+U shows the source. Pictures
+  in them aren't shown yet.
 - **Ebooks (EPUB, MOBI, AZW and FictionBook).** A book opens as a page that you scroll through, with its headings, pictures, tables and links.
   Page Down goes on to the next part, and Page Up goes back. Its cover is its small picture, and Details shows the title, the author and the
   language. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
@@ -48,6 +50,11 @@ with any pre-release suffix carried only by the tag.
   Blaze reads them itself, as macOS shows many of them as a blank page. Text is in the font the picture names where your
   computer has it, and in a similar one where not. Old Macs left most of these files without an ending: open one, or stop at
   it in the file browser with All Files on, and Blaze shows it.
+- **Flash and RealMedia films.** On the Mac and Linux, Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
+  years of YouTube and RealPlayer. Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name, and opens on
+  Windows, too.
+- Describe, Summarize and Read Text are buttons in their tabs, with their keys beside them. Before, a line of words named only the key.
+- In the Text tab, web addresses are links: from a photo of a poster, a QR code or a caption. Nothing is looked up before you click.
 - On Windows, Narrator reads a text line by line, and the page moves along. In a Markdown page it also finds the links, and in
   Find it says how many there are.
 - On Windows, Blaze is listed for text files under Open With, Choose another app. What opens them today stays as it is.
@@ -59,6 +66,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- Advanced Rename has Match case beside Regular expression. It's off at first, so an expression now finds large and small letters alike unless
+  you turn it on.
 - Esc in the file browser's filter goes back to the list, also when nothing is typed. In the list, it still closes Blaze.
 - **View > Show** has every kind of file now, not only archives and audio files.
 - In the file browser with All Files on, a text shows as soon as you stop at it, whatever its extension is, and also

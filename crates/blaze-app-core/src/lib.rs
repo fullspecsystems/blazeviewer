@@ -230,6 +230,7 @@ pub mod video_native;
 pub mod video_session;
 pub mod walk;
 pub mod waveform;
+pub mod web_links;
 pub mod words;
 
 pub use action::{Action, ActionKind};

@@ -193,7 +193,7 @@ impl AppCore {
             return None; // a door's frame is a sentinel, not a size; a track's is its cover
         }
         let meta = self.meta_cache.get(&item)?;
-        let (w, h) = (meta.w, meta.h);
+        let (w, h) = self.art_export_size(item).unwrap_or((meta.w, meta.h));
         if w == 0 || h == 0 {
             return None;
         }
@@ -205,9 +205,22 @@ impl AppCore {
         })
     }
 
+    /// The size a piece of scene art is exported at: a whole multiple of its own, and at least as large as on the screen.
+    fn art_export_size(&self, item: usize) -> Option<(u32, u32)> {
+        if !self.item_is_scene_art(item) {
+            return None;
+        }
+        let meta = self.meta_cache.get(&item)?;
+        let own = meta.model.as_ref()?.scene.as_ref()?.size;
+        Some(blaze_decode::scene_export_size(own, (meta.w, meta.h)))
+    }
+
     /// The size an SVG, CAD drawing or 3D model is on screen (unrotated), which is the size the
     /// panel promises. `None` for everything that has a size of its own.
     pub(super) fn export_drawn_at(&self, item: usize) -> Option<(u32, u32)> {
+        if let Some(size) = self.art_export_size(item) {
+            return Some(size);
+        }
         let ext = Path::new(self.source.name(item)).extension()?.to_str()?;
         if !blaze_decode::is_drawn_to_fit(ext) {
             return None;

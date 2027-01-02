@@ -667,9 +667,7 @@ fn decode_source(
             ))
         }
         None => {
-            let bytes = req
-                .source
-                .bytes(req.item)
+            let bytes = crate::export_worker::file_bytes(req.source.as_ref(), req.item)
                 .map_err(|e| format!("couldn't read the image ({e})"))?;
             let name = &req.key.source.name;
             let name = crate::engine::export_decode_name(req.source.as_ref(), req.item, name);

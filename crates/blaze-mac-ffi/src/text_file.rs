@@ -174,6 +174,23 @@ impl AppCoreHandle {
         line.map(|l| l.text.clone()).unwrap_or_default()
     }
 
+    /// The text as VoiceOver has it. Asked for only while somebody listens.
+    pub(crate) fn text_aloud(&self) -> ffi::TextAloudFfi {
+        let aloud = self.core.text_aloud();
+        let (from, to) = aloud.selected.unwrap_or((0, 0));
+        let lines = aloud.starts.iter().zip(&aloud.names);
+        ffi::TextAloudFfi {
+            lines: lines
+                .flat_map(|(at, (row, from))| [u64::from(*at), *row, u64::from(*from)])
+                .collect(),
+            text: aloud.text,
+            first: aloud.first,
+            shown: aloud.shown,
+            selected_from: from,
+            selected_to: to,
+        }
+    }
+
     pub(crate) fn text_line_marks(&self, line: usize) -> Vec<u32> {
         let Some(line) = self.text.lines.get(line) else {
             return Vec::new();
@@ -475,6 +492,16 @@ impl AppCoreHandle {
     pub(crate) fn text_has_selection(&self) -> bool {
         self.core.text_has_selection()
     }
+}
+
+pub(crate) fn web_links(text: &str) -> Vec<String> {
+    let units = |part: &str| part.encode_utf16().count();
+    let links = blaze_app_core::web_links::links(text).into_iter();
+    let say = |(at, to): (std::ops::Range<usize>, String)| {
+        let (from, length) = (units(&text[..at.start]), units(&text[at]));
+        format!("{from} {length} {to}")
+    };
+    links.map(say).collect()
 }
 
 /// Asks the disk, so never on the main thread.

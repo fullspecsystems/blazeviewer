@@ -187,9 +187,10 @@ mod pict;
 pub use blaze_ansi;
 pub use pict::{begins_as_pict, PictInfo};
 pub use scene::{
-    force_scene_look, is_scene_extension, is_scene_file, record_says_art, scene_info, scene_look,
-    scene_playback, scene_text, scene_text_and_words, set_scene_look, text_is_art, ForcedSceneLook,
-    SceneIce, SceneInfo, SceneLook, ScenePicture, MAX_SCENE_BYTES, SCENE_TOO_LARGE,
+    force_scene_look, is_scene_extension, is_scene_file, record_says_art, scene_export_size,
+    scene_info, scene_look, scene_playback, scene_text, scene_text_and_words, set_scene_look,
+    text_is_art, ForcedSceneLook, SceneIce, SceneInfo, SceneLook, ScenePicture, MAX_SCENE_BYTES,
+    SCENE_TOO_LARGE,
 };
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through blaze-mesh.
 mod model;
