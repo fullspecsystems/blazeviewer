@@ -17,12 +17,32 @@ fn main() {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let mut file = match std::fs::File::open(&path) {
-            Ok(file) => file,
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(e) => {
                 println!("{name}\tunreadable\t{e}");
                 continue;
             }
+        };
+        // Inside BinHex it's unwrapped first, into memory.
+        let mut file = match blaze_sit::is_binhex(&bytes[..bytes.len().min(8192)]) {
+            true => match blaze_sit::from_binhex(&bytes, 256 << 20) {
+                Ok(inside) => {
+                    let kind = String::from_utf8_lossy(&inside.kind).into_owned();
+                    println!(
+                        "{name}\tbinhex\t{:?} {kind:?} {} bytes, whole {}",
+                        inside.name,
+                        inside.data.len(),
+                        inside.whole
+                    );
+                    std::io::Cursor::new(inside.data)
+                }
+                Err(why) => {
+                    println!("{name}\tno\tBinHex: {why}");
+                    continue;
+                }
+            },
+            false => std::io::Cursor::new(bytes),
         };
         let archive = match blaze_sit::list(&mut file, &limits) {
             Ok(archive) => archive,

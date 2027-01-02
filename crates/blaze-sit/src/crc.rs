@@ -35,7 +35,7 @@ pub(crate) fn sum(bytes: &[u8]) -> u16 {
     })
 }
 
-/// The sum MacBinary keeps of its header: the one known as CRC-16/XMODEM.
+/// The sum MacBinary keeps of its header, and BinHex of its header and of each fork: the one known as CRC-16/XMODEM.
 pub(crate) fn of_macbinary_header(bytes: &[u8]) -> u16 {
     bytes.iter().fold(0u16, |sum, &byte| {
         (sum << 8) ^ XMODEM[usize::from((sum >> 8) as u8 ^ byte)]

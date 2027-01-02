@@ -2,7 +2,7 @@
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
-use crate::{crc, list, read, Archive, Error, Limits, Why};
+use crate::{crc, from_binhex, is_binhex, list, read, Archive, Error, Limits, Why};
 
 /// A fork as an archive keeps it: how it's packed, its packed bytes, and what the header says of it.
 #[derive(Clone, Default)]
@@ -305,6 +305,152 @@ fn an_archive_inside_macbinary_is_found() {
     );
 }
 
+/// A file as BinHex letters, written the plain way: every byte by itself, the mark doubled, 64 letters to a line.
+fn in_binhex(name: &[u8], data: &[u8]) -> Vec<u8> {
+    const LETTERS: &[u8; 64] = b"!\"#$%&'()*+,-012345689@ABCDEFGHIJKLMNPQRSTUVXYZ[`abcdefhijklmpqr";
+    let mut stream = vec![name.len() as u8];
+    stream.extend(name);
+    stream.push(0);
+    stream.extend(b"SITDSIT!\0\0");
+    stream.extend((data.len() as u32).to_be_bytes());
+    stream.extend(0u32.to_be_bytes());
+    let sum = crc::of_macbinary_header(&stream);
+    stream.extend(sum.to_be_bytes());
+    stream.extend(data);
+    stream.extend(crc::of_macbinary_header(data).to_be_bytes());
+    stream.extend([0, 0]);
+    // Runs: a byte that's the mark gets a nought after it, and four or more of a kind become a run.
+    let mut packed = Vec::new();
+    let mut at = 0;
+    while at < stream.len() {
+        let byte = stream[at];
+        let run = stream[at..]
+            .iter()
+            .take_while(|&&b| b == byte)
+            .count()
+            .min(255);
+        packed.push(byte);
+        if byte == 0x90 {
+            packed.push(0);
+        }
+        match run >= 4 {
+            true => {
+                packed.extend([0x90, run as u8]);
+                at += run;
+            }
+            false => at += 1,
+        }
+    }
+    let mut text =
+        b"Some words from the mail before it.\r(This file must be converted with BinHex 4.0)\r:"
+            .to_vec();
+    let (mut bits, mut have, mut on_line) = (0u32, 0u32, 1);
+    let mut letter = |six: u32, text: &mut Vec<u8>| {
+        text.push(LETTERS[six as usize]);
+        on_line += 1;
+        if on_line == 64 {
+            text.push(b'\r');
+            on_line = 0;
+        }
+    };
+    for byte in packed {
+        bits = bits << 8 | u32::from(byte);
+        have += 8;
+        while have >= 6 {
+            have -= 6;
+            letter(bits >> have & 63, &mut text);
+        }
+    }
+    if have > 0 {
+        letter(bits << (6 - have) & 63, &mut text);
+    }
+    text.extend(b":\r");
+    text
+}
+
+/// The made-up archive of one text, as the Mac's own `binhex encode` wrote it (a file made here, packed by the system).
+const FROM_THE_SYSTEM: &str = "(This file must be converted with BinHex 4.0)\n\
+:#'eKC'8ZFfPd!*!1T!#3\"'Uh8dP8)3!\"!*!$T(*-BA8\"!*!*\"e*PB@3J6@8!N$K\n\
+849K8G(4iG!!!UbZK!+XVS3#3#\"i!N!FH!!#p4J#3\"ZDe5'9XE'mJCR*[E5\"K)'e\n\
+KC'8YGA!JBA*MD'PfC5i0EPm!!!:\n";
+
+/// An archive inside BinHex, which is how nearly all of them were passed around: unwrapped into memory, then listed and
+/// read like any other.
+#[test]
+fn an_archive_inside_binhex_is_unwrapped() {
+    assert!(is_binhex(FROM_THE_SYSTEM.as_bytes()) && !is_binhex(b"SIT!") && !is_binhex(b""));
+    let file = from_binhex(FROM_THE_SYSTEM.as_bytes(), 1 << 20).unwrap();
+    assert_eq!(
+        (
+            &file.name[..],
+            file.data.len(),
+            file.resource_length,
+            file.whole
+        ),
+        ("made.sit", 164, 0, true)
+    );
+    let archive = listed(&file.data);
+    assert_eq!(
+        (archive.entries.len(), &archive.entries[0].name[..]),
+        (1, "Read Me")
+    );
+    let text = read(
+        &mut Cursor::new(&file.data),
+        &archive,
+        &archive.entries[0].data,
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        (&text.bytes[..], text.whole),
+        (&b"Hello from a made-up archive.\r"[..], true)
+    );
+    // One written here, with runs and marks in it, after lines that a mail program put first.
+    let inside = small();
+    let wrapped = in_binhex(b"Summer.sit", &inside);
+    let file = from_binhex(&wrapped, 1 << 20).unwrap();
+    assert_eq!(
+        (&file.name[..], &file.kind, file.whole),
+        ("Summer.sit", b"SITD", true)
+    );
+    assert_eq!(file.data, inside);
+}
+
+/// BinHex that's damaged, cut off, or larger than it may be.
+#[test]
+fn damaged_binhex_says_so() {
+    let wrapped = in_binhex(b"Summer.sit", &small());
+    assert_eq!(from_binhex(&wrapped, 100), Err(Why::TooLarge));
+    assert_eq!(
+        from_binhex(&wrapped[..wrapped.len() / 2], 1 << 20),
+        Err(Why::Damaged("it breaks off"))
+    );
+    assert_eq!(
+        from_binhex(b"no letters here", 1 << 20),
+        Err(Why::Damaged("it isn't BinHex"))
+    );
+    let letters = wrapped.iter().position(|&b| b == b':').unwrap();
+    let mut bad_letter = wrapped.clone();
+    bad_letter[letters + 40] = b'~';
+    assert_eq!(
+        from_binhex(&bad_letter, 1 << 20),
+        Err(Why::Damaged("a letter that BinHex doesn't have"))
+    );
+    // A letter changed for another one: it's unwrapped, and isn't called whole.
+    let mut changed = wrapped.clone();
+    let at = wrapped.len() - 40;
+    changed[at] = if changed[at] == b'!' { b'#' } else { b'!' };
+    assert!(matches!(from_binhex(&changed, 1 << 20), Ok(file) if !file.whole));
+    // Runs can't make it longer than its header says: it stops at the fork's end, whatever comes after.
+    let mut bomb = wrapped[..wrapped.len() - 2].to_vec();
+    bomb.extend(b"N!".repeat(4000));
+    bomb.extend(b":\r");
+    assert_eq!(
+        from_binhex(&bomb, 1 << 20).map(|file| file.data.len()),
+        Ok(small().len())
+    );
+}
+
 /// Listing reads the headers and steps over everything else: the same few hundred bytes for a fork of five megabytes.
 #[test]
 fn listing_reads_headers_and_nothing_else() {
@@ -531,6 +677,20 @@ mod any_bytes {
             let back = read(&mut Cursor::new(&archive_bytes), &archive, &archive.entries[0].data, &Limits::default()).unwrap();
             prop_assert!(back.whole);
             prop_assert_eq!(back.bytes, bytes);
+        }
+
+        /// BinHex gives back what went in, and any letters at all end with an answer.
+        #[test]
+        fn binhex_comes_back_as_it_was(
+            bytes in proptest::collection::vec(prop_oneof![Just(0x90u8), Just(0u8), any::<u8>()], 0..1500),
+            noise in proptest::collection::vec(any::<u8>(), 0..300),
+        ) {
+            let back = from_binhex(&in_binhex(b"a file", &bytes), 1 << 20).unwrap();
+            prop_assert!(back.whole);
+            prop_assert_eq!(back.data, bytes);
+            let mut letters = b"(This file must be converted with BinHex 4.0)\r:".to_vec();
+            letters.extend(noise);
+            let _ = from_binhex(&letters, 1 << 16);
         }
 
         /// Whatever follows an archive's first bytes, and whatever is changed in a real one: listing ends, and so does the

@@ -9,7 +9,8 @@
 //! ```
 //!
 //! What's read so far: the classic container (StuffIt 1.5 to 4.5), by itself or inside MacBinary, with forks that are
-//! stored or run-length packed. An entry that's locked, or packed in a way this doesn't read yet, is listed all the same,
+//! stored or run-length packed. An archive inside BinHex is unwrapped first ([`from_binhex`]), into memory, as BinHex
+//! has no way to its middle. An entry that's locked, or packed in a way this doesn't read yet, is listed all the same,
 //! and says in one sentence why it can't be shown ([`Why`]).
 //!
 //! Pure: it opens no file itself and has no unsafe code. Every archive is a stranger's. Listing reads headers and steps
@@ -19,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 
+mod binhex;
 mod classic;
 mod crc;
 mod unpack;
@@ -28,6 +30,8 @@ mod wrap;
 mod tests;
 
 use std::io::{Read, Seek, SeekFrom};
+
+pub use binhex::{from_binhex, is_binhex, Unwrapped};
 
 /// What an archive may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
