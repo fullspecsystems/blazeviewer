@@ -3633,7 +3633,7 @@
         "id": 456,
         "title": "RealMedia files (.rm, .rmvb, .ra)",
         "description": "The owner, 2027-01-01, for the backlog with low priority: old drives are where people find them, .rmvb above all. Rach looked at what's there, by the names in the libraries; nobody has decoded or played one yet. The Mac's FFmpeg has the container, RealVideo 1 to 4 and 6, and RealAudio 1, 2, Cook, SIPR and Lossless, so the Mac may mostly need the file types. The Windows build is a list of what's allowed (`scripts/setup-libheif.ps1`) and has neither the demuxer nor the decoders: measure what they add to the download first. The Linux libraries have to be looked at. This replaces what the audio plan says about RealAudio (`audio-plan.md`, \"out\"), and `audio_corpus_tests.rs` expects that `obscure/realaudio_14k4.ra` isn't a file type of Blaze's: both change with it. `.ram` is only a text with an address on the web, and Blaze fetches nothing, so it stays out unless there's a reason. Rach found samples from public test collections the same day: 17 files, and Homebrew's FFmpeg decodes all of them, a few with errors. Blaze's own FFmpeg build hasn't been tried. They're kept outside the repository, as most have no clear licence, so the tests here need files that we make ourselves. `Identity::RealVideo` in `identify.rs` means a real video, not this format: give it another name then.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
@@ -3653,7 +3653,7 @@
         "id": 458,
         "title": "Flash video files (.flv)",
         "description": "The owner, 2027-01-01, for the backlog beside #456: old downloads from YouTube are the main use. Flash programs (.swf) are out of scope, by the owner's decision. By the names in the libraries, the Mac's FFmpeg has the container and the decoders for Sorenson Spark, VP6 and Flash Screen Video; nobody has played a file yet. The Windows build (`scripts/setup-libheif.ps1`) has neither, so add them together with the ones for RealMedia and measure the size once. To test, from memory: older downloads have Sorenson Spark with MP3, later ones H.264 with AAC. `.f4v` is really MP4 and may come nearly for free. FFmpeg can make test files of our own. **Decided on 2027-01-02:** H.264 in `.flv` may bring a decoder of its own on Windows. First it's tried to hand it to the one in Windows, in an MP4 in memory.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
@@ -3685,7 +3685,7 @@
         "id": 461,
         "title": "Ebooks: EPUB, FB2, MOBI and AZW",
         "description": "JD, 2027-01-01 (through Giz), for after the text files are released: \"I think I would do EPUB FB2 Mobi AZW and probably stop there. [...] we would just use our own styling, probably use the same styling we do for Markdown files. The point of Blaze isn't really to provide a premium reading experience, but just to be able to get a quick overview of any kind of file, basically.\" **Decided on 2027-01-02:** Blaze doesn't remember the page of a book after it's closed, as that would be a record of what somebody has read.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [
           173

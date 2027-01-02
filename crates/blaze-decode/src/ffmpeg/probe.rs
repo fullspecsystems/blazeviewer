@@ -88,7 +88,7 @@ impl VideoFacts {
         (d.as_secs_f64() * den as f64 / num as f64).round() as i64
     }
 
-    /// DVD program streams and MPEG transport streams seek by packet decode
+    /// MPEG program streams, as on DVDs, and transport streams seek by packet decode
     /// time. Start before the requested frame to include the preceding GOP.
     /// Allow for reordered B-frames even at zero.
     pub(super) fn mpeg_seek_start(&self, base: i64, target: i64, lead_ms: u64) -> i64 {
@@ -97,6 +97,16 @@ impl VideoFacts {
             .saturating_sub(pts(lead_ms))
             .max(base.saturating_sub(pts(250)))
     }
+}
+
+/// Whether a jump has to begin before its target ([`VideoFacts::mpeg_seek_start`]), as the file doesn't say which packets have a whole picture.
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+pub(super) fn needs_seek_lead(
+    input: &crate::video::VideoInput,
+    ctx: &ff::format::context::Input,
+) -> bool {
+    matches!(input, crate::video::VideoInput::Dvd(_))
+        || ["mpeg", "mpegts"].contains(&ctx.format().name())
 }
 
 /// Read the facts from an opened input. `Err` when there is no usable
@@ -346,12 +356,25 @@ fn old_container(ctx: &ff::format::context::Input) -> Option<&'static str> {
     }
 }
 
-/// Whether the film is an old one that Windows itself can't play, by its container or its codec.
+/// Whether the film is an old one that Windows itself can't play, or not safely, by its container or its codec.
 #[cfg(all(windows, feature = "ffprobe"))]
 pub(super) fn is_old_film(ctx: &ff::format::context::Input) -> bool {
     old_container(ctx).is_some()
+        || is_mpeg_film(ctx)
         || select_video_stream(ctx)
             .is_some_and(|s| is_old_codec(codec_display_name(s.parameters().id())))
+}
+
+/// Whether it's MPEG-1 or MPEG-2 in something that Windows' own reader hangs on or can't open. In a transport stream, Windows plays it. The header of
+/// a program stream names no streams, so they have to be there already.
+#[cfg(all(windows, feature = "ffprobe"))]
+fn is_mpeg_film(ctx: &ff::format::context::Input) -> bool {
+    use ff::codec::Id;
+    ["mpeg", "mpegvideo", "avi"].contains(&ctx.format().name())
+        && select_video_stream(ctx)
+            .map(|s| s.parameters().id())
+            .filter(|id| matches!(id, Id::MPEG1VIDEO | Id::MPEG2VIDEO))
+            .is_some_and(|id| ff::decoder::find(id).is_some())
 }
 
 /// Said instead of FFmpeg's "Decoder not found". Flash files can hold codecs that our small FFmpeg for Windows doesn't have. Of those, Windows'

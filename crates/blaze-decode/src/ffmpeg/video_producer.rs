@@ -133,6 +133,8 @@ struct Reader {
     decoder: PictureDecoder,
     deinterlace: bool,
     fields: Option<super::deinterlace::Fields>,
+    /// The first picture of another size. It waits for the last fields of the size before.
+    resized: Option<(i64, ff::frame::Video)>,
     conv: FrameConverter,
     /// Retained only until make_frame consumes the converted picture.
     dovi: Option<Arc<blaze_color::dovi::Picture>>,
@@ -321,14 +323,14 @@ impl Reader {
             super::color::resolve_hdr_peak(cll, mastering)
         };
         let mut reader = Reader {
-            needs_seek_lead: matches!(input, VideoInput::Dvd(_))
-                || opened.ctx().format().name() == "mpegts",
+            needs_seek_lead: super::probe::needs_seek_lead(input, opened.ctx()),
             input: opened,
             facts,
             ticks_per_unit,
             decoder,
             deinterlace: options.deinterlace,
             fields: None,
+            resized: None,
             conv,
             dovi: None,
             layer,
@@ -471,6 +473,7 @@ impl Reader {
     fn decode_next_raw_inner(&mut self) -> Result<Option<(i64, ff::frame::Video)>, String> {
         let mut decoded = ff::frame::Video::empty();
         loop {
+            let mut resized = None;
             if let Some(fields) = &mut self.fields {
                 if let Some(ts) = fields
                     .pull(&mut decoded)
@@ -479,14 +482,22 @@ impl Reader {
                     return Ok(Some((ts, decoded)));
                 }
                 if fields.draining {
-                    return Ok(None);
+                    resized = self.resized.take();
+                    if resized.is_none() {
+                        return Ok(None);
+                    }
+                    self.fields = None;
                 }
             }
-            let Some(ts) = self.decode_picture(&mut decoded)? else {
-                if let Some(fields) = &mut self.fields {
-                    fields.finish().map_err(|e| format!("BWDIF drain: {e}"))?;
-                    continue;
-                }
+            let ts = if let Some((ts, picture)) = resized {
+                decoded = picture;
+                ts
+            } else if let Some(ts) = self.decode_picture(&mut decoded)? {
+                ts
+            } else if let Some(fields) = &mut self.fields {
+                fields.finish().map_err(|e| format!("BWDIF drain: {e}"))?;
+                continue;
+            } else {
                 return Ok(None);
             };
             // Progressive playback keeps its original path, including
@@ -512,6 +523,12 @@ impl Reader {
                 }
             }
             if let Some(fields) = &mut self.fields {
+                if !fields.takes(&decoded) {
+                    fields.finish().map_err(|e| format!("BWDIF drain: {e}"))?;
+                    let waits = std::mem::replace(&mut decoded, ff::frame::Video::empty());
+                    self.resized = Some((ts, waits));
+                    continue;
+                }
                 fields
                     .push(&mut decoded, ts)
                     .map_err(|e| format!("BWDIF input: {e}"))?;
@@ -649,6 +666,7 @@ impl Reader {
         }
         self.dovi = None;
         self.fields = None;
+        self.resized = None;
         self.eof_sent = false;
         self.parked = false;
         Ok(())

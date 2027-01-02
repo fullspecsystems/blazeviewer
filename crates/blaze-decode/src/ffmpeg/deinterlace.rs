@@ -11,6 +11,7 @@ pub(super) struct Fields {
     sink: ff::filter::Context,
     _graph: ff::filter::Graph,
     time_base: (i32, i32),
+    of: (u32, u32, ff::format::Pixel),
     pub(super) draining: bool,
 }
 
@@ -44,8 +45,14 @@ impl Fields {
             sink,
             _graph: graph,
             time_base,
+            of: (frame.width(), frame.height(), frame.format()),
             draining: false,
         })
+    }
+
+    /// It's made for pictures of one size. The film may go on in another.
+    pub(super) fn takes(&self, frame: &Video) -> bool {
+        self.of == (frame.width(), frame.height(), frame.format())
     }
 
     pub(super) fn push(&mut self, frame: &mut Video, stamp: i64) -> Result<(), ff::Error> {
@@ -77,6 +84,46 @@ impl Fields {
     }
 }
 
+/// Another reference to the same picture, wherever it is, also on the graphics card. A `clone` copies it into memory.
+pub(super) fn frame_ref(src: &Video) -> Result<Video, String> {
+    let mut dst = Video::empty();
+    // SAFETY: both frames are live, and `dst` is empty.
+    let rc = unsafe { ff::ffi::av_frame_ref(dst.as_mut_ptr(), src.as_ptr()) };
+    match rc {
+        0.. => Ok(dst),
+        _ => Err(format!("FFmpeg frame ref failed ({rc})")),
+    }
+}
+
+/// The single picture that playback has on screen at `at`, from the interlaced one of that time and those before and after it, as far as
+/// they're known. Each comes with its time, in ticks of 1/90,000 s. `None` if it isn't interlaced, or is the only one: nothing says what moves in it.
+pub(super) fn still(pictures: &[(i64, &Video)], at: i64) -> Option<Video> {
+    let (_, of) = pictures.iter().rev().find(|(time, _)| *time <= at)?;
+    if !of.is_interlaced() || pictures.len() < 2 {
+        return None;
+    }
+    let mut fields = Fields::new(of, (1, 90_000)).ok()?;
+    // The last one that began by then.
+    let mut best: Option<(i64, Video)> = None;
+    let mut look = |fields: &mut Fields| {
+        let mut out = Video::empty();
+        while let Ok(Some(time)) = fields.pull(&mut out) {
+            if best.as_ref().is_none_or(|b| b.0 < time && time <= at) {
+                best = Some((time, std::mem::replace(&mut out, Video::empty())));
+            }
+        }
+    };
+    for (time, picture) in pictures {
+        if fields.takes(picture) {
+            fields.push(&mut frame_ref(picture).ok()?, *time).ok()?;
+            look(&mut fields);
+        }
+    }
+    fields.finish().ok()?;
+    look(&mut fields);
+    best.map(|(_, picture)| picture)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,6 +149,30 @@ mod tests {
             }
         }
         frame
+    }
+
+    /// Where the edge is, if it's at the same place in all lines.
+    fn at(picture: &Video) -> usize {
+        let lines = picture.data(0).chunks(picture.stride(0)).skip(8).take(16);
+        let edges = lines.map(|line| line.iter().take_while(|&&v| v > 128).count());
+        let edges: Vec<_> = edges.collect();
+        assert!(edges.iter().all(|e| *e == edges[0]), "{edges:?}");
+        edges[0]
+    }
+
+    #[test]
+    fn a_single_picture_shows_a_single_moment() {
+        super::super::init::ff_init();
+        let film = [(8, 16), (24, 32), (40, 48)].map(|(a, b)| edge(a, b, Some(true)));
+        let [before, now, after] = [0, 1, 2].map(|n| (n as i64 * 3600, &film[n]));
+        for known in [&[now, after][..], &[before, now], &[before, now, after]] {
+            assert_eq!(at(&still(known, 3600).unwrap()), 24, "{}", known.len());
+            assert_eq!(at(&still(known, 5000).unwrap()), 24, "{}", known.len());
+        }
+        assert_eq!(at(&still(&[before, now, after], 5400).unwrap()), 32);
+        assert!(still(&[now], 3600).is_none());
+        let whole = edge(8, 8, None);
+        assert!(still(&[(0, &whole), (3600, &whole)], 0).is_none());
     }
 
     #[test]
