@@ -12,7 +12,7 @@ use super::epub::style_sheets;
 use super::html::{self, Chapter, Links};
 use super::shelf::File;
 use super::style::Styles;
-use super::{Book, Line, Trouble, Volume, INSIDE, MOST_LINES, MOST_PARTS};
+use super::{Book, Line, Trouble, Volume, INSIDE, MOST_IN_A_TITLE, MOST_LINES, MOST_PARTS};
 use crate::text_file::markdown;
 
 /// The most text.
@@ -71,6 +71,8 @@ struct Palm {
     /// Where each record is.
     records: Vec<Range<u64>>,
     kind: [u8; 8],
+    /// Of the whole file.
+    size: usize,
 }
 
 impl Palm {
@@ -95,6 +97,7 @@ impl Palm {
         Some(Palm {
             records: records.collect(),
             kind: head[60..68].try_into().ok()?,
+            size: end as usize,
             file,
         })
     }
@@ -232,13 +235,18 @@ fn entry(bytes: &[u8], tags: &[&[u8]], controls: usize) -> Option<Entry> {
     let mut says = HashMap::new();
     for (number, count, size) in wants {
         let end = at.checked_add(size)?;
-        let mut values = Vec::new();
-        while count.map_or(at < end, |count| values.len() < count) {
+        let (mut values, mut seen) = (Vec::new(), 0);
+        while count.map_or(at < end, |count| seen < count) {
             let (value, next) = varint(bytes, at)?;
-            values.push(value);
-            at = next;
+            // Everything else is gone past. Two hundred thousand entries with 256 tags each would fill the memory.
+            if matches!(number, 1 | 3 | 4 | 6) {
+                values.push(value);
+            }
+            (at, seen) = (next, seen + 1);
         }
-        says.insert(number, values);
+        if !values.is_empty() {
+            says.insert(number, values);
+        }
     }
     let name = name.to_vec();
     Some(Entry { name, says })
@@ -332,11 +340,16 @@ impl Header {
             true => number(242)?,
             false => 0,
         };
-        let mut text = Vec::new();
+        let (mut text, mut taken) = (Vec::new(), 0);
         for n in 1..=number(8)? {
             let Some(record) = palm.record(self.at + n, MOST_IN_A_RECORD) else {
                 break;
             };
+            // Records that lie over each other are more than the file has.
+            taken += record.len();
+            if taken > palm.size {
+                return Err(Trouble::Damaged);
+            }
             let record = without_trail(&record, flags);
             match packed {
                 true => unpack(record, &mut text),
@@ -522,18 +535,24 @@ impl Kindle {
         self.fragments = fragments.iter().map(|f| place(f).unwrap_or(0)).collect();
         let (mut text, mut parts) = (Vec::with_capacity(raw.len()), Vec::new());
         let (mut fragments, mut moved) = (fragments.iter().zip(&self.fragments), 0);
+        // All of them together are the text, each piece once. Ten thousand that are the same piece aren't a book.
+        let most = (2 * raw.len() + (1 << 20)).min(MOST);
         for skeleton in skeletons.iter().take(MOST_PARTS) {
             let [from, size, ..] = skeleton.says.get(&6)?[..] else {
                 return None;
             };
             let mut at = from.checked_add(size)?;
-            let mut part = raw.get(from..at)?.to_vec();
+            let skeleton_alone = raw.get(from..at)?;
+            if text.len() + skeleton_alone.len() > most {
+                return None;
+            }
+            let mut part = skeleton_alone.to_vec();
             for (fragment, place) in fragments.by_ref().take(skeleton.first(1)?) {
                 let size = *fragment.says.get(&6)?.get(1)?;
                 let words = raw.get(at..at.checked_add(size)?)?;
                 let place = place.checked_sub(from).filter(|p| *p <= part.len())?;
                 moved += part.len() - place;
-                if moved > MOST_MOVED || text.len() + part.len() > MOST {
+                if moved > MOST_MOVED || text.len() + part.len() + words.len() > most {
                     return None;
                 }
                 part.splice(place..place, words.iter().copied());
@@ -584,7 +603,10 @@ impl Kindle {
             let title = entry.first(3).and_then(|at| {
                 let words = words.get(at >> 16)?;
                 let (size, from) = varint(words, at & 0xFFFF)?;
-                Some(header.words(words.get(from..from.checked_add(size)?)?))
+                let all = words.get(from..from.checked_add(size)?)?;
+                // Each of 20,000 lines can have the same megabyte as its title.
+                let words = header.words(&all[..size.min(4 * MOST_IN_A_TITLE)]);
+                Some(words.chars().take(MOST_IN_A_TITLE).collect::<String>())
             });
             let fragment = entry.says.get(&6).and_then(|f| {
                 let at = *self.fragments.get(*f.first()?)?;
@@ -608,6 +630,7 @@ impl Kindle {
     fn sort_places(&mut self) {
         self.places.sort_unstable();
         self.places.dedup();
+        self.places.truncate(MOST_ENTRIES);
     }
 
     /// Which part has this place of the text.
@@ -747,7 +770,9 @@ impl Volume for Kindle {
                 styles.read(&String::from_utf8_lossy(css));
             }
         }
-        Some((html::chapter(&html, self.strict, styles, self), false))
+        let chapter = html::chapter(&html, self.strict, styles, self);
+        let more = chapter.more;
+        Some((chapter, more))
     }
 
     fn picture(&mut self, word: &str, most: usize) -> Option<Vec<u8>> {
@@ -787,6 +812,13 @@ impl Links for Kindle {
         };
         number.map_or(String::new(), |n| format!("{INSIDE}{n}"))
     }
+}
+
+/// How many entries the first table has, and how many numbers they keep.
+#[cfg(test)]
+pub(super) fn entries_that_say_something(file: Box<dyn File>) -> Option<(usize, usize)> {
+    let (all, _) = table(&mut Palm::open(file)?, 0)?;
+    Some((all.len(), all.iter().map(|e| e.says.len()).sum()))
 }
 
 #[cfg(test)]

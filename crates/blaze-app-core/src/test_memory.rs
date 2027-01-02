@@ -7,15 +7,28 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// All tests together. A normal run stays far below.
-const MOST: usize = 12 << 30;
+const MOST: usize = 6 << 30;
 
 static USED: AtomicUsize = AtomicUsize::new(0);
+/// The most that was used at once since [`begins`], for `book/attack_tests.rs`.
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn begins() -> usize {
+    let used = USED.load(Ordering::Relaxed);
+    PEAK.store(used, Ordering::Relaxed);
+    used
+}
+
+pub(crate) fn peak() -> usize {
+    PEAK.load(Ordering::Relaxed)
+}
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
 struct Limited;
 
 fn more(size: usize) {
     let used = USED.fetch_add(size, Ordering::Relaxed) + size;
+    PEAK.fetch_max(used, Ordering::Relaxed);
     if used > MOST && !STOPPING.swap(true, Ordering::Relaxed) {
         let thread = std::thread::current();
         eprintln!(

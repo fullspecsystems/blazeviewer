@@ -267,6 +267,10 @@ impl Counts {
         self.cells += cells;
     }
 
+    pub(crate) fn runs(&self) -> usize {
+        self.runs
+    }
+
     fn lines(&mut self, text: &str) {
         self.pieces += text.bytes().filter(|b| *b == b'\n').count();
     }

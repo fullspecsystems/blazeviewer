@@ -1,6 +1,8 @@
 //! Headings for books that have none. One in five sets its chapters' titles as plain paragraphs, and only its style sheet makes them large (Rachula's count of 352 books). The
 //! contents know better: what they lead to, and what it's called. So a short paragraph at that place with those words becomes a heading.
 
+use std::collections::HashMap;
+
 use super::html::Chapter;
 use super::Line;
 use crate::text_file::markdown::{Block, Kind};
@@ -11,8 +13,8 @@ const NEAR: usize = 4;
 const LONGEST: usize = 200;
 
 /// Letters and digits alone, as the contents write a title with other signs and spaces than the page does.
-fn letters(words: &str) -> String {
-    let letters = words.chars().filter(|c| c.is_alphanumeric());
+fn letters(words: impl Iterator<Item = char>) -> String {
+    let letters = words.filter(|c| c.is_alphanumeric());
     letters
         .flat_map(char::to_lowercase)
         .take(LONGEST + 1)
@@ -20,8 +22,8 @@ fn letters(words: &str) -> String {
 }
 
 fn says(block: &Block) -> String {
-    let words: String = block.words.iter().map(|r| &*r.text).collect();
-    letters(&words)
+    let words = block.words.iter().flat_map(|r| r.text.chars());
+    letters(words.take(20 * LONGEST))
 }
 
 /// `contents`: all lines of the book. `part`: the one that this chapter is.
@@ -30,8 +32,10 @@ pub fn from_contents(chapter: &mut Chapter, contents: &[Line], part: usize) {
     if blocks.any(|b| b.kind == Kind::Heading) {
         return;
     }
+    // Thousands of lines can lead to the same place.
+    let mut read = HashMap::new();
     for line in contents.iter().filter(|l| l.part == Some(part)) {
-        let title = letters(&line.title);
+        let title = letters(line.title.chars());
         if title.is_empty() || title.chars().count() > LONGEST {
             continue;
         }
@@ -42,16 +46,17 @@ pub fn from_contents(chapter: &mut Chapter, contents: &[Line], part: usize) {
                 None => continue,
             },
         };
+        let number = page;
         let Some(page) = chapter.pages.get_mut(page) else {
             continue;
         };
         // "Chapter 1" and its name can be two paragraphs, and one line of the contents.
         let mut found = false;
-        for block in page.blocks.iter_mut().skip(first).take(NEAR) {
-            let words = says(block);
+        for (n, block) in page.blocks.iter_mut().enumerate().skip(first).take(NEAR) {
+            let words: &String = read.entry((number, n)).or_insert_with(|| says(block));
             let plain = block.kind == Kind::Paragraph && block.marker.is_empty();
-            let same = words == title
-                || words.chars().count() >= 2 && title.contains(&words)
+            let same = *words == title
+                || words.chars().count() >= 2 && title.contains(&**words)
                 || words.contains(&title) && words.len() < 2 * title.len() + 8;
             if plain && !words.is_empty() && same {
                 (block.kind, block.level) = (Kind::Heading, line.level.saturating_add(1).min(4));

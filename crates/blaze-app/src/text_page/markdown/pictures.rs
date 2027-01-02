@@ -448,7 +448,11 @@ impl Input<'_> {
     fn decode(&self, fit: Option<FitBox>) -> Option<DecodedImage> {
         match self {
             Input::File(file) => blaze_decode::decode_image_file(file, fit, false),
-            Input::Bytes(name, bytes) => blaze_decode::decode_named_bytes(name, bytes, fit, false),
+            // A book's own name for it can be a path, and isn't for a decoder.
+            Input::Bytes(name, bytes) => {
+                let name = blaze_app_core::book::decode_name(name);
+                blaze_decode::decode_named_bytes(&name, bytes, fit, false)
+            }
         }
         .ok()
     }

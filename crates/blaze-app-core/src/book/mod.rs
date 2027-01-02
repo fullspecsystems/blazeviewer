@@ -3,6 +3,8 @@
 //! A book is a file from a stranger. Nothing in it is run or fetched, no name in it becomes a path on the disk, and every number in it is only believed up to a limit. A
 //! book that its store has locked is named as locked and never unlocked.
 
+#[cfg(test)]
+mod attack_tests;
 pub mod cover;
 pub mod epub;
 pub mod fb2;
@@ -11,8 +13,37 @@ pub mod fuzz;
 pub mod headings;
 pub mod html;
 pub mod kindle;
+#[cfg(test)]
+mod limits_tests;
 pub mod shelf;
 pub mod style;
+
+/// As much of a text as a title may have, without what's only there for the page's look.
+pub(crate) fn as_a_title(words: &str) -> String {
+    let mut title = String::new();
+    for word in words.split_whitespace() {
+        if title.len() >= MOST_IN_A_TITLE {
+            break;
+        }
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(&word[..word.floor_char_boundary(MOST_IN_A_TITLE.min(word.len()))]);
+    }
+    title.truncate(title.floor_char_boundary(MOST_IN_A_TITLE.min(title.len())));
+    title
+}
+
+/// What a decoder is told about a picture of a book: only what kind it is. The book's own name for it can be any path, and some decoders look for files beside it or
+/// hand the file to another program. One that says nothing goes by its bytes.
+pub fn decode_name(name: &str) -> String {
+    let path = std::path::Path::new(name);
+    let ending = path.extension().and_then(|e| e.to_str());
+    match ending.filter(|_| crate::text_file::markdown::is_picture(path)) {
+        Some(ending) => format!("picture.{}", ending.to_ascii_lowercase()),
+        None => "picture".into(),
+    }
+}
 
 use std::collections::HashMap;
 
@@ -22,6 +53,10 @@ pub const MOST_PARTS: usize = 10_000;
 pub const MOST_LINES: usize = 20_000;
 /// One file of the reading order, unpacked.
 pub const MOST_IN_A_PART: usize = 16 << 20;
+/// Letters of a title. A book can have one of a megabyte, and give it to each line of its contents.
+pub const MOST_IN_A_TITLE: usize = 500;
+/// Bytes in the name of a file, with its folders, and in the name of a place. They're joined and copied for each file, part, picture and link.
+pub const MOST_IN_A_NAME: usize = 1000;
 
 /// Why a book doesn't open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +161,9 @@ impl Names {
 pub fn resolve(from: &str, link: &str) -> Option<(String, String)> {
     let (file, place) = link.split_once('#').unwrap_or((link, ""));
     let file = file.split('?').next().unwrap_or_default();
+    if from.len() + file.len() > 4 * MOST_IN_A_NAME || place.len() > 4 * MOST_IN_A_NAME {
+        return None;
+    }
     let place = crate::text_file::markdown::plain(place);
     if file.is_empty() {
         return Some((from.to_string(), place));
@@ -144,7 +182,8 @@ pub fn resolve(from: &str, link: &str) -> Option<(String, String)> {
             step => steps.push(step),
         }
     }
-    Some((steps.join("/"), place))
+    let file = steps.join("/");
+    (file.len() <= MOST_IN_A_NAME && place.len() <= MOST_IN_A_NAME).then_some((file, place))
 }
 
 /// The text of a file: by its byte order mark, by what it says of itself, or as UTF-8. One that says UTF-8 and isn't is an old Windows text most of the time.

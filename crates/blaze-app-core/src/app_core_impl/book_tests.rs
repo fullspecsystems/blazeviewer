@@ -171,6 +171,23 @@ fn an_empty_part_is_gone_past() {
     assert!(!b.core.book_turn(false));
 }
 
+/// A book can have thousands of those, and each is read from its beginning.
+#[test]
+fn a_book_of_empty_parts_isnt_read_to_its_end() {
+    let mut parts: Vec<&[u8]> = vec![b"<html><body><p> </p></body></html>"; 250];
+    parts.push(b"<html><body><p>Words at last</p></body></html>");
+    let file = crate::book::tests::book_of(&parts);
+    let mut b = byte_files(&[("a.epub", &file)]);
+    b.settle();
+    assert!(page(&b.core).contains("There's nothing to show in this part."));
+    // The next press goes on from there.
+    for _ in 0..3 {
+        b.core.book_turn(true);
+        b.settle();
+    }
+    assert!(page(&b.core).contains("Words at last"), "{}", page(&b.core));
+}
+
 /// A chapter that was asked for first doesn't take away the place that somebody has clicked since.
 #[test]
 fn the_last_click_counts() {
