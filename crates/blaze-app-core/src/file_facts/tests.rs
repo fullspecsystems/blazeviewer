@@ -322,13 +322,38 @@ fn the_picture_a_program_put_in_is_handed_on_as_it_lies_there() {
         (Some("Numbers Spreadsheet"), Some(JPEG))
     );
     assert!(facts.rows.is_empty());
-    // What has a picture's name and isn't a PNG or a JPEG is left, and the next one is tried.
+    // What has a picture's name and isn't a picture that the card's decoder takes is left, and the next is tried:
+    // a drawing in words, a TIFF, a BMP's two letters with nothing of a BMP after them.
     let file = zip_of(&[
         ("preview.jpg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
-        ("QuickLook/Thumbnail.jpg", b"GIF89a"),
+        ("QuickLook/Thumbnail.jpg", b"II*\0\x08\0\0\0"),
+        (
+            "QuickLook/Thumbnail.png",
+            b"BM, said the sheep, and nothing more of a picture",
+        ),
         ("Thumbnails/thumbnail.png", PNG),
     ]);
     assert_eq!(facts_of("odd.pages", &file).picture.as_deref(), Some(PNG));
+    // A GIF, a BMP and a WebP are handed on as well, as the card's decoder takes them.
+    let mut bmp = b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+    bmp.extend([0u8; 52]);
+    for picture in [
+        &b"GIF89a\x01\0\x01\0"[..],
+        &bmp,
+        &b"RIFF\x20\0\0\0WEBPVP8 "[..],
+    ] {
+        let file = zip_of(&[("metadata/thumbnails/thumbnail.bmp", picture)]);
+        assert_eq!(
+            facts_of("logo.cdr", &file).picture.as_deref(),
+            Some(picture)
+        );
+    }
+    // FreeCAD's, whose folder has a small letter and whose file a large one.
+    let file = zip_of(&[
+        ("thumbnails/Thumbnail.png", PNG),
+        ("Document.xml", b"<Document/>"),
+    ]);
+    assert_eq!(facts_of("part.FCStd", &file).picture.as_deref(), Some(PNG));
     let file = zip_of(&[("preview.jpg", b"%PDF-1.4"), ("thumbnail.png", b"MZ\x90\0")]);
     assert_eq!(facts_of("odd.pages", &file).picture, None);
     // One that's too large isn't handed on in part.
@@ -875,4 +900,363 @@ fn real_files() {
         "{} files: {with_facts} with facts, {with_picture} with a picture, {cut} cut short",
         files.len()
     );
+}
+
+const END: u32 = 0xFFFF_FFFE;
+const FREE: u32 = 0xFFFF_FFFF;
+
+/// A container of Office before 2007 with these streams in its root, laid out as a small real one is: the header,
+/// one sector of the table, the directory, the small streams' table, the sectors that hold the small streams, and
+/// then the streams of 4,096 bytes and more. Sectors of 512 bytes.
+pub(super) fn container(streams: &[(&str, &[u8])]) -> Vec<u8> {
+    let (mut holder, mut pieces, mut large) = (Vec::new(), Vec::new(), Vec::new());
+    // Sector 0 is the table itself, 1 the directory, 2 the small streams' table.
+    let mut table = vec![0xFFFF_FFFD, END, END];
+    let chain = |table: &mut Vec<u32>, count: usize| {
+        let first = table.len() as u32;
+        table.extend((1..count as u32).map(|i| first + i));
+        table.push(END);
+        first
+    };
+    let mut where_they_are = Vec::new();
+    for (_, bytes) in streams.iter().filter(|(_, bytes)| bytes.len() < 4096) {
+        where_they_are.push(chain(&mut pieces, bytes.len().div_ceil(64).max(1)));
+        holder.extend_from_slice(bytes);
+        holder.resize(pieces.len() * 64, 0);
+    }
+    let small_bytes = holder.len();
+    holder.resize(holder.len().div_ceil(512).max(1) * 512, 0);
+    let holder_at = chain(&mut table, holder.len() / 512);
+    let mut small = where_they_are.into_iter();
+    let mut entries = Vec::new();
+    for (name, bytes) in streams {
+        let first = match bytes.len() < 4096 {
+            true => small.next().unwrap(),
+            false => {
+                large.extend_from_slice(bytes);
+                large.resize(large.len().div_ceil(512) * 512, 0);
+                chain(&mut table, bytes.len().div_ceil(512))
+            }
+        };
+        entries.push((*name, first, bytes.len()));
+    }
+    // A table of more than 128 sectors has more sectors of its own, after everything else. The header names them.
+    let sectors = table.len();
+    let more = sectors.saturating_sub(128).div_ceil(127);
+    table.extend(std::iter::repeat_n(0xFFFF_FFFD, more));
+    assert!(more <= 108 && pieces.len() <= 128 && entries.len() <= 3);
+    let mut file = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1".to_vec();
+    file.resize(24, 0);
+    file.extend([0x3E, 0, 3, 0, 0xFE, 0xFF, 9, 0, 6, 0]);
+    file.resize(44, 0);
+    // How many sectors the table has, the directory in sector 1, small streams under 4,096 with their table in
+    // sector 2, no more sectors of the table than the header names, and those: sector 0 and the ones at the end.
+    for n in [1 + more as u32, 1, 0, 4096, 2, 1, END, 0, 0] {
+        file.extend(u32::to_le_bytes(n));
+    }
+    for sector in sectors..sectors + more {
+        file.extend((sector as u32).to_le_bytes());
+    }
+    file.resize(512, 0xFF);
+    let sector = |numbers: &[u32]| {
+        let mut bytes: Vec<u8> = numbers.iter().flat_map(|n| n.to_le_bytes()).collect();
+        bytes.resize(512, 0xFF);
+        bytes
+    };
+    file.extend(sector(&table[..table.len().min(128)]));
+    // An entry: its name, what it is, the entry to its right, its first child, where it begins and how long it is.
+    let entry = |name: &str, kind: u8, right: u32, child: u32, first: u32, length: usize| {
+        let mut entry: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let named = entry.len() as u16 + 2;
+        entry.resize(64, 0);
+        entry.extend(named.to_le_bytes());
+        entry.extend([kind, 1]);
+        for n in [FREE, right, child] {
+            entry.extend(n.to_le_bytes());
+        }
+        entry.resize(0x74, 0);
+        entry.extend(first.to_le_bytes());
+        entry.extend((length as u64).to_le_bytes());
+        entry
+    };
+    let child = if entries.is_empty() { FREE } else { 1 };
+    let mut directory = entry("Root Entry", 5, FREE, child, holder_at, small_bytes);
+    for (i, (name, first, length)) in entries.iter().enumerate() {
+        let right = if i + 1 < entries.len() {
+            i as u32 + 2
+        } else {
+            FREE
+        };
+        directory.extend(entry(name, 2, right, FREE, *first, *length));
+    }
+    directory.resize(512, 0);
+    file.extend(directory);
+    file.extend(sector(&pieces));
+    file.extend(holder);
+    file.extend(large);
+    for rest in table.chunks(128).skip(1) {
+        file.extend(sector(rest));
+    }
+    file
+}
+
+/// What a program wrote down about a document: a set of properties, each with its number and its value as it's
+/// stored, kind first.
+pub(super) fn properties(values: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let mut stream = vec![0xFE, 0xFF, 0, 0, 6, 0, 2, 0];
+    stream.resize(24, 0);
+    stream.extend(1u32.to_le_bytes());
+    stream.extend([0xE0; 16]);
+    stream.extend(48u32.to_le_bytes());
+    let begins = 8 + values.len() * 8;
+    let (mut places, mut all) = (Vec::new(), Vec::new());
+    for (id, value) in values {
+        places.extend(id.to_le_bytes());
+        places.extend(((begins + all.len()) as u32).to_le_bytes());
+        all.extend(value);
+        all.resize(all.len().div_ceil(4) * 4, 0);
+    }
+    stream.extend(((begins + all.len()) as u32).to_le_bytes());
+    stream.extend((values.len() as u32).to_le_bytes());
+    stream.extend(places);
+    stream.extend(all);
+    stream
+}
+
+/// Words in the set's encoding, a number, the encoding's number, and a time.
+pub(super) fn said(words: &[u8]) -> Vec<u8> {
+    let mut value = 0x1Eu32.to_le_bytes().to_vec();
+    value.extend((words.len() as u32 + 1).to_le_bytes());
+    value.extend(words);
+    value.push(0);
+    value
+}
+
+fn counted(n: i32) -> Vec<u8> {
+    [3u32.to_le_bytes(), n.to_le_bytes()].concat()
+}
+
+fn encoded(page: u16) -> Vec<u8> {
+    [&2u32.to_le_bytes()[..], &page.to_le_bytes(), &[0, 0]].concat()
+}
+
+/// A time as Windows counts it: ten-millionths of a second since 1601. Here, so many days after 1970 at noon.
+fn at_day(days_since_1970: u64) -> Vec<u8> {
+    let ticks = (days_since_1970 + 134_774) * 864_000_000_000 + 432_000_000_000;
+    [&0x40u32.to_le_bytes()[..], &ticks.to_le_bytes()].concat()
+}
+
+/// A bitmap as Windows keeps one in memory: 24 bits a pixel, every pixel the same.
+pub(super) fn bitmap(width: u32, height: u32) -> Vec<u8> {
+    let mut bitmap = 40u32.to_le_bytes().to_vec();
+    bitmap.extend(width.to_le_bytes());
+    bitmap.extend(height.to_le_bytes());
+    bitmap.extend([1, 0, 24, 0]);
+    bitmap.resize(40, 0);
+    bitmap.resize(
+        40 + (width as usize * 3).div_ceil(4) * 4 * height as usize,
+        0x80,
+    );
+    bitmap
+}
+
+/// The small picture as a program stores it: from Windows' clipboard, as the kind with this number.
+pub(super) fn small_picture(kind: u32, data: &[u8]) -> Vec<u8> {
+    let mut value = 0x47u32.to_le_bytes().to_vec();
+    value.extend((data.len() as u32 + 8).to_le_bytes());
+    value.extend(u32::MAX.to_le_bytes());
+    value.extend(kind.to_le_bytes());
+    value.extend(data);
+    value
+}
+
+/// A metafile of these records, each with what it does and what follows that, after the eight bytes that say how
+/// large it's meant to be shown.
+pub(super) fn metafile(records: &[(u16, &[u8])]) -> Vec<u8> {
+    let mut file = vec![8, 0, 0, 1, 0, 1, 0, 0];
+    file.extend([1, 0, 9, 0, 0, 3]);
+    file.resize(8 + 18, 0);
+    for (does, rest) in records.iter().chain(&[(0u16, &[][..])]) {
+        file.extend((((6 + rest.len()) / 2) as u32).to_le_bytes());
+        file.extend(does.to_le_bytes());
+        file.extend(*rest);
+    }
+    file
+}
+
+#[test]
+fn a_word_document_of_1999_says_who_wrote_it() {
+    // 14 March 1999 is 10,664 days after 1970, and 2 November 1999 is 10,897.
+    let summary = properties(&[
+        (1, encoded(1252)),
+        (2, said(b"Caf\xE9 Example: plan for 1999")),
+        (4, said(b"Ann Example")),
+        (8, said(b"Ben Example")),
+        (12, at_day(10_664)),
+        (13, at_day(10_897)),
+        (14, counted(12)),
+        (15, counted(3456)),
+        (18, said(b"Microsoft Word 8.0")),
+    ]);
+    let file = container(&[
+        ("WordDocument", &[7; 5000]),
+        ("\u{5}SummaryInformation", &summary),
+    ]);
+    let facts = facts_of("PLAN99.DOC", &file);
+    assert_eq!(facts.kind, Some("Word Document"));
+    assert_eq!(
+        labels(&facts),
+        [
+            "Title",
+            "Author",
+            "Pages",
+            "Words",
+            "Created",
+            "Application"
+        ]
+    );
+    assert_eq!(value(&facts, "Title"), Some("Café Example: plan for 1999"));
+    assert_eq!(value(&facts, "Author"), Some("Ann Example"));
+    assert_eq!(value(&facts, "Pages"), Some("12"));
+    assert_eq!(value(&facts, "Words"), Some("3,456"));
+    assert_eq!(value(&facts, "Created"), Some("March 14, 1999"));
+    assert_eq!(value(&facts, "Application"), Some("Microsoft Word 8.0"));
+    assert!(!facts.cut_short && facts.picture.is_none());
+    // The same file under a name that says nothing: its main stream says what it is.
+    let facts = facts_of("PLAN99", &file);
+    assert_eq!(
+        (facts.kind, value(&facts, "Author")),
+        (Some("Word Document"), Some("Ann Example"))
+    );
+    let sheet = container(&[("Workbook", &[7; 5000])]);
+    assert_eq!(facts_of("Budget", &sheet).kind, Some("Excel Spreadsheet"));
+    // Words from an old Mac, and words in UTF-16.
+    let wide: Vec<u8> = "Ünïcode"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut wide_value = 0x1Fu32.to_le_bytes().to_vec();
+    wide_value.extend(7u32.to_le_bytes());
+    wide_value.extend(wide);
+    let summary = properties(&[(1, encoded(10_000)), (2, said(b"Caf\x8E")), (4, wide_value)]);
+    let file = container(&[("\u{5}SummaryInformation", &summary)]);
+    let facts = facts_of("old.doc", &file);
+    assert_eq!(
+        (value(&facts, "Title"), value(&facts, "Author")),
+        (Some("Café"), Some("Ünïcode"))
+    );
+}
+
+#[test]
+fn a_powerpoint_presentation_of_1999_shows_its_first_slide() {
+    // The first slide as a metafile that's nothing but one bitmap, which is how PowerPoint is said to have kept it.
+    let slide = bitmap(96, 72);
+    let mut draws = vec![0u8; 22];
+    draws.extend(&slide);
+    let picture = metafile(&[(0x020B, &[0, 0, 0, 0]), (0x0F43, &draws)]);
+    let summary = properties(&[
+        (1, encoded(1252)),
+        (2, said(b"Quarterly results")),
+        (17, small_picture(3, &picture)),
+    ]);
+    let document = properties(&[(1, encoded(1252)), (7, counted(24))]);
+    let file = container(&[
+        ("PowerPoint Document", &[7; 5000]),
+        ("\u{5}SummaryInformation", &summary),
+        ("\u{5}DocumentSummaryInformation", &document),
+    ]);
+    let facts = facts_of("results.ppt", &file);
+    assert_eq!(facts.kind, Some("PowerPoint Presentation"));
+    assert_eq!(
+        (value(&facts, "Title"), value(&facts, "Slides")),
+        (Some("Quarterly results"), Some("24"))
+    );
+    // The bitmap comes as a BMP file: its own bytes after 14 that say how long it is and where its pixels begin.
+    let picture = facts.picture.expect("the first slide");
+    assert!(is_a_picture(&picture));
+    assert_eq!(&picture[..2], b"BM");
+    assert_eq!(picture[2..6], (slide.len() as u32 + 14).to_le_bytes());
+    assert_eq!(picture[10..14], 54u32.to_le_bytes());
+    assert_eq!(picture[14..], slide[..]);
+    // What's handed on is decoded by its own header, so a bitmap whose header says more than is there ends in no
+    // picture, in a metafile as well as straight: absurd sizes, more colours than its bits can name, bits that
+    // aren't a bitmap's, a packing, a header of another length, and one that's cut off.
+    let absurd = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut bitmap = slide.clone();
+        change(&mut bitmap);
+        let mut draws = vec![0u8; 22];
+        draws.extend(&bitmap);
+        let in_a_metafile = small_picture(3, &metafile(&[(0x0F43, &draws)]));
+        for kept in [in_a_metafile, small_picture(8, &bitmap)] {
+            let file = container(&[("\u{5}SummaryInformation", &properties(&[(17, kept)]))]);
+            assert_eq!(facts_of("a.ppt", &file).picture, None);
+        }
+    };
+    absurd(&|b| b[4..8].copy_from_slice(&i32::MAX.to_le_bytes()));
+    absurd(&|b| b[8..12].copy_from_slice(&i32::MAX.to_le_bytes()));
+    absurd(&|b| b[8..12].copy_from_slice(&i32::MIN.to_le_bytes()));
+    absurd(&|b| b[4..8].copy_from_slice(&(-96i32).to_le_bytes()));
+    absurd(&|b| b[4..8].copy_from_slice(&97u32.to_le_bytes()));
+    absurd(&|b| b[8..12].copy_from_slice(&0u32.to_le_bytes()));
+    absurd(&|b| {
+        b[14] = 4;
+        b[32..36].copy_from_slice(&17u32.to_le_bytes());
+    });
+    absurd(&|b| b[14] = 16);
+    absurd(&|b| b[16] = 1);
+    absurd(&|b| b[0] = 124);
+    absurd(&|b| b.truncate(b.len() - 1));
+    absurd(&|b| b.truncate(39));
+    // A bitmap straight from the clipboard is one too.
+    let summary = properties(&[(17, small_picture(8, &slide))]);
+    let file = container(&[("\u{5}SummaryInformation", &summary)]);
+    assert_eq!(
+        facts_of("a.ppt", &file).picture.map(|p| p.len()),
+        Some(slide.len() + 14)
+    );
+    // A drawing with a small bitmap in it isn't the document's picture, and neither is anything else that's kept.
+    let mut logo = vec![0u8; 22];
+    logo.extend(bitmap(8, 8));
+    let lines = [0u8; 4000];
+    let drawing = metafile(&[(0x0213, &lines), (0x0F43, &logo), (0x0213, &lines)]);
+    for kept in [
+        small_picture(3, &drawing),
+        small_picture(14, &slide),
+        small_picture(2, &slide),
+    ] {
+        let summary = properties(&[(2, said(b"A letter")), (17, kept)]);
+        let file = container(&[("\u{5}SummaryInformation", &summary)]);
+        let facts = facts_of("letter.doc", &file);
+        assert_eq!(
+            (value(&facts, "Title"), &facts.picture),
+            (Some("A letter"), &None)
+        );
+    }
+}
+
+/// No byte of such a file can make the reader go wrong: every byte of the header, the table and the directory set
+/// to nothing and to all ones, and the file cut off at every length.
+#[test]
+fn a_damaged_document_of_1999_says_what_it_can() {
+    let summary = properties(&[(1, encoded(1252)), (2, said(b"Plan")), (14, counted(3))]);
+    let picture = properties(&[(17, small_picture(8, &bitmap(64, 48)))]);
+    let file = container(&[
+        ("WordDocument", &[7; 5000]),
+        ("\u{5}SummaryInformation", &summary),
+        ("\u{5}DocumentSummaryInformation", &picture),
+    ]);
+    assert_eq!(value(&facts_of("a.doc", &file), "Title"), Some("Plan"));
+    let mut damaged = file.clone();
+    for at in 0..2048 {
+        for byte in [0x00, 0xFF, 0x01, 0x7F] {
+            damaged[at] = byte;
+            let facts = facts_of("a.doc", &damaged);
+            assert!(facts.rows.len() <= MOST_ROWS, "{at}");
+        }
+        damaged[at] = file[at];
+    }
+    for cut in (0..file.len()).step_by(5) {
+        let facts = facts_of("a.doc", &file[..cut]);
+        assert_eq!(facts.kind, Some("Word Document"), "{cut}");
+    }
 }

@@ -147,30 +147,19 @@ fn attack_facts_03_parts_that_unpack_without_end() {
         );
         assert!(facts.cut_short);
     }
-    let pictures = [
-        "preview.jpg",
-        "QuickLook/Thumbnail.jpg",
-        "QuickLook/Thumbnail.png",
-        "QuickLook/Preview.png",
-        "docProps/thumbnail.jpeg",
-        "docProps/thumbnail.png",
-        "Thumbnails/thumbnail.png",
-        "previews/preview.png",
-        "metadata/thumbnails/thumbnail.png",
-        "preview.png",
-        "thumbnail.png",
-        "preview-web.jpg",
-        "preview-micro.jpg",
-    ];
+    // Under every name that a picture is looked for.
+    let pictures = super::zipped::PICTURES;
     let parts: Vec<(&str, &[u8])> = pictures.iter().map(|name| (*name, &picture[..])).collect();
     let file = zip_of(&parts);
-    let facts = looked(&mut over, "13 pictures of 64 MB each", "a.key", &file);
+    let what = format!("{} pictures of 64 MB each", pictures.len());
+    let facts = looked(&mut over, &what, "a.key", &file);
     assert_eq!(facts.picture, None);
     // Together: the words and the pictures.
     let mut parts: Vec<(&str, &[u8])> = words.iter().map(|name| (*name, &title[..])).collect();
     parts.extend(pictures.iter().map(|name| (*name, &picture[..])));
     let file = zip_of(&parts);
-    looked(&mut over, "21 parts of 64 MB each", "a.docx", &file);
+    let what = format!("{} parts of 64 MB each", parts.len());
+    looked(&mut over, &what, "a.docx", &file);
     over.none();
 }
 
@@ -448,5 +437,193 @@ fn attack_facts_07_a_slow_disk() {
             );
         }
     }
+    over.none();
+}
+
+/// A document of Office before 2007 whose container leads in circles: each of its chains and its tree, and a
+/// directory in which every entry is the stream that's looked for.
+#[test]
+#[ignore]
+fn attack_facts_08_a_container_that_goes_in_circles() {
+    use super::tests::{container, properties, said};
+    let mut over = Over::default();
+    let summary = properties(&[(2, said(b"Plan"))]);
+    let good = container(&[
+        ("WordDocument", &[7; 5000]),
+        ("\u{5}SummaryInformation", &summary),
+    ]);
+    assert_eq!(facts_of("a.doc", &good).rows.len(), 1);
+    // The table is the sector after the header, four bytes for each sector. The directory follows it, 128 bytes
+    // an entry, and then the small streams' table.
+    let put =
+        |file: &mut Vec<u8>, at: usize, n: u32| file[at..at + 4].copy_from_slice(&n.to_le_bytes());
+    for (what, at, n) in [
+        ("the directory follows itself", 512 + 4, 1u32),
+        ("the small streams' table follows itself", 512 + 8, 2),
+        ("the small streams' sectors follow themselves", 512 + 12, 3),
+        (
+            "the large stream's sectors go back to its first",
+            512 + 4 * 6,
+            4,
+        ),
+        (
+            "the table's own sectors are named by a sector that names itself",
+            0x44,
+            3,
+        ),
+        (
+            "the first stream has itself to its right",
+            1024 + 128 + 0x48,
+            1,
+        ),
+        (
+            "the first stream has the root to its left",
+            1024 + 128 + 0x44,
+            0,
+        ),
+        ("the root's first child is the root", 1024 + 0x4C, 0),
+        ("a small stream's pieces follow themselves", 1536, 0),
+        (
+            "the summary says it's 4 GB long",
+            1024 + 2 * 128 + 0x78,
+            u32::MAX,
+        ),
+        (
+            "the root says its stream begins 4 billion sectors in",
+            1024 + 0x74,
+            0xFFFF_FFF0,
+        ),
+    ] {
+        let mut file = good.clone();
+        put(&mut file, at, n);
+        looked(&mut over, what, "a.doc", &file);
+    }
+    // 2,047 streams, each called as the one that's looked for and each a megabyte long: the directory's own
+    // sectors, 512 of them, as their bytes. Five sectors of the table come first.
+    let mut file = good[..512].to_vec();
+    for (at, n) in [(44, 5u32), (0x30, 5), (0x3C, 0xFFFF_FFFE)] {
+        put(&mut file, at, n);
+    }
+    for sector in 0..5 {
+        put(&mut file, 0x4C + sector * 4, sector as u32);
+    }
+    let mut table = vec![0xFFFF_FFFDu32; 5];
+    table.extend(6..517);
+    table.push(0xFFFF_FFFE);
+    table.resize(640, u32::MAX);
+    file.extend(table.iter().flat_map(|n| n.to_le_bytes()));
+    let named = &good[1024 + 2 * 128..1024 + 3 * 128];
+    let mut directory = good[1024..1024 + 128].to_vec();
+    for id in 1..2048u32 {
+        let mut entry = named.to_vec();
+        put(&mut entry, 0x48, if id < 2047 { id + 1 } else { u32::MAX });
+        put(&mut entry, 0x74, 5);
+        put(&mut entry, 0x78, 1 << 20);
+        directory.extend(entry);
+    }
+    file.extend(directory);
+    looked(
+        &mut over,
+        "2,047 streams of a megabyte, all called as the one looked for",
+        "a.doc",
+        &file,
+    );
+    over.none();
+}
+
+/// What a program wrote down, with numbers that point far away, and a small picture that isn't what it says.
+#[test]
+#[ignore]
+fn attack_facts_09_properties_and_pictures_that_lie() {
+    use super::tests::{bitmap, container, metafile, properties, said, small_picture};
+    let mut over = Over::default();
+    let look = |over: &mut Over, what: &str, summary: &[u8]| {
+        let file = container(&[("\u{5}SummaryInformation", summary)]);
+        looked(over, what, "a.ppt", &file)
+    };
+    // 256 properties that are each 4,096 letters, all of them the title and the author in turn.
+    let long = said(&[b'a'; 4096]);
+    let many: Vec<(u32, Vec<u8>)> = (0..256).map(|n| (2 + n % 2 * 2, long.clone())).collect();
+    look(
+        &mut over,
+        "256 properties of 4,096 letters",
+        &properties(&many),
+    );
+    // A set that says it has four billion properties, and one that begins 4 GB into the stream.
+    let mut stream = properties(&[(2, said(b"Plan"))]);
+    stream[52..56].copy_from_slice(&u32::MAX.to_le_bytes());
+    stream.resize(1 << 20, 0xFF);
+    look(
+        &mut over,
+        "a set of four billion properties, a megabyte of them",
+        &stream,
+    );
+    let mut stream = properties(&[(2, said(b"Plan"))]);
+    stream[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
+    look(&mut over, "a set that begins 4 GB in", &stream);
+    // Words that say they're 4 GB long, in every encoding that's known and in one that isn't.
+    for page in [1252u16, 932, 936, 949, 950, 1200, 10_000, 65_001, 7] {
+        let mut words = said(&[0xE9; 4000]);
+        words[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        let encoded = [&2u32.to_le_bytes()[..], &page.to_le_bytes(), &[0, 0]].concat();
+        let stream = properties(&[(1, encoded), (2, words.clone()), (4, words)]);
+        look(
+            &mut over,
+            &format!("words of 4 GB in encoding {page}"),
+            &stream,
+        );
+    }
+    // A metafile of 100,000 records that do nothing, and one whose records say they have no length.
+    let nothing = vec![(0x0213u16, &[0u8, 0, 0, 0][..]); 100_000];
+    look(
+        &mut over,
+        "a picture of 100,000 records that do nothing",
+        &properties(&[(17, small_picture(3, &metafile(&nothing)))]),
+    );
+    let mut endless = metafile(&[(0x0213, &[0; 4000])]);
+    endless[26..30].copy_from_slice(&0u32.to_le_bytes());
+    look(
+        &mut over,
+        "a picture whose records have no length",
+        &properties(&[(17, small_picture(3, &endless))]),
+    );
+    // Bitmaps that say they're larger than anything: two billion pixels each way, and a table of four billion
+    // colours. And one that's a megabyte, which is more than is read of what a program wrote down.
+    for (what, at, bits) in [
+        ("two billion pixels wide and high", 4, 24u8),
+        ("as wide as that, 1 bit a pixel", 4, 1),
+    ] {
+        let mut large = bitmap(64, 48);
+        large[at..at + 4].copy_from_slice(&i32::MAX.to_le_bytes());
+        large[8..12].copy_from_slice(&i32::MAX.to_le_bytes());
+        large[14] = bits;
+        let facts = look(
+            &mut over,
+            &format!("a bitmap {what}"),
+            &properties(&[(17, small_picture(8, &large))]),
+        );
+        assert_eq!(facts.picture, None);
+    }
+    let mut colours = bitmap(64, 48);
+    colours[14] = 8;
+    colours[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+    let facts = look(
+        &mut over,
+        "a bitmap with four billion colours",
+        &properties(&[(17, small_picture(8, &colours))]),
+    );
+    assert_eq!(facts.picture, None);
+    let facts = look(
+        &mut over,
+        "a bitmap of 2 MB",
+        &properties(&[(17, small_picture(8, &bitmap(1000, 700)))]),
+    );
+    assert_eq!(facts.picture, None);
+    let facts = look(
+        &mut over,
+        "a bitmap of 900 KB",
+        &properties(&[(17, small_picture(8, &bitmap(640, 468)))]),
+    );
+    assert!(facts.picture.is_some_and(|picture| picture.len() > 800_000));
     over.none();
 }

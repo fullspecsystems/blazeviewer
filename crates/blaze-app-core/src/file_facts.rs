@@ -9,8 +9,8 @@
 //! - **Limits from the start.** Every byte read from the file is counted ([`Limits::most_read`]), so is what comes
 //!   out of a packed part, and no read begins once the time is up or the caller has called it off. A file says
 //!   whatever it likes about itself, and none of that is believed before it's counted.
-//! - **The picture is handed on as it lies there**: the bytes of a PNG or a JPEG, known by how they begin, for the
-//!   plain decoders. It's looked for under names that stand here and never under a name that the file gives, and no
+//! - **The picture is handed on as it lies there**: the bytes of a PNG, a JPEG, a GIF, a BMP or a WebP, known by how
+//!   they begin, for the plain decoders. It's looked for under names that stand here and never under a name that the file gives, and no
 //!   name decides what reads it.
 //! - **Nothing starts and nothing is written.** No program, no helper, no file beside it.
 //! - **Nothing is logged.** An author's name is for the card. [`FileFacts`] doesn't print its values when it's
@@ -21,6 +21,7 @@
 
 mod first_bytes;
 mod kinds;
+mod old_office;
 mod zipped;
 
 #[cfg(test)]
@@ -42,8 +43,8 @@ pub struct FileFacts {
     pub kind: Option<&'static str>,
     /// A few lines, in the order to show them.
     pub rows: Vec<Fact>,
-    /// The picture that the program put into the file, as it lies there: the bytes of a PNG or a JPEG, checked by how
-    /// they begin, [`MOST_IN_A_PICTURE`] at most. For the decoders that go by content.
+    /// The picture that the program put into the file, as it lies there: the bytes of a PNG, a JPEG, a GIF, a BMP or
+    /// a WebP, checked by how they begin, [`MOST_IN_A_PICTURE`] at most. For the decoders that go by content.
     pub picture: Option<Vec<u8>>,
     /// A limit of bytes or time ended the reading early, so there may be more to the file than this says.
     pub cut_short: bool,
@@ -187,6 +188,8 @@ pub fn read<R: Read + Seek>(
     }
     if head.starts_with(b"PK\x03\x04") {
         zipped::read(&mut file, limits, &mut facts);
+    } else if head.starts_with(old_office::BEGINS) {
+        old_office::read(head, &mut file, &mut facts);
     } else {
         first_bytes::read(&ending, size, head, &mut file, &mut facts);
     }
@@ -419,7 +422,17 @@ fn day_of(text: &str) -> Option<(i32, u8, u8)> {
     (dashes && is_a_day(year, month, day)).then_some((year, month, day))
 }
 
-/// Whether bytes begin as a PNG or a JPEG: the two that a program's own preview is.
+/// Whether bytes begin as one of the pictures that a program's own preview is, and that the card's decoder takes:
+/// PNG, JPEG, GIF, BMP or WebP. Nothing else is handed on, whatever its name.
 fn is_a_picture(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+    // A BMP has two letters, then its length, and after 14 bytes a header of one of a few lengths.
+    let bmp = || {
+        let header = bytes.get(14..18);
+        let header = header.map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        bytes.starts_with(b"BM") && matches!(header, Some(12 | 40 | 52 | 56 | 64 | 108 | 124))
+    };
+    let webp = || bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(&b"WEBP"[..]);
+    let gif = || bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a");
+    let jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n") || jpeg || gif() || bmp() || webp()
 }
