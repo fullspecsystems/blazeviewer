@@ -6111,6 +6111,19 @@ fn thumb_cell(
             e.h,
             thumb_rotation_quarter(core, i),
         );
+    } else if core.thumbs.away.contains(&i) {
+        // Only in the cloud, and a small picture isn't worth a download. It comes once somebody has looked at the photo.
+        blaze_ui::icon::paint(
+            ui,
+            sq(
+                box_rect.center().x,
+                box_rect.center().y,
+                THUMB_PLACEHOLDER_ICON,
+            ),
+            Icon::Cloud,
+            Tone::Neutral,
+            p,
+        );
     } else if thumb_is_failed(core, i) {
         // Broken-image glyph (approximate: the images icon in a warning tone).
         blaze_ui::icon::paint(

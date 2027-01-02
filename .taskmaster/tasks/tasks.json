@@ -3575,10 +3575,11 @@
         "id": 451,
         "title": "The thumbnail strip downloads nothing from the cloud",
         "description": "Found by the third review of the text work (2027-01-01), and older than that. The file browser's small pictures leave out what's only in the cloud, the strip's don't: the decode pool only asks for what's far from the photo on screen. So opening the strip in a OneDrive or iCloud folder can download the neighbours. The strip should have the browser's rule: an icon for what isn't here, and the small picture once somebody has looked at the photo.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Done on 2027-01-01: the decode pool makes no small picture of a file that's only in the cloud (`spares_the_cloud`, `ONLY_IN_THE_CLOUD`), however close it is, and the strip has a cloud there (`Thumbs::away`). Still to be looked at with a real OneDrive folder."
       },
       {
         "id": 452,

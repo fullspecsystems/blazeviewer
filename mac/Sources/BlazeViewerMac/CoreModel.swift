@@ -2602,6 +2602,8 @@ final class CoreModel {
     func thumbText(_ i: Int) -> Bool { core.thumb_text(UInt(i)) }
     func thumbRotation(_ i: Int) -> Int { Int(core.thumb_rotation(UInt(i))) }
     func thumbFailed(_ i: Int) -> Bool { core.thumb_failed(UInt(i)) }
+    /// Only in the cloud, so its picture comes once somebody has looked at the photo.
+    func thumbAway(_ i: Int) -> Bool { core.thumb_away(UInt(i)) }
 
     /// A cell click: absolute jump + the instant thumb-preview present.
     func thumbClick(_ i: Int) {

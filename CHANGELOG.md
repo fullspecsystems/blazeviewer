@@ -63,6 +63,8 @@ with any pre-release suffix carried only by the tag.
 - A video with the same name as a PDF, a drawing or a 3D model beside it is listed again.
 - Windows: after tens of thousands of photos without closing Blaze, choosing a subtitle or audio track, a chapter or a
   title in the menu bar could do nothing, or something else.
+- The thumbnail strip no longer downloads photos from OneDrive or iCloud Drive that you haven't looked at. They have a cloud there
+  until you do.
 - While a drive was busy, the folders beside the file browser could stay away until you pressed a key or moved the mouse.
 
 ## [0.12.1] - 2027-01-01
