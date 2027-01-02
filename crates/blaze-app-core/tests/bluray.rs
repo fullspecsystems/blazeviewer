@@ -29,7 +29,7 @@ fn uhd_base_movie_and_chapter_seek() {
     for at in [movie.chapters[1], movie.chapters[12]] {
         let landed = audio.seek(at).unwrap();
         assert!(!audio.read(4096).unwrap().is_empty());
-        let frame = ff_decode_frame_at(&input, at, &cancel).unwrap();
+        let frame = ff_decode_frame_at(&input, at, true, &cancel).unwrap();
         eprintln!(
             "At {at:?}, audio {landed:?}, {}×{} {:?}",
             frame.width, frame.height, frame.format

@@ -74,11 +74,11 @@ fn dvd_feature_streams_the_selected_cells() {
             "audio {got:?} expected {at:?}"
         );
         assert!(!audio.read(4096).unwrap().is_empty());
-        ff_decode_frame_at(&input, at, &cancel).unwrap();
+        ff_decode_frame_at(&input, at, true, &cancel).unwrap();
     }
     // The demuxer can seek past the last keyframe even before EOF.
     let tail = details.video.duration.unwrap() - std::time::Duration::from_millis(200);
-    ff_decode_frame_at(&input, tail, &cancel).unwrap();
+    ff_decode_frame_at(&input, tail, true, &cancel).unwrap();
     for forced in [true, false] {
         let mut events = vec![];
         ff_stream_pictures(&input, 0x20, 0, forced, &cancel, |event| {
@@ -150,7 +150,7 @@ fn check_seeks(t: Arc<blaze_dvd::Title>) {
         let at = duration.mul_f64(fraction);
         let got = audio.seek(at).unwrap();
         assert!(!audio.read(4096).unwrap().is_empty());
-        let frame = ff_decode_frame_at(&input, at, &cancel).unwrap();
+        let frame = ff_decode_frame_at(&input, at, true, &cancel).unwrap();
         eprintln!(
             "Seek {}%, audio delta {} ms, frame {}x{}",
             fraction * 100.,
@@ -203,7 +203,7 @@ fn dvd_local_titles() {
                     duration / 2,
                     duration.saturating_sub(Duration::from_secs(2)),
                 ] {
-                    ff_decode_frame_at(&input, at, &cancel)
+                    ff_decode_frame_at(&input, at, true, &cancel)
                         .map_err(|_| format!("video at {at:?}"))?;
                     if let Some(a) = &mut audio {
                         let landed = a.seek(at).map_err(|_| format!("audio seek at {at:?}"))?;

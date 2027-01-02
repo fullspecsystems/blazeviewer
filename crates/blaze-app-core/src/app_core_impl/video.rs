@@ -851,6 +851,7 @@ impl AppCore {
             // isn't set. Captured here (off the producer thread) from the renderer's
             // real device capability.
             let planar_opts = self.planar_video_options(&clip);
+            let deinterlace = planar_opts.deinterlace;
             let live_motion = match &clip {
                 crate::video_session::SessionClip::LivePhoto { motion } => Some(motion.clone()),
                 crate::video_session::SessionClip::Own => None,
@@ -955,6 +956,7 @@ impl AppCore {
             // A remembered position for this item (task #94.2) → resume there once
             // the session can seek (`poll_video`), held from a stale re-scan clear.
             let mut active = crate::video_session::ActiveVideo::new(session, item);
+            active.deinterlace = deinterlace;
             active.media = media;
             if let Some((index, clip)) = part {
                 let start = clip.start;
@@ -2442,7 +2444,7 @@ mod old_film_tests {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{
         core_with_a_native_video, seed_details, test_core, track,
@@ -2567,14 +2569,13 @@ mod tests {
         assert!(!core.wants_display_awake(), "a closed video lets it sleep");
     }
 
-    /// The same rule on the session backend Windows and Linux decode into: playing keeps
-    /// the display on, pausing releases it, resuming takes it back, stopping releases it.
-    #[test]
-    fn a_session_video_keeps_the_display_awake_until_paused_or_stopped() {
+    /// A video that plays in a session, and the other end of it, which has to stay.
+    pub(in crate::app_core_impl) fn play_a_session(
+        core: &mut AppCore,
+    ) -> crate::video_session::VideoSessionIo {
         use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionState};
         use blaze_decode::video::VideoColorInfo;
         let sid = blaze_decode::VideoSessionId(3);
-        let mut core = test_core();
         let (session, io) = crate::video_session::VideoSession::new(sid, 4);
         core.video = Some(ActiveVideoBackend::Session(
             crate::video_session::ActiveVideo::new(session, 0),
@@ -2614,6 +2615,15 @@ mod tests {
             core.video.as_ref().map(|v| v.state()),
             Some(VideoSessionState::Playing)
         );
+        io
+    }
+
+    /// The same rule on the session backend Windows and Linux decode into: playing keeps
+    /// the display on, pausing releases it, resuming takes it back, stopping releases it.
+    #[test]
+    fn a_session_video_keeps_the_display_awake_until_paused_or_stopped() {
+        let mut core = test_core();
+        let _io = play_a_session(&mut core);
         assert!(core.wants_display_awake(), "playing");
 
         let now = Instant::now();

@@ -207,7 +207,7 @@ them from its decoder. What neither decodes ends in the sentence of `probe::why_
 never comes back from the first picture of some of them, and a decode thread that's stuck in it keeps the closed program alive for the five seconds of `LAST_WAIT`. Transport streams (`.ts`, `.m2ts`)
 and Matroska stay with Media Foundation, and so does H.264 in an `.mpg`. Three things about these files in FFmpeg, on all systems: a program stream's header names no streams, so the
 route has to look into the first packets. Its index doesn't say which packets have a whole picture, so a jump starts early (`probe::needs_seek_lead`). In an AVI the times are those of the packets, so
-the first picture isn't at 0 (`frame_at::first_time`). Posters and copied frames of interlaced films are one of the two moments (`deinterlace::still`), whatever the setting for playback says.
+the first picture isn't at 0 (`frame_at::first_time`). The poster of an interlaced film is one of the two moments (`deinterlace::still`), whatever the setting for playback says. A copied frame follows the setting.
 
 D3D11VA reads every 4K frame back
 synchronously (~15 ms p50 at 4K, HDR10 alone), so the 5090 box decodes FEL in software slightly faster (frame threads, 14.5 ms p50); both
