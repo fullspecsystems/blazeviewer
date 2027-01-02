@@ -2854,6 +2854,11 @@ impl AppCore {
         let Some(item) = self.target_item else {
             return false;
         };
+        // A piece of scene art is drawn from its cells at the size on screen (task #173). Shrunk from its picture at another size, its
+        // half tones are the scaler's and not the drawing's, and they change with every blink: the half without the text is always drawn.
+        if self.item_is_scene_art(item) {
+            return false;
+        }
         let Some(fit) = self.decode_fit() else {
             return false;
         };
@@ -2997,6 +3002,10 @@ impl AppCore {
         let Some(item) = self.sharpen_candidate() else {
             return false;
         };
+        // Scene art is drawn, never shrunk from another size (see `try_gpu_derive_fit`).
+        if self.item_is_scene_art(item) {
+            return false;
+        }
         let Some(fit) = self.decode_fit() else {
             return false;
         };
