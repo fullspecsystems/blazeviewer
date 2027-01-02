@@ -94,6 +94,9 @@ pub(super) fn decoder_for(
         .ok_or_else(|| DecodeError::Corrupt("video stream vanished".into()))?
         .parameters();
     let codec_id = params.id();
+    if let Some(why) = super::probe::why_no_decoder(ctx, codec_id) {
+        return Err(corrupt(why));
+    }
     let mut cctx = ff::codec::context::Context::from_parameters(params)
         .map_err(|e| corrupt(format!("FFmpeg decoder: {e}")))?;
     // On a tiny H.264 source, starting VideoToolbox can use up the
@@ -329,6 +332,14 @@ impl PosterBackend for PosterWalk<'_> {
     }
 }
 
+/// An error's own words, without the "corrupt image" that it says of itself.
+fn reason(error: DecodeError) -> String {
+    match error {
+        DecodeError::Corrupt(m) | DecodeError::NothingToShow(m) => m,
+        DecodeError::Unsupported => "unsupported".to_string(),
+    }
+}
+
 fn poster_inner(
     input: &VideoInput,
     fit: Option<FitBox>,
@@ -354,8 +365,7 @@ fn poster_inner(
         deadline.saturating_duration_since(std::time::Instant::now()),
     ));
     let facts = video_facts(opened.ctx())?;
-    let (decoder, hw) =
-        decoder_for(opened.ctx(), &facts, DecodePurpose::Poster).map_err(|e| e.to_string())?;
+    let (decoder, hw) = decoder_for(opened.ctx(), &facts, DecodePurpose::Poster).map_err(reason)?;
 
     // Output geometry: fit the SAR-corrected display dims, then map back to
     // pre-rotation axes for the scaler (the converter rotates after).
@@ -409,10 +419,7 @@ fn poster_inner(
     } else {
         walk_poster(&mut walk, &mut best, deadline)
     };
-    result.map_err(|e| match e {
-        DecodeError::Corrupt(m) | DecodeError::NothingToShow(m) => m,
-        DecodeError::Unsupported => "unsupported".to_string(),
-    })?;
+    result.map_err(reason)?;
 
     assemble_poster(full_conv, best, walk.facts.codec, disp_w, disp_h)
 }

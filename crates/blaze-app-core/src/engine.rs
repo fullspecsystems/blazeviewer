@@ -631,7 +631,7 @@ fn disc_artwork(
 ))]
 fn ffmpeg_poster(input: &blaze_decode::VideoInput) -> bool {
     #[cfg(windows)]
-    return blaze_decode::ff_hevc_header_route(input);
+    return blaze_decode::ff_header_route(input);
     #[cfg(not(windows))]
     blaze_decode::ff_dovi_header_summary(input).is_some_and(|s| matches!(s.profile, 5 | 7 | 8))
 }

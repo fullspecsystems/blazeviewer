@@ -235,6 +235,9 @@ impl Reader {
                 .map_err(|e| format!("FFmpeg decoder: {e}"))?;
             (ctx, id)
         };
+        if let Some(why) = super::probe::why_no_decoder(opened.ctx(), codec_id) {
+            return Err(why);
+        }
         // Software frame threads only where they win: HEVC up to 1920x1440 coded pixels
         // (a Live Photo). Anything else keeps the ordinary hardware-first choice.
         let software = match options.decoder {

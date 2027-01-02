@@ -296,7 +296,10 @@ impl AppCore {
         let WontPlay {
             item, what, why, ..
         } = self.still_there.wont_play.take()?;
-        if Some(item) == self.displayed_item && !self.slides_move() {
+        // A card that says so already would be in front of the message.
+        let card = || self.failure_presented() && self.current_decode_error() == why;
+        if Some(item) == self.displayed_item && !self.slides_move() && (reason.is_some() || !card())
+        {
             self.show_toast(&reason.map_or(why, |reason| format!("{what}. {reason}")));
         }
         None
@@ -515,6 +518,22 @@ mod tests {
         core.say_why_it_wont_play(0, what, "No codec for this");
         core.displayed_item = None;
         assert_eq!(said(&mut core), None);
+    }
+
+    /// Its card says it already, and the message would be behind it.
+    #[test]
+    fn nothing_is_said_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = film(dir.path());
+        std::fs::write(dir.path().join("film.mp4"), "x").unwrap();
+        core.current = None;
+        core.failed.insert(0);
+        core.failed_reason.insert(0, "No codec for this".into());
+        assert!(core.failure_presented());
+        core.say_why_it_wont_play(0, "Can't play this video", "No codec for this");
+        assert_eq!(said(&mut core), None);
+        core.say_why_it_wont_play(0, "Can't play this video", "Something else");
+        assert_eq!(said(&mut core).as_deref(), Some("Something else"));
     }
 
     /// The card says what's wrong in plain words, and when the drive is back the photos come by themselves, without anybody opening the folder again.

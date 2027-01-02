@@ -73,15 +73,28 @@ pub struct Part {
     pub lines: Vec<Line>,
 }
 
+/// What's on the screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Of {
+    /// The file's name.
+    pub name: String,
+    /// A number that it alone has, and another one for its source. For another one the reader begins anew.
+    pub file: u64,
+    /// A book is one document, and has many pages. The lines of each one are others, though they're counted the same. So a reader is told
+    /// that it's somewhere else once the page is turned, and reads on from there. Otherwise nothing has changed for it (Armin, 2027-01-01).
+    pub page: u64,
+}
+
 /// The text now.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spoken {
-    /// The file's name, and a number that it alone has, and another one for its source. For another one the reader begins anew.
-    pub of: (String, u64),
+    pub of: Of,
     pub page: Option<Rect>,
     pub parts: Vec<Part>,
     /// From and to, or the same place twice.
     pub chosen: Option<(Spot, Spot)>,
+    /// The page that was here before this one, for a moment after it was turned ([`STAYS`]). Nothing can be asked of it any more.
+    pub left: Option<Rc<Spoken>>,
 }
 
 /// What can be read, and where the reader is in it: from there to there if something is selected, and otherwise twice the same place.
@@ -113,11 +126,15 @@ fn bounds(r: Rect, scale: f32) -> accesskit::Rect {
 impl Spoken {
     /// The document.
     pub fn id(&self) -> Id {
-        Id::new("blaze_text").with(&self.of)
+        Id::new("blaze_text").with((&self.of.name, self.of.file))
     }
 
     fn id_of(&self, line: &Line) -> Id {
-        self.id().with(("line", line.key))
+        self.id_on_page("line", line.key)
+    }
+
+    fn id_on_page(&self, what: &str, key: Key) -> Id {
+        self.id().with((self.of.page, what, key))
     }
 
     fn lines(&self) -> impl Iterator<Item = &Line> {
@@ -183,7 +200,7 @@ impl Spoken {
         let all = self.id();
         let there = ctx.accesskit_node_builder(all, |b| {
             b.set_role(Role::Document);
-            b.set_name(self.of.0.as_str());
+            b.set_name(self.of.name.as_str());
             b.set_read_only();
             b.add_action(Action::Focus);
             b.add_action(Action::SetTextSelection);
@@ -204,28 +221,46 @@ impl Spoken {
             return; // no reader listens
         }
         ctx.with_accessibility_parent(all, || {
-            for part in &self.parts {
-                let Shape::Heading(level) = part.shape else {
-                    self.add_lines(ctx, part, scale);
-                    continue;
-                };
-                let Some(first) = part.lines.first() else {
-                    continue;
-                };
-                let id = all.with(("heading", first.key));
-                ctx.accesskit_node_builder(id, |b| {
-                    let words: Vec<&str> = part.lines.iter().map(|l| l.text.trim()).collect();
-                    b.set_role(Role::Heading);
-                    b.set_name(words.join(" "));
-                    b.set_role_description(format!("heading level {level}"));
-                    let areas = part.lines.iter().filter_map(|l| l.area);
-                    if let Some(area) = areas.reduce(Rect::union) {
-                        b.set_bounds(bounds(self.seen(area), scale));
-                    }
-                });
-                ctx.with_accessibility_parent(id, || self.add_lines(ctx, part, scale));
+            if let Some(left) = &self.left {
+                left.add_parts(ctx, scale);
             }
+            self.add_parts(ctx, scale);
         });
+    }
+
+    fn add_parts(&self, ctx: &egui::Context, scale: f32) {
+        for part in &self.parts {
+            let Shape::Heading(level) = part.shape else {
+                self.add_lines(ctx, part, scale);
+                continue;
+            };
+            let Some(first) = part.lines.first() else {
+                continue;
+            };
+            let id = self.id_on_page("heading", first.key);
+            ctx.accesskit_node_builder(id, |b| {
+                let words: Vec<&str> = part.lines.iter().map(|l| l.text.trim()).collect();
+                b.set_role(Role::Heading);
+                b.set_name(words.join(" "));
+                b.set_role_description(format!("heading level {level}"));
+                let areas = part.lines.iter().filter_map(|l| l.area);
+                if let Some(area) = areas.reduce(Rect::union) {
+                    b.set_bounds(bounds(self.seen(area), scale));
+                }
+            });
+            ctx.with_accessibility_parent(id, || self.add_lines(ctx, part, scale));
+        }
+    }
+
+    /// As it stays for a moment once the next page is there: nowhere on the screen.
+    fn gone(&self) -> Spoken {
+        let mut gone = Spoken {
+            left: None,
+            ..self.clone()
+        };
+        let lines = gone.parts.iter_mut().flat_map(|p| &mut p.lines);
+        lines.for_each(|l| (l.area, l.places) = (None, None));
+        gone
     }
 
     /// What of this is in the window. A reader draws a frame around it.
@@ -384,7 +419,13 @@ pub struct Reader {
     /// Where the reader has gone by itself, and what the first line in the window was then. It counts until somebody scrolls. `None`: the
     /// reader scrolls itself, and the line that comes then is meant.
     own: Option<(Spot, Option<Spot>)>,
+    /// The page before this one, and when it was turned.
+    left: Option<(Instant, Rc<Spoken>)>,
 }
+
+/// How long the lines of a book's last page are still there after it was turned. Narrator compares where it was with where it is now. If its
+/// old place is gone, it reads one letter. If both are there, it reads the line (Armin, 2027-01-01).
+const STAYS: Duration = Duration::from_secs(2);
 
 impl Reader {
     pub fn now(&self) -> Option<&Rc<Spoken>> {
@@ -393,10 +434,11 @@ impl Reader {
 
     /// The page has `changed`. Returns whether it's time to read it anew, or when that is.
     pub fn is_due(&mut self, changed: bool, now: Instant) -> Result<bool, Instant> {
-        self.stale |= changed || !self.on;
+        let over = self.left.as_ref().map(|(turned, _)| *turned + STAYS);
+        self.stale |= changed || !self.on || over.is_some_and(|over| over <= now);
         self.on = true;
         if !self.stale {
-            return Ok(false);
+            return over.map_or(Ok(false), Err);
         }
         match self.last.map(|last| last + PAUSE).filter(|at| now < *at) {
             Some(later) => Err(later),
@@ -411,8 +453,16 @@ impl Reader {
     pub fn has(&mut self, mut spoken: Option<Spoken>) -> bool {
         if let Some(new) = &mut spoken {
             let first = new.chosen.filter(|(a, b)| a == b).map(|c| c.0);
-            let other = self.now.as_ref().is_some_and(|old| old.of != new.of);
-            let own = self.own.take().filter(|_| !other);
+            let other = self.now.as_ref().filter(|old| old.of != new.of);
+            let own = self.own.take().filter(|_| other.is_none());
+            if let Some(old) = other {
+                let turned = old.id() == new.id();
+                let now = self.last.filter(|_| turned);
+                self.left = now.map(|now| (now, Rc::new(old.gone())));
+            }
+            let still = |turned: &Instant| self.last.is_some_and(|now| now < *turned + STAYS);
+            self.left = self.left.take().filter(|(turned, _)| still(turned));
+            new.left = self.left.as_ref().map(|(_, page)| Rc::clone(page));
             self.own = own.filter(|(at, then)| {
                 let same = then.is_none_or(|then| Some(then) == first);
                 first.is_some() && same && new.position(*at).is_some()
@@ -421,6 +471,8 @@ impl Reader {
                 *then = first;
                 new.chosen = Some((*at, *at));
             }
+        } else {
+            self.left = None;
         }
         if self.now.as_deref() == spoken.as_ref() {
             return false;
@@ -446,8 +498,8 @@ impl Reader {
         self.stale = true;
     }
 
-    /// What it has is of this file and side. For a moment it can still be the last one.
-    pub fn is_of(&self, of: &(String, u64)) -> bool {
+    /// What it has is of this file and side, and of this page. For a moment it can still be the last one.
+    pub fn is_of(&self, of: &Of) -> bool {
         self.now.as_ref().is_some_and(|now| now.of == *of)
     }
 

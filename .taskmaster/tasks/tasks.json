@@ -3637,7 +3637,7 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01** (`OLD_FILMS` in `video.rs`): 16 of the 17 samples play, with their posters and sound, from RealVideo 1 to 4 and RealAudio 1 to 5 and Cook. The last one, with four qualities inside and a damaged end, stops FFmpeg itself. An `.rm` without a picture is a song. To try a folder: the ignored test `old_films_of_a_folder`. Left: Windows (its FFmpeg has to get the demuxer and decoders, Armin measures them), the real window on both systems, and the title and author that a file says about itself."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01** (`OLD_FILMS` in `video.rs`): 16 of the 17 samples play, with their posters and sound, from RealVideo 1 to 4 and RealAudio 1 to 5 and Cook. The last one, with four qualities inside and a damaged end, stops FFmpeg itself. An `.rm` without a picture is a song. To try a folder: the ignored test `old_films_of_a_folder`.\n\n**Windows on 2027-01-02** (Armin, on the ARM64 VM): the same 16 play. Every machine that builds Blaze for Windows has to run `scripts/setup-libheif.ps1 -Triplet <arch>-windows` once more, in each of its vcpkg trees, CI's too; the build stops and says so until then. It's 1.1 MB more in the DLLs and 374 KB more to download. Tried in the real window: playing, seeking, Browse, Details, songs, and films in a ZIP. Left: x64, the real window on the Mac and Linux, and the title and author that a file says about itself."
       },
       {
         "id": 457,
@@ -3657,7 +3657,7 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01,** with made-up files: Sorenson with MP3, H.264 with AAC, Flash Screen Video, and one without sound. `.f4v` is an MP4 everywhere. Left: real files from old drives (VP6, Nellymoser and Speex haven't been tried), and Windows. Armin has shown that Media Foundation plays H.264 from an `.flv` as an MP4 that's made in memory while it's read, and that an ordinary `.mpg` could use the FFmpeg decoders that Blaze ships for DVDs."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening).\n\n**Built for the Mac and Linux on 2027-01-01,** with made-up files: Sorenson with MP3, H.264 with AAC, Flash Screen Video, and one without sound. `.f4v` is an MP4 everywhere. Left: real files from old drives (VP6, Nellymoser and Speex haven't been tried), and Windows. Armin has shown that Media Foundation plays H.264 from an `.flv` as an MP4 that's made in memory while it's read, and that an ordinary `.mpg` could use the FFmpeg decoders that Blaze ships for DVDs.\n\n**Windows on 2027-01-02** (Armin, on the ARM64 VM), with the libraries of #456: Sorenson and VP6 play, with MP3 and Nellymoser, from public samples that aren't in the repo. An `.flv` with H.264 says \"Blaze can't play Flash videos with H.264 on Windows yet.\" until the owner has decided about FFmpeg's H.264 decoder with D3D11VA (127 KB more to download). Flash Screen Video isn't in either, as it needs zlib. An `.flv` that's really an MP4 plays through Media Foundation."
       },
       {
         "id": 459,

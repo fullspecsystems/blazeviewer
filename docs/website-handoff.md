@@ -26,8 +26,7 @@ Not for the site yet, as it isn't in a release. All three systems have it.
 - **PDF:** Page Up and Page Down turn the pages once a PDF is open (P). In a folder they still step through folders, over a PDF's first page as well.
 - **RTF** opens as a page, with its source as the other side. Pictures in it aren't shown.
 - **PICT:** pictures of old Macs on all three systems, also without an ending. Worth a line of its own, as Apple's own programs show many of them blank.
-- **StuffIt:** the old Macs' archives (`.sit`, `.sea`, `.hqx`) on all three systems. With PICT it's one story: what's on a drive from the nineties opens. Its own block is below.
-- **Flash video and RealMedia:** .flv, .rm, .rmvb and .ra on the Mac and Linux. One that holds only sound plays as a song. Not on Windows yet, where its small FFmpeg lacks them. Never .swf, and not .ram, which is only a link. Not every RealMedia file with several qualities inside plays.
+- **Flash video and RealMedia:** .flv, .rm, .rmvb and .ra on all three systems. One that holds only sound plays as a song. On Windows an .flv with H.264 (most of them since about 2008) doesn't play yet, and Blaze says so in a sentence. Flash's Screen Video, a rare format for recorded screens, doesn't either. Both play on the Mac and Linux. Never .swf, and not .ram, which is only a link. Not every RealMedia file with several qualities inside plays.
 - **ANSI art** can be exported as a picture, and its dots stay even.
 - **VoiceOver on the Mac** reads a text on past the window, as Narrator does on Windows.
 - **Web addresses** in the Text tab are links, in what was read from a photo and in captions. A click opens the browser, and nothing is looked up before that.

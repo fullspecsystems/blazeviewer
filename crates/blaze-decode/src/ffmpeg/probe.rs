@@ -322,8 +322,54 @@ pub fn codec_display_name(id: ff::codec::Id) -> &'static str {
         Id::VC1 => "VC-1",
         Id::DVVIDEO => "DV",
         Id::FFV1 => "FFV1",
+        Id::FLV1 => "Sorenson",
+        Id::VP6 | Id::VP6A | Id::VP6F => "VP6",
+        Id::FLASHSV | Id::FLASHSV2 => "Screen Video",
+        Id::RV10 | Id::RV20 | Id::RV30 | Id::RV40 | Id::RV60 => "RealVideo",
         _ => "Video",
     }
+}
+
+/// Windows has nothing for a film with this name of a codec, wherever it is.
+#[cfg(all(windows, feature = "ffprobe"))]
+pub fn is_old_codec(codec: &str) -> bool {
+    ["Sorenson", "VP6", "Screen Video", "RealVideo"].contains(&codec)
+}
+
+/// What holds the film, if only FFmpeg reads it on Windows: Flash (task #458) or RealMedia (#456). By what's in the file, not by its name.
+#[cfg(all(windows, feature = "ffprobe"))]
+fn old_container(ctx: &ff::format::context::Input) -> Option<&'static str> {
+    match ctx.format().name() {
+        "flv" | "live_flv" => Some("Flash"),
+        "rm" => Some("RealMedia"),
+        _ => None,
+    }
+}
+
+/// Whether the film is an old one that Windows itself can't play, by its container or its codec.
+#[cfg(all(windows, feature = "ffprobe"))]
+pub(super) fn is_old_film(ctx: &ff::format::context::Input) -> bool {
+    old_container(ctx).is_some()
+        || select_video_stream(ctx)
+            .is_some_and(|s| is_old_codec(codec_display_name(s.parameters().id())))
+}
+
+/// Said instead of FFmpeg's "Decoder not found". Our FFmpeg for Windows has no H.264, as Windows decodes that itself, but Windows can't read
+/// what's around it in a Flash file.
+pub(super) fn why_no_decoder(
+    ctx: &ff::format::context::Input,
+    codec: ff::codec::Id,
+) -> Option<String> {
+    #[cfg(all(windows, feature = "ffprobe"))]
+    if ff::decoder::find(codec).is_none() {
+        let (film, codec) = (old_container(ctx)?, codec_display_name(codec));
+        return Some(match codec {
+            "Video" => format!("Blaze can't play this {film} video on Windows yet."),
+            _ => format!("Blaze can't play {film} videos with {codec} on Windows yet."),
+        });
+    }
+    let _ = (ctx, codec);
+    None
 }
 
 /// Decode-to-fit output geometry: scale `display_dims` to fit inside `fit`
