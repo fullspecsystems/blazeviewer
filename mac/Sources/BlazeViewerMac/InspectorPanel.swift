@@ -7,6 +7,7 @@
 // switches and ✕ route back to the core, which re-signals `PanelsChanged` — including when
 // an async OCR / describe result lands.
 
+import BlazeMacFfi
 import SwiftUI
 
 /// Measures the content's natural height so the panel fits its content up to the window's
