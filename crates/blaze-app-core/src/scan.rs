@@ -2371,6 +2371,24 @@ pub(crate) mod archive_video_tests {
         }
     }
 
+    /// An archive of icons or fonts of an old Mac has nothing that Blaze shows, and says so in words for somebody who
+    /// has never heard of a resource fork. The owner opened a pack of icons, read "This archive only holds parts of Mac
+    /// files that Blaze can't show.", and asked "What does this mean?" (2027-01-02).
+    #[test]
+    fn an_archive_of_old_mac_icons_says_what_it_is_in_plain_words() {
+        const FONTS: &[u8] =
+            include_bytes!("../../blaze-source/tests/fixtures/stuffit/resource-only.sit");
+        let path =
+            std::env::temp_dir().join(format!("blaze_scan_sit_fonts_{}.sit", std::process::id()));
+        std::fs::write(&path, FONTS).unwrap();
+        let Err(why) = open_archive(&path, None) else {
+            panic!("there's nothing in it to show")
+        };
+        let said = why.user_message();
+        assert_eq!(said, "Blaze can't show these files. They're in a format that only old Macs used, such as icons or fonts.");
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// A picture that somebody mailed, as BinHex: one file with the Mac type `GIFf` and no ending. From the `.hqx` to
     /// the picture's own pixels, it's found, called what it is, and decoded.
     #[test]

@@ -28,9 +28,14 @@ use blaze_sit::{Archive, Fork, Limits, Why};
 
 use crate::{out_of_range, ItemSource, OpenError, OpenProgress};
 
-/// What an archive says that has nothing but resource forks: fonts, programs, sounds of the old system.
+/// What an archive says that has nothing but resource forks: fonts, icons, programs, sounds of the old system. In words
+/// for somebody who has never heard of a resource fork (the owner, 2027-01-02, of a pack of icons: "What does this mean?").
 pub const ONLY_RESOURCES: &str =
-    "This archive only holds parts of Mac files that Blaze can't show.";
+    "Blaze can't show these files. They're in a format that only old Macs used, such as icons or fonts.";
+
+/// The same of one file that was inside BinHex.
+pub const ONLY_A_RESOURCE: &str =
+    "Blaze can't show this file. It's in a format that only old Macs used, such as an icon or a font.";
 
 /// The most that a BinHex file may hold when somebody only wants to know what's in it.
 pub(crate) const TO_LIST: u64 = 256 << 20;
@@ -185,7 +190,7 @@ impl SitSource {
                 Err(blaze_sit::Error::NotStuffIt)
                     if inside.data.is_empty() && inside.resource_length > 0 =>
                 {
-                    return Err(OpenError::Unsupported(ONLY_RESOURCES.into()))
+                    return Err(OpenError::Unsupported(ONLY_A_RESOURCE.into()))
                 }
                 Err(blaze_sit::Error::NotStuffIt) => {
                     lone = Some((lone_name(&inside.name), inside.kind));
@@ -983,11 +988,20 @@ mod tests {
         );
     }
 
-    /// One file inside BinHex that has nothing but a resource fork says what an archive of such files says.
+    /// One file inside BinHex that has nothing but a resource fork says what an archive of such files says, of one file.
     #[test]
     fn a_resource_fork_alone_inside_binhex_says_so() {
         let (_folder, sound) = opened("Chimes.hqx", ONLY_A_RESOURCE_FORK_IN_BINHEX.as_bytes());
-        assert!(matches!(sound, Err(OpenError::Unsupported(why)) if why == ONLY_RESOURCES));
+        assert!(matches!(sound, Err(OpenError::Unsupported(why)) if why == ONLY_A_RESOURCE));
+        // The words themselves, so that nobody changes them by the way: they're the owner's.
+        assert_eq!(
+            ONLY_RESOURCES,
+            "Blaze can't show these files. They're in a format that only old Macs used, such as icons or fonts."
+        );
+        assert_eq!(
+            ONLY_A_RESOURCE,
+            "Blaze can't show this file. It's in a format that only old Macs used, such as an icon or a font."
+        );
     }
 
     /// An opening that somebody has called off reads nothing more: on a slow share a listing is many small reads.
