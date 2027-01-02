@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// NSAlert sheets (native buttons + Return/Esc for free); About is the standard NSApp
 /// panel; Settings is its own window — none of those ride through here.
 enum SheetKind: String, Identifiable {
-    case password, ask, page, date, album, albumName, loading, scanning, fileName
+    case password, ask, page, date, album, albumName, loading, scanning, fileName, server
     var id: String { rawValue }
 }
 
@@ -40,6 +40,7 @@ final class CoreModel {
             self?.kick()
             self?.drainEffects()
         }
+        browse.connectToServer = { [weak self] in self?.connectToServer($0) }
         browse.willShow = { [weak self] shown in
             // From before it comes until after it has gone, only the canvas's left edge moves.
             if shown { self?.canvasView?.staysAtTheRight = true }
@@ -58,6 +59,7 @@ final class CoreModel {
     /// The presented sheet, driven by ShowDialog/CloseDialog. Set programmatically here;
     /// a *user* dismissal goes through `userDismissedSheet()` (→ `dialog_dismissed`).
     private(set) var activeSheet: SheetKind?
+    @ObservationIgnored private(set) lazy var server = ServerConnector()
     private(set) var pageCount = 0
     /// The deck a page or a date was asked for.
     private var pageDeck: UInt64 = 0
@@ -1582,7 +1584,22 @@ final class CoreModel {
     nonisolated static let configureSlots = "configure_slots"
     var settingsTab = SettingsTab.general
 
+    /// Connect to Server (task #432), from the Go menu, the sidebar or an address that was typed into Browse's bar, which connects at once.
+    func connectToServer(_ address: String) {
+        guard !isAsking else { return }
+        server.goes = { [weak self] folder in
+            guard let self else { return }
+            if !browse.on { browse.toggle() }
+            browse.goTo(folder)
+        }
+        server.closed = { [weak self] in if self?.activeSheet == .server { self?.activeSheet = nil } }
+        server.show(address)
+        activeSheet = .server
+        if !address.isEmpty { server.connect() }
+    }
+
     private func dispatchMenuAction(_ id: String) {
+        if id == "connect_server" { return connectToServer("") }
         flushExportSizeEdit()
         tellAboutNativeFullScreen()
         if id == "fullscreen" { fullscreenHintFromMouse = !inNativeFullScreen }
@@ -3323,6 +3340,8 @@ final class CoreModel {
     /// binding wrote nil). The core cancels any matching in-flight op and closes.
     func userDismissedSheet() {
         log("userDismissedSheet")
+        // The core knows nothing of this one.
+        if activeSheet == .server { return server.close() }
         activeSheet = nil
         core.dialog_dismissed()
         drainEffects()

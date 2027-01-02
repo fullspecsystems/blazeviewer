@@ -15,6 +15,8 @@ enum BrowseSideRow: Equatable {
     case place(BrowsePlace, pinned: Bool)
     /// Its number in the tree.
     case folder(Int)
+    /// Connect a folder on another computer (task #432).
+    case connect
 
     /// How often the rows were made. A test counts on it: a picture that arrives in the list makes none.
     @MainActor static var made = 0
@@ -31,10 +33,9 @@ enum BrowseSideRow: Equatable {
             let url = URL(fileURLWithPath: path, isDirectory: true)
             return .place(BrowsePlace(name: url.lastPathComponent, path: path, symbol: BrowsePlaces.symbol(url)), pinned: true)
         }
-        if !places.drives.isEmpty {
-            rows.append(.head("Locations"))
-            rows += places.drives.map { .place($0, pinned: false) }
-        }
+        rows.append(.head("Locations"))
+        rows += places.drives.map { .place($0, pinned: false) }
+        rows.append(.connect)
         if !tree.isEmpty { rows.append(.head("Folders")) }
         return rows + tree
     }
@@ -364,7 +365,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch row {
             case .folder(let i): model.treeRow(i).here
             case .place(let place, _): place.path == folder
-            case .head, .pins: false
+            case .head, .pins, .connect: false
             }
         }
 
@@ -376,7 +377,7 @@ struct BrowseSidebar: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             switch rows[row] {
             case .head, .pins: row == 0 ? 24 : 32
-            case .place, .folder: 26
+            case .place, .folder, .connect: 26
             }
         }
 
@@ -396,6 +397,10 @@ struct BrowseSidebar: NSViewRepresentable {
             case .place(let place, _):
                 let cell: BrowseFolderCell = made("folder")
                 cell.show(place)
+                return cell
+            case .connect:
+                let cell: BrowseFolderCell = made("folder")
+                cell.show(BrowsePlace(name: ServerConnector.title, path: "", symbol: "network"))
                 return cell
             case .folder(let i):
                 let cell: BrowseFolderCell = made("folder")
@@ -428,6 +433,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.clickTree(model.treeRow(i))
             case .place(let place, _): model.goTo(place.path)
+            case .connect: model.connectToServer("")
             case .head, .pins, nil: model.takeKeys()
             }
         }
@@ -436,7 +442,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.openTree(model.treeRow(i))
             case .place(let place, _): model.openPlace(place.path)
-            case .head, .pins, nil: break
+            case .head, .pins, .connect, nil: break
             }
         }
 
@@ -451,7 +457,7 @@ struct BrowseSidebar: NSViewRepresentable {
             let path = switch row {
             case .folder(let i): model.treeRow(i).path
             case .place(let place, _): place.path
-            case .head, .pins: ""
+            case .head, .pins, .connect: ""
             }
             return path.isEmpty ? nil : path
         }

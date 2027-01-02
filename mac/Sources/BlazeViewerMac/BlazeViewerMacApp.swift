@@ -835,6 +835,7 @@ struct ContentView: View {
                 case .loading: LoadingSheetView(model: model)
                 case .scanning: ScanningSheetView(model: model)
                 case .fileName: FileNameSheetView(model: model)
+                case .server: ConnectToServerView(connector: model.server)
                 }
             }
     }

@@ -3379,13 +3379,13 @@
             "id": 1,
             "title": "Mac: Connect to Server",
             "description": "A row at the end of the sidebar's drives and a command in the Go menu. Finder's own dialog can't be opened by another app, so a small sheet takes the address and hands it to macOS (NetFSMountURLAsync, or opening the smb:// address), which asks for the name and password itself. Command-K is Check in Blaze, so the command gets no key or another one. Mock-up first.",
-            "status": "pending"
+            "status": "review"
           },
           {
             "id": 2,
             "title": "smb:// typed into the address bar",
             "description": "Go to Folder takes smb://server/share as well and connects it. On Windows \\\\server\\share works as a path; try it.",
-            "status": "pending"
+            "status": "review"
           },
           {
             "id": 3,
@@ -3397,10 +3397,10 @@
             "id": 4,
             "title": "Servers nearby",
             "description": "Finder's Network folder lists them by Bonjour. macOS asks for permission to use the local network for that, so nothing is searched until somebody opens it. Comes last of the four.",
-            "status": "pending"
+            "status": "review"
           }
         ],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page. Recommended: one row, \"Connect to Server…\" (\"Map Network Drive…\" on Windows), and the servers nearby in its sheet, not as a place of their own. A pinned share keeps its server and share until it's unpinned, never a user name. To be tried before it's promised: Linux, and a mapped Windows drive that's away."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page. Recommended: one row, \"Connect to Server…\" (\"Map Network Drive…\" on Windows), and the servers nearby in its sheet, not as a place of their own. A pinned share keeps its server and share until it's unpinned, never a user name. To be tried before it's promised: Linux, and a mapped Windows drive that's away.\n **2027-01-02, Mac half built:** `ConnectToServer.swift` with `network_place.rs`: the row, the Go menu, an address in Browse's bar, and the servers nearby. Tried in the macOS 27 test Mac against a made-up Samba share: macOS's first question, Blaze's Cancel, a share that's connected already (the sheet closes and Browse goes in), and macOS's question about the local network. Not tried: a name and password typed into macOS's own window, and a list with real servers, as both need a person. Cancel doesn't take macOS's first question away, and an answer to it afterwards is ignored. Left: Windows and Linux (Armin), and a pinned share that's away, in the core for all three."
       },
       {
         "id": 433,
@@ -3778,6 +3778,16 @@
         "dependencies": [
           461
         ],
+        "subtasks": []
+      },
+      {
+        "id": 470,
+        "title": "Transcripts: say when the language can't be told",
+        "description": "The owner's finding of 2027-01-02: a Russian film got a transcript of English nonsense on the Mac. macOS doesn't know Russian, so its engine hears English words in it. Wanted for 0.13 only if it's easy, and it isn't quite: below a sureness of 0.8 and without a tag or a choice, Blaze would say \"Blaze can't tell which language this is\" and offer the menu. But the language is decided on the first 30 seconds, and a song or a film that begins with music is unsure there as well, and gets a good transcript today. So it needs real recordings to measure first: speech in languages that the engine knows, in others, and music, with how sure it is of each, on the first piece and on later ones.",
+        "details": "",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
         "subtasks": []
       }
     ],

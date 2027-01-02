@@ -6490,6 +6490,18 @@ fn session_audio_seek(ptr: usize, secs: f64) -> f64 {
 }
 
 /// The speeds on offer, slowest first (task #201).
+fn server_place(text: &str) -> String {
+    blaze_app_core::network_place::json(text)
+}
+
+fn is_server_address(text: &str) -> bool {
+    blaze_app_core::network_place::is_address(text)
+}
+
+fn server_refused(status: i32, text: &str) -> String {
+    blaze_app_core::network_place::refused_by_macos(status, text)
+}
+
 fn playback_speeds() -> Vec<f32> {
     blaze_app_core::playback_speed::SPEEDS.to_vec()
 }
@@ -8012,6 +8024,10 @@ mod ffi {
         fn playback_speed(&self) -> f32;
         fn set_playback_speed(&mut self, speed: f32);
         fn playback_speeds() -> Vec<f32>;
+        // Connect to Server: what an address says, as JSON, whether a text in Browse's bar is one, and what to say when macOS hasn't connected to it.
+        fn server_place(text: &str) -> String;
+        fn is_server_address(text: &str) -> bool;
+        fn server_refused(status: i32, text: &str) -> String;
         fn playback_speed_label(speed: f32) -> String;
         fn media_name(media: u8) -> String;
         // The key a press counts as for the shortcuts (task #343), without a core: the Shortcuts editor.

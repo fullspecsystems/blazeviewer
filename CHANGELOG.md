@@ -9,6 +9,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- **Connect to Server**, on the Mac. The last row of Locations in the file browser's sidebar and the Go menu connect a folder on another
+  computer. You can type its address, such as smb://server/share, there or into the address bar, or look for servers nearby. macOS asks for
+  the name and password. Blaze never sees them, and keeps no list of servers.
 - **Text files.** Blaze opens documents, program code, logs and data, as fast as it opens photos. Even a log of many
   gigabytes is there at once. Code has colors for more than 200 languages, in a light and a dark theme, on the same
   background as your photos. You can select and copy, but not edit. Settings has a Text tab for the font, its size, line

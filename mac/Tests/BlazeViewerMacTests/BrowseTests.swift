@@ -460,12 +460,14 @@ final class BrowseTests: XCTestCase {
                 case .head(let title): "[\(title)]"
                 case .pins: "[Pinned]"
                 case .place(let place, let pinned): place.name + (pinned ? "*" : "")
+                case .connect: "[Connect]"
                 case .folder(let i): "/" + self.browse.treeRow(i).name
                 }
             }
         }
         let marked = { table.selectedRowIndexes.map { said()[$0] } }
-        XCTAssertEqual(Array(said().prefix(7)), ["[Favorites]", "Rome", "Pictures", "[Pinned]", "[Locations]", "Macintosh HD", "[Folders]"])
+        XCTAssertEqual(
+            Array(said().prefix(8)), ["[Favorites]", "Rome", "Pictures", "[Pinned]", "[Locations]", "Macintosh HD", "[Connect]", "[Folders]"])
         XCTAssertEqual(marked(), ["/Iceland"])
 
         // A pin, and another one before it.
@@ -479,8 +481,8 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(side.pinPlace(0), 0)
         XCTAssertEqual(side.pinPlace(5), 1)
         XCTAssertEqual(side.pinPlace(6), 2)
-        XCTAssertEqual(side.pinPlace(8), 2)
-        XCTAssertNil(side.pinPlace(9), "a drag that ends where it began")
+        XCTAssertEqual(side.pinPlace(9), 2)
+        XCTAssertNil(side.pinPlace(10), "a drag that ends where it began")
 
         // A favorite is listed with a click, and the viewer hears of it with a double-click.
         browse.goTo(root.appending(path: "Rome").path)
@@ -1684,7 +1686,7 @@ final class BrowseTests: XCTestCase {
                 return switch side.rows[i] {
                 case .folder(let n): "tree: " + browse.treeRow(n).name
                 case .place(let place, _): "place: " + place.name
-                case .head, .pins: "a heading"
+                case .head, .pins, .connect: "a heading"
                 }
             }
         }

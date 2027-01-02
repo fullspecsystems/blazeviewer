@@ -198,6 +198,8 @@ final class BrowseModel {
     private(set) var steps: [BrowseStep] = []
     @ObservationIgnored private var stepsOf: (version: UInt64, folder: String, title: String)?
     private(set) var address = BrowseAddressState()
+    /// The sheet for a folder on another computer, with this address in it or empty.
+    @ObservationIgnored var connectToServer: (String) -> Void = { _ in }
     /// The tooltip of Go to Viewed, the button beside View Folder that leads to what's in the viewer (`showCurrent`). "": Browse is there, and there's no button.
     private(set) var viewedTip = ""
     /// And of View Folder.
@@ -757,7 +759,15 @@ final class BrowseModel {
         self.do { text = core.browse_address_complete().toString() }
         return text.isEmpty ? nil : text
     }
-    func addressGo() { self.do { core.browse_address_go() } }
+    func addressGo() {
+        // A server's address isn't a path: the sheet connects to it, and Browse goes there afterwards.
+        if is_server_address(address.text) {
+            let text = address.text
+            closeAddress()
+            return connectToServer(text)
+        }
+        self.do { core.browse_address_go() }
+    }
     func addressPick(_ i: Int) { self.do { core.browse_address_pick(UInt(i)) } }
 
     // MARK: The checked files
