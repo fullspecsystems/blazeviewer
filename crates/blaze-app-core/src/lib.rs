@@ -203,6 +203,8 @@ pub mod timing;
 // The shared media-track formatter (task #98): one place a track turns into the line
 // a human reads — Details now, the #99 picker later.
 #[cfg(test)]
+mod old_formats_attack_tests;
+#[cfg(test)]
 mod test_memory;
 pub mod tracks;
 pub mod undo;
