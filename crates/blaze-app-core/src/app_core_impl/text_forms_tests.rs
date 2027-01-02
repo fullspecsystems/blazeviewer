@@ -78,13 +78,15 @@ fn markdown_opens_as_a_page() {
     // An arrow moves it for as long as it's down, and the host asks how far.
     b.key(BlazeKey::ArrowUp);
     assert!(b.core.page_glides() && b.core.take_page_moves().is_empty());
-    assert!(b.core.page_glide(Instant::now()) < 0.0);
+    let first = b.core.page_glide(Instant::now());
+    assert!(first < 0.0);
     b.core.handle(CoreEvent::KeyUp {
         key: BlazeKey::ArrowUp,
     });
     let later = |n: u64| Instant::now() + std::time::Duration::from_millis(20 * n);
     let rest: f32 = (1..30).map(|n| b.core.page_glide(later(n))).sum();
-    assert!(rest < -2.0 && !b.core.page_glides(), "{rest}");
+    // Three lines in all, however long this computer has taken in between.
+    assert!((first + rest + 3.0).abs() < 0.01 && !b.core.page_glides());
     // Somebody who wants less motion has the jump.
     b.core.set_reduce_motion(true);
     b.key(BlazeKey::ArrowUp);
