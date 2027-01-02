@@ -2,7 +2,7 @@
 //! have one fork and no types. Of the files on the old public collections that are called plain `.sit`, nearly all are
 //! inside it.
 
-use crate::classic;
+use crate::{classic, five};
 
 /// A MacBinary file begins with a header of this many bytes, and its data fork comes right after.
 pub(crate) const HEADER: u64 = 128;
@@ -16,7 +16,11 @@ pub(crate) const HEADER: u64 = 128;
 pub(crate) fn in_macbinary(head: &[u8], length: u64) -> Option<u64> {
     let at = HEADER as usize;
     // An archive that begins at the file's start is that, whatever is 128 bytes into it.
-    if classic::begins(head) || !classic::begins(head.get(at..)?) {
+    let inside = head.get(at..)?;
+    if classic::begins(head)
+        || five::begins(head)
+        || !(classic::begins(inside) || five::begins(inside))
+    {
         return None;
     }
     let said = u64::from(u32::from_be_bytes([head[83], head[84], head[85], head[86]]));

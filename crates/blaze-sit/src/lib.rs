@@ -8,10 +8,10 @@
 //! file ──list──▶ Archive (its entries, nothing unpacked) ──read one fork──▶ bytes
 //! ```
 //!
-//! What's read so far: the classic container (StuffIt 1.5 to 4.5), by itself or inside MacBinary, with forks that are
-//! stored or run-length packed. An archive inside BinHex is unwrapped first ([`from_binhex`]), into memory, as BinHex
-//! has no way to its middle. An entry that's locked, or packed in a way this doesn't read yet, is listed all the same,
-//! and says in one sentence why it can't be shown ([`Why`]).
+//! What's read so far: the classic container (StuffIt 1.5 to 4.5) and StuffIt 5's, each by itself or inside MacBinary,
+//! with forks that are stored or packed by method 1, 2, 3 or 13. An archive inside BinHex is unwrapped first
+//! ([`from_binhex`]), into memory, as BinHex has no way to its middle. An entry that's locked, or packed in a way this
+//! doesn't read yet, is listed all the same, and says in one sentence why it can't be shown ([`Why`]).
 //!
 //! Pure: it opens no file itself and has no unsafe code. Every archive is a stranger's. Listing reads headers and steps
 //! over the rest, so it costs the same for an archive of a megabyte as for one of a gigabyte. Nothing is allocated by a
@@ -24,6 +24,7 @@ mod binhex;
 mod bits;
 mod classic;
 mod crc;
+mod five;
 mod huffman;
 mod lz_huffman;
 mod tables13;
@@ -32,6 +33,8 @@ mod wrap;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests5;
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -188,8 +191,6 @@ impl std::fmt::Display for Why {
 pub enum Error {
     /// It doesn't begin as a StuffIt archive does, by itself or inside MacBinary.
     NotStuffIt,
-    /// StuffIt 5's container, which isn't read yet.
-    StuffIt5,
     /// StuffIt X, another format under the same name, which this doesn't read.
     StuffItX,
     /// An archive of Compact Pro, the other packer of the early 1990s. Most old files called `.sea` are its.
@@ -204,7 +205,6 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::NotStuffIt => write!(f, "This isn't a StuffIt archive."),
-            Error::StuffIt5 => write!(f, "This is a StuffIt 5 archive, which Blaze doesn't read yet."),
             Error::StuffItX => write!(f, "This is a StuffIt X archive. Blaze reads the older StuffIt archives, not this kind."),
             Error::CompactPro => write!(f, "This is a Compact Pro archive, which Blaze doesn't read."),
             Error::DiskDoubler => write!(f, "This is a DiskDoubler archive, which Blaze doesn't read."),
@@ -251,6 +251,11 @@ pub fn list<R: Read + Seek>(file: &mut R, limits: &Limits) -> Result<Archive, Er
         None => (0, length, false),
     };
     let begins = &head[start as usize..];
+    if five::begins(begins) {
+        let mut archive = five::list(file, start, window, limits).map_err(io)?;
+        archive.in_macbinary = in_macbinary;
+        return Ok(archive);
+    }
     if !classic::begins(begins) {
         // What else it is, for a sentence that says so. A MacBinary header, if that's what the first bytes are, names the
         // file's type and the program that made it.
@@ -274,9 +279,6 @@ pub fn list<R: Read + Seek>(file: &mut R, limits: &Limits) -> Result<Archive, Er
 /// creator where a wrapper gave them, `begins` its first bytes and `length` how long it is.
 fn something_else(kind: [u8; 8], begins: &[u8], length: u64) -> Option<Error> {
     match begins {
-        [b'S', b't', b'u', b'f', b'f', b'I', b't', b' ', b'(', b'c', b')', ..] => {
-            return Some(Error::StuffIt5)
-        }
         [b'S', b't', b'u', b'f', b'f', b'I', b't', b'!' | b'?', ..] => {
             return Some(Error::StuffItX)
         }

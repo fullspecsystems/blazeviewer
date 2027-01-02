@@ -1,4 +1,4 @@
-//! Fuzz StuffIt (task #423): an archive's first bytes and anything after them, by itself or inside MacBinary, and BinHex
+//! Fuzz StuffIt (task #423): an archive's first bytes, the older container's or StuffIt 5's, and anything after them, by itself or inside MacBinary, and BinHex
 //! letters of any kind. Listing has to end, every fork it lists has to be read to an end, and what comes out is never longer than the limit or than the header
 //! said. Nothing may panic.
 #![no_main]
@@ -27,10 +27,20 @@ fuzz_target!(|data: &[u8]| {
         }
         return;
     }
-    // The archive's own first bytes, so that every header after them is reached at once.
-    let mut archive = b"SIT!\0\x01\0\0\0\0rLau".to_vec();
-    archive.push(1 + (first & 1));
-    archive.extend([0u8; 7]);
+    // The archive's own first bytes, so that every header after them is reached at once: the classic container's, or
+    // StuffIt 5's with its first entry right after them.
+    let mut archive = Vec::new();
+    if first & 8 != 0 {
+        archive.extend(b"StuffIt (c)1997-2001 Aladdin Systems, Inc., http://www.aladdinsys.com/StuffIt/\r\n");
+        archive.extend([0x1A, 0, 5, 0]);
+        archive.extend((100 + rest.len() as u32).to_be_bytes());
+        archive.extend(100u32.to_be_bytes());
+        archive.extend([0, 1, 0, 0, 0, 100, 0, 0]);
+    } else {
+        archive.extend(b"SIT!\0\x01\0\0\0\0rLau");
+        archive.push(1 + (first & 1));
+        archive.extend([0u8; 7]);
+    }
     archive.extend(rest);
     let mut file = Vec::new();
     if first & 2 != 0 {

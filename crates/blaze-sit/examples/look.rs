@@ -40,6 +40,13 @@ fn main() {
                         inside.data.len(),
                         inside.whole
                     );
+                    if let Some(to) = std::env::var_os("SIT_UNWRAP_TO") {
+                        // For looking at an archive's own bytes: what was inside BinHex, as a file in that folder.
+                        let _ = std::fs::write(
+                            std::path::Path::new(&to).join(format!("{name}.data")),
+                            &inside.data,
+                        );
+                    }
                     unwrapped = Some(inside.clone());
                     std::io::Cursor::new(inside.data)
                 }

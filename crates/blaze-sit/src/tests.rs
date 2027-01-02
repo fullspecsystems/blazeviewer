@@ -142,7 +142,7 @@ impl Sit {
 }
 
 /// A file inside MacBinary II: the header with its sum, and the data fork filled up to a whole 128 bytes.
-fn in_macbinary(name: &[u8], data: &[u8]) -> Vec<u8> {
+pub(crate) fn in_macbinary(name: &[u8], data: &[u8]) -> Vec<u8> {
     let mut file = vec![0, name.len() as u8];
     file.extend(name);
     file.resize(65, 0);
@@ -603,7 +603,9 @@ fn other_things_arent_classic_archives() {
     let open = |bytes: &[u8]| list(&mut Cursor::new(bytes), &Limits::default());
     let five =
         b"StuffIt (c)1997-1998 Aladdin Systems, Inc., http://www.aladdinsys.com/StuffIt/\r\n";
-    assert_eq!(open(five), Err(Error::StuffIt5));
+    // StuffIt 5 is read (`tests5`). Its first line alone is an archive that ended before it began.
+    let begun = open(five).unwrap();
+    assert!(begun.cut_short && begun.entries.is_empty() && begun.version == 5);
     assert_eq!(
         open(b"StuffIt!\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0").unwrap_err(),
         Error::StuffItX
