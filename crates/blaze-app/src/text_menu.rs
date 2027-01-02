@@ -73,6 +73,8 @@ pub struct State {
     /// `None`: there's only the source.
     pub source: Option<bool>,
     pub browser: bool,
+    /// Describe is about its words ([`AppCore::sums_up_a_text`]).
+    pub sums_up: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +112,7 @@ impl State {
         encoding: Some((Encoding::Utf8, false)),
         source: None,
         browser: false,
+        sums_up: true,
     };
 
     /// `None`: no text is on the screen, and no picture of one.
@@ -125,6 +128,7 @@ impl State {
             encoding: core.text_encoding(),
             source: core.text_shows_source(),
             browser: core.text_for_a_browser().is_some(),
+            sums_up: core.sums_up_a_text(),
         })
     }
 

@@ -8627,6 +8627,7 @@ mod ffi {
         fn waveform_view(&self) -> WaveformViewFfi;
         // The text view (task #173). `text_take` keeps what's to be drawn until the next one, for the calls that ask for its lines.
         fn text_presented(&self) -> bool;
+        fn sums_up_a_text(&self) -> bool;
         fn text_seq(&self) -> u64;
         fn text_number(&self) -> u64;
         fn text_resize(&mut self, lines: f32, columns: u32);

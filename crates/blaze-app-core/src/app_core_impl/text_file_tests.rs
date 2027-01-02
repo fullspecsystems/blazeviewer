@@ -899,7 +899,7 @@ impl crate::describe::HostDescriber for Reader {
         _: u32,
     ) -> Result<String, crate::describe::DescribeError> {
         let crate::describe::About::Text(text) = about else {
-            panic!("a text is no picture");
+            return Ok("A drawing.".into());
         };
         self.asked
             .lock()
@@ -983,6 +983,20 @@ fn a_text_is_summarized_when_somebody_asks() {
         DescribeBody::Error(crate::summary::TOO_SHORT.into())
     );
     assert_eq!(asked().len(), 2);
+}
+
+/// An `.nfo` with colour codes is a picture, and described as one.
+#[test]
+fn a_drawn_text_is_described_as_a_picture() {
+    use crate::panels::{DescribeBody, DescribePanel};
+    let art = "\u{1b}[1;31mCONDO LANE\u{1b}[0m and some more words\r\n".repeat(30);
+    let (mut b, reader) = with_reader(&[("a.nfo", &art)]);
+    b.settle();
+    b.core.dispatch_action(Action::DescribeImage);
+    let panel = until_said(&mut b);
+    assert_eq!(panel.body, DescribeBody::Ready("A drawing.".into()));
+    assert!(panel.asks && panel.title == DescribePanel::TITLE);
+    assert!(reader.asked.lock().unwrap().is_empty());
 }
 
 /// A text can hold passwords and keys. The switch that describes each photo by itself doesn't count for it, and nobody can ask anything else about it.

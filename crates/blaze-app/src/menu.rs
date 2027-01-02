@@ -1494,7 +1494,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &PredefinedMenuItem::separator(),
         &item(
             ids::DESCRIBE,
-            &labeled(keymap, "Describe Image", Action::DescribeImage),
+            &labeled(keymap, "Describe Image or Text", Action::DescribeImage),
         ),
         &item(
             ids::ASK_IMAGE,
@@ -2069,7 +2069,7 @@ pub fn menu_bar_spec(
                 sep(),
                 item(
                     MenuAction::DescribeImage,
-                    &l("Describe Image", Action::DescribeImage),
+                    &l("Describe Image or Text", Action::DescribeImage),
                     true,
                 ),
                 item(
@@ -2760,12 +2760,18 @@ pub fn build_context_menu(
     // for the images that have any. This menu is for commands that apply to any
     // photo. Both remain in the Edit menu and are bindable in Settings.
     // AI image description (task #44).
-    if photo {
+    if !text.is_some_and(|t| t.sums_up) {
         let _ = menu.append_items(&[
             &sep(),
             &item(ids::DESCRIBE, "Describe Image"),
             &item(ids::ASK_IMAGE, "Ask About Image…"),
             &item(ids::COPY_DESCRIPTION, "Copy AI Description"),
+        ]);
+    } else {
+        let _ = menu.append_items(&[
+            &sep(),
+            &item(ids::DESCRIBE, "Summarize Text"),
+            &item(ids::COPY_DESCRIPTION, "Copy AI Summary"),
         ]);
     }
     // File group: Export (task #89 — any still, archive entries included), then Reveal.

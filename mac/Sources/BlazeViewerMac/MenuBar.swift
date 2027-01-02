@@ -881,7 +881,7 @@ final class MenuBar: NSObject {
             // AI image description (task #44). Keys (D / ⇧D) live in the core keymap, so no
             // ⌘-accelerator here; these are for discoverability.
             .separator(),
-            item("describe", "Describe Image"),
+            item("describe", "Describe Image or Text"),
             item("ask_image", "Ask About Image…"),
             item("copy_description", "Copy AI Description"),
         ]))

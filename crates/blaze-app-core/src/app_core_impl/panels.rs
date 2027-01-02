@@ -933,11 +933,16 @@ impl AppCore {
 
     /// Why nothing can be said about it. A text has words, and a summary is about those.
     pub(super) fn nothing_to_describe(&self) -> Option<String> {
-        let text = self.displayed_item.is_some_and(|i| self.item_is_text(i));
-        match text && !self.current_nothing_to_show() {
+        match self.sums_up_a_text() && !self.current_nothing_to_show() {
             true => None,
             false => self.no_picture(),
         }
+    }
+
+    /// Whether Describe is about the words of a text, and not about a picture. A drawing is one, also while its source is on the screen, and so is an `.nfo`
+    /// with colour codes.
+    pub fn sums_up_a_text(&self) -> bool {
+        self.displayed_item.is_some_and(|i| self.item_is_text(i))
     }
 
     /// Ask is about pictures. Says so for a text, and whether it's one.

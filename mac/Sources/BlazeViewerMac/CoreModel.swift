@@ -2738,11 +2738,12 @@ final class CoreModel {
         if !library { add("copy_path", "Copy File Path") }
         add("copy_image_details", text ? "Copy Details" : "Copy Image Details")
         if !text { add("copy_text", "Copy Text from Image") }
-        if !library, !text {
+        if !library {
             menu.addItem(.separator())
-            add("describe", "Describe Image")
-            add("ask_image", "Ask About Image…")
-            add("copy_description", "Copy AI Description")
+            let words = core.sums_up_a_text()
+            add("describe", words ? "Summarize Text" : "Describe Image")
+            if !words { add("ask_image", "Ask About Image…") }
+            add("copy_description", words ? "Copy AI Summary" : "Copy AI Description")
         }
         // File group: export (task #89 — any still, incl. archive entries) and the on-disk
         // file's own actions. The separator only when the group has a row.

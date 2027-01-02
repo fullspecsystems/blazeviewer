@@ -609,7 +609,7 @@ impl Action {
             Action::CopyGenerationData => "Copy generation data",
             Action::ShowImageText => "Show text in image",
             Action::ShowTranscript => "Transcript",
-            Action::DescribeImage => "Describe image",
+            Action::DescribeImage => "Describe image or text",
             Action::AskImage => "Ask about image",
             Action::CopyDescription => "Copy AI description",
             // The platform-idiomatic name (Finder, File Explorer, or the file manager of a Linux desktop) —

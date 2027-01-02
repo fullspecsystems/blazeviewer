@@ -536,7 +536,8 @@ struct SettingsView: View {
                         .fill(Color(nsColor: .textBackgroundColor))
                 )
                 Text("Leave blank to use the prompt for the selected response length. "
-                    + "Custom prompts can use {filename} {folder} {datetime} {camera} {location} {context}")
+                    + "Custom prompts can use {filename} {folder} {datetime} {camera} {location} {context}. "
+                    + "Summaries of text files don't use this prompt.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -545,8 +546,9 @@ struct SettingsView: View {
                     + "keep it local (this Mac or your own network) and one you trust. With "
                     + "auto-describe on, each image is sent automatically. Unless you write "
                     + "your own prompt, the names of the file and its folder, the date, the "
-                    + "camera and the location go with it. Online services may keep all of "
-                    + "this and use it to train.")
+                    + "camera and the location go with it. A text file is sent only when you "
+                    + "ask for its summary, with its name, and no more than its first 4,000 "
+                    + "letters. Online services may keep all of this and use it to train.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

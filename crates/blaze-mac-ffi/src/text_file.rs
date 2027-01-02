@@ -111,6 +111,10 @@ impl AppCoreHandle {
         self.core.text_presented()
     }
 
+    pub(crate) fn sums_up_a_text(&self) -> bool {
+        self.core.sums_up_a_text()
+    }
+
     pub(crate) fn text_seq(&self) -> u64 {
         self.core.text_seq()
     }

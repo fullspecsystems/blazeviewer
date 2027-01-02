@@ -24,6 +24,9 @@ with any pre-release suffix carried only by the tag.
 - **See the source of an SVG or an OpenSCAD file.** A switch at the top goes between Preview and Source, for Markdown,
   formatted files and ANSI art in .nfo files, too. Over a picture, it only shows while the pointer is near. Option-Command-U or
   Ctrl+U does the same.
+- **What does this file say?** Press D on a text file for a short summary by the same AI model that describes photos. It's only
+  made when you ask, even if photos are described automatically, and nothing of it is saved. For a long file it's about the
+  beginning.
 - **Captions.** When a picture has a text file with the same name, such as 0001.txt beside 0001.png, the Text tab shows
   it above the text found in the picture.
 - **FILE_ID.DIZ.** The card of an old ZIP shows the small picture made of text that came in it.
