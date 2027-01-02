@@ -98,6 +98,8 @@ pub mod export;
 pub mod export_panel;
 pub mod export_preview;
 pub mod export_worker;
+// What's known of a file that Blaze doesn't show (task #452): its kind in words, a few facts and its own small picture.
+pub mod file_facts;
 pub mod file_preview;
 mod folder_list;
 pub mod folder_tree;

@@ -17,13 +17,13 @@ use blaze_decode::{decode_named_bytes, FitBox};
 const LONGEST: Duration = Duration::from_secs(2);
 const MOST: usize = 400 << 20;
 
-fn mb(bytes: usize) -> f64 {
+pub(crate) fn mb(bytes: usize) -> f64 {
     bytes as f64 / (1 << 20) as f64
 }
 
 /// Runs `f`, says what it took, and holds it to the limits. Every attack is measured to its end first, so that one run
 /// shows all of them: what went over is said when the test ends ([`Over`]).
-fn measure<T>(over: &mut Over, what: &str, size: usize, f: impl FnOnce() -> T) -> T {
+pub(crate) fn measure<T>(over: &mut Over, what: &str, size: usize, f: impl FnOnce() -> T) -> T {
     let before = crate::test_memory::begins();
     let begun = Instant::now();
     let out = f();
@@ -45,10 +45,10 @@ fn measure<T>(over: &mut Over, what: &str, size: usize, f: impl FnOnce() -> T) -
 
 /// What went over the limits in one test.
 #[derive(Default)]
-struct Over(Vec<String>);
+pub(crate) struct Over(Vec<String>);
 
 impl Over {
-    fn none(self) {
+    pub(crate) fn none(self) {
         assert!(
             self.0.is_empty(),
             "over the limits:\n  {}",
