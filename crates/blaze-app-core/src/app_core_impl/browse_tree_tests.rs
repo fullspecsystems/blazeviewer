@@ -346,20 +346,11 @@ fn a_tree_that_gets_no_thread_says_that_it_waits() {
     let stop = Arc::new(std::sync::Mutex::new(stop));
     for _ in 0..crate::readers::Readers::IN_ONE_PLACE {
         let stop = Arc::clone(&stop);
-        // A thread that has just read something may not be free yet.
-        let end = Instant::now() + Duration::from_secs(10);
-        loop {
-            let place = crate::readers::Place::to_list(&root.join("home"));
-            let stop = Arc::clone(&stop);
-            let begun = core.tree_readers.run_now(place, move || {
-                let _ = stop.lock().unwrap().recv();
-            });
-            if begun {
-                break;
-            }
-            assert!(Instant::now() < end, "no thread gets free");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        let place = crate::readers::Place::to_list(&root.join("home"));
+        let begun = core.tree_readers.run_now(place, move || {
+            let _ = stop.lock().unwrap().recv();
+        });
+        assert!(begun);
     }
     core.tick();
     assert_eq!(drawn(&core), ["home"]);

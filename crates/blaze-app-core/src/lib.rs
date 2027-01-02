@@ -64,6 +64,7 @@ pub mod audio;
 pub mod audio_session;
 pub mod background;
 pub mod batch;
+pub mod book;
 pub mod browse;
 mod browse_counts;
 pub mod browse_folder;

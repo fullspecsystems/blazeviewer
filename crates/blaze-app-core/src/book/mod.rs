@@ -1,0 +1,175 @@
+//! Ebooks (task #461): a quick look at a book, in the style of our Markdown pages. The plan is `.taskmaster/docs/ebooks-plan.md`, by Rachula.
+//!
+//! A book is a file from a stranger. Nothing in it is run or fetched, no name in it becomes a path on the disk, and every number in it is only believed up to a limit. A
+//! book that its store has locked is named as locked and never unlocked.
+
+pub mod epub;
+pub mod html;
+pub mod style;
+
+use std::collections::HashMap;
+
+/// Files of the reading order that are kept.
+pub const MOST_PARTS: usize = 10_000;
+/// Lines of the contents.
+pub const MOST_LINES: usize = 20_000;
+/// One file of the reading order, unpacked.
+pub const MOST_IN_A_PART: usize = 16 << 20;
+
+/// Why a book doesn't open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// By the store that it came from, or by a library.
+    Locked,
+    /// Something else with a book's ending.
+    NoBook,
+    Damaged,
+}
+
+/// What a book is, without its text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Book {
+    pub title: String,
+    pub author: String,
+    pub language: String,
+    /// "EPUB 3"
+    pub format: String,
+    /// By its name inside the book.
+    pub cover: Option<String>,
+    /// Each has the name of its file inside the book, in the order of reading.
+    pub parts: Vec<String>,
+    /// There are more than are kept.
+    pub more: bool,
+    pub contents: Vec<Line>,
+    /// Its pages are laid out for one size of paper, as in a comic or a children's book.
+    pub fixed: bool,
+}
+
+/// A line of the contents.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Line {
+    /// From 0 on.
+    pub level: u8,
+    pub title: String,
+    /// Which part it leads to, and to which name in there, or to its beginning. `None`: it's only a heading for those below it.
+    pub part: Option<usize>,
+    pub name: String,
+}
+
+/// What came out of a book, up to a limit.
+#[derive(Debug)]
+pub struct Got {
+    pub bytes: Vec<u8>,
+    /// There was more.
+    pub cut: bool,
+}
+
+/// The files in a book, whatever it is on the outside: a ZIP, or a folder.
+pub trait Container {
+    fn names(&self) -> Vec<String>;
+    /// `None`: it can't be read. Never more than `most` bytes, whatever the book says about its size.
+    fn read(&mut self, name: &str, most: usize) -> Option<Got>;
+}
+
+/// A word in a page that leads to another place in the book, or is a picture of it. No web address begins like that, and no host opens it by itself.
+pub const INSIDE: &str = "book:";
+
+/// Finds a file by the name that somebody has written: as it is first, and then without regard to capitals.
+#[derive(Debug, Default)]
+pub struct Names {
+    exact: HashMap<String, usize>,
+    loose: HashMap<String, usize>,
+    all: Vec<String>,
+}
+
+impl Names {
+    pub fn of(all: Vec<String>) -> Names {
+        let (mut exact, mut loose) = (HashMap::new(), HashMap::new());
+        for (n, name) in all.iter().enumerate() {
+            exact.entry(name.clone()).or_insert(n);
+            loose.entry(name.to_lowercase()).or_insert(n);
+        }
+        Names { exact, loose, all }
+    }
+
+    pub fn find(&self, name: &str) -> Option<&str> {
+        let found = self.exact.get(name);
+        let found = found.or_else(|| self.loose.get(&name.to_lowercase()))?;
+        Some(&self.all[*found])
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.all.iter().map(String::as_str)
+    }
+}
+
+/// Where a link leads that's written in the file `from`: the name of a file in the book, and the name of a place in there. `None`: out of the book.
+pub fn resolve(from: &str, link: &str) -> Option<(String, String)> {
+    let (file, place) = link.split_once('#').unwrap_or((link, ""));
+    let file = file.split('?').next().unwrap_or_default();
+    let place = crate::text_file::markdown::plain(place);
+    if file.is_empty() {
+        return Some((from.to_string(), place));
+    }
+    let file = crate::text_file::markdown::plain(file);
+    // A scheme, another computer, a drive, or something that no file in a book is called.
+    if file.contains([':', '\\', '\0']) || file.starts_with('/') {
+        return None;
+    }
+    let mut steps: Vec<&str> = from.split('/').collect();
+    steps.pop();
+    for step in file.split('/') {
+        match step {
+            "" | "." => {}
+            ".." => _ = steps.pop()?,
+            step => steps.push(step),
+        }
+    }
+    Some((steps.join("/"), place))
+}
+
+/// The text of a file: by its byte order mark, by what it says of itself, or as UTF-8. One that says UTF-8 and isn't is an old Windows text most of the time.
+pub fn decode(bytes: &[u8]) -> String {
+    use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252};
+    if let Some((encoding, mark)) = Encoding::for_bom(bytes) {
+        return encoding
+            .decode_without_bom_handling(&bytes[mark..])
+            .0
+            .into_owned();
+    }
+    // Without a mark, `<?` in two bytes each says it as well.
+    match bytes {
+        [b'<', 0, ..] => return UTF_16LE.decode_without_bom_handling(bytes).0.into_owned(),
+        [0, b'<', ..] => return UTF_16BE.decode_without_bom_handling(bytes).0.into_owned(),
+        _ => {}
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_lowercase();
+    let after = |word: &str| {
+        let rest = &head[head.find(word)? + word.len()..];
+        let rest = rest.trim_start_matches([' ', '=', '"', '\'']);
+        let end = rest
+            .find(['"', '\'', ' ', '?', '>', ';', '/'])
+            .unwrap_or(rest.len());
+        Encoding::for_label(&rest.as_bytes()[..end])
+    };
+    let says = after("encoding")
+        .or_else(|| after("charset"))
+        .unwrap_or(UTF_8);
+    // Nobody can read this in two bytes, as it was read in one until here.
+    let says = if says == UTF_16LE || says == UTF_16BE {
+        UTF_8
+    } else {
+        says
+    };
+    let (text, wrong) = says.decode_without_bom_handling(bytes);
+    match wrong && says == UTF_8 {
+        true => WINDOWS_1252
+            .decode_without_bom_handling(bytes)
+            .0
+            .into_owned(),
+        false => text.into_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

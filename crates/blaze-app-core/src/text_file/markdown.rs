@@ -159,7 +159,7 @@ pub fn leads(link: &str) -> Leads {
 }
 
 /// Without the `%20` and the like.
-fn plain(link: &str) -> String {
+pub(crate) fn plain(link: &str) -> String {
     let bytes = link.as_bytes();
     let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
     while at < bytes.len() {
@@ -174,27 +174,28 @@ fn plain(link: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Puts a page together, block by block: from Markdown here, and from a book's HTML in `book/html.rs`.
 #[derive(Default)]
-struct Maker {
-    page: Page,
+pub(crate) struct Maker {
+    pub(crate) page: Page,
     /// The block that's being written.
-    open: Option<Block>,
+    pub(crate) open: Option<Block>,
     /// The next number of each list around, or none for dots.
-    lists: Vec<Option<u64>>,
-    quotes: u8,
-    marker: String,
-    bold: u32,
-    italic: u32,
-    struck: u32,
-    links: Vec<String>,
+    pub(crate) lists: Vec<Option<u64>>,
+    pub(crate) quotes: u8,
+    pub(crate) marker: String,
+    pub(crate) bold: u32,
+    pub(crate) italic: u32,
+    pub(crate) struck: u32,
+    pub(crate) links: Vec<String>,
     picture: Option<(String, String)>,
     /// The language of the code that's being read, and the code.
     code: Option<(String, String)>,
-    cell: Option<Words>,
+    pub(crate) cell: Option<Words>,
     anchors: HashMap<String, usize>,
     /// How long all links are that the runs have got so far.
     linked: usize,
-    counts: Counts,
+    pub(crate) counts: Counts,
     /// How long the colours of its code have taken so far.
     colouring: Duration,
 }
@@ -223,7 +224,7 @@ const DEEPEST: usize = 12;
 const COLOURS_MAY_TAKE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
-struct Counts {
+pub(crate) struct Counts {
     columns: usize,
     cells: usize,
     pieces: usize,
@@ -244,6 +245,24 @@ impl Counts {
             || self.pictures_here > MOST_PICTURES_HERE
             || self.in_the_row > MOST_IN_A_ROW
             || self.in_the_table > MOST_IN_A_TABLE
+    }
+
+    /// Time for another page, where there can be several.
+    pub(crate) fn half(&self) -> bool {
+        self.runs > MOST_RUNS / 2
+            || self.cells > MOST_CELLS / 2
+            || self.pieces > MOST_PIECES / 2
+            || self.pictures > MOST_PICTURES / 2
+    }
+
+    /// No room for another picture in this paragraph.
+    pub(crate) fn crowded(&self) -> bool {
+        self.pictures_here >= MOST_PICTURES_HERE
+    }
+
+    pub(crate) fn has_table(&mut self, columns: usize, cells: usize) {
+        self.columns = self.columns.max(columns);
+        self.cells += cells;
     }
 
     fn lines(&mut self, text: &str) {
@@ -354,7 +373,7 @@ pub fn page(text: &str) -> Option<Page> {
 }
 
 impl Maker {
-    fn block(&mut self, kind: Kind) -> &mut Block {
+    pub(crate) fn block(&mut self, kind: Kind) -> &mut Block {
         self.close();
         self.counts.pieces += 1;
         self.counts.pictures_here = 0;
@@ -368,7 +387,7 @@ impl Maker {
         })
     }
 
-    fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         let Some(mut block) = self.open.take() else {
             return;
         };
@@ -395,7 +414,7 @@ impl Maker {
         }
     }
 
-    fn say(&mut self, text: &str, code: bool) {
+    pub(crate) fn say(&mut self, text: &str, code: bool) {
         if let Some((_, alt)) = &mut self.picture {
             alt.push_str(text);
             return;
@@ -415,7 +434,7 @@ impl Maker {
         self.say_all(&text[from..], code);
     }
 
-    fn say_all(&mut self, text: &str, code: bool) {
+    pub(crate) fn say_all(&mut self, text: &str, code: bool) {
         if text.is_empty() {
             return;
         }
@@ -438,7 +457,7 @@ impl Maker {
         (self.linked <= MOST_LINKED).then(|| link.clone())
     }
 
-    fn add(&mut self, run: Run) {
+    pub(crate) fn add(&mut self, run: Run) {
         if self.cell.is_some() {
             self.counts.in_the_row += run.text.len();
             self.counts.in_the_table += run.text.len();
@@ -460,6 +479,26 @@ impl Maker {
                 words.push(run);
             }
         }
+    }
+
+    /// The next block is an item of the list around it.
+    pub(crate) fn marks_item(&mut self) {
+        self.close();
+        self.marker = match self.lists.last_mut() {
+            Some(Some(n)) => {
+                *n = n.saturating_add(1);
+                format!("{}.", *n - 1)
+            }
+            _ => "•".into(),
+        };
+    }
+
+    /// A picture, and the words that stand for it.
+    pub(crate) fn shows(&mut self, link: String, alt: String) {
+        self.counts.pictures += 1;
+        self.counts.pictures_here += 1;
+        self.picture = Some((link, alt));
+        self.end(TagEnd::Image);
     }
 
     fn take(&mut self, event: Event) {
@@ -526,16 +565,7 @@ impl Maker {
                 self.close();
                 self.lists.push(first);
             }
-            Tag::Item => {
-                self.close();
-                self.marker = match self.lists.last_mut() {
-                    Some(Some(n)) => {
-                        *n += 1;
-                        format!("{}.", *n - 1)
-                    }
-                    _ => "•".into(),
-                };
-            }
+            Tag::Item => self.marks_item(),
             Tag::FootnoteDefinition(name) => {
                 self.close();
                 self.marker = format!("[{name}]");

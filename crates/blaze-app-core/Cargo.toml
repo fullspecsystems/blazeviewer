@@ -46,6 +46,11 @@ blaze-hud = { workspace = true }
 blaze-tags = { workspace = true }
 # The encodings of text files (task #173). Already in the lock (acadrust, for DWG).
 encoding_rs = "0.8"
+# Books (#461): takes HTML apart into its tags and words, without a tree. MIT.
+html5gum = "0.9.2"
+# Their package files. Already here through blaze-mesh.
+quick-xml = "0.42"
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 # Guesses an old encoding, as Firefox does for a page that names none. MIT or Apache-2.0.
 chardetng = { version = "1.0.0", default-features = false }
 unicode-width = "0.2"
