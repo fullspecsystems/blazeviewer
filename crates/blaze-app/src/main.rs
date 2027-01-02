@@ -5900,8 +5900,11 @@ impl App {
                         ]);
                         // RAR5 + comic books (#103): .cbr = RAR, .cbz = ZIP.
                         exts.extend_from_slice(&["rar", "cbr", "cbz"]);
-                        // Disc images, and a karaoke song as a drive reads it (#420, #421).
+                        // Disc images, and a karaoke song as a drive reads it (#420, #421). An old
+                        // Mac's archive inside MacBinary is a `bin` as well (#423).
                         exts.extend_from_slice(&["iso", "bin"]);
+                        // The old Macs' archives (#423): StuffIt, and BinHex around one.
+                        exts.extend_from_slice(&["sit", "sea", "hqx"]);
                         // Audio files, while audio is switched on (task #179).
                         exts.extend(blaze_app_core::audio::extensions());
                         // Documents, books and scene art (#173, #461). Code and data are under All files.
