@@ -40,6 +40,8 @@ blaze-mesh = { path = "../blaze-mesh" }
 blaze-ansi = { path = "../blaze-ansi" }
 # Apple PICT (task #457), read by a crate of our own on every system.
 blaze-pict = { path = "../blaze-pict" }
+# The text in a PICT, in the fonts the computer has (pict.rs). Already in the app, for subtitles (blaze-hud).
+cosmic-text = "0.19"
 # f32 -> f16 packing for HDR (WIC scRGB-linear) buffers handed to the GPU as
 # Rgba16Float. Already in the tree transitively.
 half = "2"

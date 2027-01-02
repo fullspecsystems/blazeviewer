@@ -994,6 +994,7 @@ dependencies = [
  "bytemuck",
  "cc",
  "chrono",
+ "cosmic-text",
  "fast_image_resize",
  "ffmpeg-next",
  "flate2",

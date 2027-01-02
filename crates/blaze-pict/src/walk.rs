@@ -4,10 +4,11 @@
 //! read as something else. Apple's table gives a length for every number a command can have, also for those it never used.
 
 use crate::bits::{unpack_bytes, unpack_words, Pixels};
-use crate::canvas::{knows_mode, Area, At, Canvas, Ink, Masks, Paint, Pattern, Rect};
+use crate::canvas::{knows_mode, Area, At, Canvas, Ink, Lettering, Masks, Paint, Pattern, Rect};
 use crate::draw::{self, Shape};
 use crate::region::{self, Region};
-use crate::{Decoded, Embedded, Error, Limits, Notes, Picture};
+use crate::words::{font_by_number, from_mac_roman};
+use crate::{Decoded, Embedded, Error, Host, Limits, Notes, Picture, Text};
 
 /// The most a picture is drawn larger than its frame says, for bitmaps that have more pixels than the frame has points. A scan of
 /// 300 to the inch in a frame of 72 has about four.
@@ -129,12 +130,24 @@ pub fn looks_like_pict(bytes: &[u8]) -> bool {
 }
 
 /// Reads a PICT and draws what can be drawn of it. `decode` is asked for each picture in another format that's in it, and may
-/// say no.
+/// say no. Text isn't drawn: for that there's [`read_with`].
 pub fn read(
     bytes: &[u8],
     limits: &Limits,
     decode: &mut dyn FnMut(&Embedded) -> Option<Decoded>,
 ) -> Result<Picture, Error> {
+    struct Pictures<'a>(&'a mut dyn FnMut(&Embedded) -> Option<Decoded>);
+    impl Host for Pictures<'_> {
+        fn picture(&mut self, embedded: &Embedded) -> Option<Decoded> {
+            (self.0)(embedded)
+        }
+    }
+    read_with(bytes, limits, &mut Pictures(decode))
+}
+
+/// Reads a PICT and draws what can be drawn of it. The host is asked for each picture in another format and for each run of
+/// text, and may say no to any.
+pub fn read_with(bytes: &[u8], limits: &Limits, host: &mut dyn Host) -> Result<Picture, Error> {
     let start = start(bytes).ok_or(Error::NotPict)?;
     let (width, height) = (start.frame.width(), start.frame.height());
     let named = |mut notes: Notes| {
@@ -143,9 +156,10 @@ pub fn read(
     };
     // Once through to see what there is to draw and how much detail it has. No picture is made for a file with nothing to draw
     // in it, whatever size its frame says.
-    let mut look = Walk::new(limits, &start, 1.0, None, decode);
+    let mut look = Walk::new(limits, &start, 1.0, None, host);
     look.run(bytes, &start);
-    if look.notes.bitmaps == 0 && look.notes.drawn_shapes == 0 && !look.hopeful {
+    let texts = look.notes.texts > 0 && look.host.draws_text();
+    if look.notes.bitmaps == 0 && look.notes.drawn_shapes == 0 && !look.hopeful && !texts {
         return Err(Error::NothingDrawn(named(look.notes)));
     }
     // A picture of nothing but bitmaps is as large as they are. With lines or text in it, it's never smaller than its frame.
@@ -170,11 +184,11 @@ pub fn read(
     }
     // Then once more to draw at that size.
     let canvas = Canvas::new(w, h, limits.max_work);
-    let mut draw = Walk::new(limits, &start, scale, Some(canvas), look.decode);
+    let mut draw = Walk::new(limits, &start, scale, Some(canvas), look.host);
     draw.run(bytes, &start);
     let notes = named(draw.notes);
     let canvas = draw.canvas.take().ok_or(Error::NotPict)?;
-    if notes.bitmaps == 0 && notes.embedded == 0 && notes.drawn_shapes == 0 {
+    if notes.bitmaps + notes.embedded + notes.drawn_shapes + notes.drawn_texts == 0 {
         return Err(Error::NothingDrawn(notes));
     }
     Ok(Picture {
@@ -204,7 +218,9 @@ struct Walk<'l, 'd> {
     /// Rows left to step over or unpack before the file has asked for too much. Rows can take no bytes at all, so the
     /// file's length doesn't count them.
     steps: u64,
-    decode: &'d mut dyn FnMut(&Embedded) -> Option<Decoded>,
+    host: &'d mut dyn Host,
+    /// How many runs of text the host has been asked for.
+    asked: u32,
     /// An embedded picture was just drawn, and what follows is what a Mac without QuickTime drew in its place: a note that
     /// QuickTime is needed, or a coarse bitmap. It's left out until the picture sets its clip again or brings the next one.
     stand_in: bool,
@@ -239,6 +255,22 @@ struct Port {
     arc: Rect,
     polygon: Vec<(i32, i32)>,
     region: Option<Region>,
+    /// The font by its number, and by its name where one is known for the number.
+    font: i16,
+    font_name: String,
+    /// The names the picture itself has given for numbers.
+    fonts: Vec<(i16, String)>,
+    /// In points. Nought is the Mac's own size, which was 12.
+    text_size: u16,
+    /// Bold, italic and so on, a bit for each.
+    text_face: u8,
+    text_mode: u16,
+    /// Where the last run of text began. The next may say only how far from there it is.
+    text_at: (i32, i32),
+    /// How much larger text is than its size says, across and down.
+    text_ratio: (f64, f64),
+    /// The next command that turns things over highlights instead: it swaps the colour behind with the highlight's.
+    highlights: bool,
 }
 
 impl Default for Port {
@@ -261,6 +293,15 @@ impl Default for Port {
             arc: Rect::default(),
             polygon: Vec::new(),
             region: None,
+            font: 0,
+            font_name: font_by_number(0).to_string(),
+            fonts: Vec::new(),
+            text_size: 0,
+            text_face: 0,
+            text_mode: 1,
+            text_at: (0, 0),
+            text_ratio: (1.0, 1.0),
+            highlights: false,
         }
     }
 }
@@ -269,8 +310,10 @@ impl Port {
     /// What a command paints with. Those that draw an outline or paint use the pen's pattern and its way of drawing, erasing
     /// uses the pattern behind, filling its own, and inverting turns over what's there.
     fn paint(&self, verb: u16) -> Paint<'_> {
+        static ALL: Pattern = Pattern::BLACK;
         let (pattern, mode) = match verb {
             2 => (&self.back_pattern, 8),
+            3 if self.highlights => (&ALL, 50),
             4 => (&self.fill_pattern, 8),
             _ => (&self.pen_pattern, self.pen_mode),
         };
@@ -281,7 +324,7 @@ impl Port {
             back: self.back,
             weight: self.weight,
             highlight: self.highlight,
-            invert: verb == 3,
+            invert: verb == 3 && !self.highlights,
         }
     }
 }
@@ -389,7 +432,7 @@ impl<'l, 'd> Walk<'l, 'd> {
         start: &Start,
         scale: f64,
         canvas: Option<Canvas>,
-        decode: &'d mut dyn FnMut(&Embedded) -> Option<Decoded>,
+        host: &'d mut dyn Host,
     ) -> Self {
         Walk {
             limits,
@@ -402,7 +445,8 @@ impl<'l, 'd> Walk<'l, 'd> {
             detail: 0.0,
             hopeful: false,
             steps: limits.max_work,
-            decode,
+            host,
+            asked: 0,
             stand_in: false,
             port: Port::default(),
             clip_rgn: None,
@@ -464,7 +508,6 @@ impl<'l, 'd> Walk<'l, 'd> {
                 0x20..=0x23 | 0x30..=0x8F if self.canvas.is_none() && op & 7 <= 4 => {
                     self.notes.drawn_shapes += 1
                 }
-                0x28..=0x2B => self.notes.texts += 1,
                 _ => {}
             }
         }
@@ -520,7 +563,13 @@ impl<'l, 'd> Walk<'l, 'd> {
                     _ => self.port.weight = colour,
                 }
             }
-            0x20..=0x23 | 0x30..=0x8F => self.shape(cur, op)?,
+            0x1C => self.port.highlights = true,
+            0x20..=0x23 | 0x30..=0x8F => {
+                let done = self.shape(cur, op);
+                // Highlighting holds for one command.
+                self.port.highlights = false;
+                done?
+            }
             0x0C => {
                 let (dh, dv) = (cur.i16()?, cur.i16()?);
                 self.origin = (
@@ -537,20 +586,60 @@ impl<'l, 'd> Walk<'l, 'd> {
                     _ => self.port.fill_pattern = pattern,
                 }
             }
-            0x28 => {
-                cur.skip(4)?;
-                let count = cur.u8()?;
-                cur.skip(count.into())?;
+            0x03 => {
+                self.port.font = cur.i16()?;
+                let named = self
+                    .port
+                    .fonts
+                    .iter()
+                    .find(|(number, _)| *number == self.port.font);
+                self.port.font_name = match named {
+                    Some((_, name)) => name.clone(),
+                    None => font_by_number(self.port.font).to_string(),
+                };
             }
-            0x29 | 0x2A => {
-                cur.skip(1)?;
-                let count = cur.u8()?;
-                cur.skip(count.into())?;
+            0x04 => self.port.text_face = cur.u8()?,
+            0x05 => self.port.text_mode = cur.u16()?,
+            0x0D => self.port.text_size = cur.u16()?,
+            0x10 => {
+                let ((above_h, above_v), (below_h, below_v)) = (cur.point()?, cur.point()?);
+                let ratio = |above: i32, below: i32| match above > 0 && below > 0 {
+                    true => (f64::from(above) / f64::from(below)).clamp(0.01, 100.0),
+                    false => 1.0,
+                };
+                self.port.text_ratio = (ratio(above_h, below_h), ratio(above_v, below_v));
             }
-            0x2B => {
-                cur.skip(2)?;
+            // A font's name for a number, which the picture says before it uses the number.
+            0x2C => {
+                let size = cur.u16()? as usize;
+                let mut inside = Cursor {
+                    data: cur.take(size)?,
+                    pos: 0,
+                };
+                let named = |inside: &mut Cursor| {
+                    let number = inside.i16()?;
+                    let length = inside.u8()?;
+                    Some((number, from_mac_roman(inside.take(length.into())?)))
+                };
+                if let Some((number, name)) = named(&mut inside) {
+                    self.port.fonts.retain(|(known, _)| *known != number);
+                    if self.port.fonts.len() < 256 {
+                        self.port.fonts.push((number, name));
+                    }
+                }
+            }
+            0x28..=0x2B => {
+                // Where it begins: a place of its own, or so far right of or below where the last one began.
+                let mut at = self.port.text_at;
+                match op {
+                    0x28 => at = cur.point()?,
+                    0x29 => at.0 += i32::from(cur.u8()?),
+                    0x2A => at.1 += i32::from(cur.u8()?),
+                    _ => at = (at.0 + i32::from(cur.u8()?), at.1 + i32::from(cur.u8()?)),
+                }
+                self.port.text_at = at;
                 let count = cur.u8()?;
-                cur.skip(count.into())?;
+                self.text(at, cur.take(count.into())?)?;
             }
             0x90 | 0x91 | 0x98 | 0x99 | 0x9A | 0x9B => self.bitmap(cur, op)?,
             0xA1 => {
@@ -558,7 +647,7 @@ impl<'l, 'd> Walk<'l, 'd> {
                 let size = cur.u16()?;
                 cur.skip(size.into())?;
             }
-            0x24..=0x27 | 0x2C..=0x2F | 0x92..=0x97 | 0x9C..=0x9F | 0xA2..=0xAF => {
+            0x24..=0x27 | 0x2D..=0x2F | 0x92..=0x97 | 0x9C..=0x9F | 0xA2..=0xAF => {
                 let size = cur.u16()?;
                 cur.skip(size.into())?;
             }
@@ -656,6 +745,98 @@ impl<'l, 'd> Walk<'l, 'd> {
             }
             _ => None,
         }
+    }
+
+    /// A run of text: the host draws its letters, and they're laid on the canvas in the colour in front.
+    fn text(&mut self, at: (i32, i32), bytes: &[u8]) -> Option<()> {
+        // Cut away, or what a Mac without QuickTime wrote in place of a picture that's drawn here: nothing, and nothing missing.
+        if self.stand_in || self.clip.within(&self.frame).is_empty() {
+            return Some(());
+        }
+        let words = from_mac_roman(bytes);
+        if words.trim().is_empty() {
+            return Some(());
+        }
+        let Some(canvas) = self.canvas.as_mut() else {
+            // Only looking: there's text, and whether it's drawn is the host's to say.
+            self.notes.texts += 1;
+            return Some(());
+        };
+        let port = &self.port;
+        let lettering = match port.text_mode {
+            // The pen mode for printers only.
+            23 => return Some(()),
+            2 | 6 => Lettering::Invert,
+            3 | 7 => Lettering::Colour(port.back),
+            // Greyed text, as in a menu that can't be chosen.
+            49 => Lettering::Colour(
+                [0, 1, 2].map(|i| ((u16::from(port.front[i]) + u16::from(port.back[i])) / 2) as u8),
+            ),
+            _ => Lettering::Colour(port.front),
+        };
+        self.asked += 1;
+        let letters = (self.asked <= self.limits.max_texts && self.host.draws_text())
+            .then(|| {
+                let face = |bit: u8| port.text_face & bit != 0;
+                let points = if port.text_size == 0 {
+                    12.0
+                } else {
+                    f64::from(port.text_size)
+                };
+                self.host.letters(&Text {
+                    words: &words,
+                    font: &port.font_name,
+                    font_number: port.font,
+                    size: (points * port.text_ratio.1 * self.scale) as f32,
+                    bold: face(1),
+                    italic: face(2),
+                    underline: face(4),
+                    outline: face(8),
+                    shadow: face(16),
+                    condensed: face(32),
+                    extended: face(64),
+                })
+            })
+            .flatten()
+            // A host can hand back anything. What doesn't hold together, or is larger than any run of text, isn't drawn.
+            .filter(|l| {
+                let pixels = u64::from(l.width) * u64::from(l.height);
+                pixels > 0 && pixels <= 64_000_000 && l.cover.len() as u64 == pixels
+            });
+        let Some(letters) = letters else {
+            self.notes.texts += 1;
+            return Some(());
+        };
+        let here = At {
+            left: self.frame.left,
+            top: self.frame.top,
+            scale: self.scale,
+        };
+        let corner = (
+            here.col(at.0.saturating_sub(self.origin.0)) + i64::from(letters.left),
+            here.row(at.1.saturating_sub(self.origin.1)) + i64::from(letters.top),
+        );
+        let masks = Masks {
+            clip: Area {
+                x0: here.col(self.clip.left),
+                y0: here.row(self.clip.top),
+                x1: here.col(self.clip.right),
+                y1: here.row(self.clip.bottom),
+            },
+            at: here,
+            shapes: [self.clip_rgn.as_ref(), None],
+        };
+        canvas
+            .letters(
+                corner,
+                (letters.width, letters.height),
+                &letters.cover,
+                lettering,
+                &masks,
+            )
+            .ok()?;
+        self.notes.drawn_texts += 1;
+        Some(())
     }
 
     /// Whether anything is painted now: there's a canvas, something can show, and this isn't what stands in for a picture that
@@ -787,7 +968,11 @@ impl<'l, 'd> Walk<'l, 'd> {
                         _ => {
                             // The rows from its highest point to its lowest are gone through, also those with nothing in them.
                             let downs = port.polygon.iter().map(|point| point.1);
-                            let (top, bottom) = (downs.clone().min()?, downs.max()?);
+                            let (Some(top), Some(bottom)) = (downs.clone().min(), downs.max())
+                            else {
+                                // Without a point it's nothing.
+                                return Some(());
+                            };
                             brush.charge(brush.rows_of(&Rect {
                                 top,
                                 bottom,
@@ -1116,7 +1301,7 @@ impl<'l, 'd> Walk<'l, 'd> {
             .then(|| unpacked(depth, width, height, data))
             .flatten();
         let decoded = plain.or_else(|| {
-            (self.decode)(&Embedded {
+            self.host.picture(&Embedded {
                 codec,
                 data,
                 width,

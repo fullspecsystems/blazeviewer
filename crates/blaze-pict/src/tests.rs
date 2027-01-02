@@ -1,6 +1,9 @@
 //! Made-up pictures, as the real ones stay out of the repository.
 
-use crate::{looks_like_pict, read, Decoded, Embedded, Error, Limits, Picture};
+use crate::{
+    looks_like_pict, read, read_with, Decoded, Embedded, Error, Host, Letters, Limits, Picture,
+    Text,
+};
 
 fn rect(top: i16, left: i16, bottom: i16, right: i16) -> Vec<u8> {
     [top, left, bottom, right]
@@ -539,7 +542,7 @@ fn what_isnt_drawn_is_said() {
     let err = read(&only_text, &Limits::default(), &mut no_decoder()).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "a PICT with only text, which Blaze doesn't draw yet"
+        "a PICT with only text that couldn't be drawn"
     );
     let Error::NothingDrawn(notes) = err else {
         panic!()
@@ -812,6 +815,34 @@ fn patterns_have_two_colours_and_ways_of_laying_them_on() {
     assert_eq!(rows(&one_colour), ["gggggggg"]);
 }
 
+/// "Highlight" before a command that turns things over makes it swap the paper's colour with the highlight's, as a selection
+/// does, and leave the rest. It holds for that one command.
+#[test]
+fn highlighting_swaps_the_paper_for_the_highlight() {
+    let whole = rect(0, 0, 1, 8);
+    let p = drawing(
+        1,
+        &[
+            (0x31, rect(0, 0, 1, 2)),
+            (0x1C, vec![]),
+            (0x33, whole.clone()),
+        ],
+    );
+    assert_eq!(rows(&p), ["##bbbbbb"]);
+    assert_eq!(pixel(&p, 4, 0), [181, 213, 255]);
+    // The next one turns everything over again, as it wasn't asked to highlight.
+    let p = drawing(
+        1,
+        &[
+            (0x31, rect(0, 0, 1, 2)),
+            (0x1C, vec![]),
+            (0x33, whole.clone()),
+            (0x33, whole),
+        ],
+    );
+    assert_eq!((pixel(&p, 0, 0), pixel(&p, 4, 0)), (WHITE, [74, 42, 0]));
+}
+
 /// A pattern that's a small picture: two pixels across, red and blue, with its colour table.
 #[test]
 fn a_pattern_can_be_a_small_picture() {
@@ -937,6 +968,22 @@ fn a_polygon_is_filled_inside_its_outline() {
         rows(&drawing(4, &[(0x71, ring)])),
         ["########", "##....##", "##....##", "########"]
     );
+}
+
+/// A polygon without a single point is nothing, and the picture goes on after it. Reading broke off there, and a logo lost
+/// its last strokes.
+#[test]
+fn a_polygon_without_points_doesnt_end_the_picture() {
+    let p = drawing(
+        1,
+        &[
+            (0x71, polygon(&[])),
+            (0x79, vec![]),
+            (0x31, rect(0, 0, 1, 2)),
+        ],
+    );
+    assert_eq!(rows(&p), ["##......"]);
+    assert!(!p.notes.cut_short);
 }
 
 /// A region of any shape: here an L, four across for two rows and then two across for two more.
@@ -1191,7 +1238,7 @@ fn the_other_crates_made_up_pictures() {
     let err = read(&text_only, &Limits::default(), &mut no_decoder()).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "a PICT with only text, which Blaze doesn't draw yet"
+        "a PICT with only text that couldn't be drawn"
     );
     let mut with_bitmap = vec![0u8; 512];
     with_bitmap.extend([0, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0x11, 0x01]);
@@ -1204,6 +1251,331 @@ fn the_other_crates_made_up_pictures() {
     let p = drawn(&with_bitmap);
     assert_eq!((p.width, p.height), (16, 2));
     assert_eq!((p.notes.texts, p.notes.shapes, p.notes.bitmaps), (1, 0, 1));
+}
+
+/// A host that draws every letter as a block two pixels wide and three high, standing on the baseline, and keeps what it
+/// was asked for.
+#[derive(Default)]
+struct Blocks {
+    asked: Vec<(String, String, i16, f32, u8)>,
+    /// What it makes of a picture in another format.
+    picture: Option<Decoded>,
+    /// Draws no run at all, or hands back a box that doesn't hold together.
+    refuses: bool,
+    broken: bool,
+}
+
+impl Host for Blocks {
+    fn picture(&mut self, _: &Embedded) -> Option<Decoded> {
+        self.picture.clone()
+    }
+    fn draws_text(&self) -> bool {
+        true
+    }
+    fn letters(&mut self, text: &Text) -> Option<Letters> {
+        let style = [
+            text.bold,
+            text.italic,
+            text.underline,
+            text.outline,
+            text.shadow,
+            text.condensed,
+            text.extended,
+        ];
+        let bits = style
+            .iter()
+            .enumerate()
+            .map(|(i, on)| u8::from(*on) << i)
+            .sum();
+        self.asked.push((
+            text.words.to_string(),
+            text.font.to_string(),
+            text.font_number,
+            text.size,
+            bits,
+        ));
+        if self.refuses {
+            return None;
+        }
+        let width = text.words.chars().count() as u32 * 2;
+        let cover = vec![255; if self.broken { 5 } else { width as usize * 3 }];
+        Some(Letters {
+            width,
+            height: 3,
+            left: 0,
+            top: -3,
+            cover,
+        })
+    }
+}
+
+/// A picture of version 1, 8 across, read with a host.
+fn lettered(height: i16, commands: &[(u16, Vec<u8>)], host: &mut Blocks) -> Result<Picture, Error> {
+    let mut pict = Pict::new(1, [0, 0, height, 8], true);
+    for (op, data) in commands {
+        pict = pict.op(*op, data);
+    }
+    read_with(&pict.end(), &Limits::default(), host)
+}
+
+/// Text at a place of its own: the place, how many bytes, and the bytes.
+fn text_at(across: i16, down: i16, words: &[u8]) -> (u16, Vec<u8>) {
+    (
+        0x28,
+        [point(across, down), vec![words.len() as u8], words.to_vec()].concat(),
+    )
+}
+
+/// Text is drawn by the host, which has the fonts, and laid on where the run begins: its letters stand on that row.
+#[test]
+fn text_is_drawn_by_the_host_where_it_begins() {
+    let mut host = Blocks::default();
+    let p = lettered(5, &[text_at(1, 4, b"ab")], &mut host).unwrap();
+    assert_eq!(
+        rows(&p),
+        ["........", ".####...", ".####...", ".####...", "........"]
+    );
+    assert_eq!((p.notes.drawn_texts, p.notes.texts), (1, 0));
+    assert!(!p.notes.incomplete());
+    // The Mac's own font and size, as nothing else was said.
+    assert_eq!(
+        host.asked,
+        [("ab".to_string(), "Chicago".to_string(), 0, 12.0, 0)]
+    );
+}
+
+/// The next run may say only how far it is from where the last one began: to the right, down, or both.
+#[test]
+fn the_next_run_says_how_far_it_is_from_the_last() {
+    let mut host = Blocks::default();
+    let commands = [
+        text_at(0, 3, b"a"),
+        (0x29, vec![4, 1, b'b']),
+        (0x2A, vec![3, 1, b'c']),
+        (0x2B, vec![2, 3, 1, b'd']),
+    ];
+    let p = lettered(9, &commands, &mut host).unwrap();
+    let expected = [
+        "##..##..", "##..##..", "##..##..", // a at 0, b four to the right of it
+        "....##..", "....##..", "....##..", // c three below b
+        "......##", "......##", "......##", // d two to the right of c and three below
+    ];
+    assert_eq!(rows(&p), expected);
+    assert_eq!(p.notes.drawn_texts, 4);
+}
+
+/// The font by its name, where the picture says it or the number is an old Mac's own, and the size and the style.
+#[test]
+fn the_font_its_size_and_its_style_go_to_the_host() {
+    let mut name = vec![0, 11, 0, 200, 8];
+    name.extend(b"Palatino");
+    let commands = [
+        (0x2C, name),
+        (0x03, vec![0, 200]),
+        (0x0D, vec![0, 24]),
+        (0x04, vec![3]),
+        text_at(0, 3, b"x"),
+        (0x03, vec![0, 20]),
+        (0x04, vec![4 | 64]),
+        text_at(0, 3, b"y"),
+        (0x03, vec![3, 231]),
+        text_at(0, 3, b"z"),
+    ];
+    let mut host = Blocks::default();
+    lettered(4, &commands, &mut host).unwrap();
+    let asked: Vec<_> = host
+        .asked
+        .iter()
+        .map(|(words, font, number, size, style)| (&words[..], &font[..], *number, *size, *style))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            ("x", "Palatino", 200, 24.0, 0b11),
+            ("y", "Times", 20, 24.0, 0b100_0100),
+            ("z", "", 999, 24.0, 0b100_0100)
+        ]
+    );
+}
+
+/// Text is as large as the picture is drawn: twice its size in points when a scan makes the picture twice as fine.
+#[test]
+fn text_is_as_large_as_the_picture_is_drawn() {
+    let mut host = Blocks::default();
+    let fine = Pict::new(1, [0, 0, 1, 8], true)
+        .op(0x90, &bitmap_16_by_2([0, 0, 1, 8]))
+        .op(0x0D, &[0, 10]);
+    let (op, data) = text_at(0, 1, b"a");
+    let p = read_with(&fine.op(op, &data).end(), &Limits::default(), &mut host).unwrap();
+    assert_eq!((p.width, p.height), (16, 2));
+    assert_eq!(host.asked[0].3, 20.0);
+}
+
+#[test]
+fn text_is_read_from_mac_roman() {
+    let mut host = Blocks::default();
+    lettered(
+        4,
+        &[text_at(
+            0,
+            3,
+            &[0x8E, b't', 0x8E, b' ', 0xD2, 0xA5, 0xD3, 0x0D],
+        )],
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(host.asked[0].0, "été “•” ");
+    // A run of nothing but spaces is nothing: not asked for, and not missing.
+    let mut host = Blocks::default();
+    let p = lettered(
+        4,
+        &[(0x31, rect(0, 0, 1, 1)), text_at(0, 3, b"  \r")],
+        &mut host,
+    )
+    .unwrap();
+    assert!(host.asked.is_empty() && !p.notes.incomplete());
+}
+
+/// Text has the colour in front. Its own ways of drawing: turned over, in the colour behind, and the one for printers only.
+#[test]
+fn text_takes_the_colour_in_front_and_its_own_modes() {
+    let red = vec![0xFF, 0xFF, 0, 0, 0, 0];
+    let blue = vec![0, 0, 0, 0, 0xFF, 0xFF];
+    let mut host = Blocks::default();
+    let coloured = lettered(3, &[(0x1A, red), text_at(0, 3, b"a")], &mut host).unwrap();
+    assert_eq!(rows(&coloured)[0], "rr......");
+    // Turned over: white on what was painted black, black on the paper.
+    let over = lettered(
+        3,
+        &[
+            (0x31, rect(0, 0, 3, 2)),
+            (0x05, vec![0, 2]),
+            text_at(0, 3, b"ab"),
+        ],
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(rows(&over)[0], "..##....");
+    let behind = lettered(
+        3,
+        &[
+            (0x31, rect(0, 0, 3, 8)),
+            (0x1B, blue),
+            (0x05, vec![0, 3]),
+            text_at(0, 3, b"a"),
+        ],
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(rows(&behind)[0], "bb######");
+    let asked = host.asked.len();
+    let hidden = lettered(
+        3,
+        &[
+            (0x31, rect(0, 0, 1, 1)),
+            (0x05, vec![0, 23]),
+            text_at(2, 3, b"a"),
+        ],
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(rows(&hidden)[0], "#.......");
+    assert!(host.asked.len() == asked && !hidden.notes.incomplete());
+}
+
+/// Text is cut to the clip like everything else, also to a clip that's no rectangle.
+#[test]
+fn text_is_cut_to_the_clip() {
+    let mut host = Blocks::default();
+    let p = lettered(5, &[(0x01, l_shape()), text_at(1, 3, b"abc")], &mut host).unwrap();
+    assert_eq!(
+        rows(&p),
+        [".###....", ".###....", ".#......", "........", "........"]
+    );
+}
+
+/// What the host doesn't draw is counted, and a picture of nothing else is no picture. A host can also hand back a box that
+/// doesn't hold together: that's a run it didn't draw.
+#[test]
+fn text_that_isnt_drawn_is_counted() {
+    let only_text = [text_at(0, 3, b"ab")];
+    for mut host in [
+        Blocks {
+            refuses: true,
+            ..Blocks::default()
+        },
+        Blocks {
+            broken: true,
+            ..Blocks::default()
+        },
+    ] {
+        let Err(Error::NothingDrawn(notes)) = lettered(4, &only_text, &mut host) else {
+            panic!()
+        };
+        assert_eq!(
+            (notes.texts, notes.drawn_texts, host.asked.len()),
+            (1, 0, 1)
+        );
+        let beside = lettered(
+            4,
+            &[(0x31, rect(0, 0, 1, 1)), text_at(0, 3, b"ab")],
+            &mut host,
+        )
+        .unwrap();
+        assert!(beside.notes.incomplete());
+    }
+    // Whoever reads without a host for text gets no memory for a picture of nothing else.
+    let bytes = Pict::new(1, [0, 0, 30000, 30000], true)
+        .op(0x28, &only_text[0].1)
+        .end();
+    let err = read(&bytes, &Limits::default(), &mut no_decoder()).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "a PICT with only text that couldn't be drawn"
+    );
+}
+
+/// Each run is the host's work, which nobody here can count. So only so many are asked for.
+#[test]
+fn only_so_many_runs_are_asked_for() {
+    let mut host = Blocks::default();
+    let mut pict = Pict::new(1, [0, 0, 4, 8], true);
+    for _ in 0..5 {
+        let (op, data) = text_at(0, 3, b"a");
+        pict = pict.op(op, &data);
+    }
+    let limits = Limits {
+        max_texts: 2,
+        ..Limits::default()
+    };
+    let p = read_with(&pict.end(), &limits, &mut host).unwrap();
+    assert_eq!(
+        (host.asked.len(), p.notes.drawn_texts, p.notes.texts),
+        (2, 2, 3)
+    );
+}
+
+/// The note that a Mac without QuickTime wrote in place of a picture isn't asked for once the picture is drawn. Where nobody
+/// could read the picture, the note is what there is.
+#[test]
+fn the_note_in_place_of_a_picture_isnt_asked_for() {
+    let bytes = with_a_jpeg(&[text_at(0, 1, b"QuickTime and a decompressor are needed")]);
+    let mut host = Blocks {
+        picture: Some(Decoded {
+            width: 1,
+            height: 1,
+            rgba: vec![9, 9, 9, 255],
+        }),
+        ..Blocks::default()
+    };
+    let p = read_with(&bytes, &Limits::default(), &mut host).unwrap();
+    assert!(host.asked.is_empty() && !p.notes.incomplete());
+    let mut host = Blocks::default();
+    let p = read_with(&bytes, &Limits::default(), &mut host).unwrap();
+    assert_eq!(
+        (host.asked.len(), p.notes.drawn_texts, p.notes.unread.len()),
+        (1, 1, 1)
+    );
 }
 
 mod any_bytes {

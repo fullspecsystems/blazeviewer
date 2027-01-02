@@ -1186,11 +1186,10 @@ mod tests {
         core
     }
 
-    /// A made-up PICT: two letters, which aren't drawn yet, and a bitmap of 16 by 2.
-    fn pict_with_text() -> Vec<u8> {
+    /// A made-up PICT: a bitmap of 16 by 2.
+    fn small_pict() -> Vec<u8> {
         let mut file = vec![0u8; 512];
         file.extend([0, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0x11, 0x01]);
-        file.extend([0x28, 0, 0, 0, 0, 2, b'h', b'i']);
         file.extend([0x90, 0, 2]);
         for _ in 0..3 {
             file.extend([0, 0, 0, 0, 0, 2, 0, 16]);
@@ -1203,21 +1202,44 @@ mod tests {
     /// travel the same way.
     #[test]
     fn a_picts_details_say_what_isnt_drawn() {
-        let core = displayed_model("old.pict", &pict_with_text());
+        let mut core = displayed_model("old.pict", &small_pict());
         let text = core.details_panel().copy_text();
-        for expected in ["Dimensions: 16 × 2", "Format: PICT", "Not drawn: 1 text"] {
+        for expected in ["Dimensions: 16 × 2", "Format: PICT"] {
             assert!(text.contains(expected), "{text}");
         }
-        for wrong in ["Triangles", "Vertices", "Units", "Objects", "3MF"] {
+        for wrong in [
+            "Triangles",
+            "Vertices",
+            "Units",
+            "Objects",
+            "3MF",
+            "Not drawn",
+        ] {
             assert!(!text.contains(wrong), "{text}");
         }
+        // The decoder says what it left out: here as if this computer had no font for a label.
+        let meta = core.current.as_mut().unwrap();
+        let old = meta.model.take().unwrap();
+        meta.model = Some(Arc::new(blaze_decode::ModelInfo {
+            source_bytes: old.source_bytes,
+            geometry: None,
+            metadata: Vec::new(),
+            label: None,
+            scene: None,
+            pict: Some(blaze_decode::PictInfo {
+                size: (16, 2),
+                not_drawn: Some("1 text".into()),
+            }),
+        }));
+        let text = core.details_panel().copy_text();
+        assert!(text.contains("Not drawn: 1 text"), "{text}");
     }
 
     /// The line under a picture gives a PICT's size in pixels, as for any picture. It said "Embedded preview", which is what
     /// a 3MF without its model says.
     #[test]
     fn the_line_under_a_pict_gives_its_size() {
-        let core = displayed_model("old.pict", &pict_with_text());
+        let core = displayed_model("old.pict", &small_pict());
         let parts = core.info_line_parts(core.current.as_ref().unwrap());
         assert!(parts.contains(&"16×2".to_string()), "{parts:?}");
         assert!(!parts.iter().any(|p| p.contains("preview")), "{parts:?}");
