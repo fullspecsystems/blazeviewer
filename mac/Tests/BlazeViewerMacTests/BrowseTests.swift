@@ -245,8 +245,9 @@ final class BrowseTests: XCTestCase {
     /// Pictures of that menu, with `BLAZE_BROWSE_SHOTS`.
     func testKindsToLookAt() throws {
         guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else { throw XCTSkip("no folder") }
+        let texts = text_enabled()
         text_switch(true)
-        defer { text_switch(false) }
+        defer { text_switch(texts) }
         for name in ["Lake.mp4", "how-we-got-here.txt", "places.json", "old.zip", "plan.pdf", "x.docx"] {
             try Data("x".utf8).write(to: root.appending(path: "Iceland/\(name)"))
         }

@@ -146,13 +146,21 @@ pub fn decode_live_motion_streaming(
     }
 }
 
+/// Only as one of the formats that films have: [`crate::ffmpeg::io::FILMS`] says why.
+fn open(path: &Path) -> Result<ff::format::context::Input, ff::Error> {
+    let mut options = ff::Dictionary::new();
+    let films = crate::ffmpeg::io::FILMS.to_str().unwrap_or_default();
+    options.set("format_whitelist", films);
+    ff::format::input_with_dictionary(path, options)
+}
+
 fn stream_video_inner(
     path: &Path,
     max_long_edge: u32,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(MotionChunk),
 ) -> Result<(), ff::Error> {
-    let mut ictx = ff::format::input(&path)?;
+    let mut ictx = open(path)?;
     let stream = ictx
         .streams()
         .best(Type::Video)
@@ -299,7 +307,7 @@ fn decode_video_inner(
     cancel: &AtomicBool,
     label: VideoKind,
 ) -> Result<Result<Animation, DecodeError>, ff::Error> {
-    let mut ictx = ff::format::input(&path)?;
+    let mut ictx = open(path)?;
     let stream = ictx
         .streams()
         .best(Type::Video)
@@ -475,7 +483,7 @@ fn rotation_degrees(stream: &ff::format::stream::Stream) -> i32 {
 // ── Audio ──────────────────────────────────────────────────────────────────────────
 
 fn decode_audio_inner(path: &Path) -> Result<Result<MotionAudio, DecodeError>, ff::Error> {
-    let mut ictx = ff::format::input(&path)?;
+    let mut ictx = open(path)?;
     let stream = match ictx.streams().best(Type::Audio) {
         Some(s) => s,
         None => {

@@ -61,7 +61,7 @@ import XCTest
                 model.pump()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
             }
-            // It failed once among all tests, and never again (2027-01-02). Should it come back, this says more.
+            // It failed after a test that had switched texts off for all that came later (2027-01-02), so this says what the list knows.
             let b = model.browse.state
             XCTAssertTrue(done(), "\(what): row \(b.focus ?? -1) of \(b.rows), all \(b.allFiles ?? false), keys \(b.hasKeys), reading \(b.reading), pending \(b.pending), \(b.trouble)")
         }

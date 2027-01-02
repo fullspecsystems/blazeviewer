@@ -26,6 +26,8 @@ const FILLED: usize = 50_000;
 const MOST_PIECES: usize = 250_000;
 const MOST_RUNS: usize = 600_000;
 const MOST_NAMES: usize = 200_000;
+/// Tags that have no words in them are neither pieces nor runs. A long chapter has some thousands.
+const MOST_TAGS: usize = 1_500_000;
 
 /// Where something is in a chapter: in which of its pages, and in which block of that.
 pub type Place = (usize, usize);
@@ -170,6 +172,7 @@ pub fn chapter(html: &str, strict: bool, styles: Styles, links: &impl Links) -> 
     let mut emitter = DefaultEmitter::default();
     // `<title/>` and `<script/>` end themselves in a book. By HTML's rules they'd swallow the page.
     emitter.naively_switch_states(false);
+    let mut tokens = 0;
     for token in Tokenizer::new_with_emitter(html, emitter).flatten() {
         match token {
             Token::StartTag(tag) => reader.starts(&tag),
@@ -177,7 +180,11 @@ pub fn chapter(html: &str, strict: bool, styles: Styles, links: &impl Links) -> 
             Token::String(text) => reader.hears(&String::from_utf8_lossy(&text)),
             _ => {}
         }
-        if reader.pieces > MOST_PIECES || reader.runs + reader.maker.counts.runs() > MOST_RUNS {
+        tokens += 1;
+        if tokens > MOST_TAGS
+            || reader.pieces > MOST_PIECES
+            || reader.runs + reader.maker.counts.runs() > MOST_RUNS
+        {
             reader.chapter.more = true;
             break;
         }

@@ -16,6 +16,11 @@ use crate::text_file::markdown;
 pub const MOST: usize = 64 << 20;
 /// A chapter with more letters than this goes on in another part where a section in it begins.
 const LONG: usize = 60_000;
+/// All parts together as HTML. A `"` is six times as long there, and a section gets a name, so a small file could become a very large one. What comes after that isn't shown.
+const MOST_HTML: usize = 32 << 20;
+const MOST_NAMES: usize = 200_000;
+const MOST_AUTHORS: usize = 50;
+const MOST_PICTURES: usize = 20_000;
 
 #[derive(Debug, Default)]
 pub struct Fb2 {
@@ -54,10 +59,11 @@ impl Volume for Fb2 {
         &self.book
     }
 
-    fn chapter(&mut self, part: usize) -> Option<(Chapter, bool)> {
-        let html = self.parts.get(part)?;
+    fn begins(&mut self, part: usize, most: usize) -> Option<(Chapter, bool)> {
+        let whole = self.parts.get(part)?;
+        let html = &whole[..whole.floor_char_boundary(most.min(whole.len()))];
         let chapter = html::chapter(html, true, Styles::default(), self);
-        let more = chapter.more;
+        let more = html.len() < whole.len() || chapter.more;
         Some((chapter, more))
     }
 
@@ -110,11 +116,38 @@ struct Maker {
     picture: Option<(String, Vec<u8>)>,
     pictures: usize,
     sections: usize,
+    /// How long all parts are together, and whether that's enough.
+    written: usize,
+    full: bool,
+}
+
+/// Written as HTML, up to `most` bytes. `false`: it didn't all go in.
+fn escapes(words: &str, to: &mut String, most: usize) -> bool {
+    let end = to.len().saturating_add(most);
+    let mut done = 0;
+    for (at, sign) in words.match_indices(['&', '<', '>', '"']) {
+        to.push_str(&words[done..at]);
+        to.push_str(match sign {
+            "&" => "&amp;",
+            "<" => "&lt;",
+            ">" => "&gt;",
+            _ => "&quot;",
+        });
+        done = at + 1;
+        if to.len() > end {
+            return false;
+        }
+    }
+    let left = &words[done..];
+    let fits = left.floor_char_boundary(left.len().min(end.saturating_sub(to.len())));
+    to.push_str(&left[..fits]);
+    fits == left.len()
 }
 
 fn escaped(words: &str) -> String {
-    let words = words.replace('&', "&amp;").replace('<', "&lt;");
-    words.replace('>', "&gt;").replace('"', "&quot;")
+    let mut to = String::with_capacity(words.len());
+    escapes(words, &mut to, MOST_HTML);
+    to
 }
 
 /// What stands for an element in HTML. `None`: nothing, and its words count.
@@ -145,6 +178,22 @@ impl Maker {
         }
         let last = parts.len() - 1;
         &mut parts[last]
+    }
+
+    /// As HTML, as long as there's room in the book.
+    fn writes(&mut self, html: &str) {
+        if !self.full {
+            self.html().push_str(html);
+            self.has_written(html.len());
+        }
+    }
+
+    fn has_written(&mut self, bytes: usize) {
+        self.written += bytes;
+        if self.written > MOST_HTML {
+            // Half of a book is half of a book.
+            (self.full, self.fb2.book.more) = (true, true);
+        }
     }
 
     fn next_part(&mut self) {
@@ -185,8 +234,10 @@ impl Maker {
                 self.fb2.book.cover = to.strip_prefix('#').map(str::to_string);
             }
             "author" if self.about => {
-                self.author = !empty;
-                self.authors.push(String::new());
+                self.author = !empty && self.authors.len() < MOST_AUTHORS;
+                if self.author {
+                    self.authors.push(String::new());
+                }
             }
             _ => {
                 // Its names have a space between them.
@@ -199,6 +250,9 @@ impl Maker {
     }
 
     fn begins_in_a_body(&mut self, name: &str, tag: &BytesStart, empty: bool) {
+        if self.full {
+            return;
+        }
         // Each line of the contents has the name of its section, and a file can have one of a megabyte.
         let short = |id: &String| id.len() <= MOST_IN_A_NAME;
         let mut id = attribute(tag, "id").filter(short).unwrap_or_default();
@@ -208,7 +262,7 @@ impl Maker {
             if self.depth == 1 && !self.notes || self.html().len() > LONG {
                 self.next_part();
             }
-            if id.is_empty() {
+            if id.is_empty() && self.fb2.names.len() < MOST_NAMES {
                 self.sections += 1;
                 id = format!("\u{b6}{}", self.sections); // for the contents
             }
@@ -219,7 +273,9 @@ impl Maker {
             false => {
                 self.html(); // there's a part
                 let part = self.fb2.parts.len() - 1;
-                self.fb2.names.entry(id.clone()).or_insert(part);
+                if self.fb2.names.len() < MOST_NAMES {
+                    self.fb2.names.entry(id.clone()).or_insert(part);
+                }
                 format!(" id=\"{}\"", escaped(&id))
             }
         };
@@ -253,7 +309,7 @@ impl Maker {
             }
             name => stands_for(name).map_or(String::new(), |n| format!("<{n}{place}>")),
         };
-        self.html().push_str(&opens);
+        self.writes(&opens);
         if empty && name != "image" {
             self.ends(name);
         }
@@ -267,6 +323,9 @@ impl Maker {
                 "binary" => self.keeps_picture(),
                 _ => self.now.clear(),
             }
+            return;
+        }
+        if self.full && name != "body" {
             return;
         }
         let closes = match name {
@@ -289,7 +348,7 @@ impl Maker {
             "a" => "</a>".into(),
             name => stands_for(name).map_or(String::new(), |n| format!("</{n}>")),
         };
-        self.html().push_str(&closes);
+        self.writes(&closes);
     }
 
     fn says(&mut self, words: &str) {
@@ -305,8 +364,14 @@ impl Maker {
                     &words[..words.floor_char_boundary(4 * MOST_IN_A_TITLE.min(words.len()))],
                 );
             }
-            let words = escaped(words);
-            self.html().push_str(&words);
+            if !self.full {
+                let most = MOST_HTML.saturating_sub(self.written) + 1;
+                let html = self.html();
+                let before = html.len();
+                let whole = escapes(words, html, most);
+                let bytes = html.len() - before;
+                self.has_written(bytes + usize::from(!whole) * MOST_HTML);
+            }
         } else if self.about {
             let book = &mut self.fb2.book;
             match &*self.now {
@@ -346,7 +411,8 @@ impl Maker {
         };
         if let Some(bytes) = from_base64(&letters) {
             self.pictures += bytes.len();
-            if self.pictures <= MOST {
+            let some = self.fb2.pictures.len() < MOST_PICTURES;
+            if some && self.pictures <= MOST && name.len() <= MOST_IN_A_NAME {
                 self.fb2.pictures.entry(name).or_insert(bytes);
             }
         }
