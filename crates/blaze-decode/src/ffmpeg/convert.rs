@@ -31,10 +31,11 @@ use crate::PixelFormat;
 /// the decoder-reported transfer, the decoder color as fallback) and the first
 /// [`convert`](Self::convert) resolves the rest.
 pub struct FrameConverter {
-    /// Coded input dims the plan was made for — a mid-stream change is a clean
-    /// failure (plan §5), never silent stale geometry.
+    /// Coded input dims, as they are now: see [`take_size_of`](Self::take_size_of).
     src_w: u32,
     src_h: u32,
+    /// Where the picture is in the output, once the film has changed its shape: x, y, width and height.
+    place: Option<[u32; 4]>,
     /// Pre-rotation scaled output dims (SAR correction baked in).
     out_w: u32,
     out_h: u32,
@@ -95,6 +96,7 @@ impl FrameConverter {
         FrameConverter {
             src_w: src.0,
             src_h: src.1,
+            place: None,
             out_w: out.0.max(1),
             out_h: out.1.max(1),
             rotation,
@@ -168,12 +170,12 @@ impl FrameConverter {
 
     /// Convert one decoded frame to tightly-packed upright pixels
     /// ([`output_format`](Self::output_format)) at the fixed output geometry.
-    /// Errors on a mid-stream size change (clean failure per plan §5).
     /// Returns `(pixels, display_w, display_h)`.
     pub fn convert(&mut self, frame: &ff::frame::Video) -> Result<(Vec<u8>, u32, u32), String> {
         if (frame.width(), frame.height()) != (self.src_w, self.src_h) {
-            return Err("video changed size mid-stream".into());
+            self.take_size_of(frame)?;
         }
+        let [_, _, in_w, in_h] = self.place.unwrap_or([0, 0, self.out_w, self.out_h]);
         let fmt = frame.format();
         // Negotiate the output format once, from the ACTUAL decoded pixel format
         // (Codex P0 — it isn't reliably known at open, esp. after HW transfer).
@@ -227,17 +229,15 @@ impl FrameConverter {
             // Keep bilinear for actual scaling. 9.5 and 10.1 pass the colour
             // cards as-is. Planar playback bypasses this RGB conversion.
             let filter = if dst_fmt == ff::format::Pixel::RGBA64LE
-                && (self.src_w, self.src_h) == (self.out_w, self.out_h)
+                && (self.src_w, self.src_h) == (in_w, in_h)
                 && ff::software::scaling::version() >> 8 == (9 << 8 | 1)
             {
                 ScaleFlags::POINT
             } else {
                 ScaleFlags::BILINEAR
             };
-            let scaler = Scaler::get(
-                fmt, self.src_w, self.src_h, dst_fmt, self.out_w, self.out_h, filter,
-            )
-            .map_err(|e| format!("FFmpeg scaler: {e}"))?;
+            let scaler = Scaler::get(fmt, self.src_w, self.src_h, dst_fmt, in_w, in_h, filter)
+                .map_err(|e| format!("FFmpeg scaler: {e}"))?;
             self.scaler = Some(((fmt, dst_fmt), scaler));
             // RGB and limited-range YUV have different RGBA64 endpoints.
             self.hdr_lut = None;
@@ -275,6 +275,10 @@ impl FrameConverter {
         scaler
             .run(frame, &mut out_frame)
             .map_err(|e| format!("FFmpeg scale: {e}"))?;
+        if let Some([x, y, ..]) = self.place {
+            let full_range = self.resolved.is_some_and(|c| c.full_range);
+            out_frame = on_black(&out_frame, self.out_w, self.out_h, x, y, full_range);
+        }
         if let Some(mapping) = mapping {
             let pixels = super::dovi::scene_fp16(&out_frame, &mapping);
             self.peak = self.peak.max(color::pq_to_scrgb(mapping.rows[6][3]));
@@ -309,6 +313,36 @@ impl FrameConverter {
                 Ok((f16, fw, fh))
             }
         }
+    }
+
+    /// A film may change its size on the way, as a recording of television does between a film and an advertisement. What comes out keeps the
+    /// size it began with, and the picture goes into its middle, as large as fits without stretching it.
+    fn take_size_of(&mut self, frame: &ff::frame::Video) -> Result<(), String> {
+        let (w, h) = (frame.width(), frame.height());
+        if w == 0 || h == 0 {
+            return Err("a picture of this video has no size".into());
+        }
+        let pixel = frame.aspect_ratio();
+        let pixel = match (pixel.numerator(), pixel.denominator()) {
+            (w, h) if w > 0 && h > 0 => f64::from(w) / f64::from(h),
+            _ => 1.0,
+        };
+        let shape = f64::from(w) * pixel / f64::from(h);
+        let (out_w, out_h) = (f64::from(self.out_w), f64::from(self.out_h));
+        // Even, as half of the output formats have one color for two pixels.
+        let even = |size: f64, most: u32| ((size / 2.0).round() as u32 * 2).max(2).min(most);
+        let in_w = even(out_w.min(out_h * shape), self.out_w);
+        let in_h = even(out_h.min(out_w / shape), self.out_h);
+        let middle = |all: u32, of: u32| (all - of) / 4 * 2;
+        let place = [
+            middle(self.out_w, in_w),
+            middle(self.out_h, in_h),
+            in_w,
+            in_h,
+        ];
+        self.place = ((in_w, in_h) != (self.out_w, self.out_h)).then_some(place);
+        (self.src_w, self.src_h, self.scaler) = (w, h, None);
+        Ok(())
     }
 
     /// Decide the output format for this clip from the first frame's actual pixel
@@ -507,6 +541,40 @@ fn tight_planar(frame: &ff::frame::Video, ten: bool) -> Vec<u8> {
     for r in 0..uv_h {
         let d = base + r * uv_row;
         out[d..d + uv_row].copy_from_slice(&uv_data[r * uv_stride..r * uv_stride + uv_row]);
+    }
+    out
+}
+
+/// `picture` in one of the output formats, with its upper left corner at `x` and `y` of a black one that's `w` by `h`.
+fn on_black(
+    picture: &ff::frame::Video,
+    w: u32,
+    h: u32,
+    x: u32,
+    y: u32,
+    full_range: bool,
+) -> ff::frame::Video {
+    let mut out = ff::frame::Video::new(picture.format(), w, h);
+    let level = if full_range { 0 } else { 16 };
+    // Of each plane: how many pixels share a value, across and down, and what's black.
+    let planes: &[(usize, &[u8])] = match picture.format() {
+        ff::format::Pixel::NV12 => &[(1, &[level]), (2, &[128, 128])],
+        ff::format::Pixel::P010LE => &[(1, &[0, level]), (2, &[0, 128, 0, 128])],
+        ff::format::Pixel::RGBA64LE => &[(1, &[0, 0, 0, 0, 0, 0, 255, 255])],
+        _ => &[(1, &[0, 0, 0, 255])],
+    };
+    for (n, &(share, black)) in planes.iter().enumerate() {
+        let bytes = |pixels: u32| pixels as usize / share * black.len();
+        let (from, to) = (picture.stride(n), out.stride(n));
+        let data = out.data_mut(n);
+        for value in data.chunks_exact_mut(black.len()) {
+            value.copy_from_slice(black);
+        }
+        for line in 0..picture.height() as usize / share {
+            let at = (y as usize / share + line) * to + bytes(x);
+            let long = bytes(picture.width());
+            data[at..at + long].copy_from_slice(&picture.data(n)[line * from..][..long]);
+        }
     }
     out
 }

@@ -263,10 +263,8 @@ fn a_flash_film_with_h264_plays_and_every_picture_is_the_right_one() {
     }
 }
 
-/// The time line, while it plays and after the end: the picture is the one of that time.
-#[test]
-fn a_flash_film_with_h264_goes_where_the_time_line_says() {
-    let input = packed("new.flv", film_with_h264("frame_index.mp4"));
+/// Goes to these times one after the other. Of each: the time in ms and how many pictures are asked for there, of which the first comes back.
+fn jumps(input: VideoInput, to: &[(u64, usize)]) -> Vec<crate::VideoFrame> {
     let ((events, all), (msgs, from_us)) = (channel(), channel());
     std::thread::spawn(move || {
         let options = crate::VideoProducerOptions::default();
@@ -283,26 +281,37 @@ fn a_flash_film_with_h264_goes_where_the_time_line_says() {
         );
     });
     let mut now = SeekGeneration::FIRST;
-    for n in [20, 3, 29, 0, 11] {
+    let mut go = |&(to, pictures): &(u64, usize)| {
         now = now.next();
         msgs.send(VideoProducerMsg::SeekTo {
-            target: std::time::Duration::from_millis(n * 1000 / 30),
+            target: std::time::Duration::from_millis(to),
             generation: now,
             preview_window: Default::default(),
         })
         .unwrap();
-        // So many that the film is over when the next one comes.
-        for _ in 0..if n == 20 { 15 } else { 2 } {
+        for _ in 0..pictures {
             msgs.send(VideoProducerMsg::Credit).unwrap();
         }
-        let frame = loop {
+        loop {
             match all.recv_timeout(std::time::Duration::from_secs(20)) {
                 Ok(VideoProducerEvent::Frame(f)) if f.seek_generation == now => break f,
                 Ok(VideoProducerEvent::Failed { error, .. }) => panic!("{error}"),
                 Ok(_) => {}
-                Err(e) => panic!("{n}: {e}"),
+                Err(e) => panic!("{to} ms: {e}"),
             }
-        };
+        }
+    };
+    to.iter().map(&mut go).collect()
+}
+
+/// The time line, while it plays and after the end: the picture is the one of that time.
+#[test]
+fn a_flash_film_with_h264_goes_where_the_time_line_says() {
+    let input = packed("new.flv", film_with_h264("frame_index.mp4"));
+    let numbers = [20, 3, 29, 0, 11];
+    // After the first jump so many that the film is over when the next one comes.
+    let to = numbers.map(|n| (n * 1000 / 30, if n == 20 { 15 } else { 2 }));
+    for (n, frame) in numbers.into_iter().zip(jumps(input, &to)) {
         let grey = (f64::from(frame.pixels[0]) - 16.0) / 8.0;
         assert!((grey - n as f64).abs() < 0.5, "{n} is {grey}");
     }
@@ -342,4 +351,146 @@ fn a_flash_film_that_nothing_decodes_says_so() {
         matches!(events.last(), Some(VideoProducerEvent::Failed { error, .. }) if error == says),
         "{events:?}"
     );
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video");
+    std::fs::read(path.join(name)).unwrap()
+}
+
+/// An MPEG program stream with the pictures of these films of ours, one after the other.
+fn program_stream(films: &[&str]) -> Vec<u8> {
+    let stamp = |kind: u8, t: i64| {
+        let part = |by: u32| (t >> by) as u8;
+        let ends = |by: u32| part(by) << 1 | 1;
+        [
+            kind << 4 | (part(30) & 7) << 1 | 1,
+            part(22),
+            ends(15),
+            part(7),
+            ends(0),
+        ]
+    };
+    let (mut file, mut begins) = (Vec::new(), 90_000);
+    for film in films {
+        let mut opened = super::io::FfInput::open(&packed(film, fixture(film)), None).unwrap();
+        let index = super::probe::video_facts(opened.ctx()).unwrap().index;
+        let (mut first, mut long) = (None, 0);
+        for (stream, packet) in opened.ctx().packets() {
+            if stream.index() != index {
+                continue;
+            }
+            let shown = packet.pts().unwrap();
+            let read = packet.dts().unwrap_or(shown);
+            let first = *first.get_or_insert(read);
+            long = long.max(shown - first);
+            for (n, part) in packet.data().unwrap().chunks(60_000).enumerate() {
+                let (shown, read) = (shown - first + begins, read - first + begins);
+                let times = [stamp(3, shown), stamp(1, read)].concat();
+                let times = if n == 0 { &times[..] } else { &[] };
+                file.extend([0, 0, 1, 0xBA, 0x44, 0, 4, 0, 4, 1, 1, 0x89, 0xC3, 0xF8]);
+                file.extend([0, 0, 1, 0xE0]);
+                file.extend(((part.len() + times.len() + 3) as u16).to_be_bytes());
+                file.extend([0x80, if n == 0 { 0xC0 } else { 0 }, times.len() as u8]);
+                file.extend(times);
+                file.extend(part);
+            }
+        }
+        begins += long + 3003;
+    }
+    file
+}
+
+/// Windows' own reader never comes back from some DVD files, and has nothing for MPEG in an AVI. FFmpeg plays them for the DVDs anyway.
+#[test]
+fn mpeg_films_are_ffmpegs_except_in_a_transport_stream() {
+    for name in ["fields.mpg", "fields-bff.avi"] {
+        let film = File::new(name, &fixture(name));
+        assert!(header_route(&film.input()), "{name}");
+        assert!(header_route(&packed(name, fixture(name))), "{name}, packed");
+        super::identify::identify_once(&film.0, None);
+        assert!(header_route(&film.input()), "{name}, looked at before");
+    }
+    let name = "disc-still.m2ts";
+    assert!(!header_route(&packed(name, fixture(name))));
+    // Some recorders put H.264 into an .mpg, and that's for Windows.
+    let recorded = |of| packed("recorded.mpg", program_stream(&[of]));
+    assert!(header_route(&recorded("fields.mpg")));
+    assert!(!header_route(&recorded("frame_index.ts")));
+}
+
+/// A recording of television goes from a film to an advertisement with another size. Everything stays in the size it began with, and nothing is
+/// stretched.
+#[test]
+fn a_film_that_changes_its_size_plays_on() {
+    let film = program_stream(&["disc-still.m2ts", "fields.mpg", "disc-still.m2ts"]);
+    let all = played(packed("recorded.mpg", film));
+    let frames: Vec<_> = all
+        .iter()
+        .filter_map(|event| match event {
+            VideoProducerEvent::Frame(frame) => Some(frame),
+            VideoProducerEvent::Failed { error, .. } => panic!("{error}"),
+            _ => None,
+        })
+        .collect();
+    assert!(frames.len() > 20, "{}", frames.len());
+    assert!(frames.iter().all(|f| (f.width, f.height) == (1920, 1080)));
+    // 160×96 is narrower than 16:9: 1800×1080, with 60 at each side.
+    let small = &frames[10];
+    let bright = |x: usize| {
+        let at = (540 * 1920 + x) * 4;
+        small.pixels[at..at + 3].iter().any(|&v| v > 60)
+    };
+    assert!(!bright(10) && !bright(50) && !bright(1870) && !bright(1910));
+    assert!(bright(80) && bright(1840));
+}
+
+/// An interlaced picture consists of two moments. The first picture and a copied one show one of them, as playback does at that time.
+#[test]
+fn single_pictures_of_an_interlaced_film_are_those_of_playback() {
+    let no = AtomicBool::new(false);
+    for name in ["fields.mpg", "fields-bff.avi"] {
+        let input = || packed(name, fixture(name));
+        let all = played(input());
+        let all = all.iter().filter_map(|event| match event {
+            VideoProducerEvent::Frame(frame) => Some(frame),
+            _ => None,
+        });
+        let all: Vec<_> = all.collect();
+        assert_eq!(all.len(), 24);
+        let poster = ff_decode_video_poster(&input(), None, &no).unwrap();
+        assert!(all.iter().any(|f| f.pixels == poster.pixels), "{name}");
+        for (n, frame) in all.iter().enumerate() {
+            let at = frame.pts + std::time::Duration::from_millis(2);
+            let copied = super::frame_at::ff_decode_frame_at(&input(), at, &no).unwrap();
+            let off = |f: &crate::VideoFrame| -> u64 {
+                let pairs = f.pixels.iter().zip(&copied.pixels);
+                pairs.map(|(a, b)| u64::from(a.abs_diff(*b))).sum()
+            };
+            let nearest = (0..all.len()).min_by_key(|&n| off(all[n]));
+            assert_eq!(nearest, Some(n), "{name}");
+            // A jump to the seventh picture in the AVI lands on it, and the one before it would fill in a few lines.
+            if name != "fields-bff.avi" || n / 2 != 6 {
+                assert_eq!(off(frame), 0, "{name}, {n}");
+            }
+        }
+    }
+}
+
+/// The packets of a program stream say when they're due, and not which ones have a whole picture. A jump that goes to the right packet has
+/// nothing to show until the next whole one, 0.4 s later in this film and often more.
+#[test]
+fn an_mpeg_film_goes_where_the_time_line_says() {
+    let film = program_stream(&["fields.mpg"; 6]);
+    let input = || packed("recorded.mpg", film.clone());
+    let to = [1100, 300, 2200, 0, 1500, 600].map(|ms| (ms, 2));
+    for ((ms, _), frame) in to.into_iter().zip(jumps(input(), &to)) {
+        let off = frame.pts.as_millis() as i64 - ms as i64;
+        assert!(off.abs() <= 17, "{ms} ms: {off} ms off");
+        let at = std::time::Duration::from_millis(ms);
+        let no = AtomicBool::new(false);
+        let copied = super::frame_at::ff_decode_frame_at(&input(), at, &no);
+        let copied = copied.unwrap_or_else(|e| panic!("{ms} ms: {e}"));
+        assert_eq!((copied.width, copied.height), (frame.width, frame.height));
+    }
 }

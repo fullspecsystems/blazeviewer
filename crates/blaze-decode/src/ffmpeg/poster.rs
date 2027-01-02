@@ -150,6 +150,23 @@ pub(super) fn decoder_for(
     }
 }
 
+/// A candidate, and of an interlaced film its neighbours, without which the two moments in it can't be told apart.
+struct Candidate {
+    before: Option<ff::frame::Video>,
+    frame: ff::frame::Video,
+    after: Option<ff::frame::Video>,
+}
+
+impl Candidate {
+    /// As playback shows it.
+    fn shown(self) -> ff::frame::Video {
+        let pictures = [self.before.as_ref(), Some(&self.frame), self.after.as_ref()];
+        let known = (0..).step_by(3600).zip(pictures);
+        let known: Vec<_> = known.filter_map(|(at, p)| Some((at, p?))).collect();
+        super::deinterlace::still(&known, 3600).unwrap_or(self.frame)
+    }
+}
+
 /// Holds the demux/decode state for one poster attempt so the head walk and each
 /// deep-seek burst can share a single open context (the FFmpeg producer seeks
 /// **in place** — no reopen, unlike the Windows MF reader).
@@ -168,6 +185,8 @@ struct PosterWalk<'a> {
     /// Last timestamp handed out, in stream units — the anchor the deterministic
     /// synthesis walks forward when a container carries no PTS.
     last_ts: i64,
+    /// The picture before this one, in an interlaced film.
+    before: Option<ff::frame::Video>,
 }
 
 impl PosterWalk<'_> {
@@ -206,8 +225,37 @@ impl PosterWalk<'_> {
     }
 }
 
+/// The picture after the winner comes within so many packets, or not at all.
+const PACKETS_TO_THE_NEXT: usize = 64;
+
+impl PosterWalk<'_> {
+    /// The picture after the last one. Nothing is looked at afterwards.
+    fn following(&mut self) -> Option<ff::frame::Video> {
+        let mut decoded = ff::frame::Video::empty();
+        for _ in 0..PACKETS_TO_THE_NEXT {
+            if self.decoder.receive_frame(&mut decoded).is_ok() {
+                return super::hw::transfer_if_hw(&decoded).ok()?.or(Some(decoded));
+            }
+            if self.eof_sent {
+                return None;
+            }
+            match super::read_into_reused(&mut self.packet, self.opened.ctx()) {
+                Ok(()) if self.packet.stream() == self.facts.index => {
+                    let _ = self.decoder.send_packet(&self.packet);
+                }
+                Ok(()) => {}
+                Err(_) => {
+                    let _ = self.decoder.send_eof();
+                    self.eof_sent = true;
+                }
+            }
+        }
+        None
+    }
+}
+
 impl PosterBackend for PosterWalk<'_> {
-    type Frame = ff::frame::Video;
+    type Frame = Candidate;
 
     fn duration(&self) -> Option<Duration> {
         self.facts.duration
@@ -253,6 +301,7 @@ impl PosterBackend for PosterWalk<'_> {
             return Err(SeekError::Failed);
         }
         super::hw::flush_video(&mut self.decoder);
+        self.before = None;
         self.eof_sent = false;
         Ok(())
     }
@@ -262,7 +311,7 @@ impl PosterBackend for PosterWalk<'_> {
     fn scan(
         &mut self,
         limit: usize,
-        best: &mut Best<ff::frame::Video>,
+        best: &mut Best<Candidate>,
         deadline: std::time::Instant,
     ) -> Result<ScanOutcome, DecodeError> {
         let mut decoded_count = 0usize;
@@ -306,11 +355,23 @@ impl PosterBackend for PosterWalk<'_> {
                 // A good frame is the winner outright; return it, not whatever
                 // out-ranked it earlier. Otherwise rank it for the fallback —
                 // the refcounted clone happens ONLY on replacement.
+                let interlaced = src.is_interlaced();
+                let this = interlaced.then(|| super::deinterlace::frame_ref(src).ok());
+                let before = std::mem::replace(&mut self.before, this.flatten());
+                let candidate = || Candidate {
+                    before: before.filter(|_| interlaced),
+                    frame: src.clone(),
+                    after: None,
+                };
                 if good {
-                    best.win(src.clone(), ts_hns);
+                    let mut winner = candidate();
+                    if interlaced {
+                        winner.after = self.following();
+                    }
+                    best.win(winner, ts_hns);
                     return Ok(ScanOutcome::Good);
                 }
-                best.consider_with(score, ts_hns, || src.clone());
+                best.consider_with(score, ts_hns, candidate);
             }
             if self.eof_sent {
                 break; // decoder fully drained
@@ -409,6 +470,7 @@ fn poster_inner(
         packet: ff::Packet::empty(),
         eof_sent: false,
         last_ts: 0,
+        before: None,
     };
     let mut best = Best::new();
 
@@ -447,13 +509,13 @@ fn walk_dims(fw: u32, fh: u32) -> (u32, u32) {
 /// only when no frame decoded at all.
 fn assemble_poster(
     mut full_conv: FrameConverter,
-    best: Best<ff::frame::Video>,
+    best: Best<Candidate>,
     codec: &'static str,
     disp_w: u32,
     disp_h: u32,
 ) -> Result<DecodedImage, String> {
     let (winner, _ts_hns) = best.take().ok_or("video decoded no frames")?;
-    let (pixels, w, h) = full_conv.convert(&winner)?;
+    let (pixels, w, h) = full_conv.convert(&winner.shown())?;
     let sc = full_conv.source_color();
     // HDR (PQ/HLG) posters leave as fp16 scene-linear scRGB — the exact shape
     // `common::finalize_hdr_scrgb` gives HDR stills, so the renderer treats a

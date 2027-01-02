@@ -36,9 +36,12 @@ impl AppCore {
             if blaze_decode::is_old_codec(codec) {
                 return Some(true);
             }
-            // Its codec alone doesn't say what's around it, and that decides here.
+            // Its codec alone doesn't say what's around it, and that decides here. Windows calls MPEG-1 "Video".
             let kind = item_kind(self.source.as_ref(), item);
             if let LibraryItemKind::Video(VideoContainer::Flash | VideoContainer::Real) = kind {
+                return None;
+            }
+            if matches!(codec, "MPEG-1" | "MPEG-2" | "Video") {
                 return None;
             }
             Some(blaze_decode::HevcRoute::current().takes(codec == "HEVC", details.dovi))
@@ -2413,7 +2416,7 @@ mod old_film_tests {
     #[test]
     fn details_send_an_old_film_to_ffmpeg() {
         let mut core = super::super::test_support::test_core();
-        let files = ["film.flv", "film.rm", "film.mkv", "film.mp4"];
+        let files = ["film.flv", "film.rm", "film.mkv", "film.mp4", "film.mpg"];
         core.source =
             std::sync::Arc::new(blaze_source::FsSource::new(files.map(Into::into).to_vec()));
         let mut route = |item, codec| {
@@ -2431,6 +2434,10 @@ mod old_film_tests {
         // An .flv may be a real one or an MP4 by the wrong name, so its header is read.
         assert_eq!(route(0, "H.264"), None);
         assert_eq!(route(3, "H.264"), Some(false));
+        // Of MPEG, what's around it decides, and Windows calls some of it just "Video".
+        for codec in ["MPEG-1", "MPEG-2", "Video"] {
+            assert_eq!(route(4, codec), None, "{codec}");
+        }
     }
 }
 
