@@ -38,7 +38,7 @@ with any pre-release suffix carried only by the tag.
 - **ANSI art.** .ans, .ice, .xb, .bin, .idf, .tnd and .adf files are drawn as they looked on a DOS screen, blinking
   included. A long piece fills the window's width, and you scroll through it. Press P to watch it arrive at the speed of an
   old modem, and scroll up at its end to read it again. Shift+, and Shift+. choose 2,400, 14,400, 28,800 or 56,000 baud. An .nfo with color codes is drawn that way, too, and
-  Option-Command-U or Ctrl+U shows its text.
+  Option-Command-U or Ctrl+U shows its text. Export saves a piece as a picture, with every dot the same size.
 - **RTF files** open as a page with their headings, lists, tables and links, and Option-Command-U or Ctrl+U shows the source. Pictures
   in them aren't shown yet.
 - **Ebooks (EPUB, MOBI, AZW and FictionBook).** A book opens as a page that you scroll through, with its headings, pictures, tables and links.

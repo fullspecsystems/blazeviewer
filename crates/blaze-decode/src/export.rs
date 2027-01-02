@@ -245,6 +245,11 @@ fn export_named_inner(
         let img = crate::pict::decode(&full_res(bytes))?;
         return Ok(from_decoded(img, "blaze-pict"));
     }
+    // Art for a text screen (task #173), in the look that's chosen, and its blinking text there.
+    if crate::scene::is_scene_extension(&ext) && crate::scene::is_scene_file(name, bytes) {
+        let img = drawn(bytes, drawn_at, |r| crate::scene::decode(name, r))?;
+        return Ok(from_decoded(img, "blaze-ansi"));
+    }
     match export_bytes_inner(bytes) {
         // And under no ending, as the old Mac left most of them.
         Err(ExportDecodeError::Decode(DecodeError::Unsupported))

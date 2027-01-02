@@ -223,9 +223,7 @@ fn run_stages(job: &ExportJob, t: &mut ExportTimings) -> Result<ExportOutcome, S
         }
         None => {
             let s = Instant::now();
-            let bytes = job
-                .source
-                .bytes(job.item)
+            let bytes = file_bytes(job.source.as_ref(), job.item)
                 .map_err(|e| format!("couldn't read the image ({e})"))?;
             t.read = s.elapsed();
 
@@ -478,6 +476,17 @@ fn write_direct(dest: &Path, data: &[u8]) -> Result<(), WriteError> {
         let _ = std::fs::remove_file(dest);
         WriteError::Io(e)
     })
+}
+
+/// What's exported, as it is in its file. A piece of scene art is never more than 16 MB, while a film can have one of its endings.
+pub(crate) fn file_bytes(
+    source: &dyn blaze_source::ItemSource,
+    item: usize,
+) -> std::io::Result<Vec<u8>> {
+    match crate::scene_art::is_art_name(source.name(item)) {
+        true => crate::scene_art::bytes(source, item),
+        false => source.bytes(item),
+    }
 }
 
 #[cfg(test)]
