@@ -144,7 +144,7 @@ pub(crate) fn list<R: Read + Seek>(
             false => at = after,
         }
     }
-    // A folder that never ended.
-    archive.cut_short |= !open.is_empty();
+    // A folder that never ended, a header that stops in its middle, or an archive that says it's longer than the file is.
+    archive.cut_short |= !open.is_empty() || at < end || said > window;
     Ok(archive)
 }

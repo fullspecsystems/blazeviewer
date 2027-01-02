@@ -141,7 +141,7 @@ impl Taker {
             };
             let (data_length, resource_length) = (long(10), long(14));
             let summed = u16::from_be_bytes([rest[18], rest[19]]);
-            let whole = crc::of_macbinary_header(&header[..header.len() - 2]) == summed;
+            let whole = crc::xmodem(&header[..header.len() - 2]) == summed;
             if data_length > self.most {
                 return Err(Why::TooLarge);
             }
@@ -169,7 +169,7 @@ impl Taker {
         let (Some(mut about), &[high, low]) = (self.about, &self.sum[..]) else {
             return Err(Why::Damaged("it breaks off"));
         };
-        about.whole &= crc::of_macbinary_header(&about.data) == u16::from_be_bytes([high, low]);
+        about.whole &= crc::xmodem(&about.data) == u16::from_be_bytes([high, low]);
         Ok(about)
     }
 }

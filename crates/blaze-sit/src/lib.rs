@@ -188,6 +188,10 @@ pub enum Error {
     StuffIt5,
     /// StuffIt X, another format under the same name, which this doesn't read.
     StuffItX,
+    /// An archive of Compact Pro, the other packer of the early 1990s. Most old files called `.sea` are its.
+    CompactPro,
+    /// An archive of DiskDoubler.
+    DiskDoubler,
     /// The file couldn't be read.
     Unreadable(std::io::ErrorKind),
 }
@@ -198,6 +202,8 @@ impl std::fmt::Display for Error {
             Error::NotStuffIt => write!(f, "This isn't a StuffIt archive."),
             Error::StuffIt5 => write!(f, "This is a StuffIt 5 archive, which Blaze doesn't read yet."),
             Error::StuffItX => write!(f, "This is a StuffIt X archive. Blaze reads the older StuffIt archives, not this kind."),
+            Error::CompactPro => write!(f, "This is a Compact Pro archive, which Blaze doesn't read."),
+            Error::DiskDoubler => write!(f, "This is a DiskDoubler archive, which Blaze doesn't read."),
             Error::Unreadable(_) => write!(f, "The archive can't be read."),
         }
     }
@@ -235,26 +241,71 @@ pub fn list<R: Read + Seek>(file: &mut R, limits: &Limits) -> Result<Archive, Er
     let mut head = [0u8; 256];
     let read = fill(file, &mut head).map_err(io)?;
     let head = &head[..read];
-    // By itself, or as the data fork of a MacBinary file, which is how a self-extracting archive travels too.
-    let (start, window, in_macbinary) = match wrap::macbinary(head, length) {
-        Some(inside) if classic::begins(head.get(128..).unwrap_or_default()) => {
-            (128, inside.data, true)
-        }
-        _ => (0, length, false),
+    // By itself, or as the data fork of a MacBinary file, which is how most archives travelled, whatever they're called.
+    let (start, window, in_macbinary) = match wrap::in_macbinary(head, length) {
+        Some(window) => (wrap::HEADER, window, true),
+        None => (0, length, false),
     };
     let begins = &head[start as usize..];
     if !classic::begins(begins) {
-        return Err(match begins {
-            [b'S', b't', b'u', b'f', b'f', b'I', b't', b' ', b'(', b'c', b')', ..] => {
-                Error::StuffIt5
-            }
-            [b'S', b't', b'u', b'f', b'f', b'I', b't', b'!' | b'?', ..] => Error::StuffItX,
-            _ => Error::NotStuffIt,
-        });
+        // What else it is, for a sentence that says so. A MacBinary header, if that's what the first bytes are, names the
+        // file's type and the program that made it.
+        let wrapped =
+            head.len() > 128 && head[0] == 0 && (1..=63).contains(&head[1]) && head[74] == 0;
+        let (kind, inside) = match wrapped {
+            true => (head[65..73].try_into().unwrap_or([0u8; 8]), &head[128..]),
+            false => ([0u8; 8], head),
+        };
+        let inside_length = if wrapped { length - 128 } else { length };
+        return Err(something_else(kind, inside, inside_length)
+            .or_else(|| something_else([0; 8], head, length))
+            .unwrap_or(Error::NotStuffIt));
     }
     let mut archive = classic::list(file, start, window, limits).map_err(io)?;
     archive.in_macbinary = in_macbinary;
     Ok(archive)
+}
+
+/// What a file is that isn't a classic StuffIt archive, if it's something this knows by name: `kind` is its Mac type and
+/// creator where a wrapper gave them, `begins` its first bytes and `length` how long it is.
+fn something_else(kind: [u8; 8], begins: &[u8], length: u64) -> Option<Error> {
+    match begins {
+        [b'S', b't', b'u', b'f', b'f', b'I', b't', b' ', b'(', b'c', b')', ..] => {
+            return Some(Error::StuffIt5)
+        }
+        [b'S', b't', b'u', b'f', b'f', b'I', b't', b'!' | b'?', ..] => {
+            return Some(Error::StuffItX)
+        }
+        [b'D', b'D', b'A', b'R', ..] => return Some(Error::DiskDoubler),
+        _ => {}
+    }
+    // Compact Pro begins 1, 1, a sum, and the place of its list, which is inside the file. That's little to go by, so a
+    // wrapper's word counts too: its own archives, and the programs its self-extracting ones are.
+    let list_at = begins
+        .get(4..8)
+        .map(|at| u64::from(u32::from_be_bytes([at[0], at[1], at[2], at[3]])));
+    let by_bytes =
+        begins.starts_with(&[1, 1]) && list_at.is_some_and(|at| (8..length).contains(&at));
+    let by_kind = matches!(&kind, b"PACTCPCT" | b"APPLEXTR");
+    if by_bytes && (by_kind || kind == [0; 8]) {
+        return Some(Error::CompactPro);
+    }
+    (&kind == b"APPLDSEA").then_some(Error::DiskDoubler)
+}
+
+/// Lists the archive that was inside BinHex. If it's none, the wrapper's word on what kind of file it was helps to say
+/// what it is instead.
+pub fn list_unwrapped(file: &Unwrapped, limits: &Limits) -> Result<Archive, Error> {
+    match list(&mut std::io::Cursor::new(&file.data), limits) {
+        Err(Error::NotStuffIt) => {
+            let mut kind = [0u8; 8];
+            kind[..4].copy_from_slice(&file.kind);
+            kind[4..].copy_from_slice(&file.creator);
+            Err(something_else(kind, &file.data, file.data.len() as u64)
+                .unwrap_or(Error::NotStuffIt))
+        }
+        listed => listed,
+    }
 }
 
 /// Reads one fork of one entry: its packed bytes from the file, unpacked, and checked against the sum the archive kept.

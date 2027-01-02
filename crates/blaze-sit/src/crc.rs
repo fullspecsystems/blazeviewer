@@ -35,8 +35,8 @@ pub(crate) fn sum(bytes: &[u8]) -> u16 {
     })
 }
 
-/// The sum MacBinary keeps of its header, and BinHex of its header and of each fork: the one known as CRC-16/XMODEM.
-pub(crate) fn of_macbinary_header(bytes: &[u8]) -> u16 {
+/// The sum BinHex keeps of its header and of each fork, and MacBinary of its header: the one known as CRC-16/XMODEM.
+pub(crate) fn xmodem(bytes: &[u8]) -> u16 {
     bytes.iter().fold(0u16, |sum, &byte| {
         (sum << 8) ^ XMODEM[usize::from((sum >> 8) as u8 ^ byte)]
     })
@@ -50,6 +50,6 @@ mod tests {
     #[test]
     fn the_sums_are_the_known_ones() {
         assert_eq!(sum(b"123456789"), 0xBB3D);
-        assert_eq!(of_macbinary_header(b"123456789"), 0x31C3);
+        assert_eq!(xmodem(b"123456789"), 0x31C3);
     }
 }

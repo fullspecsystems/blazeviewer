@@ -2,12 +2,16 @@
 //! packed. With `--read`, every fork that can be read is unpacked and checked, and nothing is written anywhere.
 //!
 //! ```sh
-//! cargo run -p blaze-sit --example look -- [--read] FILE...
+//! cargo run -p blaze-sit --example look -- [--read | --table] FILE...
 //! ```
+//!
+//! `--table` reads every fork too, and prints a line of tab-separated fields for each: the archive, the entry's name, the
+//! fork, its method and sizes, and what came of reading it. For comparing with another program's list.
 
 fn main() {
     let mut args = std::env::args().skip(1).peekable();
-    let reads = args.peek().map(String::as_str) == Some("--read");
+    let table = args.peek().map(String::as_str) == Some("--table");
+    let reads = table || args.peek().map(String::as_str) == Some("--read");
     if reads {
         args.next();
     }
@@ -25,6 +29,7 @@ fn main() {
             }
         };
         // Inside BinHex it's unwrapped first, into memory.
+        let mut unwrapped = None;
         let mut file = match blaze_sit::is_binhex(&bytes[..bytes.len().min(8192)]) {
             true => match blaze_sit::from_binhex(&bytes, 256 << 20) {
                 Ok(inside) => {
@@ -35,6 +40,7 @@ fn main() {
                         inside.data.len(),
                         inside.whole
                     );
+                    unwrapped = Some(inside.clone());
                     std::io::Cursor::new(inside.data)
                 }
                 Err(why) => {
@@ -44,13 +50,46 @@ fn main() {
             },
             false => std::io::Cursor::new(bytes),
         };
-        let archive = match blaze_sit::list(&mut file, &limits) {
+        let listed = match &unwrapped {
+            Some(inside) => blaze_sit::list_unwrapped(inside, &limits),
+            None => blaze_sit::list(&mut file, &limits),
+        };
+        let archive = match listed {
             Ok(archive) => archive,
             Err(e) => {
                 println!("{name}\tno\t{e}");
                 continue;
             }
         };
+        if table {
+            println!(
+                "{name}\t\tARCHIVE\t\t\t\t{}",
+                if archive.cut_short {
+                    "cut short"
+                } else {
+                    "listed"
+                }
+            );
+            for entry in archive.entries.iter().filter(|e| !e.is_folder) {
+                for (which, fork) in [("data", &entry.data), ("resource", &entry.resource)] {
+                    if fork.packed == 0 && fork.unpacked == 0 {
+                        continue;
+                    }
+                    let came = match blaze_sit::read(&mut file, &archive, fork, &limits) {
+                        Ok(unpacked) if unpacked.whole => "whole".to_string(),
+                        Ok(_) => "sum differs".to_string(),
+                        Err(blaze_sit::Why::Method(_)) => "method".to_string(),
+                        Err(blaze_sit::Why::Locked) => "locked".to_string(),
+                        Err(why) => format!("{why:?}"),
+                    };
+                    println!(
+                        "{name}\t{}\t{which}\t{}\t{}\t{}\t{came}",
+                        entry.name, fork.method, fork.packed, fork.unpacked
+                    );
+                }
+            }
+            continue;
+        }
         println!(
             "{name}\tarchive\tversion {} entries {} macbinary {} cut short {}",
             archive.version,

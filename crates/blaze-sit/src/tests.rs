@@ -151,7 +151,7 @@ fn in_macbinary(name: &[u8], data: &[u8]) -> Vec<u8> {
     file.extend((data.len() as u32).to_be_bytes());
     file.resize(122, 0);
     file.extend([129, 129]);
-    let sum = crc::of_macbinary_header(&file);
+    let sum = crc::xmodem(&file);
     file.extend(sum.to_be_bytes());
     file.resize(128, 0);
     file.extend(data);
@@ -296,11 +296,11 @@ fn an_archive_inside_macbinary_is_found() {
     )
     .unwrap();
     assert_eq!(text.bytes, b"Welcome to 1995.");
-    // A file that only looks a little like MacBinary isn't searched for an archive.
-    let mut not_quite = wrapped.clone();
-    not_quite[74] = 1;
+    // 128 bytes of anything before something that isn't an archive: no archive.
+    let mut nothing_inside = wrapped.clone();
+    nothing_inside[128] = b'X';
     assert_eq!(
-        list(&mut Cursor::new(&not_quite), &Limits::default()),
+        list(&mut Cursor::new(&nothing_inside), &Limits::default()),
         Err(Error::NotStuffIt)
     );
 }
@@ -314,10 +314,10 @@ fn in_binhex(name: &[u8], data: &[u8]) -> Vec<u8> {
     stream.extend(b"SITDSIT!\0\0");
     stream.extend((data.len() as u32).to_be_bytes());
     stream.extend(0u32.to_be_bytes());
-    let sum = crc::of_macbinary_header(&stream);
+    let sum = crc::xmodem(&stream);
     stream.extend(sum.to_be_bytes());
     stream.extend(data);
-    stream.extend(crc::of_macbinary_header(data).to_be_bytes());
+    stream.extend(crc::xmodem(data).to_be_bytes());
     stream.extend([0, 0]);
     // Runs: a byte that's the mark gets a nought after it, and four or more of a kind become a run.
     let mut packed = Vec::new();
@@ -451,6 +451,70 @@ fn damaged_binhex_says_so() {
     );
 }
 
+/// Most archives that are called `.sit` are inside MacBinary, and many of those wrappers are sloppy: junk where noughts
+/// should be, a sum that's wrong, no filling after the last fork, a length that's longer than the file. The Unarchiver
+/// refuses such files. An archive's own first bytes right after the 128 of a header are enough to know them, and the
+/// wrapper's length is used as far as it can be true.
+#[test]
+fn an_archive_in_a_sloppy_wrapper_is_found_too() {
+    let inside = small();
+    let wrapped = in_macbinary(b"Summer.sit", &inside);
+    let mut junk = wrapped.clone();
+    junk[99..122].fill(0x55);
+    junk[30..60].fill(b'?');
+    let mut no_filling = wrapped[..128 + inside.len()].to_vec();
+    no_filling[124] ^= 0xFF;
+    let mut too_long = wrapped.clone();
+    too_long[83..87].copy_from_slice(&(inside.len() as u32 + 5000).to_be_bytes());
+    for (what, file) in [
+        ("junk", &junk),
+        ("no filling", &no_filling),
+        ("too long", &too_long),
+    ] {
+        let archive = list(&mut Cursor::new(file), &Limits::default())
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(
+            (archive.start, archive.in_macbinary, archive.entries.len()),
+            (128, true, 6),
+            "{what}"
+        );
+        assert!(!archive.cut_short, "{what}");
+        let last = read(
+            &mut Cursor::new(file),
+            &archive,
+            &archive.entries[5].data,
+            &Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(last.bytes, b"done", "{what}");
+    }
+    // An archive that begins at the file's start is that, whatever is 128 bytes into it.
+    let mut stored_inside = Sit::new(2)
+        .file(b"x", b"TEXT", stored(&[0u8; 6]), Packed::default())
+        .done();
+    assert_eq!(stored_inside.len(), 140);
+    stored_inside.extend(&inside);
+    let archive = listed(&stored_inside);
+    assert_eq!((archive.start, archive.in_macbinary), (0, false));
+}
+
+/// An archive that stops in the middle of a header, or says it's longer than the file is, ended early, and says so.
+#[test]
+fn an_archive_that_stops_in_a_header_ended_early() {
+    let whole = small();
+    let in_a_header = &whole[..22 + 112 + 16 + 60];
+    let archive = listed(in_a_header);
+    assert!(archive.cut_short && archive.entries.len() == 1);
+    let mut says_more = whole.clone();
+    says_more[6..10].copy_from_slice(&u32::MAX.to_be_bytes());
+    let archive = listed(&says_more);
+    assert!(archive.cut_short && archive.entries.len() == 6);
+    // One that says it's shorter than the file ends where it says, and that's whole: files get things appended.
+    let mut with_a_tail = whole.clone();
+    with_a_tail.extend([0u8; 500]);
+    assert!(!listed(&with_a_tail).cut_short);
+}
+
 /// Listing reads the headers and steps over everything else: the same few hundred bytes for a fork of five megabytes.
 #[test]
 fn listing_reads_headers_and_nothing_else() {
@@ -557,6 +621,57 @@ fn other_things_arent_classic_archives() {
     ] {
         assert_eq!(open(other), Err(Error::NotStuffIt));
     }
+}
+
+/// The other packers of that time say what they are. An old `.sea` is more often Compact Pro than StuffIt, and a person
+/// who is told "this isn't an archive" of one would think Blaze is wrong.
+#[test]
+fn the_other_packers_of_the_time_are_named() {
+    let open = |bytes: &[u8]| list(&mut Cursor::new(bytes), &Limits::default());
+    // A Compact Pro archive that unpacks itself, inside MacBinary: a program made by `EXTR`, whose data begins 1, 1.
+    let mut compact = in_macbinary(b"Notes.sea", &[1, 1, 0x7C, 0xB4, 0, 0, 0, 40, 9, 9, 9, 9]);
+    compact[65..73].copy_from_slice(b"APPLEXTR");
+    assert_eq!(open(&compact), Err(Error::CompactPro));
+    compact[65..73].copy_from_slice(b"PACTCPCT");
+    assert_eq!(open(&compact), Err(Error::CompactPro));
+    // By itself: 1, 1, and a place for its list that's inside the file.
+    let mut bare = vec![1, 1, 0x3E, 0xD4, 0, 0, 0, 30];
+    bare.resize(60, 7);
+    assert_eq!(open(&bare), Err(Error::CompactPro));
+    bare[4..8].copy_from_slice(&5000u32.to_be_bytes());
+    assert_eq!(open(&bare), Err(Error::NotStuffIt));
+    // DiskDoubler, by its own first letters, with or without a wrapper.
+    let mut doubler = in_macbinary(
+        b"Folder.sea",
+        b"DDAR and so on, for a while, to be long enough",
+    );
+    doubler[65..73].copy_from_slice(b"APPLDSEA");
+    assert_eq!(open(&doubler), Err(Error::DiskDoubler));
+    assert_eq!(
+        open(b"DDAR and so on, for a while, to be long enough"),
+        Err(Error::DiskDoubler)
+    );
+    assert_eq!(
+        Error::CompactPro.to_string(),
+        "This is a Compact Pro archive, which Blaze doesn't read."
+    );
+    assert_eq!(
+        Error::DiskDoubler.to_string(),
+        "This is a DiskDoubler archive, which Blaze doesn't read."
+    );
+    // And from BinHex, where the wrapper says what kind of file it was.
+    let mut wrapped = in_binhex(b"Notes.sea", &[1, 1, 0x7C, 0xB4, 0, 0, 0, 10, 9, 9, 9, 9]);
+    let file = from_binhex(&wrapped, 1 << 20).unwrap();
+    assert_eq!(
+        crate::list_unwrapped(&file, &Limits::default()),
+        Err(Error::CompactPro)
+    );
+    wrapped = in_binhex(b"Summer.sit", &small());
+    let file = from_binhex(&wrapped, 1 << 20).unwrap();
+    assert_eq!(
+        crate::list_unwrapped(&file, &Limits::default()).map(|a| a.entries.len()),
+        Ok(6)
+    );
 }
 
 /// A damaged archive gives what's whole of it, and says that it ended early.
