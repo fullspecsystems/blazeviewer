@@ -21,8 +21,11 @@
 #![forbid(unsafe_code)]
 
 mod binhex;
+mod bits;
 mod classic;
 mod crc;
+mod lz_huffman;
+mod tables13;
 mod unpack;
 mod wrap;
 

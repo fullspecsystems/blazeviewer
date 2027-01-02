@@ -5,7 +5,7 @@ use crate::Why;
 
 /// Whether this crate unpacks a method. Those it doesn't are named, so that an entry can say why it can't be shown.
 pub(crate) fn reads(method: u8) -> bool {
-    matches!(method, 0..=2)
+    matches!(method, 0..=2 | 13)
 }
 
 /// Unpacks `packed` into at most `most` bytes. More than that is a fault of the archive, not a reason to go on.
@@ -17,6 +17,7 @@ pub(crate) fn unpack(method: u8, packed: &[u8], most: usize) -> Result<Vec<u8>, 
         },
         1 => run_length(packed, most),
         2 => lzw(packed, most),
+        13 => crate::lz_huffman::unpack(packed, most),
         other => Err(Why::Method(other)),
     }
 }
@@ -322,6 +323,6 @@ mod tests {
             unpack(1, &[b'a', 0x90], 100),
             Err(Why::Damaged(_))
         ));
-        assert!(matches!(unpack(13, b"", 100), Err(Why::Method(13))));
+        assert!(matches!(unpack(15, b"", 100), Err(Why::Method(15))));
     }
 }
