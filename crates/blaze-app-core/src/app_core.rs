@@ -461,12 +461,22 @@ pub struct ZoomInertia {
 }
 
 /// RAW photos have two pictures (task #459).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Default)]
 pub struct RawPhotos {
     /// Those that were decoded before this look generation show the other one.
     pub stills: u64,
     /// Somebody knows that Blaze can't develop all of them. Once is enough for each time that they're wanted.
     pub told: bool,
+    /// Both pictures of the photo on the screen, ready for the switch.
+    pub(crate) both: Option<crate::app_core_impl::raw_look::Both>,
+    /// How many workers make them. One that nobody waits for any more isn't stopped halfway, and another one waits for it.
+    pub(crate) makers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// This photo is zoomed in, and its full size still shows the other picture.
+    pub(crate) zoomed: Option<usize>,
+    /// Somebody has gone to the other picture of this photo, and it isn't there yet.
+    pub(crate) swapped: Option<usize>,
+    /// Files are kept for it ([`crate::raw_files`]).
+    pub(crate) files: bool,
 }
 
 pub struct AppCore {

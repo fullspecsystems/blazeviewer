@@ -31,7 +31,7 @@ with any pre-release suffix carried only by the tag.
   and signs as in Advanced Rename. Both stay on until you close Blaze.
 - **RAW photos: the camera's picture, or the developed one.** A switch at the top, like the one for Preview and Source, goes
   between them, and Blaze remembers which you used last. It starts with the camera's own picture, which no longer changes while
-  you look at it. Option-Command-U, or Ctrl+U on Windows and Linux, does the same.
+  you look at it. Both are ready while the photo is open, so you can go back and forth to compare them, also on a network drive. Option-Command-U, or Ctrl+U on Windows and Linux, does the same.
 - **Captions.** When a picture has a text file with the same name, such as 0001.txt beside 0001.png, the Text tab shows
   it above the text found in the picture.
 - **FILE_ID.DIZ.** The card of an old ZIP shows the small picture made of text that came in it.
@@ -44,7 +44,7 @@ with any pre-release suffix carried only by the tag.
 - **Ebooks (EPUB, MOBI, AZW and FictionBook).** A book opens as a page that you scroll through, with its headings, pictures, tables and links.
   Page Down goes on to the next part, and Page Up goes back. So do the arrows at the end of a part, and each piece of
   the line between them leads to its part. A page that's only a picture fits the window and zooms like a photo. Its cover is its small picture, and Details shows the title, the author and the
-  language. Press P in a comic, and its pages open as pictures that you go through like those in a CBZ. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
+  language. Press P for the contents. In a comic, P opens its pages as pictures that you go through like those in a CBZ. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
   doesn't keep what you read.
 - **Pictures from old Macs (PICT).** .pict and .pct files open on Windows, Linux and the Mac: photos, scans, screenshots,
   pictures that hold a JPEG, PNG or TIFF, and drawings with their lines, shapes, patterns and text, as QuickDraw drew them.

@@ -1034,6 +1034,12 @@ fn now_audio(source: &dyn ItemSource, item: usize) -> bool {
     )
 }
 
+/// A RAW photo, by its name.
+pub fn is_raw_name(name: &str) -> bool {
+    let ending = Path::new(name).extension().and_then(|e| e.to_str());
+    ending.is_some_and(|e| blaze_decode::is_raw_extension(&e.to_ascii_lowercase()))
+}
+
 /// [`decode_item`] with a mid-job cancel flag — what the decode pool runs, so a
 /// superseded video **poster probe** (task #79 phase 2: an open reader walking
 /// frames) stops between samples instead of finishing a walk nobody wants. Image
@@ -1294,12 +1300,19 @@ pub fn decode_item_cancellable(
     let read = Instant::now();
     // A piece of scene art is never more than 16 MB: a file of gigabytes with one of its endings is refused by its size, before
     // it's read (task #173). Everything else is an image by what it is, and is read whole.
+    let unread = |e: std::io::Error| DecodeError::Corrupt(format!("read error: {e}"));
     let (bytes, revision) = match art {
         true => crate::scene_art::bytes_and_revision(source, item)
+            .map(|(bytes, revision)| (Arc::new(bytes), revision))
             .map_err(crate::scene_art::read_error)?,
+        // It has two pictures, and is read once for both.
+        false if is_raw_name(source.name(item)) => {
+            crate::raw_files::read(source, item, allow_preview).map_err(unread)?
+        }
         false => source
             .bytes_and_revision(item, None)
-            .map_err(|e| DecodeError::Corrupt(format!("read error: {e}")))?,
+            .map(|(bytes, revision)| (Arc::new(bytes), revision))
+            .map_err(unread)?,
     };
     let read_ms = t_read.map(|t| t.elapsed());
     has_read_photo(source, item, cancel)?;

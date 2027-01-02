@@ -91,7 +91,7 @@ mod playback_speed;
 mod prefs;
 mod quick_sort;
 mod quit;
-mod raw_look;
+pub(crate) mod raw_look;
 mod rename;
 pub mod rename_many;
 mod save_rotation;
@@ -2396,6 +2396,7 @@ impl AppCore {
         let text_file_wake = self.tick_text_file(now);
         // After the text's: a text that has just opened is looked into, and this waits for the answer.
         let art_form_wake = self.tick_art_form(now);
+        let raw_wake = self.tick_raw(now);
         let drawing_wake = self.tick_drawing_look(now, blazing);
         // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
         let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
@@ -2411,6 +2412,7 @@ impl AppCore {
             blink_wake,
             modem_wake,
             art_form_wake,
+            raw_wake,
             parked_wake,
             transcription_wake,
             transcript_wake,
@@ -5151,6 +5153,8 @@ impl AppCore {
             if !self.meta_cache.contains_key(&item) {
                 let m = meta_for(self.source.as_ref(), item, &self.root, img);
                 self.meta_cache.insert(item, m);
+            } else if !img.is_preview && self.is_raw_item(item) {
+                self.adopt_raw(item, img);
             } else if !img.is_preview && self.item_is_video(item) {
                 // A video's preview is the flat 320×180 placeholder (poster selection, task
                 // #114 phase 1e — Windows), and it seeds the cache, so a clip kept that size

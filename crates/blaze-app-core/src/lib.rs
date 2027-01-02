@@ -158,6 +158,7 @@ pub mod places;
 pub mod poster_select;
 pub mod prompt;
 pub mod quick_sort;
+pub mod raw_files;
 pub mod readers;
 mod rename;
 pub mod rename_batch;
