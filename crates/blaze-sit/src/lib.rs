@@ -24,6 +24,7 @@ mod binhex;
 mod bits;
 mod classic;
 mod crc;
+mod huffman;
 mod lz_huffman;
 mod tables13;
 mod unpack;
