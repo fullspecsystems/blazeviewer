@@ -1771,15 +1771,24 @@ impl AppCore {
         there
     }
 
-    /// Somebody has gone to another row, by click or by key: show its file. **While a film or a song is on, it's only
-    /// selected**, paused or not, so nothing ends by accident. A folder is looked into on purpose, with Return or a
-    /// double-click.
+    /// Whether a film or a song plays, or is about to. One that's paused isn't ended by accident, and a click that did nothing then looked like a bug (the owner,
+    /// 2027-01-02).
+    fn something_plays(&self) -> bool {
+        let film = self.displayed_movie().map(|v| v.state());
+        let song = self.audio_here().map(|a| a.session.intent());
+        let paused = film == Some(crate::video::VideoSessionState::Paused)
+            || song == Some(crate::audio_session::Intent::Pause);
+        self.space_toggles_video() && !paused
+    }
+
+    /// Somebody has gone to another row, by click or by key: show its file. **While a film or a song plays, it's only
+    /// selected**, so nothing ends by accident. A folder is looked into on purpose, with Return or a double-click.
     pub(super) fn browse_look(&mut self) {
         self.browse.looks_soon = false;
         // They've gone on from that file, also when this one is on the screen already.
         (self.browse.looking, self.browse.lands) = (None, None);
         let view = self.browse_view();
-        let Some(row) = view.focus.filter(|_| !self.space_toggles_video()) else {
+        let Some(row) = view.focus.filter(|_| !self.something_plays()) else {
             return;
         };
         // The one on screen has to be shown, too, when another one is on its way: the last click counts.
@@ -1831,7 +1840,7 @@ impl AppCore {
             row,
         };
         self.browse.rows_match()
-            && !self.space_toggles_video()
+            && !self.something_plays()
             && view.focus.and_then(|row| self.row_path(at(row))).as_deref() == Some(path)
     }
 

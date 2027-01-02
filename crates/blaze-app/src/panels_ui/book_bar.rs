@@ -17,6 +17,12 @@ pub struct BookBar {
 }
 
 const AREA: &str = "blaze_book_bar";
+
+/// Its area, for whoever asks what the pointer is on.
+pub fn area() -> egui::Id {
+    egui::Id::new(AREA)
+}
+
 /// In points, as on the Mac.
 const WIDE: f32 = 520.0;
 const HIGH: f32 = 76.0;

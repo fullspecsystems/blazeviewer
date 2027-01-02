@@ -526,7 +526,7 @@ fn a_row_knows_its_path() {
     assert_eq!(path(&core, 0), Some(root.join("trip/a.jpg")));
 }
 
-/// While a film is on, paused or not, a click and the arrows only select. Return opens the file.
+/// While a film plays, a click and the arrows only select. Return opens the file.
 #[test]
 fn nothing_that_plays_is_ended_by_a_click() {
     let (_dir, root) = tree(&FILES);
@@ -542,6 +542,30 @@ fn nothing_that_plays_is_ended_by_a_click() {
     looks_undisturbed(&core, &before, film, "clicks and arrows");
     press(&mut core, "Enter");
     assert_eq!(core.playlist.current(), Some(4));
+}
+
+/// A click that does nothing looks like a bug when nothing can be heard (the owner, 2027-01-02). Somebody who has paused loses nothing by accident.
+#[test]
+fn a_click_goes_on_from_something_paused() {
+    use crate::video::VideoSessionState::{Paused, Playing};
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 1);
+    let film = plays(&mut core);
+    let click = |core: &mut AppCore| {
+        let version = core.browse_view().version;
+        core.browse_click(At { version, row: 4 });
+        settle(core);
+        core.playlist.current()
+    };
+    let now = |core: &mut AppCore, state| match &mut core.video {
+        Some(crate::video_native::ActiveVideoBackend::Native(v)) => v.on_state_changed(film, state),
+        _ => panic!("it plays"),
+    };
+    now(&mut core, Playing);
+    assert_eq!(click(&mut core), Some(1), "it goes on");
+    now(&mut core, Paused);
+    assert!(core.space_toggles_video(), "Space goes on with it");
+    assert_eq!(click(&mut core), Some(3));
 }
 
 /// The browser and the viewer stay together until somebody walks off by themselves (the owner asked, 2026-12-29). The
@@ -1189,7 +1213,7 @@ fn next_in_the_menu_says_where_the_keys_are() {
         assert_eq!(core.playlist.current(), Some(1), "{action:?}");
         let said = core.toast_native.as_ref().map(|t| t.message.as_str());
         assert!(
-            said.is_some_and(|s| s.contains("photo")),
+            said.is_some_and(|s| s.contains("viewer")),
             "{action:?}: {said:?}"
         );
     }

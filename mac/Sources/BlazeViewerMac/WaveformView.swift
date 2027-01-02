@@ -171,7 +171,10 @@ struct WaveformToolsView: View {
 
     /// Only the time, to save room. The rest is said when somebody asks.
     private var wayBack: some View {
-        Button { model.goBackInWaveform() } label: {
+        Button {
+            model.browse.leave()
+            model.goBackInWaveform()
+        } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.uturn.backward")
                 Text(tools.back).monospacedDigit()
@@ -200,7 +203,10 @@ struct WaveformToolsView: View {
     }
 
     private func round(_ symbol: String, _ name: String, _ works: Bool, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) {
+        Button {
+            model.browse.leave()
+            act()
+        } label: {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .opacity(works ? 1 : 0.35)

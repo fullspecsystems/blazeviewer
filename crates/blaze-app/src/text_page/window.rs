@@ -299,10 +299,12 @@ impl App {
         if !self.text_find.shown || !self.text_is_shown() {
             return None;
         }
+        let part = self.core.finds_in_a_part();
         let finder = &mut self.text_find;
         Some(FindField {
+            part,
             words: finder.words.clone(),
-            said: finder.said(),
+            said: finder.said(part),
             finds: finder.finds(),
             focused: finder.focused,
             anew: std::mem::take(&mut finder.anew),

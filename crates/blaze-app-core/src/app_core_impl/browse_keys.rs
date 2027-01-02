@@ -198,7 +198,7 @@ impl AppCore {
             }
             Meaning::Leave => self.browse_set_filter(""),
             Meaning::AboutThePhoto => {
-                self.show_toast("This is for the photo on screen. Click the photo first.");
+                self.show_toast("This is for the file in the viewer. Click the viewer first.");
             }
             Meaning::Nothing => {}
         }

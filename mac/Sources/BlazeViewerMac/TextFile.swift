@@ -788,10 +788,11 @@ final class TextTroubleView: NSView {
         var covered = 1.0
 
         /// "3 of 41", or how far it has come in a large file.
-        func words(looks: Bool) -> String {
+        /// `part`: only a part of a book is looked through.
+        func words(looks: Bool, part: Bool = false) -> String {
             guard looks else { return "" }
             let all = count.formatted(.number) + (more || !done ? "+" : "")
-            if count == 0 { return done ? "Not found" : "\(Int(covered * 100))%" }
+            if count == 0 { return !done ? "\(Int(covered * 100))%" : part ? "Not in this part" : "Not found" }
             return at > 0 ? "\(at.formatted(.number)) of \(all)" : all
         }
     }
@@ -806,6 +807,8 @@ final class TextTroubleView: NSView {
         let it = core.text_search()
         return it.looks ? Search(at: Int(it.at), count: Int(it.count), more: it.more, done: it.done, covered: it.covered) : nil
     }
+
+    var findsInAPart: Bool { core.text_finds_in_a_part() }
 
     /// What the source was last searched for.
     private var sought = ""

@@ -3370,8 +3370,8 @@
       {
         "id": 432,
         "title": "Browse: get to a network drive that isn't connected yet",
-        "description": "The owner's idea, decided on 2026-12-31: all four parts below are built after 0.12 is out, the servers nearby included. A share that's connected is in the sidebar among the drives already, with its own symbol. There's no way to connect one from Blaze. Passwords stay the system's business: Blaze never asks for one, sees one or keeps one, and there's no list of servers used (privacy). A share can be pinned like any folder.",
-        "status": "pending",
+        "description": "The owner's idea, decided on 2026-12-31: all four parts below are built after 0.12 is out, the servers nearby included. A share that's connected is in the sidebar among the drives already, with its own symbol. There's no way to connect one from Blaze. Passwords stay the system's business: Blaze never asks for one, sees one or keeps one, and there's no list of servers used (privacy). A share can be pinned like any folder. **Decided on 2027-01-02:** the servers nearby are in the Connect to Server sheet and have no row of their own in the sidebar. So Blaze looks at the network only while the sheet is open.",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [],
         "subtasks": [
@@ -3585,8 +3585,8 @@
       {
         "id": 452,
         "title": "A card in the viewer for a selected file that Blaze can't show",
-        "description": "The owner, 2027-01-01: with All Files on, going to a file that Blaze can't show leaves the photo from before in the viewer, so the row says one file and the viewer shows another. Since then a message says so. A card with the file's name, its system's icon and perhaps a button for the other program would be clearer. Selecting never starts another program. It's new and visible, so a mock-up for the owner comes first. The owner would like it to say what the file is, with a few facts, \"if we can land it cheaply without bloating the app\" (2027-01-01, through Rach): first a table from endings to what people call them, such as \"WordPerfect document\", which is most of the answer for somebody on an old drive. Then facts for a few kinds whose first bytes have them, such as a Flash file's size, frame rate and version, without a new crate. The question in `elsewhere.rs` and this card say the same words. Nothing runs, and what's in `STARTS` still gets no Open button. If it gets larger than that, it goes back to the owner.",
-        "status": "pending",
+        "description": "The owner, 2027-01-01: with All Files on, going to a file that Blaze can't show leaves the photo from before in the viewer, so the row says one file and the viewer shows another. Since then a message says so. A card with the file's name, its system's icon and perhaps a button for the other program would be clearer. Selecting never starts another program. It's new and visible, so a mock-up for the owner comes first. The owner would like it to say what the file is, with a few facts, \"if we can land it cheaply without bloating the app\" (2027-01-01, through Rach): first a table from endings to what people call them, such as \"WordPerfect document\", which is most of the answer for somebody on an old drive. Then facts for a few kinds whose first bytes have them, such as a Flash file's size, frame rate and version, without a new crate. The question in `elsewhere.rs` and this card say the same words. Nothing runs, and what's in `STARTS` still gets no Open button. If it gets larger than that, it goes back to the owner. **Decided on 2027-01-02:** the card comes, with the Open button and with facts: \"show whatever metadata we can trivially extract that might be helpful\", so that somebody without the program still gets some idea of what's in the file. Space goes on skipping these files, and only the list leads to one. Facts, in this order: (1) from packages that are ZIP files, which Blaze reads already: a small picture that the program has put in (Pages, Numbers, Keynote, Sketch, sometimes Office), title, author, number of pages, words, slides or the sheets' names (Office, OpenDocument); (2) from the first bytes: Flash, dBASE, MIDI, GIMP and large Photoshop files; (3) Office files from before 2007 only if their own container takes no new crate and little code. The rules of the books hold for all of it: limits for bytes and time, a worker reads, pictures only through the plain decoders and never by a name from inside the file, nothing starts, nothing is written.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           173
@@ -3705,9 +3705,9 @@
       {
         "id": 463,
         "title": "Mac: the window's title disappears for a moment, and the toolbar jumps",
-        "description": "The owner sees it often on the laptop, and it blocks 0.13 (2027-01-01: \"one of the most annoying and worst bugs\"). It never happened in the test Mac, in 66 tries. FOUND AND REPAIRED (Fabio, 2027-01-01): it begins with the first trip through the quick full screen (F) of a sitting. SwiftUI's BarAppearanceBridge.updateWindowTitle writes the title's visibility with every update of its own, and it writes what it once found on the window. Blaze hid the title in F mode, so afterwards SwiftUI hid it with every update and assertWindowChrome showed it again in the next drain: one frame with the toolbar laid out without the title. To see it in a build before the repair: F, F again, then step through any folder. The released 0.12.1 has it. Repair: Blaze hides the title only where F mode had to keep a title bar, and TitleLock (a watch on the window, no subclass) shows a wrongly hidden title again inside the call that hid it. Tests: TitleLockTests. PB_TITLE_LOCK=1 prints how often the lock had to act. In the macOS 27 test Mac: before the repair 49 passes without the title in 50 changes after F; with it none, and nobody asks for a hidden title any more. Seen by the helper the only other thing SwiftUI undoes is titlebarAppearsTransparent, five times in the first 0.4 s of a window and never after; it moves nothing, so it's left alone.",
+        "description": "The owner sees it often on the laptop, and it blocks 0.13 (2027-01-01: \"one of the most annoying and worst bugs\"). It never happened in the test Mac, in 66 tries. FOUND AND REPAIRED (Fabio, 2027-01-01): it begins with the first trip through the quick full screen (F) of a sitting. SwiftUI's BarAppearanceBridge.updateWindowTitle writes the title's visibility with every update of its own, and it writes what it once found on the window. Blaze hid the title in F mode, so afterwards SwiftUI hid it with every update and assertWindowChrome showed it again in the next drain: one frame with the toolbar laid out without the title. To see it in a build before the repair: F, F again, then step through any folder. The released 0.12.1 has it. Repair: Blaze hides the title only where F mode had to keep a title bar, and TitleLock (a watch on the window, no subclass) shows a wrongly hidden title again inside the call that hid it. Tests: TitleLockTests. PB_TITLE_LOCK=1 prints how often the lock had to act. In the macOS 27 test Mac: before the repair 49 passes without the title in 50 changes after F; with it none, and nobody asks for a hidden title any more. Seen by the helper the only other thing SwiftUI undoes is titlebarAppearsTransparent, five times in the first 0.4 s of a window and never after; it moves nothing, so it's left alone. **Confirmed by the owner on 2027-01-02:** no flicker any more.",
         "details": "What's known is in browse-plan.md, \"The title that blinked\". The toolbar in the owner's recording is the one that `titleVisibility = .hidden` gives. Next: the owner's exact steps, and a run with the second logger (`scripts/mac-title-log.m`), which hooks `setTitleVisibility:`.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
         "subtasks": []
@@ -3730,6 +3730,54 @@
         "status": "pending",
         "priority": "low",
         "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 466,
+        "title": "Show icons from old Mac files (resource forks)",
+        "description": "The owner's idea of 2027-01-02, with the lowest priority and not for 0.13. A StuffIt archive with an icon pack for old Macs has files whose data fork is empty, and Blaze says that it can't show them. Tried on five packs, 136 files with a resource fork: the fork's header gives the places of its data and its map, and the map lists types, numbers and where each resource begins. `icl8` is 32 x 32 bytes in the Mac's fixed palette of 256 (a 6 x 6 x 6 cube from white downwards without its black, then ten steps each of red, green, blue and grey, then black). The mask is the second half of the `ICN#` with the same number. Many newer files have an `icns` with larger icons. A folder's own icon is in the file `Icon` with a carriage return at the end of its name. Open: whether a file with both halves shows its data (probably) or its icon, and whether sounds and `PICT` in there count as well. It needs limits and fuzzing like every reader of old formats.",
+        "details": "",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          423
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 467,
+        "title": "Find through a whole book",
+        "description": "The owner's idea of 2027-01-02. In 0.13, Find looks in the part on the screen and says so. Wanted: the part on the screen first, then a worker goes through the others in the book's order and keeps only places (part, position, a few words around). The count grows while it looks, Next and Previous go on into other parts and round the end, and it stops when the words change or the book is left. A limit for places and time, and nothing is written to the disk. Marks on the line under the page for parts with hits would be an extra.",
+        "details": "",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          461
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 468,
+        "title": "Servers over SFTP, S3 and perhaps FTP",
+        "description": "The owner's idea of 2027-01-02, for after 0.13: \"Those are big features, but I think they could be incredibly useful if they are tractable in a sane amount of time and effort.\" Look into it before anything is built. None of them can be mounted by the system as a share can, so Blaze would read them itself. Open: (1) Browse and the viewer go by paths on a disk nearly everywhere, and a place that isn't one needs a layer of its own. Apple's Photos library is such a source already (`ItemSource::remote`) and shows what that takes. (2) Passwords, keys and a server's identity: only in the system's keychain, if at all, and compare with the rule that Blaze keeps no list of servers. (3) Reading only the parts of a file that are needed, for films and archives. (4) Whether it's only for looking or also for copying, and what Delete means there. (5) The size and age of the crates. Plain FTP sends passwords readable by everybody on the way.",
+        "details": "",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          432
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 469,
+        "title": "Read books, RTF and old pictures in a helper process",
+        "description": "An idea from the safety review of 0.13, not for 0.13. PDF text is read in a helper process with limits for time and memory on Windows and Linux. The readers for ebooks, RTF, PICT and StuffIt have limits of their own inside Blaze. A process around them would hold for what nobody has thought of.",
+        "details": "",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          461
+        ],
         "subtasks": []
       }
     ],

@@ -260,6 +260,12 @@ impl AppCore {
         self.reading()?.says()
     }
 
+    /// Find looks only in a part of this book, and says so: "Not found" was taken for the whole of it (the owner, 2027-01-02).
+    pub fn finds_in_a_part(&self) -> bool {
+        let book = self.reading().and_then(|r| r.book.as_ref());
+        book.is_some_and(|b| b.parts.len() > 1)
+    }
+
     /// For Details.
     pub(super) fn book_rows(&self, item: usize) -> Vec<DetailRow> {
         let open = self.open_text().filter(|o| o.item == item);

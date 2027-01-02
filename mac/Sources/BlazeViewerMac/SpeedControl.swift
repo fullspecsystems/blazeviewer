@@ -81,7 +81,10 @@ struct SpeedControl: View {
     }
 
     private func arrow(_ symbol: String, _ label: String, _ action: String) -> some View {
-        Button { model.menuAction(action) } label: {
+        Button {
+            model.browse.leave()
+            model.menuAction(action)
+        } label: {
             Image(systemName: symbol)
                 .font(.system(size: 11))
                 .frame(width: 24, height: 26)

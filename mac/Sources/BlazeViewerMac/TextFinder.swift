@@ -14,6 +14,8 @@ import SwiftUI
     private(set) var search: TextFileCore.Search?
     /// What's wrong with an expression that somebody is still typing. Meanwhile, what was found before stays.
     private(set) var wrong = ""
+    /// Only a part of a book is looked through, and that's said.
+    private(set) var part = false
     /// The two buttons. They stay as they are until Blaze closes.
     var capitals: Bool { didSet { if capitals != oldValue { look() } } }
     var pattern: Bool { didSet { if pattern != oldValue { look() } } }
@@ -36,6 +38,7 @@ import SwiftUI
 
     func open() {
         asked += 1
+        part = text.findsInAPart
         guard !shown else { return }
         shown = true
         if !words.isEmpty { find() }
@@ -63,6 +66,7 @@ import SwiftUI
     /// The text has changed: the search may have come further.
     func follow() {
         guard shown else { return }
+        if part != text.findsInAPart { part.toggle() }
         // Another file came up, or its other side, and the field is still there. That side can have been searched for something else before.
         if !words.isEmpty, wrong.isEmpty, text.looksFor != words { text.find(words) }
         let now = text.search
@@ -101,18 +105,16 @@ struct TextFinderView: View {
             FinderField(finder: finder)
                 .frame(width: 190, height: 24)
                 .overlay(alignment: .leading) {
-                    if finder.words.isEmpty { Text("Find").foregroundStyle(.tertiary).padding(.leading, 8).allowsHitTesting(false) }
+                    if finder.words.isEmpty { Text(finder.part ? "Find in this part" : "Find").foregroundStyle(.tertiary).padding(.leading, 8).allowsHitTesting(false) }
                 }
-                .help(finder.wrong)
             way("Aa", "Match case", "A and a are different", $finder.capitals)
             way(".*", "Regular expression", "\\d+ finds any number", $finder.pattern)
-            Text(finder.search?.words(looks: !finder.words.isEmpty) ?? "")
+            Text(said)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 // An expression that isn't finished finds nothing new, and its first wrong sign is red.
                 .opacity(finder.wrong.isEmpty ? 1 : 0.4)
-                .help(finder.wrong)
-                .accessibilityLabel(finder.wrong.isEmpty ? Text(finder.search?.words(looks: !finder.words.isEmpty) ?? "") : Text(finder.wrong))
+                .accessibilityLabel(finder.wrong.isEmpty ? said : finder.wrong)
                 .frame(minWidth: 74, alignment: .trailing)
             button("chevron.up", "Previous (⇧⌘G)") { finder.next(back: true) }
             button("chevron.down", "Next (⌘G)") { finder.next() }
@@ -123,8 +125,28 @@ struct TextFinderView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator, lineWidth: 0.5) }
         .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+        // Behind the buttons' labels, which come over it.
+        .background(alignment: .bottomLeading) {
+            if !finder.wrong.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                    Text(finder.wrong)
+                }
+                .font(.callout)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .panelBackground(cornerRadius: 8, opacity: 1)
+                .fixedSize()
+                .offset(y: 31)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true) // the count says it
+            }
+        }
         .onDisappear { finder.typing = false }
     }
+
+    private var said: String { finder.search?.words(looks: !finder.words.isEmpty, part: finder.part) ?? "" }
 
     /// One of the two ways of looking. It's on when it's in the Mac's accent colour, as in Xcode.
     private func way(_ sign: String, _ name: String, _ such: String, _ on: Binding<Bool>) -> some View {

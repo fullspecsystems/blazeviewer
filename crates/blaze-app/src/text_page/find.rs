@@ -117,13 +117,15 @@ impl Finder {
     }
 
     /// "3 of 41", or how far it has come in a large file.
-    pub fn said(&self) -> String {
+    /// `part`: only a part of a book is looked through.
+    pub fn said(&self, part: bool) -> String {
         let Some(search) = self.search.filter(|_| !self.words.is_empty()) else {
             return String::new();
         };
         let words = blaze_app_core::words::number;
         let more = if search.more || !search.done { "+" } else { "" };
         match (search.count, search.at) {
+            (0, _) if search.done && part => "Not in this part".into(),
             (0, _) if search.done => "Not found".into(),
             (0, _) => format!("{}%", (search.covered * 100.0) as u32),
             (count, 0) => format!("{}{more}", words(count)),
@@ -186,7 +188,7 @@ mod tests {
             ..Finder::default()
         };
         assert!(finder.follow(Looker::Page(&mut b.page, &mut b.font)));
-        assert_eq!(finder.said(), "1 of 1");
+        assert_eq!(finder.said(false), "1 of 1");
         assert!(!finder.follow(Looker::Page(&mut b.page, &mut b.font)));
         // Nothing is in the field now, or it was closed on the other side.
         for (shown, words) in [(true, ""), (false, "Orange")] {
@@ -211,7 +213,7 @@ mod tests {
                 }),
                 ..Finder::default()
             }
-            .said()
+            .said(false)
         };
         assert_eq!(said(3, 41, false, true, 1.0), "3 of 41");
         assert_eq!(said(0, 41, false, true, 1.0), "41");
@@ -219,7 +221,7 @@ mod tests {
         assert_eq!(said(1, 10_000, true, true, 0.5), "1 of 10,000+");
         assert_eq!(said(0, 0, false, false, 0.419), "41%");
         assert_eq!(said(0, 0, false, true, 1.0), "Not found");
-        assert_eq!(Finder::default().said(), "");
+        assert_eq!(Finder::default().said(false), "");
     }
 
     #[test]

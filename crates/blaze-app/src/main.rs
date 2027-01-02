@@ -6684,9 +6684,9 @@ impl ApplicationHandler for App {
                 PressPane::None
             };
             let on_area = self.last_pointer.is_some_and(|(x, y)| {
-                self.egui_overlay
-                    .as_ref()
-                    .is_some_and(|o| o.physical_point_over_area(x, y))
+                self.egui_overlay.as_ref().is_some_and(|o| {
+                    o.physical_point_over_area(x, y) && !o.is_over_the_files_own(x, y)
+                })
             });
             let top = f64::from(self.core.content_insets.top);
             if press_gives_the_photo_keys(self.last_pointer, top, on_area, pane) {

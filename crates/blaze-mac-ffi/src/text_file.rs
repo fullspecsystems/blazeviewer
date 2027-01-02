@@ -247,6 +247,11 @@ impl AppCoreHandle {
         self.core.set_text_find_how(how, what);
     }
 
+    /// The text is a part of a book, and Find looks only there.
+    pub(crate) fn text_finds_in_a_part(&self) -> bool {
+        self.core.finds_in_a_part()
+    }
+
     /// What's wrong with an expression that somebody is still typing, or nothing.
     pub(crate) fn text_find_wrong(&self, what: &str) -> String {
         self.core.text_find_wrong(what).unwrap_or_default().into()

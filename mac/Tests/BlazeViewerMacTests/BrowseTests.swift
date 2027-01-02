@@ -787,6 +787,7 @@ final class BrowseTests: XCTestCase {
         XCTAssertNil(filter.currentEditor())
         // Text that somebody only reads keeps what's selected in it.
         let text = NSTextView(frame: filter.frame)
+        text.isEditable = false
         table.addSubview(text)
         window.makeFirstResponder(text)
         list.click(row: 1)

@@ -485,6 +485,7 @@ final class CoreModel {
 
     /// An arrow below a book's photo was clicked.
     func turnBook(_ on: Bool) {
+        browse.leave()
         _ = core.book_turn(on)
         kick()
     }
@@ -492,12 +493,14 @@ final class CoreModel {
     func nameInBook(of part: Int) -> String { core.book_part_says(UInt32(part)).toString() }
 
     func goInBook(to part: Int) {
+        browse.leave()
         core.book_go_to(UInt32(part))
         kick()
     }
 
     /// The switch between them was clicked.
     func show(_ side: FileSides.Side) {
+        browse.leave()
         core.text_show_side(side.rawValue)
         kick()
     }
@@ -6062,11 +6065,13 @@ final class CoreModel {
     }
 
     func scrubbingChanged(_ active: Bool) {
+        if active { browse.leave() } // as a click on the photo
         scrubChapterButtons = active ? chapterButtons : nil
         updateVideoBarHold()
     }
 
     func pickerOpenChanged(_ open: Bool) {
+        if open { browse.leave() }
         videoPickerOpen = open
         updateVideoBarHold()
     }

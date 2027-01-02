@@ -486,6 +486,17 @@ pub fn waveform_tools(
     }
 }
 
+/// The way back has another name every time, and is the same button.
+fn button_area(name: &str) -> egui::Id {
+    let what = name.split(' ').take(2).collect::<String>();
+    egui::Id::new(("blaze_waveform_button", what))
+}
+
+/// The areas of its buttons, for whoever asks what the pointer is on.
+pub fn buttons() -> [egui::Id; 3] {
+    ["Back to", "Zoom in", "Zoom out"].map(button_area)
+}
+
 /// A translucent button with round ends. Whether it was clicked.
 fn button(
     ctx: &egui::Context,
@@ -496,9 +507,7 @@ fn button(
     works: bool,
     inside: impl Fn(&egui::Ui, egui::Rect, Color32),
 ) -> bool {
-    // The way back has another name every time, and is the same button.
-    let what = name.split(' ').take(2).collect::<String>();
-    egui::Area::new(egui::Id::new(("blaze_waveform_button", what)))
+    egui::Area::new(button_area(name))
         .order(egui::Order::Middle)
         .fixed_pos(min)
         .constrain(false)

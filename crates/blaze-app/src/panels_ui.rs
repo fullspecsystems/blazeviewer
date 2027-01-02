@@ -1479,7 +1479,7 @@ mod selection;
 pub mod sides;
 pub mod text_over;
 pub mod transcript;
-mod waveform;
+pub mod waveform;
 pub use date_pill::DatePill;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use playback::picker_popup;

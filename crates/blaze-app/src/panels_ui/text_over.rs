@@ -75,6 +75,8 @@ pub struct FindField {
     pub how: How,
     /// What's wrong with an expression that somebody is still typing.
     pub wrong: Option<&'static str>,
+    /// Only a part of a book is looked through.
+    pub part: bool,
 }
 
 /// How high the panel with the field is.
@@ -83,7 +85,7 @@ pub(super) const FIND_HEIGHT: f32 = blaze_ui::CONTROL_H + 2.0 * PAD;
 pub const HEAD: f32 = super::EDGE / 2.0 + FIND_HEIGHT;
 
 const FIELD: f32 = 190.0;
-const SAID: f32 = 74.0;
+const SAID: f32 = 92.0;
 const BUTTON: f32 = 24.0;
 const PAD: f32 = 6.0;
 const GAP: f32 = 4.0;
@@ -152,6 +154,10 @@ pub(super) fn find(
     right_top.x = parts.right;
     let screen = ctx.screen_rect();
     let offset = right_top - screen.right_top();
+    if let Some(wrong) = field.wrong {
+        let below = offset + egui::vec2(0.0, FIND_HEIGHT + 4.0);
+        whats_wrong(ctx, p, alpha, below, wrong);
+    }
     super::sdf_panel(
         ctx,
         p,
@@ -170,10 +176,14 @@ pub(super) fn find(
                 let id = egui::Id::new("blaze_text_find_field");
                 // An expression has the colours that it has in Advanced Rename.
                 let signs = field.how.pattern;
+                let hint = match field.part {
+                    true => "Find in this part",
+                    false => "Find",
+                };
                 let mut layouter = crate::rename_dialog::signs_layouter(p, move |t: &str| {
                     rename_signs::find(t, signs)
                 });
-                let edit = blaze_ui::text_field(ui, &mut words, "Find")
+                let edit = blaze_ui::text_field(ui, &mut words, hint)
                     .id(id)
                     .layouter(&mut layouter)
                     .desired_width(parts.field - blaze_ui::FIELD_MARGIN.sum().x);
@@ -191,10 +201,7 @@ pub(super) fn find(
                 if r.changed() {
                     actions.push(PanelAction::TextFind(words));
                 }
-                let mut r = shown.response;
-                if let Some(wrong) = field.wrong {
-                    r = r.on_hover_text(wrong);
-                }
+                let r = shown.response;
                 if parts.ways {
                     ways(ui, p, field.how, actions);
                 }
@@ -272,6 +279,26 @@ pub(super) fn find(
                     actions.push(PanelAction::TextFindFocus(has));
                 }
             });
+        },
+    );
+}
+
+/// What's wrong with the expression, below the field. A mistake that's only underlined says nothing, and a tooltip comes late (the owner, 2027-01-02).
+fn whats_wrong(ctx: &egui::Context, p: &Palette, alpha: u8, below: egui::Vec2, wrong: &str) {
+    super::sdf_panel(
+        ctx,
+        p,
+        alpha,
+        "blaze_text_find_wrong",
+        Align2::RIGHT_TOP,
+        below,
+        f32::INFINITY,
+        8.0,
+        egui::Margin::symmetric(10.0, 5.0),
+        1.0,
+        |ui| {
+            let text = egui::RichText::new(wrong).size(12.5).color(p.text);
+            ui.add(egui::Label::new(text).selectable(false).extend());
         },
     );
 }
@@ -409,6 +436,7 @@ mod tests {
                 anew: false,
                 how,
                 wrong: None,
+                part: false,
             };
             let parts = Parts::between(0., 1000. - 12.);
             let first = parts.right - PAD - 3. * (BUTTON + GAP) - SAID - GAP - 2. * (BUTTON + GAP);
@@ -474,6 +502,7 @@ mod tests {
             anew: false,
             how: How::default(),
             wrong: None,
+            part: false,
         };
         for wide in [1000., 420., 280., 219., 200.] {
             let (ctx, _) = run_find(&field, wide, vec![vec![], vec![]]);
@@ -525,6 +554,7 @@ mod tests {
             anew: true,
             how: How::default(),
             wrong: None,
+            part: false,
         };
         for again in [false, true] {
             for n in 0..3 {
@@ -555,6 +585,7 @@ mod tests {
             anew: false,
             how: How::default(),
             wrong: None,
+            part: false,
         };
         let all = for_a_field(Action::SelectAll).expect("it's the field's");
         let copy = for_a_field(Action::Copy).expect("it's the field's");
@@ -596,6 +627,7 @@ mod tests {
             anew: true,
             how: How::default(),
             wrong: None,
+            part: false,
         };
         // Everything in it is selected, so what's typed takes its place.
         let typed = vec![vec![], vec![], vec![egui::Event::Text("x".into())]];
@@ -624,6 +656,7 @@ mod tests {
                 anew: false,
                 how: How::default(),
                 wrong: None,
+                part: false,
                 ..field.clone()
             };
             let moved = vec![egui::Event::PointerMoved(pos)];
@@ -686,6 +719,7 @@ mod tests {
                 anew: false,
                 how: How::default(),
                 wrong: None,
+                part: false,
             };
             let photo = egui::Rect::from_min_max(egui::pos2(0., 60.), egui::pos2(1000., 700.));
             let mut update = None;
