@@ -201,6 +201,7 @@ impl AppCore {
                 "Its name says it's one, but something else is in it.",
             ),
             Trouble::Damaged => ("Blaze can't read this book", "The file is damaged."),
+            Trouble::TooLarge => ("Blaze can't read this book", "The file is too large."),
         })
     }
 

@@ -9,7 +9,7 @@ use quick_xml::Reader;
 
 use super::html::{self, Chapter, Links};
 use super::style::Styles;
-use super::{decode, resolve, Book, Container, Got, Line, Names, Trouble};
+use super::{decode, resolve, Book, Container, Got, Line, Names, Trouble, Volume};
 use super::{INSIDE, MOST_IN_A_PART, MOST_LINES, MOST_PARTS};
 use crate::text_file::markdown;
 
@@ -73,12 +73,12 @@ pub struct Epub<C> {
     pub book: Book,
 }
 
-fn local(tag: &BytesStart) -> String {
+pub(super) fn local(tag: &BytesStart) -> String {
     tag.local_name().as_ref().to_ascii_lowercase()
 }
 
 /// An attribute by its name, without regard to what stands before a colon.
-fn attribute(tag: &BytesStart, name: &str) -> Option<String> {
+pub(super) fn attribute(tag: &BytesStart, name: &str) -> Option<String> {
     let mut all = tag.attributes();
     let mut all = all
         .with_checks(false)
@@ -88,7 +88,7 @@ fn attribute(tag: &BytesStart, name: &str) -> Option<String> {
 }
 
 /// `&amp;` and the like, and numbers. What a file has made up itself stays as it's written and is never filled in.
-fn plain_signs(text: &str) -> String {
+pub(super) fn plain_signs(text: &str) -> String {
     if !text.contains('&') {
         return text.to_string();
     }
@@ -130,7 +130,7 @@ fn sign_called(name: &str) -> Option<&'static str> {
 }
 
 /// Goes through an XML file. Returns whether it was one to its end.
-fn walk(text: &str, mut each: impl FnMut(Event)) -> bool {
+pub(super) fn walk(text: &str, mut each: impl FnMut(Event)) -> bool {
     let mut xml = Reader::from_str(text);
     let config = xml.config_mut();
     (config.check_end_names, config.allow_unmatched_ends) = (false, true);
@@ -511,8 +511,20 @@ impl<C: Container> Epub<C> {
         lines
     }
 
-    /// One part as pages. `None`: it can't be read. The flag says that it was too long and is cut.
-    pub fn chapter(&mut self, part: usize) -> Option<(Chapter, bool)> {
+    /// Where a link of a page leads, by the word that the page has for it: a part, and the name of a place in there.
+    pub fn place(&self, word: &str) -> Option<(usize, String)> {
+        let (part, name) = word.strip_prefix(INSIDE)?.split_once('#')?;
+        let part = part.parse().ok().filter(|n| *n < self.book.parts.len())?;
+        Some((part, name.to_string()))
+    }
+}
+
+impl<C: Container + Send> Volume for Epub<C> {
+    fn book(&self) -> &Book {
+        &self.book
+    }
+
+    fn chapter(&mut self, part: usize) -> Option<(Chapter, bool)> {
         let name = self.book.parts.get(part)?.clone();
         let got = self.files.read(&name, MOST_IN_A_PART)?;
         let text = decode(&got.bytes);
@@ -534,18 +546,10 @@ impl<C: Container> Epub<C> {
         Some((html::chapter(&text, strict, styles, &here), got.cut))
     }
 
-    /// A picture of the book, by the word that a page has for it.
-    pub fn picture(&mut self, word: &str, most: usize) -> Option<Vec<u8>> {
+    fn picture(&mut self, word: &str, most: usize) -> Option<Vec<u8>> {
         let name = self.names.find(word.strip_prefix(INSIDE)?)?.to_string();
         let got = self.files.read(&name, most).filter(|got| !got.cut)?;
         Some(got.bytes)
-    }
-
-    /// Where a link of a page leads, by the word that the page has for it: a part, and the name of a place in there.
-    pub fn place(&self, word: &str) -> Option<(usize, String)> {
-        let (part, name) = word.strip_prefix(INSIDE)?.split_once('#')?;
-        let part = part.parse().ok().filter(|n| *n < self.book.parts.len())?;
-        Some((part, name.to_string()))
     }
 }
 

@@ -193,3 +193,21 @@ fn details_say_what_book_it_is() {
     b.settle();
     assert!(b.core.text_page().is_some());
 }
+
+/// Books of the other kinds go the same way.
+#[test]
+fn a_fictionbook_opens_too() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/books/");
+    let bytes = std::fs::read(format!("{folder}everything.fb2")).unwrap();
+    let mut b = byte_files(&[("a.fb2", &bytes)]);
+    assert_eq!(b.core.book_says().as_deref(), Some("Part 1 of 5"));
+    let cover = b.core.text_page().unwrap().blocks[0].words[0]
+        .picture
+        .clone();
+    assert!(b.core.book_picture(&cover).is_none());
+    b.settle();
+    assert!(b.core.book_picture(&cover).unwrap().is_some());
+    b.core.book_turn(true);
+    b.settle();
+    assert!(page(&b.core).starts_with("Chapter\n"), "{}", page(&b.core));
+}

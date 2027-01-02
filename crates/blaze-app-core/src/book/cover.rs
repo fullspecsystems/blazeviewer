@@ -5,8 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use blaze_decode::{DecodeError, DecodedImage, FitBox};
 use blaze_source::ItemSource;
 
-use super::epub::{Epub, Zipped};
-use super::shelf::{open_item, Opened, MOST_IN_A_PICTURE};
+use super::shelf::{open_book, open_item, Opened, MOST_IN_A_PICTURE};
 use super::INSIDE;
 
 /// A first page with more words than this isn't a cover with a picture on it.
@@ -26,23 +25,21 @@ pub fn small(
     };
     let file = open_item(source, item).ok_or_else(none)?;
     goes_on()?;
-    let mut epub: Opened = Zipped::open(file)
-        .and_then(Epub::open)
-        .map_err(|_| none())?;
+    let mut book = open_book(file).map_err(|_| none())?;
     goes_on()?;
-    let named = epub.book.cover.as_ref().map(|c| format!("{INSIDE}{c}"));
+    let named = book.book().cover.as_ref().map(|c| format!("{INSIDE}{c}"));
     let link = named
-        .or_else(|| on_the_first_page(&mut epub))
+        .or_else(|| on_the_first_page(&mut book))
         .ok_or_else(none)?;
-    let bytes = epub.picture(&link, MOST_IN_A_PICTURE).ok_or_else(none)?;
+    let bytes = book.picture(&link, MOST_IN_A_PICTURE).ok_or_else(none)?;
     goes_on()?;
     let name = link.strip_prefix(INSIDE).unwrap_or(&link);
     blaze_decode::decode_named_bytes(name, &bytes, fit, true)
 }
 
 /// The only picture there, if there's hardly anything else.
-fn on_the_first_page(epub: &mut Opened) -> Option<String> {
-    let (chapter, _) = epub.chapter(0)?;
+fn on_the_first_page(book: &mut Opened) -> Option<String> {
+    let (chapter, _) = book.chapter(0)?;
     let runs = || {
         chapter
             .pages
@@ -65,7 +62,7 @@ mod tests {
 
     fn of(name: &str) -> Result<DecodedImage, DecodeError> {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/books/");
-        let source = FsSource::new(vec![format!("{folder}{name}.epub").into()]);
+        let source = FsSource::new(vec![format!("{folder}{name}").into()]);
         let _on = crate::text_file::force(true);
         let fit = Some(crate::thumbs::thumb_fit());
         let never = AtomicBool::new(false);
@@ -74,7 +71,12 @@ mod tests {
 
     #[test]
     fn a_books_small_picture_is_its_cover() {
-        for name in ["everything", "cover-in-svg", "epub2-ncx"] {
+        for name in [
+            "everything.epub",
+            "cover-in-svg.epub",
+            "epub2-ncx.epub",
+            "everything.fb2",
+        ] {
             let image = of(name).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(image.width > 1 && image.height > 1, "{name}");
         }
@@ -83,14 +85,21 @@ mod tests {
     /// Nothing that's wrong with a book gives a broken picture, and a picture that says it's huge isn't made.
     #[test]
     fn without_one_its_icon_stays() {
-        for name in ["mimetype-last", "adobe", "just-a-zip", "cut-off", "empty"] {
+        for name in [
+            "mimetype-last.epub",
+            "adobe.epub",
+            "just-a-zip.epub",
+            "cut-off.epub",
+            "empty.epub",
+            "bad-picture.fb2",
+        ] {
             let got = of(name).map(|i| (i.width, i.height));
             assert!(
                 matches!(got, Err(DecodeError::NothingToShow(_))),
                 "{name}: {got:?}"
             );
         }
-        assert!(of("huge-picture").is_err());
+        assert!(of("huge-picture.epub").is_err());
     }
 
     #[test]

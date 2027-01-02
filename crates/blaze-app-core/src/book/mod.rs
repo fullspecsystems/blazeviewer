@@ -5,6 +5,7 @@
 
 pub mod cover;
 pub mod epub;
+pub mod fb2;
 pub mod html;
 pub mod shelf;
 pub mod style;
@@ -26,6 +27,7 @@ pub enum Trouble {
     /// Something else with a book's ending.
     NoBook,
     Damaged,
+    TooLarge,
 }
 
 /// What a book is, without its text.
@@ -71,6 +73,15 @@ pub trait Container {
     fn names(&self) -> Vec<String>;
     /// `None`: it can't be read. Never more than `most` bytes, whatever the book says about its size.
     fn read(&mut self, name: &str, most: usize) -> Option<Got>;
+}
+
+/// An open book, whatever it's written in. Each of these can take long and runs on a worker.
+pub trait Volume: Send {
+    fn book(&self) -> &Book;
+    /// One part as pages. `None`: it can't be read. The flag says that it was too long and is cut.
+    fn chapter(&mut self, part: usize) -> Option<(html::Chapter, bool)>;
+    /// A picture of the book, by the word that a page has for it. `None` also for one with more than `most` bytes.
+    fn picture(&mut self, word: &str, most: usize) -> Option<Vec<u8>>;
 }
 
 /// A word in a page that leads to another place in the book, or is a picture of it. No web address begins like that, and no host opens it by itself.

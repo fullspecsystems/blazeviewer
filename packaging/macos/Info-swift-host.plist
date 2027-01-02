@@ -373,6 +373,22 @@
 			</array>
 		</dict>
 		<dict>
+			<!-- macOS has no type for these, so they're claimed by extension, as .scad is. -->
+			<key>CFBundleTypeName</key>
+			<string>FictionBook</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>BlazeViewer</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>fb2</string>
+				<string>fbz</string>
+			</array>
+		</dict>
+		<dict>
 			<key>CFBundleTypeName</key>
 			<string>ANSI Art</string>
 			<key>CFBundleTypeRole</key>

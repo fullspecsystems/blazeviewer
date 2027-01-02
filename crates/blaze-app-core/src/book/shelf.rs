@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use blaze_source::ItemSource;
 
 use super::epub::{Epub, Zipped};
+use super::fb2::{self, Fb2};
 use super::html::Place;
-use super::{Book, Trouble};
+use super::{decode, Book, Container, Got, Trouble, Volume};
 use crate::text_file::markdown::Page;
 use crate::text_file::session::{Input, MOST_INSIDE};
 
@@ -19,7 +20,37 @@ pub(super) const MOST_IN_A_PICTURE: usize = 64 << 20;
 
 pub trait File: Read + Seek + Send {}
 impl<T: Read + Seek + Send> File for T {}
-pub(super) type Opened = Epub<Zipped<Box<dyn File>>>;
+pub(super) type Opened = Box<dyn Volume>;
+
+/// Opens it by what's in it. What it's called says only that it's a book.
+pub(super) fn open_book(mut file: Box<dyn File>) -> Result<Opened, Trouble> {
+    let mut head = Vec::new();
+    let read = file.by_ref().take(4).read_to_end(&mut head);
+    read.and_then(|_| file.rewind())
+        .map_err(|_| Trouble::Damaged)?;
+    if head.starts_with(b"PK") {
+        let mut zip = Zipped::open(file)?;
+        let names = zip.names();
+        // One that somebody has packed to pass it on.
+        let packed = names.iter().find(|n| n.to_lowercase().ends_with(".fb2"));
+        return match packed.filter(|_| !names.iter().any(|n| n == "META-INF/container.xml")) {
+            Some(name) => fictionbook(zip.read(name, fb2::MOST).ok_or(Trouble::Damaged)?),
+            None => Ok(Box::new(Epub::open(zip)?)),
+        };
+    }
+    let mut bytes = Vec::new();
+    let read = file.take(fb2::MOST as u64 + 1).read_to_end(&mut bytes);
+    read.map_err(|_| Trouble::Damaged)?;
+    let cut = bytes.len() > fb2::MOST;
+    fictionbook(Got { bytes, cut })
+}
+
+fn fictionbook(got: Got) -> Result<Opened, Trouble> {
+    match got.cut {
+        true => Err(Trouble::TooLarge),
+        false => Ok(Box::new(Fb2::open(&decode(&got.bytes))?)),
+    }
+}
 
 #[derive(Default)]
 pub struct Shelf(Mutex<Option<Opened>>);
@@ -83,13 +114,13 @@ impl Shelf {
         let mut book = None;
         if shelf.is_none() {
             let file = open(input, off).ok_or(Trouble::Damaged)?;
-            let epub = Epub::open(Zipped::open(file)?)?;
-            book = Some(epub.book.clone());
-            *shelf = Some(epub);
+            let volume = open_book(file)?;
+            book = Some(volume.book().clone());
+            *shelf = Some(volume);
         }
-        let epub = shelf.as_mut().ok_or(Trouble::Damaged)?;
+        let volume = shelf.as_mut().ok_or(Trouble::Damaged)?;
         // One that can't be read has nothing in it, and the book goes on after it.
-        let (chapter, _) = epub.chapter(part).unwrap_or_default();
+        let (chapter, _) = volume.chapter(part).unwrap_or_default();
         Ok(Came {
             book,
             part,

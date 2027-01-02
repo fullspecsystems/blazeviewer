@@ -375,7 +375,7 @@ const CODE_NAMES: &[&str] = &[
 ];
 
 /// Ebooks that Blaze reads (task #461). To the rest of Blaze they're documents.
-const BOOKS: &[&str] = &["epub"];
+const BOOKS: &[&str] = &["epub", "fb2", "fbz"];
 
 /// Whether a file called `name` is a book. What's in it is no text, so nobody reads it as one.
 pub fn is_book(name: &str) -> bool {
