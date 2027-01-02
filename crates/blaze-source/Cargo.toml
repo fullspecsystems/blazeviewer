@@ -7,6 +7,9 @@ description = "Photo source abstraction for Blaze Viewer: a uniform 'encoded byt
 
 [dependencies]
 blaze-dvd.workspace = true
+# StuffIt archives of the classic Mac (task #423): our own readers, pure, with limits.
+blaze-sit = { path = "../blaze-sit" }
+blaze-oldmac = { path = "../blaze-oldmac" }
 roxmltree = "0.21.3"
 # To sort "Äpfel" beside "apfel". The core and the patterns for names have it already.
 unicode-normalization = "0.1"

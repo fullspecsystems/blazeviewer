@@ -145,6 +145,14 @@ pub fn known(path: &Path) -> Option<LibraryItemKind> {
     said_of(path).map(|said| said.kind)
 }
 
+/// The kind of archive that a look has found it to be. Asks no disk.
+fn known_archive(path: &Path) -> Option<blaze_source::ArchiveKind> {
+    match known(path)? {
+        LibraryItemKind::Archive(kind) => Some(kind),
+        _ => None,
+    }
+}
+
 /// Whether a look has found a text in it. Asks no disk.
 pub fn is_a_text(path: &Path) -> bool {
     matches!(known(path), Some(LibraryItemKind::Text(_)))
@@ -173,7 +181,7 @@ fn is_unclear(path: &Path) -> bool {
     // which is known by the version of the file that's kept with it: scene art says its own pictures, and those are its to unsay.
     let said = said_of(path).is_some_and(|said| match said.kind {
         LibraryItemKind::Text(_) => true,
-        LibraryItemKind::Image => said.was.is_some(),
+        LibraryItemKind::Image | LibraryItemKind::Archive(_) => said.was.is_some(),
         _ => false,
     });
     shared || said || crate::video::classify_library_file(path).is_none()
@@ -215,7 +223,11 @@ pub fn look(path: &Path) {
     };
     let still = Revision::at(path).is_ok_and(|after| !was.is_another(&after));
     let found = match sniff(&sample, whole) {
-        // An old Mac's picture (task #457). Most of them have no ending, as the Mac knew a file by its type and not by its name.
+        // An old Mac's archive (task #423), and its picture (task #457). Most of them have no ending, as the Mac knew a file by its
+        // type and not by its name.
+        _ if blaze_source::begins_as_stuffit(&sample) => {
+            Some(LibraryItemKind::Archive(blaze_source::ArchiveKind::StuffIt))
+        }
         _ if blaze_decode::begins_as_pict(&sample) => Some(LibraryItemKind::Image),
         Sniffed::Known(Known::TransportStream) => {
             Some(LibraryItemKind::Video(VideoContainer::Avchd))
@@ -316,6 +328,8 @@ pub fn say(path: &Path, kind: LibraryItemKind) {
 
 /// [`say`], of this version of the file.
 fn say_of(path: &Path, kind: LibraryItemKind, was: Option<Revision>) {
+    // Whoever opens an archive asks by its path what kind it is, and a name that says nothing sends them here.
+    blaze_source::archives_known_by_a_look(known_archive);
     let mut said = lock();
     let said = said.get_or_insert_default();
     if said.len() >= MOST {

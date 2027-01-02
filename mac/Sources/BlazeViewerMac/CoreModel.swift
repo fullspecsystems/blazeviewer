@@ -4874,8 +4874,11 @@ final class CoreModel {
                 "zip", "7z",
                 "tar", "tgz", "tbz2", "tbz", "tzst", "txz", "gz", "bz2", "zst", "xz",
                 "rar", "cbr", "cbz",
-                // Disc images, and a karaoke song as a drive reads it (#420, #421).
+                // Disc images, and a karaoke song as a drive reads it (#420, #421). An old Mac's archive
+                // inside MacBinary is a `bin` as well (#423).
                 "iso", "bin",
+                // The old Macs' archives (#423): StuffIt, and BinHex around one.
+                "sit", "sea", "hqx",
             ]
             let audio = core.audio_extensions().toString().split(separator: " ").map(String.init)
             // Texts, books and scene art. The general type is for a README and others that the system knows as text without an ending.

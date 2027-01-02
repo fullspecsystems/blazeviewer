@@ -2,7 +2,7 @@
 
 See the [shared guide](../../AGENTS.md) for privacy and the [app core guide](../blaze-app-core/CLAUDE.md) for deck integration.
 
-## Archive viewing (ZIP + 7z + the tar family + RAR5 + RAR4) — tasks #30, #102, #103
+## Archive viewing (ZIP + 7z + the tar family + RAR5 + RAR4 + StuffIt) — tasks #30, #102, #103, #423
 
 Wired behind the `ItemSource` seam, decoded via `blaze_decode::decode_named_bytes`
 (bytes + extension hint). One classifier — `blaze_source::archive_kind` — answers
@@ -46,6 +46,20 @@ extensions like `.tar.gz`, `.cbr`/`.cbz` comics).
   runs are padded to 16 bytes *between* files, so each run is decrypted then
   stripped to its real block length (`rar5_stream_len`) before the LZ decoder,
   which reads block framing eagerly and would choke on the padding.
+- **StuffIt (#423, `stuffit.rs`):** the classic Mac's archives, `.sit` and `.sea`, also inside MacBinary, and `.hqx`
+  (BinHex) around them or around one plain file. The reading is `blaze-sit`'s (pure, its own limits, fuzzed); this is
+  the door. Lazy: opening reads headers and no fork, and `bytes(i)` unpacks one fork, as every fork is packed by
+  itself. Only what's inside BinHex is held in memory, with the budget as its cap. The data fork is the file, and a
+  resource fork is never shown. An entry's name gets the ending its Mac type stands for where it has none that the
+  app knows (`Sunset` of type `PICT` is `Sunset.pict`), because everything above goes by a name's ending. A `/` in a
+  Mac's name becomes `:`, so only the archive's own folders are folders. An entry over `entry_ceiling` is passed
+  over, and a locked one or one packed in a way that isn't read is an item that says why in one sentence. Fixtures in
+  `tests/fixtures/stuffit` are our own, made by a script. Real archives stay out of the repo. Fuzz: `sit_open`
+  (through this door) and `sit` (the reader).
+- **An archive whose name says nothing (#423):** `archive_kind` goes by the ending, and then asks what the app has
+  found by a look into the file (`archives_known_by_a_look`, which `text_file::proven` in `blaze-app-core` answers
+  from memory). A `.bin` is the same through `RawBin`. So whoever opens an archive by its path needs no rule of
+  their own. Never add a second list of endings beside `archive_kind`.
 - **Privacy:** RAM-only — never extracted to disk, so the no-trace guarantee
   holds (`viewing_a_{zip,7z,tar,tar_gz,rar}_writes_nothing_to_disk`, the RAR one
   covering a decrypt). Errors surface in the egui `Message` dialog.

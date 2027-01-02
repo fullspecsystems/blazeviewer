@@ -9,7 +9,7 @@
 //! ```
 //!
 //! What's read so far: the classic container (StuffIt 1.5 to 4.5) and StuffIt 5's, each by itself or inside MacBinary,
-//! with forks that are stored or packed by method 1, 2, 3 or 13. An archive inside BinHex is unwrapped first
+//! with forks that are stored or packed by method 1, 2, 3, 13 or 15. An archive inside BinHex is unwrapped first
 //! ([`from_binhex`]), into memory, as BinHex has no way to its middle. An entry that's locked, or packed in a way this
 //! doesn't read yet, is listed all the same, and says in one sentence why it can't be shown ([`Why`]).
 //!
@@ -17,9 +17,16 @@
 //! over the rest, so it costs the same for an archive of a megabyte as for one of a gigabyte. Nothing is allocated by a
 //! number in a header, what comes out of a packed fork is counted while it comes out, and no name in an archive is ever a
 //! path: names are what they were, with their slashes and colons, for whoever shows them.
+//!
+//! **Whoever calls this says what one file may cost.** [`Limits::default`] allows a gigabyte a fork, and a header of a few
+//! bytes can ask for that much. The viewer's door is `blaze-source/src/stuffit.rs` (`SitSource`): it passes what an
+//! entry of its kind may have, decides which entries are files to show, and makes names that are safe to show as paths.
+//! [`begins_as_archive`] is for a caller who has to decide by a file's first bytes, as for a `.bin` or a file without an
+//! ending.
 
 #![forbid(unsafe_code)]
 
+mod arsenic;
 mod binhex;
 mod bits;
 mod classic;
@@ -28,6 +35,7 @@ mod five;
 mod huffman;
 mod lz_huffman;
 mod tables13;
+mod tables15;
 mod unpack;
 mod wrap;
 
@@ -237,6 +245,14 @@ fn fill(file: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize> {
     Ok(filled)
 }
 
+/// Whether a file that begins with `head` is an archive that [`list`] reads: by itself, or inside MacBinary. For whoever
+/// has to decide by a look at the file, as for a `.bin` or a file without an ending. It takes the first 160 bytes, and
+/// says no to fewer.
+pub fn begins_as_archive(head: &[u8]) -> bool {
+    let here = |bytes: &[u8]| classic::begins(bytes) || five::begins(bytes);
+    here(head) || head.get(wrap::HEADER as usize..).is_some_and(here)
+}
+
 /// Lists what's in an archive: by itself, or inside MacBinary. Reads its headers and steps over everything else.
 pub fn list<R: Read + Seek>(file: &mut R, limits: &Limits) -> Result<Archive, Error> {
     let io = |e: std::io::Error| Error::Unreadable(e.kind());
@@ -333,10 +349,12 @@ pub fn read<R: Read + Seek>(
     if (packed.len() as u64) < fork.packed {
         return Err(Why::Damaged("it breaks off"));
     }
-    let bytes = unpack::unpack(fork.method, &packed, fork.unpacked as usize)?;
+    let (bytes, own_sum_holds) =
+        unpack::unpack_with_sum(fork.method, &packed, fork.unpacked as usize)?;
     if (bytes.len() as u64) != fork.unpacked {
         return Err(Why::Damaged("fewer bytes than its header says"));
     }
-    let whole = crc::sum(&bytes) == fork.sum;
+    // A way of packing that keeps a sum of its own has no other in the header.
+    let whole = own_sum_holds.unwrap_or_else(|| crc::sum(&bytes) == fork.sum);
     Ok(Unpacked { bytes, whole })
 }

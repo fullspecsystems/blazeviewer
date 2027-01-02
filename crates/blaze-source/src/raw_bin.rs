@@ -31,6 +31,9 @@ const HEADER: u64 = 44;
 pub enum RawBin {
     /// A disc with files, for [`crate::DiscImage`].
     Disc,
+    /// A StuffIt archive inside MacBinary, which is how the classic Mac's files travelled: for [`crate::SitSource`]
+    /// (task #423).
+    StuffIt,
     Song(Arc<RawSong>),
 }
 
@@ -84,6 +87,12 @@ impl RawBin {
 fn find(path: &Path, is_karaoke: impl Fn(&[u8]) -> bool) -> io::Result<Option<RawBin>> {
     if crate::is_raw_disc(path) {
         return Ok(Some(RawBin::Disc));
+    }
+    // A Mac's file with its two forks in one, and an archive's first bytes where its data fork begins. Neither a disc
+    // nor a song begins like that.
+    let mut head = [0u8; 160];
+    if File::open(path)?.read_exact(&mut head).is_ok() && blaze_sit::begins_as_archive(&head) {
+        return Ok(Some(RawBin::StuffIt));
     }
     let size = std::fs::metadata(path)?.len();
     if size == 0 || size % SECTOR != 0 || size > LONGEST {
@@ -302,5 +311,17 @@ mod tests {
         assert_eq!(archive_kind(&disc), None);
         assert!(matches!(look(&disc, false), Some(RawBin::Disc)));
         assert_eq!(archive_kind(&disc), Some(ArchiveKind::Disc));
+        // And a Mac's archive in MacBinary is one, once somebody has looked.
+        const WRAPPED: &[u8] = include_bytes!("../tests/fixtures/stuffit/wrapped.sit.bin");
+        let wrapped = file("Notebook.bin", WRAPPED);
+        assert_eq!(archive_kind(&wrapped), None);
+        let before = asked.get();
+        assert!(matches!(look(&wrapped, false), Some(RawBin::StuffIt)));
+        assert_eq!(archive_kind(&wrapped), Some(ArchiveKind::StuffIt));
+        assert_eq!(asked.get(), before, "nobody had to read it for graphics");
+        let opened =
+            crate::SitSource::open(&wrapped, |ending: &str| ending == "txt", None, 1 << 20)
+                .unwrap();
+        assert_eq!(opened.len(), 3);
     }
 }

@@ -31,6 +31,9 @@ pub enum ArchiveKind {
     Rar,
     /// A disc image, `.iso` (task #421): lazy, as the files lie in it whole ([`crate::DiscImage`]).
     Disc,
+    /// StuffIt, the classic Mac's archives (`.sit`, `.sea`, and `.hqx` around them, task #423): lazy, as every fork is
+    /// packed by itself ([`crate::SitSource`]). Only what's inside BinHex is held in memory.
+    StuffIt,
 }
 
 impl ArchiveKind {
@@ -40,6 +43,8 @@ impl ArchiveKind {
     pub fn eager(&self) -> bool {
         // Rar counts as eager: whether a given .rar is solid is only knowable
         // after the container scan, so budget/progress plumbing must be there.
+        // StuffIt does for the same reason: what's inside BinHex is held in memory,
+        // and only the open knows whether a file is that.
         !matches!(
             self,
             ArchiveKind::Zip | ArchiveKind::Tar | ArchiveKind::Disc
@@ -70,6 +75,7 @@ impl ArchiveKind {
             ArchiveKind::TarXz => "TAR.XZ",
             ArchiveKind::Rar => "RAR",
             ArchiveKind::Disc => "ISO",
+            ArchiveKind::StuffIt => "StuffIt",
         }
     }
 
@@ -89,7 +95,27 @@ impl ArchiveKind {
 /// and the remaining stem must end in `.tar`. A bare `photo.jpg.gz` is `None` —
 /// single compressed images are a separate (phase 5) feature, and offering a
 /// file we then refuse would be worse than not matching it.
+///
+/// A name that says nothing isn't the end of it: an old Mac's archive has no ending, as the Mac knew a file by its type.
+/// What the app has found by a look into such a file counts here too ([`archives_known_by_a_look`]), so that whoever
+/// opens an archive by its path opens that one as what it is.
 pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
+    by_its_name(path).or_else(|| KNOWN_BY_A_LOOK.get().and_then(|known| known(path)))
+}
+
+/// What the app has found by looking into files: see [`archives_known_by_a_look`].
+static KNOWN_BY_A_LOOK: std::sync::OnceLock<fn(&Path) -> Option<ArchiveKind>> =
+    std::sync::OnceLock::new();
+
+/// The app says which files it has found to be archives by a look into them, though their names don't say so. It's a
+/// question to what the app keeps in memory: `known` asks no disk, as [`archive_kind`] is asked where nobody may.
+///
+/// Said once. Saying it again changes nothing.
+pub fn archives_known_by_a_look(known: fn(&Path) -> Option<ArchiveKind>) {
+    let _ = KNOWN_BY_A_LOOK.set(known);
+}
+
+fn by_its_name(path: &Path) -> Option<ArchiveKind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
         "zip" => ArchiveKind::Zip,
@@ -99,10 +125,13 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
         "rar" | "cbr" => ArchiveKind::Rar,
         "tar" => ArchiveKind::Tar,
         "iso" => ArchiveKind::Disc,
+        // A `.sea` unpacked itself on a Mac, and a `.hqx` is a Mac's file as text for mail. What's inside says the rest.
+        "sit" | "sea" | "hqx" => ArchiveKind::StuffIt,
         // Once somebody has looked into it.
         "bin" => match crate::RawBin::known(path)? {
             crate::RawBin::Disc => ArchiveKind::Disc,
             crate::RawBin::Song(_) => return None,
+            crate::RawBin::StuffIt => ArchiveKind::StuffIt,
         },
         "tgz" => ArchiveKind::TarGz,
         "tbz2" | "tbz" => ArchiveKind::TarBz2,

@@ -19,6 +19,8 @@ const MOST_HEADER: usize = 1 << 16;
 /// After an entry's header: the second part, and what it says of a resource fork with its key.
 const AFTER_HEADER: usize = 36 + 14 + 255;
 const ENTRY_BEGINS: [u8; 4] = [0xA5; 4];
+/// The longest name an entry may have, in bytes. A Mac's are 31, and those from Windows 255.
+const MOST_NAME: usize = 1024;
 
 const IS_FOLDER: u8 = 0x40;
 const IS_LOCKED: u8 = 0x20;
@@ -80,8 +82,9 @@ pub(crate) fn list<R: Read + Seek>(
     let mut open: Vec<(usize, u64)> = Vec::new();
     let mut at = u64::from(long(&header, 88));
     // The links may lead anywhere: an archive that got a file added later has it at its end and first in the list. But no
-    // place is read twice, or an archive could send the reader round for ever.
-    let mut seen = std::collections::HashSet::new();
+    // header may lie over another. That keeps an archive from sending the reader round for ever, and from having every
+    // byte read as part of a thousand headers: what a listing reads is no more than what's there.
+    let mut headers: std::collections::BTreeMap<u64, u64> = std::collections::BTreeMap::new();
     let mut entry = vec![0u8; FIXED];
     loop {
         if at == 0 {
@@ -92,10 +95,15 @@ pub(crate) fn list<R: Read + Seek>(
             }
             continue;
         }
+        // Inside the header before it, if there's one that reaches this far.
+        let inside_another = headers
+            .range(..=at)
+            .next_back()
+            .is_some_and(|(_, &ends)| ends > at);
         if at < ARCHIVE_HEADER
             || at + FIXED as u64 > end
             || archive.entries.len() >= limits.max_entries
-            || !seen.insert(at)
+            || inside_another
         {
             archive.cut_short = true;
             break;
@@ -121,7 +129,35 @@ pub(crate) fn list<R: Read + Seek>(
         }
         let next = u64::from(long(&entry, 22));
         let is_folder = flags & IS_FOLDER != 0;
-        if is_folder && long(&entry, 34) == ENDS_A_FOLDER {
+        let ends_a_folder = is_folder && long(&entry, 34) == ENDS_A_FOLDER;
+        // All of this header, its second part included: a folder's end has none, and a file's is longest with a
+        // resource fork and its key.
+        let second = match (ends_a_folder, entry[4] == 1) {
+            (true, _) => 0,
+            (false, true) => 36,
+            (false, false) => 32,
+        };
+        let about_resource = entry
+            .get(length + 1)
+            .is_some_and(|more| !is_folder && more & 1 != 0);
+        let locked_key = if flags & IS_LOCKED != 0 {
+            entry.get(length + second + 13).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        let mine = at
+            + (length + second) as u64
+            + if about_resource {
+                14 + u64::from(locked_key)
+            } else {
+                0
+            };
+        if headers.range(at..mine).next().is_some() {
+            archive.cut_short = true;
+            break;
+        }
+        headers.insert(at, mine);
+        if ends_a_folder {
             // The folder that's open ends here. What comes after it is known from its own header.
             at = 0;
             continue;
@@ -145,6 +181,10 @@ pub(crate) fn list<R: Read + Seek>(
             0
         };
         let name_length = usize::from(short(&entry, 30));
+        if name_length > MOST_NAME {
+            archive.cut_short = true;
+            break;
+        }
         let Some(name_bytes) = entry
             .get(FIXED + key..FIXED + key + name_length)
             .filter(|_| FIXED + key + name_length <= length)

@@ -164,7 +164,7 @@ fn listed(bytes: &[u8]) -> Archive {
 }
 
 /// A small archive of everything: a text at the top, a folder with a picture and a folder in it, and a file after it.
-fn small() -> Vec<u8> {
+pub(crate) fn small() -> Vec<u8> {
     Sit::new(2)
         .file(
             b"Read Me",
@@ -556,7 +556,7 @@ fn what_cant_be_read_says_why() {
     let bytes = Sit::new(1)
         .file(b"Secret", b"TEXT", by(16), Packed::default())
         .file(b"Also secret", b"TEXT", by(128 | 1), Packed::default())
-        .file(b"Newer", b"TEXT", by(15), Packed::default())
+        .file(b"Newer", b"TEXT", by(14), Packed::default())
         .file(b"Rare", b"TEXT", by(6), Packed::default())
         .done();
     let (archive, limits) = (listed(&bytes), Limits::default());
@@ -567,7 +567,7 @@ fn what_cant_be_read_says_why() {
         .collect();
     assert_eq!(
         why,
-        [Why::Locked, Why::Locked, Why::Method(15), Why::Method(6)]
+        [Why::Locked, Why::Locked, Why::Method(14), Why::Method(6)]
     );
     assert_eq!(
         why[0].to_string(),
@@ -584,7 +584,7 @@ fn what_cant_be_read_says_why() {
             &archive.entries[2].data,
             &limits
         ),
-        Err(Why::Method(15))
+        Err(Why::Method(14))
     );
     let small = Limits {
         max_unpacked: 4,

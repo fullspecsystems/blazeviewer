@@ -25,6 +25,7 @@ Not for the site yet, as it isn't in a release. All three systems have it.
 - **Ebooks:** EPUB, MOBI, AZW, AZW3, `.prc` when it's a book, and FictionBook (`.fb2`, `.fbz`). For a look into a book, and not a reader for whole novels: no page turning, no bookmarks, no notes. A book shows one part at a time, with "Back", "Part 2 of 12" and "Next" at its end. Page Down goes on past the end of a part and Page Up back. Within one sitting Blaze knows where you were in a book, and nothing of it is saved. Books with a store's lock don't open and say so. Not KFX, and not a few old MOBI files with a rare packing (HUFF/CDIC). Space, Left and Right change files, as everywhere.
 - **RTF** opens as a page, with its source as the other side. Pictures in it aren't shown.
 - **PICT:** pictures of old Macs on all three systems, also without an ending. Worth a line of its own, as Apple's own programs show many of them blank.
+- **StuffIt:** the old Macs' archives (`.sit`, `.sea`, `.hqx`) on all three systems. With PICT it's one story: what's on a drive from the nineties opens. Its own block is below.
 - **Flash video and RealMedia:** .flv, .rm, .rmvb and .ra on the Mac and Linux. Not on Windows yet, where its small FFmpeg lacks them. Never .swf, and not .ram, which is only a link. Not every RealMedia file with several qualities inside plays.
 - **ANSI art** can be exported as a picture, and its dots stay even.
 - **VoiceOver on the Mac** reads a text on past the window, as Narrator does on Windows.
@@ -320,6 +321,20 @@ Folder, Undo, deleting or moving files.
   Ctrl, keys keep their place, so Z and X stay side by side. The digit row and the number pad always keep their place.
 - Keyboards without Latin letters (Russian, Greek, Hebrew) use the keys where a US keyboard has the letters.
 - Guides: Keyboard shortcuts, if it says anything about other keyboards. No pictures.
+
+**Unreleased · Fabio · Archives from old Macs, StuffIt (all platforms)**
+
+Not for the site yet, as it isn't in a release. Nobody has looked at it in a running app yet: it's tested from the file to the decoded picture.
+
+- `.sit` and `.sea` archives open like a ZIP: what Blaze shows in them is a playlist, and Browse goes into their folders. Nothing is unpacked to a disk.
+- `.hqx` (BinHex) opens when there's an archive inside, or one file that Blaze shows, such as a picture somebody mailed in 1996. A `.bin` opens when it's MacBinary around an archive. Blaze finds that out by a look, as for a disc image called `.bin`.
+- Old Mac files have no ending, as the Mac knew a file by its type. Inside an archive Blaze goes by that type and shows the file under its name with the ending added: `Sunset` of the type PICT is listed as `Sunset.pict`, a text as `Read Me.txt`. Types it knows this way include pictures (PICT, JPEG, GIF, TIFF, PNG, BMP, Photoshop), text, PDF, QuickTime films, AIFF and WAV.
+- An archive that itself has no ending is known as one once somebody opens it in Browse with All Files on, or hands it over. The first time it's dropped on Blaze, its folder opens with the archive's card, and Return goes in.
+- The Open dialogs list `.sit`, `.sea` and `.hqx` on all three systems. On the Mac, Finder offers Blaze under Open With for them, never as the default. On Windows, Blaze is offered under Open with, and isn't one of the type's programs.
+- Only the data fork is shown. A resource fork never is: fonts, old applications and icons live there, and an archive with nothing else says "This archive only holds parts of Mac files that Blaze can't show."
+- **What isn't read,** each with one sentence in place of the picture or the archive: StuffIt X (`.sitx`), Compact Pro (many `.sea` files are that), DiskDoubler, entries locked with a password, and the ways of packing that few archives used (StuffIt's methods 5, 6, 8 and 14). Of 10,264 files in 1,422 real archives from the nineties and 2000s, 9,844 open, 246 are locked and 165 are packed in a way that isn't read.
+- Worth saying on the site: the reader is Blaze's own and was attacked before it went in (fuzzed, and reviewed for archives made to take time or memory). A file inside can't be larger than its kind allows, and no name in an archive can leave the archive.
+- Guides: Supported formats (archives), and the old-Mac story if there is to be one page for it. Screenshots: none yet.
 
 **Unreleased · Fabio · Pictures from old Macs, PICT (all platforms)**
 

@@ -189,7 +189,10 @@ mod win {
     /// a .7z or an .iso asked "Select an app to open this file" instead of opening or mounting it,
     /// 3 of 3, on 0.11.2 as well (Armin, 2026-12-31, task #426): Windows gives every account a
     /// default for .zip, but for these two Explorer is only the fallback.
-    const SUPPORTED_ONLY_EXTS: &[&str] = &[".7z", ".iso"];
+    ///
+    /// The old Macs' archives (task #423) are here as well: `.sit`, `.sea` and `.hqx`. Windows has no program for them, so
+    /// a double-click asks which one to use, and Blaze is in that list. It's never set as theirs.
+    const SUPPORTED_ONLY_EXTS: &[&str] = &[".7z", ".iso", ".sit", ".sea", ".hqx"];
 
     /// Everything that's offered only by the program's own list: [`SUPPORTED_ONLY_EXTS`], and each ending that the core knows a text by.
     /// A text opens in the editor that somebody has for it, and Blaze is one click further away.
@@ -702,6 +705,12 @@ mod win {
             assert_eq!(of(".7z"), None);
             let listed = supported_only();
             assert!(listed.contains(".7z") && listed.contains(".iso"));
+            // The old Macs' archives, which the core opens by these endings.
+            for ext in [".sit", ".sea", ".hqx"] {
+                assert!(listed.contains(ext), "{ext} isn't offered");
+                let kind = blaze_source::archive_kind(std::path::Path::new(&format!("a{ext}")));
+                assert_eq!(kind, Some(blaze_source::ArchiveKind::StuffIt), "{ext}");
+            }
             assert!(listed.iter().all(|e| of(e).is_none()));
             assert_eq!(of(".bin"), None);
             // Every audio type the core knows by its name is offered (the tracker modules are

@@ -50,6 +50,12 @@ with any pre-release suffix carried only by the tag.
   Blaze reads them itself, as macOS shows many of them as a blank page. Text is in the font the picture names where your
   computer has it, and in a similar one where not. Old Macs left most of these files without an ending: open one, or stop at
   it in the file browser with All Files on, and Blaze shows it.
+- **Archives from old Macs (StuffIt).** .sit and .sea archives open like a ZIP on Windows, Linux and the Mac, with their
+  folders. So do .hqx files (BinHex), which hold an archive or one file as it was sent by mail, and .bin files that hold an
+  archive (MacBinary). Old Macs left most files without an ending. Inside an archive Blaze goes by the type the Mac gave a
+  file, so "Sunset" shows as the picture it is. An archive that's called only "Summer Pictures" is known as one when you open
+  it from the file browser with All Files on. Blaze doesn't read StuffIt X (.sitx), Compact Pro, archives locked with a
+  password or a few rare ways of packing, and says which it is. Nothing is unpacked to your disk.
 - **Flash and RealMedia films.** On the Mac and Linux, Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
   years of YouTube and RealPlayer. Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name, and opens on
   Windows, too.

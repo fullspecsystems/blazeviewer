@@ -5901,8 +5901,11 @@ impl App {
                         ]);
                         // RAR5 + comic books (#103): .cbr = RAR, .cbz = ZIP.
                         exts.extend_from_slice(&["rar", "cbr", "cbz"]);
-                        // Disc images, and a karaoke song as a drive reads it (#420, #421).
+                        // Disc images, and a karaoke song as a drive reads it (#420, #421). An old
+                        // Mac's archive inside MacBinary is a `bin` as well (#423).
                         exts.extend_from_slice(&["iso", "bin"]);
+                        // The old Macs' archives (#423): StuffIt, and BinHex around one.
+                        exts.extend_from_slice(&["sit", "sea", "hqx"]);
                         // Audio files, while audio is switched on (task #179).
                         exts.extend(blaze_app_core::audio::extensions());
                         // Documents, books and scene art (#173, #461). Code and data are under All files.
@@ -9728,6 +9731,57 @@ mod tests {
         assert_eq!(
             before, after,
             "viewing a rar must create or modify no files (no extraction to disk)"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Privacy guarantee #2 for StuffIt (task #423): listing reads headers, and a fork is unpacked in memory. What was
+    /// inside BinHex is held in memory too, and nothing of either is written anywhere.
+    #[test]
+    fn viewing_a_stuffit_archive_writes_nothing_to_disk() {
+        const SIT: &[u8] = include_bytes!("../../blaze-source/tests/fixtures/stuffit/folders.sit");
+        const HQX: &[u8] =
+            include_bytes!("../../blaze-source/tests/fixtures/stuffit/folders.sit.hqx");
+        const WRAPPED: &[u8] =
+            include_bytes!("../../blaze-source/tests/fixtures/stuffit/wrapped.sit.bin");
+        let dir = std::env::temp_dir().join(format!("blaze_sit_notrace_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir sandbox");
+        let seeded = [
+            ("Notebook.sit", SIT),
+            ("Notebook.sit.hqx", HQX),
+            ("Wrapped.sit", WRAPPED),
+        ];
+        for (name, bytes) in seeded {
+            fs::write(dir.join(name), bytes).expect("seed archive");
+        }
+
+        let before = snapshot_tree(&dir);
+
+        for (name, _) in seeded {
+            let path = dir.join(name);
+            let src = blaze_source::SitSource::open(
+                &path,
+                scan::is_supported_archive_entry,
+                None,
+                u64::MAX,
+            )
+            .expect("open StuffIt");
+            let resolved = scan::archive_resolved(&path, std::sync::Arc::new(src));
+            assert_eq!(resolved.source.len(), 3, "{name} should yield three pages");
+            for i in 0..resolved.source.len() {
+                let _ = resolved.source.bytes(i).expect("read entry");
+                let _ = resolved
+                    .source
+                    .bytes_prefix(i, 16)
+                    .expect("read its beginning");
+            }
+        }
+
+        let after = snapshot_tree(&dir);
+        assert_eq!(
+            before, after,
+            "viewing a StuffIt archive must create or modify no files (no extraction to disk)"
         );
         let _ = fs::remove_dir_all(&dir);
     }

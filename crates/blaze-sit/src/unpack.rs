@@ -5,7 +5,20 @@ use crate::Why;
 
 /// Whether this crate unpacks a method. Those it doesn't are named, so that an entry can say why it can't be shown.
 pub(crate) fn reads(method: u8) -> bool {
-    matches!(method, 0..=3 | 13)
+    matches!(method, 0..=3 | 13 | 15)
+}
+
+/// Unpacks as `unpack` does, and says whether the packing's own sum holds, for the one way of packing that keeps a sum
+/// of its own in the fork (method 15).
+pub(crate) fn unpack_with_sum(
+    method: u8,
+    packed: &[u8],
+    most: usize,
+) -> Result<(Vec<u8>, Option<bool>), Why> {
+    match method {
+        15 => crate::arsenic::unpack(packed, most).map(|(bytes, holds)| (bytes, Some(holds))),
+        other => unpack(other, packed, most).map(|bytes| (bytes, None)),
+    }
 }
 
 /// Unpacks `packed` into at most `most` bytes. More than that is a fault of the archive, not a reason to go on.
@@ -324,6 +337,6 @@ mod tests {
             unpack(1, &[b'a', 0x90], 100),
             Err(Why::Damaged(_))
         ));
-        assert!(matches!(unpack(15, b"", 100), Err(Why::Method(15))));
+        assert!(matches!(unpack(14, b"", 100), Err(Why::Method(14))));
     }
 }

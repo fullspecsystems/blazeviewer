@@ -1425,6 +1425,18 @@ fn load_archive_impl(
             )?;
             nonempty_resolved(path, src)
         }
+        // StuffIt (task #423): lazy, one fork for one picture. The budget is the most that one entry may unpack to, and
+        // the most that a BinHex file may hold, as that's unwrapped into memory.
+        ArchiveKind::StuffIt => {
+            let budget = crate::archive::ram_budget();
+            let src = blaze_source::SitSource::open(
+                path,
+                is_supported_archive_entry,
+                Some(progress),
+                budget,
+            )?;
+            nonempty_resolved(path, src)
+        }
     }
 }
 
@@ -2247,6 +2259,93 @@ pub(crate) mod archive_video_tests {
         let names: Vec<&str> = (0..r.source.len()).map(|i| r.source.name(i)).collect();
         assert_eq!(names, vec!["a.jpg", "b.png", "notes.txt", "sub/c.webp"]);
         assert!(r.source.bytes(0).is_ok(), "entries decode");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A StuffIt archive of the classic Mac opens through the same dispatch (task #423). Its pages are text by their Mac
+    /// type alone, as old Mac files have no ending, and each is what that type says. The fixture is one that was made
+    /// for `blaze-source`'s tests.
+    #[test]
+    fn a_stuffit_archive_opens_through_the_dispatch() {
+        const SIT: &[u8] = include_bytes!("../../blaze-source/tests/fixtures/stuffit/folders.sit");
+        let path = std::env::temp_dir().join(format!("blaze_scan_sit_{}.sit", std::process::id()));
+        std::fs::write(&path, SIT).unwrap();
+        assert_eq!(archive_kind(&path), Some(ArchiveKind::StuffIt));
+        let r = open_archive(&path, None).expect("a StuffIt archive must open");
+        let names: Vec<&str> = (0..r.source.len()).map(|i| r.source.name(i)).collect();
+        assert_eq!(
+            names,
+            [
+                "Cover.txt",
+                "Notebook/Page 1.txt",
+                "Notebook/Loose pages/Page 2.txt"
+            ]
+        );
+        for item in 0..3 {
+            assert!(
+                matches!(
+                    crate::video::item_kind(r.source.as_ref(), item),
+                    LibraryItemKind::Text(_)
+                ),
+                "{item}"
+            );
+            assert_eq!(r.source.bytes(item).expect("a page").len(), 209);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Most of the classic Mac's archives travelled inside MacBinary, and many of those files are called `.bin`. The
+    /// ending says nothing, so it's an archive once whoever lists the folder has looked into it, and not before.
+    #[test]
+    fn a_macbinary_archive_called_bin_opens_once_it_was_looked_into() {
+        const WRAPPED: &[u8] =
+            include_bytes!("../../blaze-source/tests/fixtures/stuffit/wrapped.sit.bin");
+        let path =
+            std::env::temp_dir().join(format!("blaze_scan_sit_bin_{}.bin", std::process::id()));
+        std::fs::write(&path, WRAPPED).unwrap();
+        assert_eq!(archive_kind(&path), None);
+        assert_eq!(crate::video::classify_library_file(&path), None);
+        crate::karaoke::look_into_bin(&path);
+        assert_eq!(archive_kind(&path), Some(ArchiveKind::StuffIt));
+        let kind = crate::video::classify_library_file(&path);
+        assert_eq!(kind, Some(LibraryItemKind::Archive(ArchiveKind::StuffIt)));
+        let r = open_archive(&path, None).expect("it must open");
+        let names: Vec<&str> = (0..r.source.len()).map(|i| r.source.name(i)).collect();
+        assert_eq!(
+            names,
+            [
+                "Cover.txt",
+                "Notebook/Page 1.txt",
+                "Notebook/Loose pages/Page 2.txt"
+            ]
+        );
+        assert_eq!(r.source.bytes(1).expect("a page").len(), 209);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A picture that somebody mailed, as BinHex: one file with the Mac type `GIFf` and no ending. From the `.hqx` to
+    /// the picture's own pixels, it's found, called what it is, and decoded.
+    #[test]
+    fn a_picture_inside_binhex_is_shown() {
+        // A picture of one dot, as the Mac's own `binhex` wrote it.
+        const DOT: &str = "(This file must be converted with BinHex 4.0)\n\
+            :!d4[G!\"(58CQEfGXC3#3\"5-!N!5QaNG*4MJjB3%!!3#!!!$r!!$rN!-X!*!%!3!\n\
+            \"!!!#!N3\"!$ZD5!!!:\n";
+        let path = std::env::temp_dir().join(format!("blaze_scan_hqx_{}.hqx", std::process::id()));
+        std::fs::write(&path, DOT).unwrap();
+        assert_eq!(archive_kind(&path), Some(ArchiveKind::StuffIt));
+        let r = open_archive(&path, None).expect("BinHex must open");
+        assert_eq!(r.source.len(), 1);
+        assert_eq!(r.source.name(0), "Dot.gif");
+        assert_eq!(
+            crate::video::item_kind(r.source.as_ref(), 0),
+            LibraryItemKind::Image
+        );
+        let name = crate::engine::item_decode_name(r.source.as_ref(), 0);
+        let picture =
+            blaze_decode::decode_named_bytes(&name, &r.source.bytes(0).unwrap(), None, false)
+                .expect("a picture");
+        assert_eq!((picture.width, picture.height), (1, 1));
         let _ = std::fs::remove_file(&path);
     }
 }

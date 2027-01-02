@@ -1893,6 +1893,71 @@ fn an_old_macs_picture_without_an_ending_opens_in_blaze() {
     }
 }
 
+/// And when it's an old Mac's archive (task #423): "Summer Pictures", with no ending, as the Mac knew a file by its type.
+/// From its row in the list to the picture inside, nothing on the way may go by its name, which says nothing.
+#[test]
+fn an_old_macs_archive_without_an_ending_opens_to_its_picture() {
+    const A_DOT: &[u8] = include_bytes!("../../../blaze-source/tests/fixtures/stuffit/a-dot.sit");
+    use crate::video::LibraryItemKind;
+    let stuffit = blaze_source::ArchiveKind::StuffIt;
+    let (_dir, root, mut core) = with_others("trip");
+    let file = root.join("trip/Summer Pictures");
+    std::fs::write(&file, A_DOT).unwrap();
+    assert_eq!(blaze_source::archive_kind(&file), None);
+    core.browse_set_all_files(true);
+    core.browse_refresh();
+    settle(&mut core);
+    core.effects.clear();
+    core.browse_open(at(&core, "Summer Pictures", 0));
+    look(&mut core);
+    let to = core.effects.iter().find_map(|e| match e {
+        contract::CoreEffect::BeginDirScan { cursor, .. } => Some(cursor.clone()),
+        _ => None,
+    });
+    // Its folder, with the archive's card on the screen, as for one that's called `.sit`.
+    assert_eq!(to, Some(blaze_core::open::Cursor::At(file.clone())));
+    assert!(elsewhere(&mut core).is_empty() && !core.dialog_open);
+    // It's an archive from now on: for whoever lists the folder,
+    let archive = Some(LibraryItemKind::Archive(stuffit));
+    assert_eq!(crate::video::classify_library_file(&file), archive);
+    let chosen = blaze_core::open::Source::Explicit(vec![file.clone()]);
+    let first = blaze_core::open::Cursor::First;
+    let deck = crate::scan::resolve_scan(&chosen, &first, crate::scan::Shown::ALL, None);
+    assert_eq!(
+        (deck.source.len(), deck.source.name(0)),
+        (1, "Summer Pictures")
+    );
+    assert_eq!(Some(crate::video::item_kind(&*deck.source, 0)), archive);
+    // and for everybody who asks by the path what kind of archive to open, which is how the viewer opens one: the
+    // Open dialog, a drop, the list of folders, Return on its card.
+    assert_eq!(blaze_source::archive_kind(&file), Some(stuffit));
+    let one = crate::opening::plan(vec![file.clone()], false, None);
+    assert!(
+        matches!(&one.source, blaze_core::open::Source::Archive(path) if path == &file),
+        "{:?}",
+        one.source
+    );
+    let inside = crate::scan::open_archive(&file, None).expect("it opens as what it is");
+    assert_eq!((inside.source.len(), inside.source.name(0)), (1, "Dot.gif"));
+    // The picture inside is drawn.
+    let fit = Some(blaze_decode::FitBox {
+        max_width: 800,
+        max_height: 800,
+    });
+    let off = std::sync::atomic::AtomicBool::new(false);
+    let purpose = crate::decode_pool::Purpose::Display;
+    let drawn = crate::engine::decode_item_for(&*inside.source, 0, fit, false, purpose, &off);
+    assert!(drawn.is_ok(), "{:?}", drawn.err());
+    // Once it's another file, it's no archive any more: what was said of it was said of the file that was there.
+    std::fs::write(&file, b"Now it's a letter, and a good deal longer than the archive was, so nobody takes it for the same file.").unwrap();
+    crate::text_file::proven::look(&file);
+    assert_eq!(blaze_source::archive_kind(&file), None);
+    assert!(matches!(
+        crate::video::classify_library_file(&file),
+        Some(LibraryItemKind::Text(_))
+    ));
+}
+
 /// Blaze still looks into a file without an ending, on a slow share, and somebody clicks a photo meanwhile. The file doesn't come after all.
 #[test]
 fn a_late_look_into_a_file_brings_nothing_back() {

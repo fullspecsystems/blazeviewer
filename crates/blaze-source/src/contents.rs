@@ -61,7 +61,7 @@ impl ArchiveKind {
     pub fn has_contents(self) -> bool {
         use ArchiveKind::*;
         match self {
-            Zip | SevenZ | Tar | Rar | Disc => true,
+            Zip | SevenZ | Tar | Rar | Disc | StuffIt => true,
             TarGz | TarBz2 | TarZst | TarXz => false,
         }
     }
@@ -91,6 +91,12 @@ pub fn contents(
             // Nothing is wanted, so nothing is decoded.
             let rar = crate::RarSource::open(path, nothing, Some(progress), 0, None)?;
             rar.listed().map(plain).collect()
+        }
+        ArchiveKind::StuffIt => {
+            // Nothing is wanted, so no fork is read. What's inside BinHex has to be unwrapped to be listed at all.
+            let sit =
+                crate::SitSource::open(path, nothing, Some(progress), crate::stuffit::TO_LIST)?;
+            sit.listed().map(plain).collect()
         }
         ArchiveKind::Disc => {
             let file = BufReader::new(File::open(path)?);
