@@ -885,6 +885,19 @@ import XCTest
         XCTAssertEqual(page.ways?.what?.part, 2)
     }
 
+    /// A book's picture that stands alone is in the middle of its column, and the words below it are, too.
+    func testAPictureAloneIsInTheMiddle() throws {
+        let block = { (centered: Bool) in
+            let words = #"{"text": "A cat", "picture": "cat.png"}"#
+            return #"{"kind": "paragraph", "level": 0, "indent": 0, "quotes": 0, "marker": "", "anchor": "", "rows": [], "sides": [], "words": [\#(words)]\#(centered ? #", "centered": true"# : "")}"#
+        }
+        let blocks = try JSONDecoder().decode(MarkdownBlocks.self, from: Data(#"{"blocks": [\#(block(true)), \#(block(false))]}"#.utf8))
+        let view = try page("a.md", "Some words.\n")
+        let page = MarkdownSetter(try XCTUnwrap(view.look)).set(blocks.blocks)
+        let styles = page.pictures.map { (page.text.attribute(.paragraphStyle, at: $0.range.location, effectiveRange: nil) as? NSParagraphStyle)?.alignment }
+        XCTAssertEqual(styles, [.center, .natural])
+    }
+
     /// A MacBook's notch covers the first line of a text in quick full screen, and nowhere else.
     func testATextBeginsBelowTheNotch() {
         let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)

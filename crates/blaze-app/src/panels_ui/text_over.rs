@@ -282,10 +282,22 @@ fn ways(ui: &mut egui::Ui, p: &Palette, how: How, actions: &mut Vec<PanelAction>
     capitals.capitals ^= true;
     pattern.pattern ^= true;
     let ways = [
-        ("Aa", "Match case", how.capitals, capitals),
-        (".*", "Regular expression", how.pattern, pattern),
+        (
+            "Aa",
+            "Match case",
+            "A and a are different",
+            how.capitals,
+            capitals,
+        ),
+        (
+            ".*",
+            "Regular expression",
+            "\\d+ finds any number",
+            how.pattern,
+            pattern,
+        ),
     ];
-    for (sign, label, on, turned) in ways {
+    for (sign, label, such, on, turned) in ways {
         let size = egui::vec2(BUTTON, BUTTON);
         let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
         named(ui, r.id, Some(Role::Button), label, None);
@@ -309,7 +321,7 @@ fn ways(ui: &mut egui::Ui, p: &Palette, how: How, actions: &mut Vec<PanelAction>
         let text = super::galley(ui, sign, FontId::new(12.5, family), colour, BUTTON);
         let left = rect.center().x - text.size().x / 2.0;
         super::paint_vtext(ui, left, rect.center().y, &text);
-        if r.on_hover_text(label).clicked() {
+        if r.on_hover_text(format!("{label}: {such}")).clicked() {
             actions.push(PanelAction::TextFindHow(turned));
         }
     }

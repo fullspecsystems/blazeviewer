@@ -7,7 +7,7 @@ use html5gum::{DefaultEmitter, StartTag, Token, Tokenizer};
 
 use super::style::Styles;
 use super::{MOST_IN_A_NAME, MOST_IN_A_PART};
-use crate::text_file::markdown::{Kind, Maker, Page, Run, Words};
+use crate::text_file::markdown::{Block, Kind, Maker, Page, Run, Words};
 
 /// Open elements. Deeper ones count as their parent.
 const DEEPEST: usize = 256;
@@ -58,6 +58,8 @@ struct Does {
     quote: bool,
     raised: bool,
     lowered: bool,
+    /// The words below a picture.
+    caption: bool,
     /// Said at its end, such as the second quotation mark.
     after: &'static str,
 }
@@ -114,6 +116,7 @@ struct Reader<'a, L> {
     /// Raised and lowered text: x² and H₂O.
     raised: u32,
     lowered: u32,
+    captions: u32,
     tables: Vec<Table>,
     chapter: Chapter,
     /// Names that belong to the next block.
@@ -148,6 +151,7 @@ pub fn chapter(html: &str, strict: bool, styles: Styles, links: &impl Links) -> 
         script: false,
         raised: 0,
         lowered: 0,
+        captions: 0,
         tables: Vec::new(),
         chapter: Chapter::default(),
         names: Vec::new(),
@@ -236,6 +240,15 @@ fn local(name: &[u8]) -> &[u8] {
 fn attribute(tag: &StartTag<()>, name: &str) -> Option<String> {
     let value = tag.attributes.get(name.as_bytes())?;
     Some(String::from_utf8_lossy(value).into_owned())
+}
+
+/// A picture that stands alone is in the middle of its column, whatever the book's style sheet says (the owner, 2027-01-02). In a list it stays beside its dot, and in a line
+/// with words it stays in the line.
+fn is_only_pictures(block: &Block) -> bool {
+    let blank = |r: &Run| r.picture.is_empty() && r.text.trim().is_empty();
+    let here = || block.words.iter().filter(|r| !blank(r));
+    let plain = block.marker.is_empty() && block.indent == 0 && block.rows.is_empty();
+    plain && here().next().is_some() && here().all(|r| !r.picture.is_empty())
 }
 
 /// Raised or lowered numbers have signs of their own. Words don't, and stay as they are.
@@ -348,6 +361,7 @@ impl<L: Links> Reader<'_, L> {
                 b"code" | b"kbd" | b"samp" | b"tt" => does.code = true,
                 b"sup" => does.raised = true,
                 b"sub" => does.lowered = true,
+                b"figcaption" => does.caption = true,
                 b"q" => {
                     self.hears("“");
                     does.after = "”";
@@ -411,6 +425,7 @@ impl<L: Links> Reader<'_, L> {
         self.hidden += u32::from(does.hidden);
         self.raised += u32::from(does.raised);
         self.lowered += u32::from(does.lowered);
+        self.captions += u32::from(does.caption);
         let (at, what) = (self.open.len(), if shown { what } else { What::Words });
         self.places.entry(name.to_vec()).or_default().push(at);
         if what != What::Words {
@@ -526,6 +541,7 @@ impl<L: Links> Reader<'_, L> {
         self.hidden -= u32::from(does.hidden);
         self.raised -= u32::from(does.raised);
         self.lowered -= u32::from(does.lowered);
+        self.captions -= u32::from(does.caption);
         if does.link {
             self.maker.links.pop();
         }
@@ -576,6 +592,9 @@ impl<L: Links> Reader<'_, L> {
             self.names = names;
         }
         self.maker.block(kind);
+        if let Some(block) = self.maker.open.as_mut().filter(|_| self.captions > 0) {
+            block.centered = true;
+        }
         self.pieces += 1;
         let here = (self.chapter.pages.len(), self.maker.page.blocks.len());
         for name in std::mem::take(&mut self.names) {
@@ -614,7 +633,10 @@ impl<L: Links> Reader<'_, L> {
 
     fn ends_page(&mut self) {
         self.breaks();
-        let page = std::mem::take(&mut self.maker.page);
+        let mut page = std::mem::take(&mut self.maker.page);
+        for block in &mut page.blocks {
+            block.centered |= is_only_pictures(block);
+        }
         if !self.names.is_empty() {
             // Names after the last words.
             let last = page.blocks.len().saturating_sub(1);

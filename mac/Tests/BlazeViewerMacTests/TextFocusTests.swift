@@ -108,4 +108,31 @@ final class TextFocusTests: XCTestCase {
         awake.set(false)
         XCTAssertFalse(awake.isOn)
     }
+
+    /// A click in the file browser, or on a book's page: the keys go with it, whichever field somebody was typing in (the owner, 2027-01-02).
+    func testAClickBesideAFieldTakesTheKeysFromIt() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let plain = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        let find = PatternScrollView(lines: 1)
+        find.frame = NSRect(x: 0, y: 40, width: 200, height: 24)
+        window.contentView?.addSubview(plain)
+        window.contentView?.addSubview(find)
+        var typing = false
+        find.editor.hasKeys = { typing = $0 }
+        for (field, name) in [(plain, "an ordinary field"), (find.editor, "Find, and Advanced Rename")] as [(NSView, String)] {
+            XCTAssertTrue(window.makeFirstResponder(field), name)
+            XCTAssertTrue(TextFocus.isTyped(window.firstResponder), name)
+            XCTAssertEqual(typing, field === find.editor, name)
+            TextFocus.leaveField(in: window)
+            XCTAssertFalse(TextFocus.isTyped(window.firstResponder), name)
+            XCTAssertFalse(typing, name)
+        }
+        let words = field("selected words", editable: false)
+        words.frame = NSRect(x: 0, y: 80, width: 200, height: 24)
+        window.contentView?.addSubview(words)
+        window.makeFirstResponder(words)
+        TextFocus.leaveField(in: window)
+        XCTAssertTrue(window.firstResponder === words, "only a field is left")
+    }
 }

@@ -102,6 +102,7 @@ struct MarkdownSetter {
         style.firstLineHeadIndent = block.marker.isEmpty ? inner : max(inner - step, 0)
         style.tabStops = block.marker.isEmpty ? [] : [NSTextTab(textAlignment: .right, location: inner - size * 0.45), NSTextTab(textAlignment: .natural, location: inner)]
         style.defaultTabInterval = step
+        if block.centered == true { style.alignment = .center }
         // A note at the foot of a page has its number in front of it, without a list.
         if block.indent == 0, !block.marker.isEmpty {
             (style.headIndent, style.tabStops) = (step, [NSTextTab(textAlignment: .natural, location: step)])

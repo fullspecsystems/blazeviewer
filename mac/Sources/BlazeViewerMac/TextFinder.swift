@@ -104,8 +104,8 @@ struct TextFinderView: View {
                     if finder.words.isEmpty { Text("Find").foregroundStyle(.tertiary).padding(.leading, 8).allowsHitTesting(false) }
                 }
                 .help(finder.wrong)
-            way("Aa", "Match case", $finder.capitals)
-            way(".*", "Regular expression", $finder.pattern)
+            way("Aa", "Match case", "A and a are different", $finder.capitals)
+            way(".*", "Regular expression", "\\d+ finds any number", $finder.pattern)
             Text(finder.search?.words(looks: !finder.words.isEmpty) ?? "")
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -127,7 +127,7 @@ struct TextFinderView: View {
     }
 
     /// One of the two ways of looking. It's on when it's in the Mac's accent colour, as in Xcode.
-    private func way(_ sign: String, _ name: String, _ on: Binding<Bool>) -> some View {
+    private func way(_ sign: String, _ name: String, _ such: String, _ on: Binding<Bool>) -> some View {
         Button { on.wrappedValue.toggle() } label: {
             Text(sign)
                 .font(.system(size: 12, weight: .semibold, design: sign == ".*" ? .monospaced : .default))
@@ -137,7 +137,7 @@ struct TextFinderView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(name)
+        .quickLabel("\(name): \(such)")
         .accessibilityLabel(name)
         .accessibilityAddTraits(on.wrappedValue ? [.isToggle, .isSelected] : .isToggle)
     }
@@ -147,9 +147,45 @@ struct TextFinderView: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .disabled(!always && (finder.search?.count ?? 0) == 0)
-            .help(name)
+            .quickLabel(name)
             .accessibilityLabel(name)
     }
+}
+
+/// What a sign means, below it and soon. The system's own tooltips take seconds, and nobody waits that long to learn what ".*" is (the owner, 2027-01-02).
+private struct QuickLabel: ViewModifier {
+    let words: String
+    @State private var near = false
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topTrailing) {
+                if shown {
+                    Text(words)
+                        .font(.callout)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .panelBackground(cornerRadius: 7, opacity: 1)
+                        .fixedSize()
+                        .offset(y: 34)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+            }
+            .onHover { near = $0 }
+            // Not when the pointer only passes over.
+            .task(id: near) {
+                if near { try? await Task.sleep(for: .milliseconds(300)) }
+                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.1)) { shown = near } }
+            }
+    }
+}
+
+private extension View {
+    func quickLabel(_ words: String) -> some View { modifier(QuickLabel(words: words)) }
 }
 
 /// Where somebody types what they look for. An expression has the colours that it has in Advanced Rename.

@@ -119,6 +119,9 @@ pub struct Block {
     pub sides: Vec<i8>,
     /// Where a link in the page leads, for a heading.
     pub anchor: String,
+    /// In the middle of its column: a book's picture that stands alone, and the words below one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub centered: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ways: Option<Ways>,
 }

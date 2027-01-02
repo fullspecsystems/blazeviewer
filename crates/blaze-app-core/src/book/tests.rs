@@ -60,6 +60,29 @@ pub(crate) fn book_of(chapters: &[&[u8]]) -> Vec<u8> {
     zip(&files)
 }
 
+/// A book with these chapters, and a picture beside them.
+fn with_chapters(bodies: &[&str]) -> Vec<u8> {
+    let (mut items, mut spine) = (String::new(), String::new());
+    let mut pages = Vec::new();
+    for (n, body) in bodies.iter().enumerate() {
+        items += &format!("<item id='i{n}' href='p{n}.xhtml' media-type='application/xhtml+xml'/>");
+        spine += &format!("<itemref idref='i{n}'/>");
+        pages.push((
+            format!("p{n}.xhtml"),
+            format!("<html><body>{body}</body></html>"),
+        ));
+    }
+    let opf = format!("<package version='3.0'><metadata/><manifest>{items}</manifest><spine>{spine}</spine></package>");
+    let container = "<container><rootfiles><rootfile full-path='b.opf'/></rootfiles></container>";
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("META-INF/container.xml", container.as_bytes()),
+        ("b.opf", opf.as_bytes()),
+        ("a.png", b"\x89PNG\r\n\x1a\n"),
+    ];
+    files.extend(pages.iter().map(|(n, p)| (&**n, p.as_bytes())));
+    zip(&files)
+}
+
 fn said(words: &[crate::text_file::markdown::Run]) -> String {
     words.iter().map(|r| r.text.as_str()).collect()
 }
@@ -248,6 +271,31 @@ fn a_chapter_has_everything_that_a_novel_has() {
         let (page, block) = chapter.places[&name];
         assert!(chapter.pages[page].blocks.len() > block, "{name}");
     }
+}
+
+/// The covers of Project Gutenberg are an SVG with the picture in it, and other pictures stand between two paragraphs.
+#[test]
+fn a_picture_that_stands_alone_is_in_the_middle() {
+    let body = "<p>Some words.</p><div><img src='a.png' alt='A cat'/></div>\
+        <p>A <img src='a.png' alt='sign'/> in a line.</p><ul><li><img src='a.png'/></li></ul>\
+        <figure><img src='a.png'/><figcaption>A cat in a tree</figcaption></figure><p>The end.</p>";
+    let cover = "<div><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 1200'>\
+        <image width='800' height='1200' xlink:href='a.png'/></svg></div>";
+    let mut epub = open_bytes(with_chapters(&[cover, body])).unwrap();
+    let (first, _) = epub.chapter(0).unwrap();
+    assert!(
+        super::photo::only_picture(&first).is_some(),
+        "the cover is a photo"
+    );
+    let (second, _) = epub.chapter(1).unwrap();
+    assert!(super::photo::only_picture(&second).is_none());
+    let all: Vec<(bool, bool)> = blocks(&second)
+        .iter()
+        .map(|b| (b.words.iter().any(|r| !r.picture.is_empty()), b.centered))
+        .collect();
+    let (words, line, alone, caption) =
+        ((false, false), (true, false), (true, true), (false, true));
+    assert_eq!(all, [words, alone, line, line, alone, caption, words]);
 }
 
 /// Thirteen ways out of a book. Only a web address leads anywhere, and only with a click.
