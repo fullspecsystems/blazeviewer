@@ -1050,6 +1050,16 @@ mod tests {
             );
         }
         assert_eq!(crate::ArchiveKind::StuffIt.title(), "StuffIt Archive");
+        // A `.hqx` is a BinHex file, whatever is in it. Nothing else is one by its name.
+        let stuffit = crate::ArchiveKind::StuffIt;
+        assert_eq!(stuffit.title_at(Path::new("Postcard.hqx")), "BinHex File");
+        assert_eq!(stuffit.title_at(Path::new("Trip.SIT.HQX")), "BinHex File");
+        assert_eq!(stuffit.title_at(Path::new("Trip.sit")), "StuffIt Archive");
+        assert_eq!(stuffit.title_at(Path::new("Trip")), "StuffIt Archive");
+        assert_eq!(
+            crate::ArchiveKind::Zip.title_at(Path::new("odd.hqx")),
+            "ZIP Archive"
+        );
         assert!(crate::ArchiveKind::StuffIt.has_contents());
     }
 

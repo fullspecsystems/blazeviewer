@@ -161,6 +161,7 @@ impl AppCore {
         }
         let item = self.displayed_item?;
         let kind = self.item_archive_kind(item)?;
+        let path = self.source.path(item);
         Some(crate::app_core::DoorCard {
             name: self
                 .source
@@ -168,7 +169,7 @@ impl AppCore {
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| self.source.name(item).to_string()),
-            format: kind.title(),
+            format: path.map_or_else(|| kind.title(), |path| kind.title_at(path)),
             shortcut: self.shortcut_for(Action::PlayPause),
             size: (self.still_there.news.size_of(item, self.content_gen))
                 .or_else(|| self.source.size_hint(item))
@@ -570,6 +571,26 @@ mod tests {
         // A photo has no card — otherwise it would float over the picture.
         core.displayed_item = Some(0);
         assert!(core.door_card().is_none());
+    }
+
+    /// A `.hqx` is a BinHex file, whatever is in it. In the test Mac the card of one picture that somebody had mailed
+    /// was titled "StuffIt Archive" (Fabio, 2027-01-02), which it isn't. A `.sit` keeps its title.
+    #[test]
+    fn the_card_of_a_binhex_file_says_binhex() {
+        let dir = std::env::temp_dir().join("blaze_door_binhex");
+        for (name, title) in [
+            ("Postcard.hqx", "BinHex File"),
+            ("Trip.sit", "StuffIt Archive"),
+        ] {
+            let mut core = test_core();
+            let files = vec![dir.join("photo.jpg"), dir.join(name)];
+            let src: Arc<dyn ItemSource> = Arc::new(FsSource::new(files));
+            core.rebuild_playlist(src, dir.clone(), Some(dir.clone()), false, 0);
+            (core.displayed_item, core.target_item) = (Some(1), Some(1));
+            core.presented_epoch = Some(core.epoch);
+            let card = core.door_card().expect("a door presents a card");
+            assert_eq!((card.name.as_str(), card.format.as_str()), (name, title));
+        }
     }
 
     /// Keyed off the item **on screen**, never the playlist cursor: naming an archive the

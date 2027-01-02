@@ -13,6 +13,9 @@ use crate::{Decoded, Embedded, Error, Host, Limits, Notes, Picture, Text};
 /// The most a picture is drawn larger than its frame says, for bitmaps that have more pixels than the frame has points. A scan of
 /// 300 to the inch in a frame of 72 has about four.
 const MOST_DETAIL: f64 = 8.0;
+/// What a pixel of a run's letters costs, in pixels painted: the host draws each letter, lays it into the run's picture,
+/// and that's laid on here. Measured with letters of 2,000 points, which took four times as long as painting their box.
+const LETTERS_COST: u64 = 4;
 
 struct Cursor<'a> {
     data: &'a [u8],
@@ -853,6 +856,12 @@ impl<'l, 'd> Walk<'l, 'd> {
             self.notes.texts += 1;
             return Some(());
         };
+        // The host has drawn them by now, which is work the file asked for whether they show or not: a run beside the
+        // picture, or under another, costs the host the same.
+        let pixels = u64::from(letters.width) * u64::from(letters.height);
+        self.steps = self
+            .steps
+            .checked_sub(pixels.saturating_mul(LETTERS_COST))?;
         let here = At {
             left: self.frame.left,
             top: self.frame.top,
@@ -1024,8 +1033,9 @@ impl<'l, 'd> Walk<'l, 'd> {
                                 bottom,
                                 ..Rect::default()
                             }))?;
-                            draw::polygon(&port.polygon, seen, &mut |y, a, b| {
-                                brush.span(&paint, y, a, b)
+                            draw::polygon(&port.polygon, seen, &mut |piece| match piece {
+                                draw::Piece::Row(cost) => brush.charge(cost),
+                                draw::Piece::Span(y, a, b) => brush.span(&paint, y, a, b),
                             })
                         }
                     }

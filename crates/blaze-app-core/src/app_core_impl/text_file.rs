@@ -380,6 +380,18 @@ impl AppCore {
                 "This file is too large to show from an archive",
                 "Unpack it first.",
             ),
+            Trouble::Locked => (
+                "This file is locked with a password",
+                "Blaze can't open locked files in this kind of archive.",
+            ),
+            Trouble::Packed => (
+                "This file is packed in a way that Blaze doesn't read",
+                "Other files in its archive may still open.",
+            ),
+            Trouble::Damaged => (
+                "This file is damaged in its archive",
+                "It didn't come out of the archive whole.",
+            ),
             Trouble::Failed => ("Blaze can't read this file", "The drive reported an error."),
         })
     }

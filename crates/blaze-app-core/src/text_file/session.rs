@@ -273,13 +273,25 @@ pub enum Trouble {
     NotText(Option<Format>),
     /// In an archive, where it would have to be unpacked whole, or more than can be copied.
     TooLarge,
+    /// Its archive says it's locked with a password, and has no way to be given one.
+    Locked,
+    /// Its archive says it's packed in a way that Blaze doesn't read.
+    Packed,
+    /// Its archive says it didn't come out whole: a sum doesn't match, or it breaks off.
+    Damaged,
     Failed,
 }
 
 impl Trouble {
     fn of(e: &io::Error) -> Trouble {
+        // What an archive says of one of its files comes with a sentence of its own. The system's errors have none, so a
+        // file on a disk keeps its words: "locked" there would be wrong, and so would "the system" for an archive.
+        let archive_says = e.get_ref().is_some();
         match e.kind() {
             io::ErrorKind::NotFound => Trouble::Gone,
+            io::ErrorKind::PermissionDenied if archive_says => Trouble::Locked,
+            io::ErrorKind::Unsupported if archive_says => Trouble::Packed,
+            io::ErrorKind::InvalidData if archive_says => Trouble::Damaged,
             io::ErrorKind::PermissionDenied => Trouble::Forbidden,
             io::ErrorKind::TimedOut => Trouble::Slow,
             io::ErrorKind::UnexpectedEof => Trouble::Changing,

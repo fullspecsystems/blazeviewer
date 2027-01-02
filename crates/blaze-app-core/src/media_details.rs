@@ -605,8 +605,10 @@ fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> It
     // A door's facts are its size and its format. What is inside is unknown until the viewer enters
     // it, and saying so honestly beats opening 2 GB to find out.
     if let crate::video::LibraryItemKind::Archive(kind) = crate::video::item_kind(source, item) {
+        let binhex = source.path(item).is_some_and(|path| kind.is_binhex(path));
         let format = match kind {
             blaze_source::ArchiveKind::Disc => "ISO disc image".to_string(),
+            _ if binhex => "BinHex file".to_string(),
             kind => format!("{} archive", kind.name()),
         };
         return ItemDetails::ready(size, vec![("Format".to_string(), format)]);

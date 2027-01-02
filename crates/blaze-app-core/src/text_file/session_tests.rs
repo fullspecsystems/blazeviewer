@@ -527,3 +527,23 @@ fn a_window_in_a_line_without_end_is_read() {
             .all(|l| l.number.is_some() == l.row.begins));
     }
 }
+
+/// An archive's own word on one of its files isn't the system's: such an error carries a sentence, and one from the
+/// system carries none. A file on a disk keeps the words it had.
+#[test]
+fn an_archives_word_on_its_file_isnt_the_systems() {
+    use std::io::ErrorKind::{InvalidData, PermissionDenied, Unsupported};
+    let archive = |kind| Trouble::of(&io::Error::new(kind, "what the archive says"));
+    assert_eq!(archive(PermissionDenied), Trouble::Locked);
+    assert_eq!(archive(Unsupported), Trouble::Packed);
+    assert_eq!(archive(InvalidData), Trouble::Damaged);
+    let system = |kind: io::ErrorKind| Trouble::of(&io::Error::from(kind));
+    assert_eq!(system(PermissionDenied), Trouble::Forbidden);
+    assert_eq!(system(Unsupported), Trouble::Failed);
+    assert_eq!(system(InvalidData), Trouble::Failed);
+    // "Permission denied", as the system says it of a file.
+    assert_eq!(
+        Trouble::of(&io::Error::from_raw_os_error(13)),
+        Trouble::Forbidden
+    );
+}
