@@ -3789,6 +3789,16 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 471,
+        "title": "Windows: an uncompressed AVI whose pictures are far too short for its size neither plays nor says why",
+        "description": "Armin, 2027-01-02, ARM64 VM, with a made-up file. For a later version (Rowan): one made-up file, no crash, and whoever plays it can go on.",
+        "details": "An AVI of 50 KB, made by hand: one stream of uncompressed pictures (handler DIB, 24 bits, 25 a second), whose headers say 18,976 by 8,208, with 12 pictures of 4,096 bytes each. Windows' own reader opens it. The poster fails at once with \"The buffer was too small to carry out the requested action\" (0xC00D36B1). The player (mf_video_producer.rs) gave no picture, no end and no error in 20 seconds, and the process took 610 MB, which is about one such picture in 32 bits. The same kind of file with 64 by 64 and whole pictures plays, and one that says 640 by 640 with pictures of 64 by 64 is refused when it's opened. Not tried in the real window. Look at what the player does when reading or converting a picture fails again and again.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
