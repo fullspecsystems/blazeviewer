@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::browse::{file_name, fold, At};
+use crate::browse::{fold, At};
 use crate::browse_keys::{of_command, Meaning};
 
 /// The next letter within this time belongs to the same name.
@@ -144,8 +144,13 @@ impl AppCore {
         let mut name = String::new();
         (0..count).map(|n| (from + n) % count).find(|&row| {
             name.clear();
-            fold(file_name(listing.name(rows.entries[row])), &mut name);
+            fold(&listing.shown_name(rows.entries[row]), &mut name);
+            // Whoever types 24 among pages means that one.
             name.starts_with(&begins)
+                || listing.has_pages()
+                    && name
+                        .strip_prefix("page ")
+                        .is_some_and(|n| n.starts_with(&begins))
         })
     }
 

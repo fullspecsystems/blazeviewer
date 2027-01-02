@@ -328,7 +328,8 @@ impl AppCore {
                     (Some(path), _) => about.push((number, path.to_path_buf())),
                     // An archive says how large what's in it is, and asks nobody for that.
                     (None, Some(item)) => {
-                        let size = listing.files.size_hint(item);
+                        let whole = listing.has_pages(); // a page isn't as large as its document
+                        let size = listing.files.size_hint(item).filter(|_| !whole);
                         tiles.learn(
                             number,
                             Facts {

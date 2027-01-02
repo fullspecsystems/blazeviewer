@@ -57,7 +57,8 @@ with any pre-release suffix carried only by the tag.
   file, so "Sunset" shows as the picture it is. An archive that's called only "Summer Pictures" is known as one when you open
   it from the file browser with All Files on. Blaze doesn't read StuffIt X (.sitx), Compact Pro, archives locked with a
   password or a few rare ways of packing, and says which it is. Nothing is unpacked to your disk.
-- **Page Up and Page Down turn the pages** of a PDF that you've opened with P.
+- **Page Up and Page Down turn the pages** of a PDF that you've opened with P. In the file browser its pages are called Page 1, Page 2 and so on, as in the
+  Thumbnails panel, and you can filter by the number.
 - **The arrow keys scroll smoothly** through books, Markdown and RTF while you hold them. Code and plain text move by whole lines.
 - **Flash and RealMedia films.** On the Mac and Linux, Blaze plays .flv, .rm and .rmvb files and .ra sound, such as downloads from the early
   years of YouTube and RealPlayer. Flash programs (.swf) aren't supported. An .f4v is an MP4 by another name, and opens on

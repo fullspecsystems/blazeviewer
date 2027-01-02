@@ -1180,7 +1180,7 @@ impl Names {
                 self.counts[media as usize] += 1;
             }
             self.media.push(media);
-            fold(file_name(listing.name(entry)), &mut self.text);
+            fold(&listing.shown_name(entry), &mut self.text);
             self.ends.push(self.text.len());
             if entry % LOOK_UP == 0 && stop() {
                 return None;
@@ -1198,6 +1198,9 @@ impl Names {
     fn sort(&mut self, listing: &Listing) {
         if self.by_name.len() != self.ends.len() {
             self.by_name = (0..self.ends.len()).collect();
+            if listing.has_pages() {
+                return; // "Page iv" is where it is in the document
+            }
             let name = |entry: usize| file_name(listing.name(entry));
             // The folders of a listing are in this order already. Files with the same name stay in the order of their
             // folders.

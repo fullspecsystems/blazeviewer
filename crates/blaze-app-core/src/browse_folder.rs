@@ -4,6 +4,7 @@
 //! keep waiting. What's in it goes by the same rules as when the viewer opens it, so the same files are there. Its
 //! subfolders are listed, too, and nothing in them is read.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -288,6 +289,22 @@ impl Listing {
             Some(item) => self.files.name(item),
             None => &self.folders[entry].name,
         }
+    }
+
+    /// What somebody reads in its row: its file's name without the folders, or which page it is.
+    pub fn shown_name(&self, entry: usize) -> Cow<'_, str> {
+        let page = self
+            .item(entry)
+            .and_then(|i| crate::pdf::page_name(self.files.as_ref(), i));
+        page.map_or_else(
+            || crate::browse::file_name(self.name(entry)).into(),
+            Cow::Owned,
+        )
+    }
+
+    /// These are the pages of one document. They have its size, and no order but their own.
+    pub fn has_pages(&self) -> bool {
+        self.files.page(0).is_some()
     }
 
     /// What an entry is found by in another listing. Empty when it isn't known yet.

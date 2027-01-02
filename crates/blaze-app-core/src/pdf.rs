@@ -20,6 +20,15 @@ pub(crate) fn is_path(path: &Path) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
+/// What a page is called, as all of them have their document's name. `None`: it's no page of one.
+pub(crate) fn page_name(source: &dyn ItemSource, item: usize) -> Option<String> {
+    let number = source.page(item)? + 1;
+    Some(match source.page_label(item) {
+        Some(label) => format!("Page {label} ({number})"),
+        None => format!("Page {number}"),
+    })
+}
+
 /// Whether `item` is a PDF document to open: a file in a folder or an entry in an archive, not
 /// a page of a document that is already open.
 pub(crate) fn is_document(source: &dyn ItemSource, item: usize) -> bool {
