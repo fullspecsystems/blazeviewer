@@ -98,7 +98,7 @@ fn links_lead_to_places_in_the_book() {
     // On the same page the host scrolls.
     b.core.book_go_to(0, "");
     b.settle();
-    assert!(matches!(b.core.follow_link(&link("1")), Leads::Block(n) if n > 0));
+    assert!(matches!(b.core.follow_link(&link("¹")), Leads::Block(n) if n > 0));
     assert_eq!(b.core.follow_link("book:99#x"), Leads::Nowhere);
     assert_eq!(b.core.follow_link("book:x"), Leads::Nowhere);
 }
@@ -210,7 +210,7 @@ fn the_last_click_counts() {
     let link = |text: &str| runs.iter().find(|r| r.text == text).unwrap().link.clone();
     let before = b.core.text_page_number();
     assert_eq!(b.core.follow_link(&link("a place in it")), Leads::Nowhere);
-    assert!(matches!(b.core.follow_link(&link("1")), Leads::Block(_)));
+    assert!(matches!(b.core.follow_link(&link("¹")), Leads::Block(_)));
     b.settle();
     std::thread::sleep(Duration::from_millis(100));
     b.settle();

@@ -283,6 +283,8 @@ impl<L: Links> Reader<'_, L> {
             struck: looks.struck,
             code: looks.code,
             hidden: looks.hidden || gone,
+            raised: looks.raised,
+            lowered: looks.lowered,
             ..Does::default()
         };
         let empty = matches!(
@@ -356,6 +358,12 @@ impl<L: Links> Reader<'_, L> {
                     does.after = ")";
                 }
                 b"a" => {
+                    // The number of a note, whether or not the book says what that looks like.
+                    let is = |name: &str, what: &str| {
+                        let says = attribute(tag, name).unwrap_or_default();
+                        says.split_whitespace().any(|w| w == what)
+                    };
+                    does.raised |= is("epub:type", "noteref") || is("role", "doc-noteref");
                     if let Some(to) = attribute(tag, "href") {
                         self.maker.links.push(self.links.link(to.trim()));
                         does.link = true;

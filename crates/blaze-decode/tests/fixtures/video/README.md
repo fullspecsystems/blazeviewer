@@ -299,3 +299,13 @@ AVI case of `sound_only.mp4` (task #179). 10 KB.
 ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=8000:duration=0.25" -c:a pcm_s16le \
   -map_metadata -1 -fflags +bitexact sound_only.avi
 ```
+
+## sound_only.flv
+
+A second of a 440 Hz tone in a Flash file, packed with Nellymoser as the players in web pages recorded it, and no picture. Its header says nothing about what's in it
+(task #458). 7 KB.
+
+```sh
+ffmpeg -f lavfi -i "sine=frequency=440:duration=1" -ac 1 -ar 22050 -c:a nellymoser \
+  -map_metadata -1 -fflags +bitexact sound_only.flv
+```

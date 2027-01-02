@@ -198,7 +198,7 @@ fn a_chapter_has_everything_that_a_novel_has() {
         "def f():\n    return   \"three spaces\"",
         "Left | Right\n1 | 2",
         "漢(kan)字(ji)",
-        "A note1, the next chapter",
+        "A note¹, the next chapter",
     ] {
         assert!(all.contains(line), "{line}, in {all}");
     }
@@ -283,6 +283,22 @@ fn nothing_leads_out_of_a_book() {
         let found = found.as_ref().map(|(a, b)| (&**a, &**b));
         assert_eq!(found, to, "{link}");
     }
+}
+
+/// "Is that supposed to be superscript?" (the owner, 2027-01-01). Many books say only what it is, or only how it looks.
+#[test]
+fn the_number_of_a_note_is_raised() {
+    let html = b"<html><head><style>.up { vertical-align: super; font-size: 70% } .down { vertical-align:sub }</style></head><body>\
+        <p>One<a epub:type=\"noteref\" href=\"#n\">12</a>, two<a role=\"doc-noteref\" href=\"#n\">3</a>, \
+        three<span class=\"up\"><a href=\"#n\">4</a></span>, x<span class=\"down\">5</span>, \
+        four<a epub:type=\"noteref\" href=\"#n\">*</a>, <a href=\"#n\">6</a><span class=\"up\">th</span></p><p id=\"n\">A note.</p></body></html>";
+    let mut epub = open_bytes(book_of(&[html])).unwrap();
+    let (chapter, _) = epub.chapter(0).unwrap();
+    let words = said(&blocks(&chapter)[0].words);
+    assert_eq!(
+        words,
+        "One\u{b9}\u{b2}, two\u{b3}, three\u{2074}, x\u{2085}, four*, 6th"
+    );
 }
 
 /// What a book says about its size isn't believed, and neither is a chapter that never ends.

@@ -241,7 +241,9 @@ impl Maker {
             "subtitle" => format!("<p{place}><b>"),
             "a" => {
                 let to = attribute(tag, "href").unwrap_or_default();
-                format!("<a{place} href=\"{}\">", escaped(&to))
+                let note = attribute(tag, "type").is_some_and(|t| t == "note");
+                let what = if note { " role=\"doc-noteref\"" } else { "" };
+                format!("<a{place}{what} href=\"{}\">", escaped(&to))
             }
             "image" => {
                 let from = attribute(tag, "href").unwrap_or_default();
