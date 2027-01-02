@@ -76,16 +76,16 @@ final class BrowseTests: XCTestCase {
     private var pasteAsked: [Bool] = []
 
     /// Let the core work until `done`. The limit is generous, because other tests may be running beside these. What takes long is said.
-    private func wait(_ what: String, _ done: () -> Bool) {
+    private func wait(_ what: @autoclosure () -> String, _ done: () -> Bool) {
         let began = Date()
-        defer { if Date().timeIntervalSince(began) > 8 { print("slow: \(what), \(Int(Date().timeIntervalSince(began))) s") } }
+        defer { if Date().timeIntervalSince(began) > 8 { print("slow: \(what()), \(Int(Date().timeIntervalSince(began))) s") } }
         while Date().timeIntervalSince(began) < 30 {
             work()
             browse.refresh()
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
             if !browse.state.pending, !browse.state.reading, done() { return }
         }
-        XCTFail("never: \(what)")
+        XCTFail("never: \(what())")
     }
 
     private func names() -> [String] { (0..<browse.state.rows).map { browse.row($0).name } }
@@ -756,7 +756,12 @@ final class BrowseTests: XCTestCase {
             core.quick_sort_set_slot(0, root.appending(path: "Rome").path, "", 0)
             try FileManager.default.moveItem(at: films, to: away)
             core.menu_action("quick_sort_1")
-            wait("the card") { core.current_decode_error().toString() == "The drive or folder isn't there anymore." }
+            // Under load the film's decoder notices it first, and then the card says "Can't play this video." before that.
+            var card = ""
+            wait("the card, but \(card)") {
+                card = core.current_decode_error().toString()
+                return card.hasSuffix("The drive or folder isn't there anymore.")
+            }
             XCTAssertEqual(core.current_file_name().toString(), "film.mp4")
             try FileManager.default.moveItem(at: away, to: films)
             wait("it's back") { core.current_decode_error().toString().isEmpty }
