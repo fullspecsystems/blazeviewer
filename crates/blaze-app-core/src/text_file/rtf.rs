@@ -777,10 +777,10 @@ fn address(field: &str) -> String {
     let rest = rest.strip_prefix('"').unwrap_or(rest);
     let end = rest.find(['"', ' ']).unwrap_or(rest.len());
     let link = &rest[..end];
-    (link.len() <= LONGEST_LINK)
-        .then_some(link)
-        .unwrap_or_default()
-        .to_string()
+    match link.len() > LONGEST_LINK {
+        true => String::new(),
+        false => link.to_string(),
+    }
 }
 
 #[cfg(test)]

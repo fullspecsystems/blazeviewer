@@ -10,6 +10,7 @@ mod pictures;
 mod roll;
 mod sheet;
 mod spoken;
+mod ways;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -405,6 +406,9 @@ impl Markdown {
         let look = self.look.filter(|l| l.page.contains(at))?;
         let (first, off) = (self.roll.at, self.roll.off);
         let at = pos2(at.x, at.y - look.page.min.y);
+        if let Some(arrow) = self.arrow_at(font, at) {
+            return Some(arrow);
+        }
         let letters = self.with(font, |_, set, _| set.letters_at(first, off, at))??;
         let waits = |n: u32| self.pictures.waiting(n as usize);
         let fetch = letters.picture.and_then(waits).map(Click::Fetch);
@@ -415,7 +419,10 @@ impl Markdown {
     pub fn hovers(&mut self, font: &mut Opened, at: Pos2, now: Instant) {
         let click = self.click_at(font, at);
         if click != self.hover.map(|h| h.click) {
-            self.dirty |= self.hover.is_some_and(|h| h.says);
+            // An arrow is brighter under the mouse.
+            let was = self.hover;
+            self.dirty |= was.is_some_and(|h| h.says || self.is_arrow(h.click));
+            self.dirty |= click.is_some_and(|c| self.is_arrow(c));
             self.hover = click.map(|click| Hover {
                 click,
                 at,
@@ -433,14 +440,20 @@ impl Markdown {
 
     /// The mouse is somewhere else.
     pub fn left(&mut self) {
-        self.dirty |= self.hover.take().is_some_and(|h| h.says);
+        let was = self.hover.take();
+        self.dirty |= was.is_some_and(|h| h.says || self.is_arrow(h.click));
     }
 
     /// A link's address shows after a moment. Returns when.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         // Where a link leads in a book says nothing to anybody.
         let links = &self.sheet.links;
-        let inside = |n: u32| links.get(n as usize).is_some_and(|l| l.starts_with(INSIDE));
+        let ends = self.sheet.ends.as_ref().map(|e| e.links);
+        let arrow = |n: u32| ends.is_some_and(|e| e.contains(&Some(n)));
+        let inside = |n: u32| {
+            let inside = links.get(n as usize).is_some_and(|l| l.starts_with(INSIDE));
+            inside && !arrow(n)
+        };
         let says = |h: &Hover| !h.says && !matches!(h.click, Click::Link(n) if inside(n));
         let hover = self.hover.as_mut().filter(|h| says(h))?;
         let when = hover.since + WAIT;
@@ -454,7 +467,13 @@ impl Markdown {
 
     /// The button went down. `clicks`: 2 for a word, and 3 for a paragraph.
     pub fn press(&mut self, font: &mut Opened, at: Pos2, clicks: u32, extend: bool) {
-        self.pressed = self.click_at(font, at).filter(|_| clicks == 1 && !extend);
+        let click = self.click_at(font, at);
+        // Somebody who goes through a book with quick clicks selects nothing.
+        if let Some(arrow) = click.filter(|c| self.is_arrow(*c)) {
+            (self.pressed, self.chosen) = (Some(arrow), None);
+            return self.left();
+        }
+        self.pressed = click.filter(|_| clicks == 1 && !extend);
         let Some(spot) = self.spot_at(font, at) else {
             return;
         };
@@ -476,6 +495,9 @@ impl Markdown {
 
     /// The mouse selects as far as here.
     pub fn drag(&mut self, font: &mut Opened, at: Pos2) {
+        if self.pressed.is_some_and(|c| self.is_arrow(c)) {
+            return;
+        }
         if let Some(spot) = self.spot_at(font, at) {
             self.choose_to(spot);
         }

@@ -18,9 +18,20 @@ fn page(core: &AppCore) -> String {
 }
 
 fn leads_on(core: &AppCore) -> Vec<(String, String)> {
-    let last = core.text_page().unwrap().blocks.last().unwrap();
-    let links = last.words.iter().filter(|r| r.link.len() > 1);
-    links.map(|r| (r.text.clone(), r.link.clone())).collect()
+    let Some(ways) = core
+        .text_page()
+        .unwrap()
+        .blocks
+        .last()
+        .unwrap()
+        .ways
+        .clone()
+    else {
+        return Vec::new();
+    };
+    let arrows = [(ways.back, "Back", BACK), (ways.next, "Next", NEXT)];
+    let there = arrows.into_iter().filter(|a| a.0);
+    there.map(|a| (a.1.into(), a.2.into())).collect()
 }
 
 #[test]
@@ -43,7 +54,7 @@ fn a_book_opens_at_its_first_part_and_goes_on_from_there() {
     let [(text, link)] = &leads_on(&b.core)[..] else {
         panic!("{:?}", leads_on(&b.core));
     };
-    assert_eq!(text, "Next ›");
+    assert_eq!(text, "Next");
     assert_eq!(b.core.follow_link(link), Leads::Nowhere);
     b.settle();
     assert_eq!(page(&b.core), "The second chapter\nAnd here it ends.\n");
@@ -51,7 +62,7 @@ fn a_book_opens_at_its_first_part_and_goes_on_from_there() {
     assert_ne!(b.core.text_page_key(), key);
     assert_ne!(b.core.text_page_number(), number);
     assert!(!b.core.book_turn(true), "the book is over");
-    assert_eq!(leads_on(&b.core)[0].0, "‹ Back");
+    assert_eq!(leads_on(&b.core)[0].0, "Back");
     // Whoever goes back is at the end of the part before.
     assert!(b.core.book_turn(false));
     b.settle();
@@ -150,13 +161,13 @@ fn an_empty_part_is_gone_past() {
             .map(|l| l.0)
             .collect::<Vec<_>>()
     };
-    assert_eq!(ways(&b), ["‹ Back", "Next ›"]);
+    assert_eq!(ways(&b), ["Back", "Next"]);
     // Nobody knew that there's nothing after it. Now the line says so, and the key has nothing to do there.
     b.core.book_turn(true);
     b.settle();
     assert_eq!(
         (page(&b.core), ways(&b)),
-        ("Two\n".into(), vec!["‹ Back".into()])
+        ("Two\n".into(), vec!["Back".into()])
     );
     assert!(!b.core.book_turn(true));
     assert!(b.core.book_turn(false));
@@ -166,11 +177,12 @@ fn an_empty_part_is_gone_past() {
     b.settle();
     assert_eq!(
         (page(&b.core), ways(&b)),
-        ("One\n".into(), vec!["Next ›".into()])
+        ("One\n".into(), vec!["Next".into()])
     );
     assert!(!b.core.book_turn(false));
 }
 
+/// A chapter that was asked for first doesn't take away the place that somebody has clicked since.
 /// A book can have thousands of those, and each is read from its beginning.
 #[test]
 fn a_book_of_empty_parts_isnt_read_to_its_end() {
@@ -188,7 +200,6 @@ fn a_book_of_empty_parts_isnt_read_to_its_end() {
     assert!(page(&b.core).contains("Words at last"), "{}", page(&b.core));
 }
 
-/// A chapter that was asked for first doesn't take away the place that somebody has clicked since.
 #[test]
 fn the_last_click_counts() {
     let mut b = open("everything");
@@ -336,4 +347,42 @@ fn an_rtf_is_a_page_with_a_source() {
     b.core.show_side(Side::Source);
     b.settle();
     assert!(b.texts()[0].starts_with("{\\rtf1"));
+}
+
+/// What stands between the arrows: the chapter's name from the contents, and how far it is.
+#[test]
+fn the_end_of_a_page_says_where_somebody_is() {
+    let mut b = open("everything");
+    let ways = |b: &Bench| {
+        b.core
+            .text_page()
+            .unwrap()
+            .blocks
+            .last()
+            .unwrap()
+            .ways
+            .clone()
+            .unwrap()
+    };
+    let parts = b.core.book().unwrap().parts.len();
+    let named = b
+        .core
+        .book()
+        .unwrap()
+        .contents
+        .iter()
+        .find(|l| l.part == Some(1))
+        .map(|l| l.title.clone());
+    let first = ways(&b);
+    assert_eq!(
+        (first.part, first.parts, first.back, first.next),
+        (1, parts, false, true)
+    );
+    assert!(b.core.book_turn(true));
+    b.settle();
+    let second = ways(&b);
+    assert_eq!((second.part, second.back), (2, true));
+    assert_eq!(Some(second.title), named.or(Some(String::new())));
+    // It isn't a part of the text, for whoever copies or looks for something.
+    assert!(!b.texts().iter().any(|t| t.contains("2 of")));
 }

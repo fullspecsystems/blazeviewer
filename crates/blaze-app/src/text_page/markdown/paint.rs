@@ -20,7 +20,7 @@ use blaze_app_core::text_file::theme;
 const LONGEST: usize = 90;
 
 /// The colours of a page, from those of the plain text.
-struct Ink {
+pub(super) struct Ink {
     page: u32,
     foreground: u32,
     dark: bool,
@@ -41,7 +41,7 @@ impl Ink {
     }
 
     /// The letters' colour, as pale as this.
-    fn pale(&self, part: f32) -> Color32 {
+    pub(super) fn pale(&self, part: f32) -> Color32 {
         over(
             self.page,
             self.foreground & !0xFF | (part * 255.0).round() as u32,
@@ -54,11 +54,11 @@ impl Ink {
 }
 
 /// What the letters are drawn with.
-struct Pen<'a> {
+pub(super) struct Pen<'a> {
     font: &'a mut Opened,
     atlas: &'a mut Atlas,
     /// From top to bottom: what's under the letters, and they themselves.
-    under: Mesh,
+    pub(super) under: Mesh,
     text: Mesh,
 }
 
@@ -78,7 +78,13 @@ impl Pen<'_> {
         self.text.add_colored_rect(area, colour);
     }
 
-    fn letters(&mut self, line: &Line, x: f32, baseline: f32, colour: &dyn Fn(u32) -> Color32) {
+    pub(super) fn letters(
+        &mut self,
+        line: &Line,
+        x: f32,
+        baseline: f32,
+        colour: &dyn Fn(u32) -> Color32,
+    ) {
         let x = x.round();
         for glyph in &line.glyphs {
             let Some(slot) = self.atlas.letter(self.font, glyph.key) else {
@@ -98,7 +104,7 @@ impl Pen<'_> {
     }
 
     /// One of our own signs, `px` wide and high.
-    fn sign(&mut self, icon: Icon, left: f32, bottom: f32, px: f32, colour: Color32) {
+    pub(super) fn sign(&mut self, icon: Icon, left: f32, bottom: f32, px: f32, colour: Color32) {
         if let Some(slot) = self.atlas.sign(icon, px as u32) {
             let area = Rect::from_min_size(
                 pos2(left.round(), (bottom - slot.height).round()),
@@ -178,6 +184,10 @@ impl Markdown {
             self.boxes(&mut pen, *n, (left, top), laid, &ink);
             self.marks(&mut pen, *n, (left, top), laid, &ink, theme);
             marker(&mut pen, piece, (left, top), laid, &look, &ink);
+            if let Some((ways, ends)) = laid.ways.as_ref().zip(self.sheet.ends.as_ref()) {
+                let hover = self.hover.map(|h| h.click);
+                ways.paint(&mut pen, ends, hover, pos2(left, top), &look, &ink);
+            }
             self.words(&mut pen, *n, (left, top), laid, &ink, theme, &mut pictures);
         }
         self.cache.tidy(lay::KEEP_BYTES);
@@ -194,7 +204,10 @@ impl Markdown {
         }
         let tip = self.hover.filter(|h| h.says).map(|h| {
             let words = match h.click {
-                Click::Link(link) => self.sheet.links[link as usize].as_str(),
+                Click::Link(link) => match self.arrow_says(link) {
+                    Some(says) => says,
+                    None => self.sheet.links[link as usize].as_str(),
+                },
                 Click::Fetch(_) => "This picture isn't on this computer. Click to load it.",
             };
             address(pen.font, pen.atlas, words, h.at, &look, &ink)
@@ -250,7 +263,7 @@ impl Markdown {
                     pen.area(x, from, x + hair, to, ink.pale(0.2));
                 }
             }
-            Shape::Words | Shape::Heading(_) => {}
+            Shape::Words | Shape::Heading(_) | Shape::Ways => {}
         }
     }
 

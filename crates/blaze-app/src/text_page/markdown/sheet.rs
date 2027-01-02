@@ -7,6 +7,8 @@ use std::ops::Range;
 use blaze_app_core::text_file::markdown::{Kind, Page, Run};
 use blaze_hud::text_lines::Side;
 
+use super::ways::Ends;
+
 /// A paragraph with more letters than this comes in pieces, or its first look would take too long.
 const LONGEST: usize = 8 << 10;
 /// In the text, a picture is this sign and then its name.
@@ -44,6 +46,8 @@ pub enum Shape {
         head: bool,
     },
     Rule,
+    /// The end of a book's page, which is always the last piece ([`Sheet::ends`]).
+    Ways,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +113,7 @@ pub struct Sheet {
     pub anchors: HashMap<String, usize>,
     /// The piece where each block of the page begins.
     pub starts: Vec<usize>,
+    pub ends: Option<Ends>,
     /// How many letters come before each piece, and at the end, how many there are.
     pub before: Vec<usize>,
 }
@@ -195,6 +200,16 @@ impl Sheet {
                     cells: vec![(0, 0)],
                     ..plain
                 }),
+                Kind::Ways => {
+                    let Some(ways) = &block.ways else { continue };
+                    sheet.ends = Some(Ends::of(ways, &mut sheet.links));
+                    sheet.add(Piece {
+                        shape: Shape::Ways,
+                        above: 1.2,
+                        below: 0.0,
+                        ..plain
+                    });
+                }
             }
         }
         sheet.count();

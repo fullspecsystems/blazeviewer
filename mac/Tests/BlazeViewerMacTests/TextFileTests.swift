@@ -747,8 +747,8 @@ import XCTest
     func testABookGoesOnAtTheEndOfAPage() throws {
         let page = try book("everything", size: NSSize(width: 900, height: 300))
         let first = page.text.string
-        XCTAssertTrue(first.contains("Next ›"))
-        XCTAssertFalse(first.contains("‹ Back"))
+        XCTAssertEqual(page.ways?.next.isEnabled, true)
+        XCTAssertEqual(page.ways?.back.isEnabled, false, "nothing is before the first part")
         var number = core.text_page_number()
         for _ in 0..<60 where core.text_page_number() == number {
             core.key_down("PageDown", false, false, false, false, false)
@@ -757,7 +757,7 @@ import XCTest
         }
         XCTAssertNotEqual(core.text_page_number(), number, "it stays at the end of the first part")
         page.follow()
-        XCTAssertTrue(page.text.string.contains("‹ Back"))
+        XCTAssertEqual(page.ways?.back.isEnabled, true)
         let sight = { page.text.enclosingScrollView!.contentView.bounds }
         XCTAssertEqual(sight().minY, 0, "the next part begins at its top")
         number = core.text_page_number()
@@ -766,6 +766,58 @@ import XCTest
         try turned(page, from: number)
         XCTAssertEqual(page.text.string, first)
         XCTAssertEqual(sight().maxY, page.text.frame.maxY, accuracy: 2, "whoever goes back is at the end")
+    }
+
+    /// The arrows at the end of a part are where the page ends, in the middle, and as wide as the window lets them.
+    func testTheArrowsAtTheEndOfABooksPage() throws {
+        let page = try book("everything", size: NSSize(width: 900, height: 500))
+        let ends = {
+            let end = Date(timeIntervalSinceNow: 20)
+            while page.ways?.isHidden != false, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        }
+        ends()
+        let ways = try XCTUnwrap(page.ways)
+        XCTAssertEqual(ways.frame.width, 520)
+        XCTAssertEqual(ways.frame.midX, page.text.bounds.midX, accuracy: 1)
+        XCTAssertEqual(ways.frame.maxY, page.text.frame.height - 20, accuracy: 3, "the page ends below it")
+        ways.layoutSubtreeIfNeeded()
+        for arrow in [ways.back, ways.next] { XCTAssertEqual(arrow.frame.size, NSSize(width: 44, height: 44)) }
+        XCTAssertEqual(ways.what?.part, 1)
+        XCTAssertEqual(ways.accessibilityLabel()?.hasSuffix("Part 1 of \(ways.what?.parts ?? 0)"), true)
+        // A narrow window has a narrow line, and it's still at the end.
+        page.frame.size.width = 380
+        page.layoutSubtreeIfNeeded()
+        ends()
+        XCTAssertEqual(ways.frame.width, 380 - 2 * 28)
+        XCTAssertEqual(ways.frame.maxY, page.text.frame.height - 20, accuracy: 3)
+        let number = core.text_page_number()
+        ways.next.performClick(nil)
+        try turned(page, from: number)
+        XCTAssertEqual(page.ways?.what?.part, 2)
+        XCTAssertTrue(page.ways === ways, "and nobody sees it come and go")
+        // What's copied has none of it.
+        page.text.selectAll(nil)
+        let board = NSPasteboard(name: .init("blaze-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        page.copy(to: board)
+        XCTAssertEqual(board.string(forType: .string)?.contains("\u{FFFC}"), false)
+    }
+
+    func testTheLineBetweenTheArrows() {
+        let line = CGRect(x: 62, y: 36, width: 396, height: 4)
+        let of = { (part: Int, parts: Int) in BookWays.places(.init(title: "", part: part, parts: parts, back: true, next: true), line) }
+        let few = of(3, 12)
+        XCTAssertEqual(few.map(\.0), [-1, -1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+        XCTAssertEqual(few[0].1.minX, line.minX)
+        XCTAssertEqual(few[11].1.maxX, line.maxX, accuracy: 0.01)
+        XCTAssertEqual(of(30, 30).count, 30)
+        XCTAssertGreaterThan(of(30, 30)[0].1.width, 8)
+        // More than that is one line with a dot, which stays on it from the first part to the last.
+        for (part, kinds) in [(1, [1, 0]), (200, [-1, 1, 0]), (400, [-1, 0])] {
+            let many = of(part, 400)
+            XCTAssertEqual(many.map(\.0), kinds)
+            for place in many.map(\.1) { XCTAssertTrue(line.insetBy(dx: -0.01, dy: -4).contains(place), "\(place)") }
+        }
     }
 
     func testTheLinksOfABook() throws {

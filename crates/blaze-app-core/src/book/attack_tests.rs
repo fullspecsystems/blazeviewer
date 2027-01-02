@@ -13,20 +13,9 @@ use super::shelf::open_book;
 use super::*;
 use crate::text_file::rtf;
 
-/// Of the processor, in a release build on a fast Mac. A slow PC needs five times as long.
+/// In a release build on a fast Mac that does nothing else. A slow PC needs five times as long.
 const LONGEST: Duration = Duration::from_secs(2);
 const MOST: usize = 400 << 20;
-
-/// The time of this thread alone, as other builds run on the same computer.
-fn cpu() -> Duration {
-    let mut t = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: it only fills `t`.
-    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
-    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
-}
 
 fn mb(bytes: usize) -> f64 {
     bytes as f64 / (1 << 20) as f64
@@ -34,12 +23,12 @@ fn mb(bytes: usize) -> f64 {
 
 fn measure<T>(what: &str, size: usize, f: impl FnOnce() -> T) -> T {
     let before = crate::test_memory::begins();
-    let (wall, begun) = (Instant::now(), cpu());
+    let begun = Instant::now();
     let out = f();
-    let (took, wall) = (cpu() - begun, wall.elapsed());
+    let took = begun.elapsed();
     let peak = crate::test_memory::peak().saturating_sub(before);
     println!(
-        "ATTACK {what}: file {:.3} MB, cpu {took:.2?}, wall {wall:.2?}, peak {:.0} MB",
+        "ATTACK {what}: file {:.3} MB, {took:.2?}, peak {:.0} MB",
         mb(size),
         mb(peak)
     );

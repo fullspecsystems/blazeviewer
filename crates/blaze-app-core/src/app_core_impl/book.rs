@@ -10,13 +10,13 @@ use super::*;
 use crate::book::html::Place as Spot;
 use crate::book::shelf::{Came, Shelf};
 use crate::book::{Book, Trouble, INSIDE};
-use crate::text_file::markdown::{Block, Kind, Leads, Page, Run};
+use crate::text_file::markdown::{Block, Kind, Leads, Page, Ways};
 use crate::text_file::session::{Input, Session};
 use crate::text_file::view::View;
 
-/// The links at the end of a page. No file of a book is called that, as its name would come without `#`.
-const NEXT: &str = "book:next";
-const BACK: &str = "book:back";
+/// What a host asks for when somebody clicks one of the arrows at the end of a page. No file of a book is called that, as its name would come without `#`.
+pub const NEXT: &str = "book:next";
+pub const BACK: &str = "book:back";
 /// All pictures of a page that are kept.
 const MOST_IN_ALL: usize = 128 << 20;
 /// Parts with nothing in them that are gone past for one press, and how long that may take.
@@ -132,33 +132,33 @@ impl Reading {
         (back, next)
     }
 
-    /// The page with a line at its end that leads on, for whoever reads with a mouse.
+    /// The name that the contents have for the part that's on the screen, and nothing for one that they leave out.
+    fn title(&self) -> String {
+        let lines = self.book.iter().flat_map(|b| &b.contents);
+        let here = lines.filter(|l| l.part == Some(self.part));
+        let title = here.map(|l| l.title.trim()).find(|t| !t.is_empty());
+        title.unwrap_or_default().to_string()
+    }
+
+    /// The page with the ways on at its end, for whoever reads with a mouse.
     fn with_ways_on(&self, page: &Arc<Page>) -> Arc<Page> {
         let (back, next) = self.ways_on();
         if !back && !next {
             return Arc::clone(page);
         }
-        let run = |text: &str, link: &str| Run {
-            text: text.into(),
-            link: link.into(),
-            ..Run::default()
-        };
-        let mut line = Vec::new();
-        if back {
-            line.extend([run("‹ Back", BACK), run("   ", "")]);
-        }
-        line.extend(self.says().map(|says| run(&says, "")));
-        if next {
-            line.extend([run("   ", ""), run("Next ›", NEXT)]);
-        }
-        let block = |kind, words| Block {
-            kind,
-            words,
-            ..Block::default()
+        let ways = Ways {
+            title: self.title(),
+            part: self.part + 1,
+            parts: self.book.as_ref().map_or(1, |b| b.parts.len()),
+            back,
+            next,
         };
         let mut page = Page::clone(page);
-        page.blocks.push(block(Kind::Rule, Vec::new()));
-        page.blocks.push(block(Kind::Paragraph, line));
+        page.blocks.push(Block {
+            kind: Kind::Ways,
+            ways: Some(ways),
+            ..Block::default()
+        });
         Arc::new(page)
     }
 }

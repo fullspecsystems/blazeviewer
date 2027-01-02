@@ -483,10 +483,9 @@ impl<L: Links> Reader<'_, L> {
             return;
         }
         // The end of a word's look doesn't end the paragraph that it's in.
-        if self.open[n].what == What::Words {
-            if self.solid.last().is_some_and(|solid| *solid > n) {
-                return;
-            }
+        let has_blocks = self.solid.last().is_some_and(|solid| *solid > n);
+        if self.open[n].what == What::Words && has_blocks {
+            return;
         }
         while self.open.len() > n {
             self.pop();

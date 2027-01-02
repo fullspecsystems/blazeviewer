@@ -21,6 +21,8 @@ struct MarkdownBlocks: Decodable {
         var words: [Run]
         var rows: [[[Run]]]
         var sides: [Int]
+        /// Only at the end of a book's page.
+        var ways: BookWays.What?
     }
 
     var blocks: [Block]
@@ -64,6 +66,9 @@ struct MarkdownPage: NSViewRepresentable {
     private var loading: Task<Void, Never>?
     /// Another number for each page, and each time that somebody leaves it.
     private var round = 0
+    /// The arrows at the end of a book's page, and the letter whose room they have.
+    private(set) var ways: BookWays?
+    private var waysAt: Int?
     /// The page isn't on the screen.
     private var away = false
     private var setting: Task<Void, Never>?
@@ -125,6 +130,7 @@ struct MarkdownPage: NSViewRepresentable {
             text.textContainerInset = NSSize(width: side, height: 20)
             fitPictures()
         }
+        placeWays()
         setTheRest()
     }
 
@@ -152,6 +158,7 @@ struct MarkdownPage: NSViewRepresentable {
         }
         // What's above the screen has another height now.
         if first < min(next, onTop) { keepingPlace {} }
+        if next >= count { placeWays() }
         return next < count
     }
 
@@ -193,6 +200,7 @@ struct MarkdownPage: NSViewRepresentable {
             scroll.verticalScroller?.knobStyle = look.background.brightnessComponent < 0.5 ? .light : .dark
             needsLayout = true
             layoutSubtreeIfNeeded()
+            showWays(page)
             keepingPlace {}
             // In a book somebody comes to a page from another one.
             if !same {
@@ -213,6 +221,42 @@ struct MarkdownPage: NSViewRepresentable {
         setTheRest()
         let moves = core.text_page_moves()
         for i in stride(from: 0, to: moves.count - 1, by: 2) { move(moves[i], CGFloat(moves[i + 1])) }
+    }
+
+    // MARK: The end of a book's page
+
+    private func showWays(_ page: MarkdownSetter.Page) {
+        waysAt = page.ways?.at
+        guard let what = page.ways?.what, let look else {
+            ways?.removeFromSuperview()
+            ways = nil
+            return
+        }
+        let ways = self.ways ?? BookWays()
+        if self.ways == nil {
+            ways.turn = { [weak self] on in
+                _ = self?.source.core.book_turn(on)
+                self?.source.kick()
+            }
+            text.addSubview(ways)
+            self.ways = ways
+        }
+        ways.show(what, ink: look.foreground)
+        placeWays()
+    }
+
+    /// Where its letter is. That's known once everything above it is laid out, and until then it isn't there.
+    private func placeWays() {
+        guard let ways, let waysAt, let manager = text.layoutManager, let count = text.textStorage?.length, waysAt < count else { return }
+        let done = manager.firstUnlaidCharacterIndex() >= count
+        if ways.isHidden == done { ways.isHidden = !done }
+        guard done else { return }
+        let glyphs = manager.glyphRange(forCharacterRange: NSRange(location: waysAt, length: 1), actualCharacterRange: nil)
+        let line = manager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        let wide = min(520, text.bounds.width - 2 * text.textContainerInset.width)
+        let place = CGRect(
+            x: ((text.bounds.width - wide) / 2).rounded(), y: (line.maxY + text.textContainerInset.height - BookWays.height).rounded(), width: wide, height: BookWays.height)
+        if ways.frame != place { ways.frame = place }
     }
 
     // MARK: Moving
@@ -247,7 +291,10 @@ struct MarkdownPage: NSViewRepresentable {
 
     private func scroll(to y: CGFloat) {
         // Below the part that's set, its height is a guess. The end has to be known for the End key.
-        if y > text.frame.height - 2 * scroll.frame.height, let box = text.textContainer { text.layoutManager?.ensureLayout(for: box) }
+        if y > text.frame.height - 2 * scroll.frame.height, let box = text.textContainer {
+            text.layoutManager?.ensureLayout(for: box)
+            placeWays()
+        }
         let last = max(text.frame.height - scroll.frame.height, 0)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(y, 0), last)))
         scroll.reflectScrolledClipView(scroll.contentView)
