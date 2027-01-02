@@ -719,6 +719,9 @@ impl AppCore {
             let moves = units.into_iter().flat_map(|u| &u.files);
             moves.map(|m| (m.from.clone(), m.to.clone())).collect()
         };
+        // A unit is a file somebody has chosen, with what belongs to it.
+        let beside = files.iter().map(|u| u.files.len().saturating_sub(u.counts));
+        let beside: usize = beside.sum();
         let (folders, renamed) = (pairs(folders), pairs(files));
         let undo = match why {
             Why::Rename if out.renamed.is_empty() => None,
@@ -770,7 +773,7 @@ impl AppCore {
         b.says = failed.clone().or_else(|| {
             Some(match undoes {
                 true => words::put_back(done, all),
-                false => words::finished(done, all, out.skipped.len(), some_folders),
+                false => words::finished(done, all, out.skipped.len(), some_folders, beside),
             })
         });
         b.trouble = failed.is_some() || done == 0;

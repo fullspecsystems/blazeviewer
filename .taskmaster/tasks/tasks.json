@@ -3694,9 +3694,10 @@
         "id": 462,
         "title": "Say what went along with moved and deleted files",
         "description": "\"2 photos moved\" when four files went: two `.xmp` files or films went along with them. The message could say so, for example \"2 photos moved, with their 2 files\", and the rename window's count as well (Fabio, 2027-01-01). Since 0.12.1 what nobody sees always goes along, so nobody misses a file, but the message doesn't tell.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
-        "dependencies": []
+        "dependencies": [],
+        "details": "Done on 2027-01-01 (`batch::with_theirs`, `Batch::beside`) for moving, copying and renaming. Not for the Trash: only a Live Photo's video goes along there, and that's part of the photo."
       },
       {
         "id": 463,

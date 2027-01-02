@@ -53,6 +53,7 @@ with any pre-release suffix carried only by the tag.
 - In the file browser with All Files on, a text shows as soon as you stop at it, whatever its extension is, and also
   without one.
 - Slideshows pass over text files.
+- When a file such as an `.xmp` goes along with a photo that you move, copy or rename, the message says so.
 
 ### Fixed
 

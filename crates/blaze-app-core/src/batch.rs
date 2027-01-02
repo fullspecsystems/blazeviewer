@@ -112,6 +112,8 @@ pub(crate) struct Batch {
     pub rows: std::collections::HashMap<PathBuf, usize>,
     /// Files that went along with another one, or came back with it: where each was before, and where it is now.
     pub along: Vec<(PathBuf, PathBuf)>,
+    /// How many files went along that somebody hadn't chosen, such as a photo's edits. Nobody saw them go, so the message says it (#462).
+    pub beside: usize,
     /// The ones that stayed, and why.
     pub failed: Vec<(Placed, String)>,
     /// The ones among them that can't go to the Trash, as they were then.
@@ -141,6 +143,16 @@ pub(crate) struct Batch {
     pub said: Option<Instant>,
     /// Esc was pressed. Taking a half copied folder away again can take some seconds.
     pub stopping: bool,
+}
+
+/// What goes at the end of a message when `n` files went along that nobody had chosen. `one`: they belong to one file.
+pub fn with_theirs(n: usize, one: bool) -> String {
+    let whose = if one { "it" } else { "them" };
+    match n {
+        0 => String::new(),
+        1 => format!(", with 1 file that belongs to {whose}"),
+        n => format!(", with {} files that belong to {whose}", number(n)),
+    }
 }
 
 /// "1 photo", "12 photos", or "12 items" when there are others among them.
@@ -453,6 +465,14 @@ impl Batch {
 
     /// When some of it worked.
     pub fn finished(&self) -> String {
+        let said = self.finished_with_them();
+        match &self.what {
+            What::File { .. } => said + &with_theirs(self.beside, self.done() == 1),
+            _ => said,
+        }
+    }
+
+    fn finished_with_them(&self) -> String {
         let n = count(self.done(), self.photos);
         match &self.what {
             What::Trash if self.for_good >= self.done() => {
@@ -702,6 +722,7 @@ mod tests {
         Batch {
             rows: Default::default(),
             along: Vec::new(),
+            beside: 0,
             id: 1,
             show: Show::First,
             names: false,
@@ -857,6 +878,24 @@ mod tests {
             b.problem().unwrap(),
             "1,500 of 5,000 photos couldn't be deleted"
         );
+    }
+
+    /// Files that nobody saw go along are in the message (#462).
+    #[test]
+    fn it_says_what_went_along() {
+        let keepers = |mode| What::File {
+            to: "Keepers".into(),
+            mode,
+            shown: false,
+        };
+        let mut b = batch(keepers(SortMode::Move), 2, &[]);
+        b.beside = 3;
+        let said = "2 photos moved to Keepers, with 3 files that belong to them";
+        assert_eq!(b.finished(), said);
+        let mut b = batch(keepers(SortMode::Copy), 1, &[]);
+        b.beside = 1;
+        let said = "1 photo copied to Keepers, with 1 file that belongs to it";
+        assert_eq!(b.finished(), said);
     }
 
     #[test]
