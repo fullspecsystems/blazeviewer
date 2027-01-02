@@ -88,7 +88,7 @@ impl VideoFacts {
         (d.as_secs_f64() * den as f64 / num as f64).round() as i64
     }
 
-    /// DVD program streams and MPEG transport streams seek by packet decode
+    /// MPEG program streams, as on DVDs, and transport streams seek by packet decode
     /// time. Start before the requested frame to include the preceding GOP.
     /// Allow for reordered B-frames even at zero.
     pub(super) fn mpeg_seek_start(&self, base: i64, target: i64, lead_ms: u64) -> i64 {
@@ -97,6 +97,16 @@ impl VideoFacts {
             .saturating_sub(pts(lead_ms))
             .max(base.saturating_sub(pts(250)))
     }
+}
+
+/// Whether a jump has to begin before its target ([`VideoFacts::mpeg_seek_start`]), as the file doesn't say which packets have a whole picture.
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+pub(super) fn needs_seek_lead(
+    input: &crate::video::VideoInput,
+    ctx: &ff::format::context::Input,
+) -> bool {
+    matches!(input, crate::video::VideoInput::Dvd(_))
+        || ["mpeg", "mpegts"].contains(&ctx.format().name())
 }
 
 /// Read the facts from an opened input. `Err` when there is no usable

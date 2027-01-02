@@ -17,10 +17,15 @@ use std::time::Duration;
 use ffmpeg_next as ff;
 
 use super::convert::FrameConverter;
+use super::deinterlace::{frame_ref, still};
 use super::io::FfInput;
-use super::probe::video_facts;
+use super::picture_decoder::PictureDecoder;
+use super::probe::{video_facts, VideoFacts};
 use crate::video::{VideoInput, POSTER_DEADLINE};
 use crate::{DecodeError, DecodedImage, PixelFormat};
+
+/// A decoder holds back as many pictures as it has threads, and the sound's packets lie in between.
+const PACKETS_TO_THE_FIRST: usize = 512;
 
 /// Decode the frame shown at `at` on `input`'s playback timeline, at full resolution.
 /// Read-only, RAM-only; honours `cancel` inside blocking libav work.
@@ -63,87 +68,128 @@ fn frame_at_inner(
         false,
     );
 
-    let base = facts.start_time.unwrap_or(0);
-    let target = base.saturating_add(facts.duration_to_pts(at));
-    let slack = facts.duration_to_pts(Duration::from_millis(1)).max(0);
-    let bar = target.saturating_add(slack);
+    let begins = facts.start_time.unwrap_or(0);
+    let base = first_time(&mut opened, &mut decoder, &facts).unwrap_or(begins);
+    // Some AVIs have one tick of their clock per picture, so the bar is rounded down: a picture stays until the next one is due.
+    let (num, den) = facts.time_base;
+    let ticks = (at + Duration::from_millis(1)).as_secs_f64() * f64::from(den) / f64::from(num);
+    let bar = base.saturating_add(ticks as i64);
+    // The second of two moments is half a picture later, for which such a clock is too coarse.
+    let fine_bar = base.saturating_mul(2).saturating_add((ticks * 2.0) as i64);
+    let target = begins.saturating_add(facts.duration_to_pts(at).min(bar - base));
+    let step = match facts.fps {
+        fps if fps > 0.0 => facts.duration_to_pts(Duration::from_secs_f64(1.0 / fps)),
+        _ => 1,
+    };
 
     // Keyframe at/before the target; if there is none (a target before the first
     // keyframe), allow landing past it — the first frame decoded then wins.
     let idx = facts.index as i32;
-    let start = if matches!(input, VideoInput::Dvd(_)) {
-        facts.mpeg_seek_start(base, target, 1250)
-    } else {
-        target
+    let starts = match super::probe::needs_seek_lead(input, opened.ctx()) {
+        // As playback does it, with more time before it only if the first picture came too late.
+        true => [1250, 5250].map(|ms| Some(facts.mpeg_seek_start(begins, target, ms))),
+        false => [Some(target), None],
     };
-    let mut rc = unsafe {
-        let ctx = opened.ctx().as_mut_ptr();
-        ff::ffi::avformat_seek_file(ctx, idx, i64::MIN, start, start, 0)
-    };
-    if rc < 0 {
-        rc = unsafe {
+    // With their times: the one that's wanted and, for the lines of an interlaced one, its neighbours.
+    let mut winner: Option<(i64, ff::frame::Video)> = None;
+    let (mut before, mut after) = (None, None);
+    let mut started = None;
+    for start in starts.into_iter().flatten() {
+        if started.replace(start) == Some(start) {
+            break;
+        }
+        let mut rc = unsafe {
             let ctx = opened.ctx().as_mut_ptr();
-            ff::ffi::avformat_seek_file(ctx, idx, i64::MIN, start, i64::MAX, 0)
+            ff::ffi::avformat_seek_file(ctx, idx, i64::MIN, start, start, 0)
         };
-    }
-    if rc < 0 {
-        return Err(if opened.cancelled() {
-            "frame capture cancelled".into()
-        } else {
-            "FFmpeg couldn't seek to that frame".into()
-        });
-    }
-    decoder.flush();
+        if rc < 0 {
+            rc = unsafe {
+                let ctx = opened.ctx().as_mut_ptr();
+                ff::ffi::avformat_seek_file(ctx, idx, i64::MIN, start, i64::MAX, 0)
+            };
+        }
+        if rc < 0 {
+            return Err(if opened.cancelled() {
+                "frame capture cancelled".into()
+            } else {
+                "FFmpeg couldn't seek to that frame".into()
+            });
+        }
+        decoder.flush();
 
-    // Decode forward. `winner` is the last frame at/before the bar (a refcounted clone of
-    // the raw — possibly hardware — frame); the first frame past it ends the walk, and wins
-    // only if nothing came before it.
-    let mut winner: Option<ff::frame::Video> = None;
-    let mut packet = ff::Packet::empty();
-    let mut eof_sent = false;
-    'decode: loop {
-        if opened.cancelled() {
-            return Err("frame capture cancelled".into());
-        }
-        if std::time::Instant::now() >= deadline {
-            break; // keep what we have; an empty winner errors below
-        }
-        let mut decoded = ff::frame::Video::empty();
-        while decoder.receive_frame(&mut decoded).is_ok() {
-            match decoded.timestamp() {
-                Some(ts) if ts > bar => {
-                    if winner.is_none() {
-                        winner = Some(frame_ref(&decoded)?);
-                    }
+        // Decode forward. `winner` is the last frame at/before the bar (a refcounted clone of
+        // the raw — possibly hardware — frame); the first frame past it ends the walk, and wins
+        // only if nothing came before it.
+        (winner, before, after) = (None, None, None);
+        let (mut late, mut last) = (false, None);
+        let mut packet = ff::Packet::empty();
+        let mut eof_sent = false;
+        'decode: loop {
+            if opened.cancelled() {
+                return Err("frame capture cancelled".into());
+            }
+            if std::time::Instant::now() >= deadline {
+                break; // keep what we have; an empty winner errors below
+            }
+            let mut decoded = ff::frame::Video::empty();
+            while decoder.receive_frame(&mut decoded).is_ok() {
+                let time = decoded.timestamp();
+                let time = time
+                    .unwrap_or_else(|| last.map_or(base, |last: i64| last.saturating_add(step)));
+                last = Some(time);
+                let this = Some((time, frame_ref(&decoded)?));
+                if late || (time > bar && winner.is_some()) {
+                    after = this;
                     break 'decode;
                 }
-                // At/before the bar — or no timestamp at all (take it and keep going).
-                _ => winner = Some(frame_ref(&decoded)?),
-            }
-        }
-        if eof_sent {
-            break; // drained: the last frame of the clip is the winner
-        }
-        match super::read_into_reused(&mut packet, opened.ctx()) {
-            Ok(()) => {
-                if packet.stream() == facts.index {
-                    let _ = decoder.send_packet(&packet); // a corrupt packet is skipped
+                late = time > bar;
+                before = std::mem::replace(&mut winner, this);
+                if late && !decoded.is_interlaced() {
+                    break 'decode;
                 }
             }
-            // A film that breaks off has its last picture before that.
-            Err(ff::Error::Eof | ff::Error::InvalidData) => {
-                let _ = decoder.send_eof();
-                eof_sent = true;
+            if eof_sent {
+                break; // drained: the last frame of the clip is the winner
             }
-            Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => {}
-            Err(e) => return Err(format!("FFmpeg read: {e}")),
+            match super::read_into_reused(&mut packet, opened.ctx()) {
+                Ok(()) => {
+                    if packet.stream() == facts.index {
+                        let _ = decoder.send_packet(&packet); // a corrupt packet is skipped
+                    }
+                }
+                // A film that breaks off has its last picture before that.
+                Err(ff::Error::Eof | ff::Error::InvalidData) => {
+                    let _ = decoder.send_eof();
+                    eof_sent = true;
+                }
+                Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => {}
+                Err(e) => return Err(format!("FFmpeg read: {e}")),
+            }
+        }
+        if winner.is_some() && !late {
+            break;
         }
     }
     drop(decoder); // the winner's reference keeps its surface alive on its own
-    let raw = winner.ok_or("no frame decoded at that time")?;
-    let transferred = super::hw::transfer_if_hw(&raw)?;
-    let frame = transferred.as_ref().unwrap_or(&raw);
-    let (pixels, w, h) = conv.convert(frame)?;
+    let (time, raw) = winner.ok_or("no frame decoded at that time")?;
+    let in_memory = |(time, raw): (i64, ff::frame::Video)| {
+        let moved = super::hw::transfer_if_hw(&raw)?;
+        Ok::<_, String>((time.saturating_mul(2), moved.unwrap_or(raw)))
+    };
+    let (time, frame) = in_memory((time, raw))?;
+    let single = if frame.is_interlaced() {
+        let before = before.and_then(|p| in_memory(p).ok());
+        let after = after.and_then(|p| in_memory(p).ok());
+        let known = before.iter().map(|(time, p)| (*time, p));
+        let known = known.chain([(time, &frame)]);
+        let known: Vec<_> = known
+            .chain(after.iter().map(|(time, p)| (*time, p)))
+            .collect();
+        still(&known, fine_bar.max(time))
+    } else {
+        None
+    };
+    let (pixels, w, h) = conv.convert(single.as_ref().unwrap_or(&frame))?;
     let hdr = conv.output_format() == PixelFormat::Rgba16F;
     let sc = conv.source_color();
     Ok(DecodedImage {
@@ -172,17 +218,28 @@ fn frame_at_inner(
     })
 }
 
-/// A new reference to `src`'s buffers (`av_frame_ref`) — **not** `Clone`, which copies
-/// into a fresh CPU buffer and so can't carry a hardware (VideoToolbox / VAAPI) surface:
-/// the copy loses its frames context and the later transfer fails. A reference keeps the
-/// surface valid after the decoder reuses `src`, so only the winner leaves the GPU.
-fn frame_ref(src: &ff::frame::Video) -> Result<ff::frame::Video, String> {
-    let mut dst = ff::frame::Video::empty();
-    let rc = unsafe { ff::ffi::av_frame_ref(dst.as_mut_ptr(), src.as_ptr()) };
-    if rc < 0 {
-        return Err(format!("FFmpeg frame ref failed ({rc})"));
+/// The time of the first picture, where a film doesn't say it. An AVI has none for its pictures, and those of the packets that they come out
+/// with are later by as many as the decoder holds back. Playback counts from the first picture.
+fn first_time(
+    opened: &mut FfInput,
+    decoder: &mut PictureDecoder,
+    facts: &VideoFacts,
+) -> Option<i64> {
+    if opened.ctx().format().name() != "avi" {
+        return None;
     }
-    Ok(dst)
+    let mut packet = ff::Packet::empty();
+    let mut decoded = ff::frame::Video::empty();
+    for _ in 0..PACKETS_TO_THE_FIRST {
+        super::read_into_reused(&mut packet, opened.ctx()).ok()?;
+        if packet.stream() == facts.index {
+            let _ = decoder.send_packet(&packet);
+            if decoder.receive_frame(&mut decoded).is_ok() {
+                return decoded.timestamp();
+            }
+        }
+    }
+    None
 }
 
 #[cfg(all(test, feature = "ffvideo"))]
