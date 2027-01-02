@@ -609,6 +609,92 @@ import XCTest
         }
     }
 
+    /// Files, sizes, sides, words and keys in any order, for some seconds. Nothing may fall over. `BLAZE_MONKEY=seed,steps` for more.
+    func testAMonkeyOnThePages() throws {
+        struct Dice: RandomNumberGenerator {
+            var at: UInt64
+            mutating func next() -> UInt64 {
+                at ^= at << 13
+                at ^= at >> 7
+                at ^= at << 17
+                return at
+            }
+        }
+        let wish = (ProcessInfo.processInfo.environment["BLAZE_MONKEY"] ?? "").split(separator: ",").compactMap { UInt64($0) }
+        let (seed, steps) = (wish.first ?? 42, Int(wish.dropFirst().first ?? 400))
+        var dice = Dice(at: seed)
+        let image = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        for name in ["a.png", "b.png"] { try png.write(to: folder.appending(path: name)) }
+        let words = String(repeating: "Words that go on for a while, and then some more words.\n\n", count: 60)
+        let files = [
+            "long.md": "# Top\n\n" + words + "![a](a.png)\n\n" + words + "![b](b.png) ![a](a.png)\n", "short.md": "Short\n", "empty.md": "",
+            "table.md": "| a | b |\n|-|-|\n| ![a](a.png) | words |\n\n- [x] done\n\n[there](#top)\n\n## Top\n", "plain.txt": words, "a.json": "{\"a\":[1,2,3],\"words\":\"words\"}",
+            "note.rtf": "{\\rtf1 {\\b Words}\\par more words\\par}",
+        ]
+        for (name, text) in files { try Data(text.utf8).write(to: folder.appending(path: name)) }
+        let books = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../crates/blaze-app-core/tests/fixtures/books")
+        let all = files.keys.sorted().map { folder.appending(path: $0) } + ["everything.epub", "mimetype-last.epub"].map { books.appending(path: $0) }
+        let page = try page("first.md", "# First\n\n" + words)
+        window.contentView = page
+        for _ in 0..<steps {
+            switch Int.random(in: 0..<12, using: &dice) {
+            case 0, 1, 2: core.open_path(all.randomElement(using: &dice)!.path)
+            case 3, 4: page.frame.size = NSSize(width: Int.random(in: 0..<1400, using: &dice), height: Int.random(in: 0..<900, using: &dice))
+            case 5: core.menu_action("show_source")
+            case 6: page.find(["words", "", "nothing like it", "W"].randomElement(using: &dice)!)
+            case 7: page.findNext(back: Bool.random(using: &dice))
+            case 8: _ = core.book_turn(Bool.random(using: &dice))
+            case 9: core.os_theme_changed(Bool.random(using: &dice))
+            case 10: page.top = CGFloat(Int.random(in: 0..<80, using: &dice))
+            default: [page.text.scrollToEndOfDocument, page.text.scrollToBeginningOfDocument, page.text.selectAll, page.text.pageDown].randomElement(using: &dice)!(nil)
+            }
+            for _ in 0..<Int.random(in: 0..<6, using: &dice) {
+                core.tick()
+                while core.next_effect() != nil {}
+                if Bool.random(using: &dice) { page.follow() } else { page.layoutSubtreeIfNeeded() }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: Double.random(in: 0..<0.008, using: &dice)))
+            }
+        }
+    }
+
+    /// A page with a picture near its end, then another size, and a shorter page: the old page's places were looked up in the new one's text, past its end. Blaze
+    /// crashed with F and then Space (the owner, 2027-01-01). Another file in between changes nothing.
+    func testAShortPageAfterALongOneWithPictures() throws {
+        let image = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        for name in ["a.png", "b.png"] { try png.write(to: folder.appending(path: name)) }
+        try Data("Plain\n".utf8).write(to: folder.appending(path: "plain.txt"))
+        try Data("Short\n".utf8).write(to: folder.appending(path: "short.md"))
+        // One with a picture of its own where the old one had its own: it keeps its size.
+        try Data("Next\n\n![b](b.png)\n".utf8).write(to: folder.appending(path: "other.md"))
+        let long = String(repeating: "Words that go on for a while.\n\n", count: 30) + "![a](a.png)\n"
+        for between in [false, true] {
+            for next in ["short.md", "other.md"] {
+                let page = try page("long.md", long)
+                let here = { page.pictures.contains { if case .here = $0.state { true } else { false } } }
+                let end = Date(timeIntervalSinceNow: 20)
+                page.text.scrollToEndOfDocument(nil)
+                while !here(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+                XCTAssertTrue(here())
+                if between {
+                    core.open_path(folder.appending(path: "plain.txt").path)
+                    try settle { core.text_page_number() == 0 }
+                    page.follow()
+                }
+                let number = core.text_page_number()
+                page.frame.size = NSSize(width: 560, height: 380)
+                core.open_path(folder.appending(path: next).path)
+                try settle { core.text_page_number() != 0 && core.text_page_number() != number }
+                page.follow()
+                XCTAssertTrue(page.text.string.hasPrefix(next == "short.md" ? "Short" : "Next"), page.text.string)
+                XCTAssertEqual(page.pictures.count, next == "short.md" ? 0 : 1)
+                page.frame.size = NSSize(width: 1000, height: 700)
+                page.layoutSubtreeIfNeeded()
+            }
+        }
+    }
+
     func testAPageHasThePicturesInItsFolder() throws {
         let image = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
         try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appending(path: "a.png"))
