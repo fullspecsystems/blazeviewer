@@ -13,7 +13,8 @@
 //! packed or not), embedded pictures through a decoder that the caller brings, as this crate
 //! knows no JPEG, and QuickDraw's lines and shapes: rectangles, rounded ones, ovals, arcs,
 //! polygons and regions, with the pen, the patterns, the colours and the clip as the commands
-//! set them. Nothing is smoothed, as nothing was. What isn't drawn yet, text, is counted in
+//! set them. Nothing is smoothed, as nothing was. Text is drawn by the caller, as this crate
+//! has no fonts: a [`Host`] is asked for each run, and what it doesn't draw is counted in
 //! [`Notes`], so that whoever shows the picture can say so. A picture of which nothing could be drawn is
 //! an [`Error`], never a white page: the system's own reader gives white pages for a third of
 //! the old files it's handed, without a word.
@@ -33,11 +34,12 @@ mod canvas;
 mod draw;
 mod region;
 mod walk;
+mod words;
 
 #[cfg(test)]
 mod tests;
 
-pub use walk::{looks_like_pict, read};
+pub use walk::{looks_like_pict, read, read_with};
 
 /// What a file may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +53,8 @@ pub struct Limits {
     /// The most pixels that are unpacked or drawn, and the most rows that are stepped over, for a file that draws over itself
     /// again and again or has bitmaps of thousands of rows with nothing in them.
     pub max_work: u64,
+    /// The most runs of text the caller is asked to draw. Each one is its work, which this crate can't count.
+    pub max_texts: u32,
 }
 
 impl Default for Limits {
@@ -60,6 +64,7 @@ impl Default for Limits {
             max_pixels: 64_000_000,
             max_ops: 1_000_000,
             max_work: 512_000_000,
+            max_texts: 10_000,
         }
     }
 }
@@ -90,7 +95,9 @@ pub struct Notes {
     pub drawn_shapes: u32,
     /// Lines and shapes that weren't. None now, as all of them are.
     pub shapes: u32,
-    /// Text, which isn't drawn yet.
+    /// Runs of text that the caller drew.
+    pub drawn_texts: u32,
+    /// Runs of text that weren't drawn: the caller draws none, or not this one.
     pub texts: u32,
     /// Bitmaps that couldn't be drawn: damaged, or of a kind this doesn't know.
     pub bad_bitmaps: u32,
@@ -130,7 +137,7 @@ impl std::fmt::Display for Error {
                 // Beside a picture nobody could read, the text is the note a Mac without QuickTime showed in its place. The
                 // picture is what the file is about.
                 if notes.texts > 0 && notes.unread.is_empty() {
-                    what.push("text, which Blaze doesn't draw yet".to_string());
+                    what.push("text that couldn't be drawn".to_string());
                 }
                 for codec in &notes.unread {
                     what.push(format!(
@@ -151,6 +158,57 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// What this crate can't do itself, and whoever calls it may be able to: it has no decoder for other formats and no fonts.
+pub trait Host {
+    /// A picture in another format inside the PICT. `None`: it can't be read, and the notes name its format.
+    fn picture(&mut self, embedded: &Embedded) -> Option<Decoded>;
+
+    /// Whether [`Host::letters`] draws anything at all. A picture of nothing but text gets no memory if not.
+    fn draws_text(&self) -> bool {
+        false
+    }
+
+    /// A run of text, as how much of each pixel its letters cover. `None`: it isn't drawn, and the notes count it.
+    fn letters(&mut self, text: &Text) -> Option<Letters> {
+        let _ = text;
+        None
+    }
+}
+
+/// A run of text in a picture: some words on one line, in one font.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text<'a> {
+    /// The words, from Mac Roman.
+    pub words: &'a str,
+    /// The font's name, where the picture gives it or the number is one of the first Macs' own: `Geneva`, `Times`. Empty
+    /// otherwise.
+    pub font: &'a str,
+    /// QuickDraw's number for the font.
+    pub font_number: i16,
+    /// The size to draw at, in pixels of the picture as it's drawn: the size in points, made larger or smaller as the picture is.
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub outline: bool,
+    pub shadow: bool,
+    pub condensed: bool,
+    pub extended: bool,
+}
+
+/// A run of text as the caller drew it: a small picture of how much of each pixel the letters cover.
+#[derive(Debug, Clone)]
+pub struct Letters {
+    pub width: u32,
+    pub height: u32,
+    /// Where this picture's corner is, from the start of the text on its baseline: to the right, and down. Letters stand on
+    /// the baseline, so `top` is mostly less than nought.
+    pub left: i32,
+    pub top: i32,
+    /// `width * height` bytes: 0 for nothing, 255 for all of the pixel.
+    pub cover: Vec<u8>,
+}
 
 /// A picture in another format inside a PICT, as QuickTime put it there.
 #[derive(Debug, Clone, Copy)]

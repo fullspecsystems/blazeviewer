@@ -3,6 +3,10 @@
 //! The system isn't asked, also on the Mac: ImageIO draws a third of the old files it's handed as a blank white page and says
 //! nothing. Here a picture is either drawn or an error that says what's in it. A picture in another format inside a PICT, most
 //! often a JPEG, is decoded by the decoders of this crate and drawn where the PICT says.
+//!
+//! Text is drawn here too, as `blaze-pict` has no fonts: in the font the picture names where this computer has it, and in one
+//! of its kind where not. Geneva and Chicago were drawn for the screen, a dot at a time, and no computer has them now as they
+//! were. So a label is a little wider or narrower than on the Mac that made it, and begins where it did.
 
 use crate::{common, DecodeError, DecodeRequest, DecodedImage, PixelFormat};
 
@@ -73,15 +77,176 @@ fn missing(notes: &blaze_pict::Notes) -> Option<String> {
     })
 }
 
+/// The fonts of this computer and the letters drawn from them so far. Made when the first PICT with text comes by, which
+/// takes a quarter of a second once, and kept: no decode is on the window's thread.
+struct Type {
+    fonts: cosmic_text::FontSystem,
+    drawn: cosmic_text::SwashCache,
+    /// Whether this computer has a font of a name, for the names asked about so far.
+    has: std::collections::HashMap<String, bool>,
+}
+
+static TYPE: std::sync::Mutex<Option<Type>> = std::sync::Mutex::new(None);
+
+/// The kind of font an old Mac's font was, for a computer that doesn't have it.
+fn kind_of(font: &str) -> cosmic_text::Family<'static> {
+    use cosmic_text::Family;
+    let name = font.to_ascii_lowercase();
+    let any = |names: &[&str]| names.iter().any(|n| name.contains(n));
+    if any(&["monaco", "courier", "mono"]) {
+        Family::Monospace
+    } else if any(&[
+        "times",
+        "new york",
+        "palatino",
+        "bookman",
+        "schoolbook",
+        "garamond",
+        "serif",
+        "athens",
+        "london",
+    ]) && !name.contains("sans")
+    {
+        Family::Serif
+    } else {
+        Family::SansSerif
+    }
+}
+
+/// A run of text as the letters' cover, for `blaze-pict` to lay on in the picture's colour.
+fn letters(text: &blaze_pict::Text) -> Option<blaze_pict::Letters> {
+    use cosmic_text::{
+        Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Stretch, Style, SwashCache,
+        Weight,
+    };
+    let size = text.size;
+    // Smaller than anybody reads, or larger than any picture.
+    if !(3.0..=2000.0).contains(&size) {
+        return None;
+    }
+    let mut kept = TYPE.lock().unwrap_or_else(|e| e.into_inner());
+    let Type { fonts, drawn, has } = kept.get_or_insert_with(|| Type {
+        fonts: FontSystem::new(),
+        drawn: SwashCache::new(),
+        has: Default::default(),
+    });
+    let here = match has.get(text.font) {
+        Some(here) => *here,
+        None => {
+            let named = |face: &cosmic_text::fontdb::FaceInfo| {
+                face.families
+                    .iter()
+                    .any(|(n, _)| n.eq_ignore_ascii_case(text.font))
+            };
+            let here = !text.font.is_empty() && fonts.db().faces().any(named);
+            if has.len() < 256 {
+                has.insert(text.font.to_string(), here);
+            }
+            here
+        }
+    };
+    let family = match here {
+        true => Family::Name(text.font),
+        false => kind_of(text.font),
+    };
+    let mut attrs = Attrs::new().family(family);
+    if text.bold {
+        attrs = attrs.weight(Weight::BOLD);
+    }
+    if text.italic {
+        attrs = attrs.style(Style::Italic);
+    }
+    match (text.condensed, text.extended) {
+        (true, false) => attrs = attrs.stretch(Stretch::Condensed),
+        (false, true) => attrs = attrs.stretch(Stretch::Expanded),
+        _ => {}
+    }
+    let line = (size * 1.25).ceil();
+    let mut buffer = Buffer::new(fonts, Metrics::new(size, line));
+    let mut laid = buffer.borrow_with(fonts);
+    laid.set_size(None, None);
+    laid.set_text(text.words, &attrs, Shaping::Advanced, None);
+    laid.shape_until_scroll(false);
+    // One line: how far its letters reach, and how far down its baseline is.
+    let (mut reach, mut baseline) = (0f32, None);
+    if let Some(run) = laid.layout_runs().next() {
+        baseline = Some(run.line_y);
+        reach = run
+            .glyphs
+            .iter()
+            .fold(0f32, |most, glyph| most.max(glyph.x + glyph.w));
+    }
+    let baseline = baseline?;
+    // Room around the letters for what leans or hangs out of its box.
+    let room = (size / 3.0).ceil() as i32 + 1;
+    let (width, height) = (reach.ceil() as i32 + 2 * room, line as i32 + 2 * room);
+    if reach <= 0.0 || width > 16_384 || height > 16_384 {
+        return None;
+    }
+    let mut cover = vec![0u8; width as usize * height as usize];
+    laid.draw(
+        drawn,
+        Color::rgba(255, 255, 255, 255),
+        |x, y, w, h, colour| {
+            for row in y..y + h as i32 {
+                for column in x..x + w as i32 {
+                    let (column, row) = (column + room, row + room);
+                    if column >= 0 && row >= 0 && column < width && row < height {
+                        let at = (row * width + column) as usize;
+                        // The most, not the sum: two letters' boxes may lie over each other.
+                        cover[at] = cover[at].max(colour.a());
+                    }
+                }
+            }
+        },
+    );
+    if text.underline {
+        let thick = (size / 14.0).round().max(1.0) as i32;
+        let under = baseline.round() as i32 + room + thick;
+        for row in under..(under + thick).min(height) {
+            for column in room..room + reach.ceil() as i32 {
+                cover[(row * width + column) as usize] = 255;
+            }
+        }
+    }
+    // A computer without a single font draws nothing, and that's text that wasn't drawn.
+    if cover.iter().all(|&covered| covered == 0) {
+        return None;
+    }
+    Some(blaze_pict::Letters {
+        width: width as u32,
+        height: height as u32,
+        left: -room,
+        top: -(baseline.round() as i32 + room),
+        cover,
+    })
+}
+
+/// What `blaze-pict` can't do itself: the other formats' decoders, and the fonts.
+struct Reader;
+
+impl blaze_pict::Host for Reader {
+    fn picture(&mut self, picture: &blaze_pict::Embedded) -> Option<blaze_pict::Decoded> {
+        embedded(picture)
+    }
+    fn draws_text(&self) -> bool {
+        true
+    }
+    fn letters(&mut self, text: &blaze_pict::Text) -> Option<blaze_pict::Letters> {
+        letters(text)
+    }
+}
+
 pub(crate) fn decode(req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
     let limits = blaze_pict::Limits::default();
-    let picture = blaze_pict::read(req.bytes, &limits, &mut embedded).map_err(|why| match why {
-        blaze_pict::Error::NotPict => DecodeError::Unsupported,
-        // It's a PICT, and Blaze can't draw what's in it. That's information about the file, not a fault of it.
-        blaze_pict::Error::NothingDrawn(_) => {
-            DecodeError::NothingToShow(sentence(&why.to_string()))
-        }
-    })?;
+    let picture =
+        blaze_pict::read_with(req.bytes, &limits, &mut Reader).map_err(|why| match why {
+            blaze_pict::Error::NotPict => DecodeError::Unsupported,
+            // It's a PICT, and Blaze can't draw what's in it. That's information about the file, not a fault of it.
+            blaze_pict::Error::NothingDrawn(_) => {
+                DecodeError::NothingToShow(sentence(&why.to_string()))
+            }
+        })?;
     let (size, not_drawn) = ((picture.width, picture.height), missing(&picture.notes));
     let mut image = common::finalize(picture.rgba, size.0, size.1, None, "PICT", req.fit, false)?;
     image.model = Some(std::sync::Arc::new(crate::ModelInfo {
@@ -162,23 +327,73 @@ mod tests {
         }
     }
 
-    /// A picture of nothing but text, which isn't drawn yet, says so. It's never a white page.
+    /// A picture with nothing in it that can be drawn says so. It's never a white page.
     #[test]
     fn a_pict_that_cant_be_drawn_says_what_it_is() {
         let mut file = vec![0u8; 512];
-        file.extend([0, 0, 0, 0, 0, 0, 0, 10, 0, 10, 0x11, 0x01]);
-        file.extend([0x28, 0, 0, 0, 0, 2, b'h', b'i', 0xFF]);
-        let err = decode_named_bytes("note.pict", &file, None, false).unwrap_err();
+        file.extend([0, 0, 0, 0, 0, 0, 0, 10, 0, 10, 0x11, 0x01, 0xFF]);
+        let err = decode_named_bytes("empty.pict", &file, None, false).unwrap_err();
         let DecodeError::NothingToShow(why) = err else {
             panic!("{err:?}")
         };
-        assert_eq!(
-            why,
-            "A PICT picture with only text, which Blaze doesn't draw yet."
-        );
+        assert_eq!(why, "A PICT picture with nothing in it to draw.");
         // And something that only has the name is no picture of ours.
         let not = decode_named_bytes("notes.pict", b"just some text", None, false);
         assert!(matches!(not, Err(DecodeError::Unsupported)), "{not:?}");
+    }
+
+    /// Text is drawn in a font this computer has: dark letters where the run begins, and nothing missing. On a computer
+    /// without a single font, which a bare container can be, it's text that wasn't drawn, and the picture says so.
+    #[test]
+    fn text_in_a_pict_is_drawn_in_a_font_of_this_computer() {
+        let mut file = vec![0u8; 512];
+        file.extend([0, 0, 0, 0, 0, 0, 0, 40, 0, 120, 0x11, 0x01]);
+        // Helvetica at 24 points, bold, and the word 30 down and 10 across.
+        file.extend([0x03, 0, 21, 0x0D, 0, 24, 0x04, 1]);
+        file.extend([0x28, 0, 30, 0, 10, 5, b'H', b'e', b'l', b'l', b'o', 0xFF]);
+        match decode_named_bytes("word.pict", &file, None, false) {
+            Ok(image) => {
+                assert_eq!((image.width, image.height), (120, 40));
+                let dark = |x: u32, y: u32| image.pixels[((y * 120 + x) * 4) as usize] < 128;
+                let inked: Vec<(u32, u32)> = (0..40)
+                    .flat_map(|y| (0..120).map(move |x| (x, y)))
+                    .filter(|&(x, y)| dark(x, y))
+                    .collect();
+                assert!(inked.len() > 100, "{} dark pixels", inked.len());
+                // The letters stand on their line, 30 down, and begin where the run does.
+                let (left, right) = (
+                    inked.iter().map(|p| p.0).min().unwrap(),
+                    inked.iter().map(|p| p.0).max().unwrap(),
+                );
+                let (top, bottom) = (
+                    inked.iter().map(|p| p.1).min().unwrap(),
+                    inked.iter().map(|p| p.1).max().unwrap(),
+                );
+                assert!(
+                    (9..=14).contains(&left) && right > 60 && right < 110,
+                    "{left} to {right}"
+                );
+                assert!(
+                    (8..=16).contains(&top) && (28..=31).contains(&bottom),
+                    "{top} to {bottom}"
+                );
+                assert_eq!(
+                    image
+                        .model
+                        .as_ref()
+                        .unwrap()
+                        .pict
+                        .as_ref()
+                        .unwrap()
+                        .not_drawn,
+                    None
+                );
+            }
+            Err(DecodeError::NothingToShow(why)) => {
+                assert_eq!(why, "A PICT picture with only text that couldn't be drawn.")
+            }
+            Err(other) => panic!("{other:?}"),
+        }
     }
 
     /// Every file of a folder of real PICTs, with the decoders of this crate for what's embedded in them. The files stay out of the
@@ -243,6 +458,62 @@ mod tests {
         }
         println!(
             "{} files: {drawn} drawn, {whole} of them with nothing missing",
+            files.len()
+        );
+    }
+
+    /// The same files, each damaged forty times, through the whole decoder: the other formats' decoders and the fonts get
+    /// what a broken PICT hands them. Nothing may panic or hang. (`blaze-pict` has the longer run of this, without them.)
+    #[test]
+    #[ignore = "needs a folder of real PICT files in BLAZE_PICT_CORPUS"]
+    fn real_files_survive_damage() {
+        let root = std::env::var_os("BLAZE_PICT_CORPUS").expect("BLAZE_PICT_CORPUS");
+        let mut files = Vec::new();
+        let mut folders = vec![std::path::PathBuf::from(root)];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                match entry.file_type() {
+                    Ok(t) if t.is_dir() => folders.push(entry.path()),
+                    Ok(t) if t.is_file() => files.push(entry.path()),
+                    _ => {}
+                }
+            }
+        }
+        files.sort();
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let fit = Some(FitBox {
+            max_width: 256,
+            max_height: 256,
+        });
+        let (mut reads, mut drawn) = (0, 0);
+        for path in &files {
+            let whole = std::fs::read(path).unwrap();
+            for round in 0..40 {
+                let mut bytes = whole.clone();
+                match round % 4 {
+                    3 => bytes.truncate((next() as usize) % (bytes.len() + 1)),
+                    _ => {
+                        for _ in 0..1 + next() % 6 {
+                            let at = (next() as usize) % bytes.len().max(1);
+                            if let Some(byte) = bytes.get_mut(at) {
+                                *byte = next() as u8;
+                            }
+                        }
+                    }
+                }
+                reads += 1;
+                drawn +=
+                    usize::from(decode_named_bytes("damaged.pict", &bytes, fit, false).is_ok());
+            }
+        }
+        println!(
+            "{} files, {reads} damaged copies decoded, {drawn} of them drew something",
             files.len()
         );
     }

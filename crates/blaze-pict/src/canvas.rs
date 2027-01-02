@@ -137,26 +137,7 @@ impl Canvas {
         self.spend((y_to - y_from) as u64 * (clip.x1 - clip.x0) as u64)?;
         let (mut runs, mut cut) = (Vec::new(), Vec::new());
         for y in y_from..y_to {
-            // What of this row the shapes leave: all of it when there are none.
-            runs.clear();
-            runs.push((clip.x0, clip.x1));
-            for shape in masks.shapes.iter().flatten() {
-                let row_of_picture =
-                    ((y as f64 + 0.5) / masks.at.scale).floor() as i64 + i64::from(masks.at.top);
-                let spans =
-                    shape.spans(row_of_picture.clamp(i32::MIN.into(), i32::MAX.into()) as i32);
-                self.spend(spans.len() as u64 * runs.len() as u64)?;
-                cut.clear();
-                for span in spans.chunks_exact(2) {
-                    let (a, b) = (masks.at.col(span[0]), masks.at.col(span[1]));
-                    cut.extend(
-                        runs.iter()
-                            .map(|&(c, d)| (a.max(c), b.min(d)))
-                            .filter(|(e, f)| f > e),
-                    );
-                }
-                std::mem::swap(&mut runs, &mut cut);
-            }
+            self.runs(y, (clip.x0, clip.x1), masks, &mut runs, &mut cut)?;
             let line = y as usize * self.width as usize * 4;
             for x in runs.iter().flat_map(|&(from, to)| from..to) {
                 let from = skip + (x - to.x0) * src_w / dst_w;
@@ -171,6 +152,97 @@ impl Canvas {
                 if !skip_it {
                     let at = line + x as usize * 4;
                     self.rgba[at..at + 3].copy_from_slice(&[r, g, b]);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How a run of text's letters are laid on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lettering {
+    /// In this colour, as much as each pixel is covered.
+    Colour([u8; 3]),
+    /// Turning over what's under the letters.
+    Invert,
+}
+
+impl Canvas {
+    /// What of a row of the canvas the masks' shapes leave, between two columns: all of it when there are none.
+    fn runs(
+        &mut self,
+        y: i64,
+        between: (i64, i64),
+        masks: &Masks,
+        runs: &mut Vec<(i64, i64)>,
+        cut: &mut Vec<(i64, i64)>,
+    ) -> Result<(), Spent> {
+        runs.clear();
+        runs.push(between);
+        for shape in masks.shapes.iter().flatten() {
+            let row_of_picture =
+                ((y as f64 + 0.5) / masks.at.scale).floor() as i64 + i64::from(masks.at.top);
+            let spans = shape.spans(row_of_picture.clamp(i32::MIN.into(), i32::MAX.into()) as i32);
+            self.spend(spans.len() as u64 * runs.len() as u64)?;
+            cut.clear();
+            for span in spans.chunks_exact(2) {
+                let (a, b) = (masks.at.col(span[0]), masks.at.col(span[1]));
+                cut.extend(
+                    runs.iter()
+                        .map(|&(c, d)| (a.max(c), b.min(d)))
+                        .filter(|(e, f)| f > e),
+                );
+            }
+            std::mem::swap(runs, cut);
+        }
+        Ok(())
+    }
+
+    /// Lays a run of text on: `cover` says how much of each pixel its letters take, in a box of `size` with its corner at
+    /// `corner` on the canvas.
+    pub fn letters(
+        &mut self,
+        corner: (i64, i64),
+        size: (u32, u32),
+        cover: &[u8],
+        lettering: Lettering,
+        masks: &Masks,
+    ) -> Result<(), Spent> {
+        let (width, height) = (i64::from(size.0), i64::from(size.1));
+        let clip = masks.clip.within(&self.all()).within(&Area {
+            x0: corner.0,
+            y0: corner.1,
+            x1: corner.0.saturating_add(width),
+            y1: corner.1.saturating_add(height),
+        });
+        if clip.is_empty() {
+            return Ok(());
+        }
+        self.spend((clip.y1 - clip.y0) as u64 * (clip.x1 - clip.x0) as u64)?;
+        let (mut runs, mut cut) = (Vec::new(), Vec::new());
+        for y in clip.y0..clip.y1 {
+            self.runs(y, (clip.x0, clip.x1), masks, &mut runs, &mut cut)?;
+            let line = y as usize * self.width as usize * 4;
+            let row = ((y - corner.1) * width) as usize;
+            for x in runs.iter().flat_map(|&(from, to)| from..to) {
+                let Some(&covered) = cover.get(row + (x - corner.0) as usize) else {
+                    continue;
+                };
+                let at = line + x as usize * 4;
+                let under = &mut self.rgba[at..at + 3];
+                match lettering {
+                    Lettering::Colour(colour) => {
+                        let part = u32::from(covered);
+                        for (v, c) in under.iter_mut().zip(colour) {
+                            *v = ((u32::from(c) * part + u32::from(*v) * (255 - part) + 127) / 255)
+                                as u8;
+                        }
+                    }
+                    Lettering::Invert if covered >= 128 => {
+                        under.iter_mut().for_each(|v| *v = 255 - *v)
+                    }
+                    Lettering::Invert => {}
                 }
             }
         }

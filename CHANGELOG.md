@@ -43,8 +43,9 @@ with any pre-release suffix carried only by the tag.
   on to the next part, and Page Up goes back. Details shows the title, the author and the language. Books that a store has locked
   don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze doesn't keep what you read.
 - **Pictures from old Macs (PICT).** .pict and .pct files open on Windows, Linux and the Mac: photos, scans, screenshots,
-  pictures that hold a JPEG, PNG or TIFF, and drawings made of lines and shapes, as QuickDraw drew them. Blaze reads them
-  itself, as macOS shows many of them as a blank page. Text in a drawing isn't drawn yet, and Details says so.
+  pictures that hold a JPEG, PNG or TIFF, and drawings with their lines, shapes, patterns and text, as QuickDraw drew them.
+  Blaze reads them itself, as macOS shows many of them as a blank page. Text is in the font the picture names where your
+  computer has it, and in a similar one where not.
 - On Windows, Narrator reads a text line by line, and the page moves along. In a Markdown page it also finds the links, and in
   Find it says how many there are.
 - On Windows, Blaze is listed for text files under Open With, Choose another app. What opens them today stays as it is.

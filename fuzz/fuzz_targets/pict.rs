@@ -15,6 +15,7 @@ fuzz_target!(|data: &[u8]| {
         max_pixels: 1_000_000,
         max_ops: 10_000,
         max_work: 4_000_000,
+        max_texts: 100,
     };
     let mut file = vec![0u8; if first & 1 == 1 { 512 } else { 0 }];
     // A frame of 64 by 48, then the version.
