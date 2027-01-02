@@ -1845,6 +1845,38 @@ fn a_text_without_an_ending_opens_in_blaze() {
     assert!(elsewhere(&mut core).is_empty() && !core.dialog_open);
 }
 
+/// And when it's an old Mac's picture, which has no ending more often than it has one (task #457).
+#[test]
+fn an_old_macs_picture_without_an_ending_opens_in_blaze() {
+    let (_dir, root, mut core) = with_others("trip");
+    let file = root.join("trip/Summer Drawing");
+    std::fs::write(&file, crate::text_file::proven::old_mac_picture()).unwrap();
+    core.browse_set_all_files(true);
+    core.browse_refresh();
+    settle(&mut core);
+    core.effects.clear();
+    core.browse_open(at(&core, "Summer Drawing", 0));
+    look(&mut core);
+    let to = core.effects.iter().find_map(|e| match e {
+        contract::CoreEffect::BeginDirScan { cursor, .. } => Some(cursor.clone()),
+        _ => None,
+    });
+    assert_eq!(to, Some(blaze_core::open::Cursor::At(file.clone())));
+    assert!(elsewhere(&mut core).is_empty() && !core.dialog_open);
+    // It's one of the folder's pictures from now on, for whoever lists it.
+    assert_eq!(
+        crate::video::classify_library_file(&file),
+        Some(crate::video::LibraryItemKind::Image)
+    );
+    let shown = crate::scan::Shown::ALL;
+    let chosen = blaze_core::open::Source::Explicit(vec![file]);
+    let deck = crate::scan::resolve_scan(&chosen, &blaze_core::open::Cursor::First, shown, None);
+    assert_eq!(
+        (deck.source.len(), deck.source.name(0)),
+        (1, "Summer Drawing")
+    );
+}
+
 /// Blaze still looks into a file without an ending, on a slow share, and somebody clicks a photo meanwhile. The file doesn't come after all.
 #[test]
 fn a_late_look_into_a_file_brings_nothing_back() {

@@ -1,5 +1,5 @@
 //! Files whose names say nothing, or the wrong thing, and what a look into them said: a `README` without an ending that nobody listed, a
-//! script with only `#!` to tell, and `.ts` and `.mts`, which are TypeScript or a recording. Only somebody who opens such a file, or
+//! script with only `#!` to tell, an old Mac's picture, and `.ts` and `.mts`, which are TypeScript or a recording. Only somebody who opens such a file, or
 //! lands on it, makes Blaze look. It's kept in memory for as long as Blaze runs.
 
 use std::collections::HashMap;
@@ -169,8 +169,13 @@ fn is_unclear(path: &Path) -> bool {
         return false;
     }
     let shared = shares_its_ending(path);
-    // It can be another file by now than the one that somebody looked into.
-    let said = matches!(known(path), Some(LibraryItemKind::Text(_)));
+    // It can be another file by now than the one that somebody looked into. A picture counts only when a look here found it,
+    // which is known by the version of the file that's kept with it: scene art says its own pictures, and those are its to unsay.
+    let said = said_of(path).is_some_and(|said| match said.kind {
+        LibraryItemKind::Text(_) => true,
+        LibraryItemKind::Image => said.was.is_some(),
+        _ => false,
+    });
     shared || said || crate::video::classify_library_file(path).is_none()
 }
 
@@ -210,6 +215,8 @@ pub fn look(path: &Path) {
     };
     let still = Revision::at(path).is_ok_and(|after| !was.is_another(&after));
     let found = match sniff(&sample, whole) {
+        // An old Mac's picture (task #457). Most of them have no ending, as the Mac knew a file by its type and not by its name.
+        _ if blaze_decode::begins_as_pict(&sample) => Some(LibraryItemKind::Image),
         Sniffed::Known(Known::TransportStream) => {
             Some(LibraryItemKind::Video(VideoContainer::Avchd))
         }
@@ -309,8 +316,62 @@ fn say_of(path: &Path, kind: LibraryItemKind, was: Option<Revision>) {
     ANY.store(true, Ordering::Relaxed);
 }
 
+/// A made-up PICT as an old Mac wrote it: the 512 bytes before it, its header, and a bitmap of 16 by 2.
+#[cfg(test)]
+pub(crate) fn old_mac_picture() -> Vec<u8> {
+    let mut file = vec![0u8; 512];
+    file.extend([
+        0, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0x00, 0x11, 0x02, 0xFF, 0x0C, 0x00,
+    ]);
+    file.extend([0xFF; 4]);
+    file.extend([0u8; 20]);
+    file.extend([0x00, 0x90, 0, 2]);
+    for _ in 0..3 {
+        file.extend([0, 0, 0, 0, 0, 2, 0, 16]);
+    }
+    file.extend([0, 0, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0xFF]);
+    file
+}
+
 #[cfg(test)]
 mod tests {
+    /// An old Mac's picture has no ending more often than it has one. A look finds it by how it begins, and it's a picture from
+    /// then on. Bytes that only have a PICT's two version bytes in the right place aren't one. And it's looked into again like
+    /// any file under a name that says nothing: when it's a text by then, it's a text.
+    #[test]
+    fn an_old_macs_picture_is_found_under_a_name_that_says_nothing() {
+        let _on = crate::text_file::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("Old Picture"), old_mac_picture()).unwrap();
+        let mut only_the_version = vec![0u8; 522];
+        only_the_version.extend([0x11, 0x01, 0x47, 0x11, 0x99, 0x03]);
+        std::fs::write(at("Old Data"), only_the_version).unwrap();
+        look(&at("Old Picture"));
+        look(&at("Old Data"));
+        assert_eq!(known(&at("Old Picture")), Some(LibraryItemKind::Image));
+        assert_eq!(known(&at("Old Data")), None);
+        // The decoder knows it under that name as well.
+        let picture = blaze_decode::decode_image_file(&at("Old Picture"), None, false).unwrap();
+        assert_eq!(
+            (picture.codec, picture.width, picture.height),
+            ("PICT", 16, 2)
+        );
+        // Another file has the name by now.
+        std::fs::write(at("Old Picture"), "It was a picture once.").unwrap();
+        look_again(&at("Old Picture"));
+        assert!(matches!(
+            known(&at("Old Picture")),
+            Some(LibraryItemKind::Text(_))
+        ));
+        // What somebody else has said is a picture, such as scene art under a text's name, is theirs: no look here undoes it.
+        std::fs::write(at("RELEASE.NFO"), "plain words").unwrap();
+        say(&at("RELEASE.NFO"), LibraryItemKind::Image);
+        look(&at("RELEASE.NFO"));
+        look_again(&at("RELEASE.NFO"));
+        assert_eq!(known(&at("RELEASE.NFO")), Some(LibraryItemKind::Image));
+    }
+
     /// A name that says nothing goes on being what a look has said, under another name as well. Without that it was read whole, as a picture.
     #[test]
     fn a_new_name_is_still_the_same_file() {
