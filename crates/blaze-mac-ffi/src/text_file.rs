@@ -321,6 +321,32 @@ impl AppCoreHandle {
         self.core.book_go_to(part as usize, "");
     }
 
+    pub(crate) fn book_has_contents(&self) -> bool {
+        self.core.book_has_contents()
+    }
+
+    pub(crate) fn book_contents_seq(&self) -> u64 {
+        self.core.book_contents_seq()
+    }
+
+    pub(crate) fn book_contents(&self) -> String {
+        self.core
+            .book_contents()
+            .map_or(String::new(), |c| c.json())
+    }
+
+    pub(crate) fn book_contents_go(&mut self, line: u32) {
+        self.core.book_contents_go(line as usize);
+    }
+
+    pub(crate) fn book_contents_fold(&mut self, line: u32) {
+        self.core.book_contents_fold(line as usize);
+    }
+
+    pub(crate) fn toggle_book_contents(&mut self) {
+        self.core.toggle_book_contents();
+    }
+
     pub(crate) fn book_photo_ways(&self) -> String {
         let ways = self.core.book_photo_ways();
         ways.map_or(String::new(), |w| w.json())

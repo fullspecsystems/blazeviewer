@@ -898,6 +898,55 @@ import XCTest
         XCTAssertEqual(styles, [.center, .natural])
     }
 
+    /// P in a book opens its contents, and a click on a line goes there.
+    func testTheContentsOfABook() throws {
+        _ = try book("everything")
+        XCTAssertTrue(core.book_has_contents())
+        XCTAssertEqual(core.book_contents_seq(), 0)
+        core.toggle_book_contents()
+        XCTAssertNotEqual(core.book_contents_seq(), 0)
+        XCTAssertEqual(core.left_tab(), 2)
+        let now = { try JSONDecoder().decode(BookContents.self, from: Data(self.core.book_contents().toString().utf8)) }
+        let all = try now()
+        XCTAssertEqual(all.title, "A made-up book")
+        XCTAssertGreaterThan(all.rows.count, 1)
+        XCTAssertEqual(all.rows.filter(\.here).count, 1)
+        let other = try XCTUnwrap(all.rows.last { $0.leads && !$0.here })
+        core.book_contents_go(UInt32(other.line))
+        try settle { (try? now().rows.first(where: \.here)?.line) == other.line }
+        core.toggle_book_contents()
+        XCTAssertEqual(core.book_contents_seq(), 0)
+        XCTAssertEqual(core.left_tab(), 0)
+    }
+
+    /// The contents, to look at: `BLAZE_TEXT_SHOTS=folder`.
+    func testTheContentsToLookAt() throws {
+        guard let out = ProcessInfo.processInfo.environment["BLAZE_TEXT_SHOTS"] else { throw XCTSkip("no folder") }
+        let names = ["Before You Begin", "Setting Up", "Choosing a Shelf", "Load and levels", "A somewhat longer name of a chapter that needs more than one line", "The First Start", "Memory", "Index"]
+        let rows = names.enumerated().map { n, name in
+            let (level, open): (Int, Bool?) = [(0, nil), (0, true), (1, true), (2, nil), (2, nil), (1, nil), (0, false), (0, nil)][n]
+            return BookContents.Row(line: n, level: level, title: name, leads: n != 1, open: open, here: n == 3)
+        }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        model.bookHasContents = true
+        for (name, folds) in [("deep", true), ("flat", false)] {
+            let contents = BookContents(title: "The Furnace Room Server", author: "Somebody", folds: folds, rows: folds ? rows : rows.filter { $0.level == 0 })
+            for dark in [true, false] {
+                let view = BookContentsPanelView(model: model, contents: contents, maxHeight: 500, maxWidth: 400).padding(20)
+                let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+                host.frame = NSRect(x: 0, y: 0, width: 340, height: 460)
+                let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = host
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+                let it = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: it)
+                try XCTUnwrap(it.representation(using: .png, properties: [:])).write(to: URL(filePath: out).appending(path: "contents-\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
     /// A MacBook's notch covers the first line of a text in quick full screen, and nowhere else.
     func testATextBeginsBelowTheNotch() {
         let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)

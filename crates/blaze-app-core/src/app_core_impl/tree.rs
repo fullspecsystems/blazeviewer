@@ -102,7 +102,7 @@ impl AppCore {
             self.refresh_slot();
             return;
         }
-        if self.folder_tree_open && self.left_tab == crate::overlay::LeftTab::Thumbnails {
+        if self.folder_tree_open && self.left_tab != crate::overlay::LeftTab::Folders {
             // ⇧F while the Thumbnails tab is showing: switch tabs, don't close —
             // the Inspector's per-tab semantics for the left pane (task #83).
             self.left_tab = crate::overlay::LeftTab::Folders;

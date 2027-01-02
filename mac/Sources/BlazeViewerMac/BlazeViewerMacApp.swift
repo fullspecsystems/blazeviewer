@@ -633,6 +633,17 @@ struct ContentView: View {
                     .padding(.leading, edge)
                     .padding(.top, edge)
                     .transition(.opacity)
+                } else if let contents = model.bookContents {
+                    BookContentsPanelView(
+                        model: model, contents: contents, maxHeight: panelMaxHeight(treeFrame), maxWidth: max(280, contentSize.width - 80)
+                    )
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .named(Self.contentSpace))
+                    } action: { treeFrame = $0 }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.leading, edge)
+                    .padding(.top, edge)
+                    .transition(.opacity)
                 } else if model.thumbsVisible {
                     ThumbnailsPanelView(
                         model: model,

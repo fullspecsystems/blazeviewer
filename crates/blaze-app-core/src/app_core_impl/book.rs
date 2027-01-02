@@ -72,10 +72,10 @@ type Fetched = (String, Option<Vec<u8>>);
 
 pub(super) struct Reading {
     shelf: Arc<Shelf>,
-    book: Option<Arc<Book>>,
+    pub(super) book: Option<Arc<Book>>,
     trouble: Option<Trouble>,
     /// The chapter that's on the screen, and which of its pages.
-    part: usize,
+    pub(super) part: usize,
     page: usize,
     pages: Vec<Arc<Page>>,
     places: HashMap<String, Spot>,
@@ -90,6 +90,8 @@ pub(super) struct Reading {
     fetching: Option<(Off, Receiver<Fetched>)>,
     /// What the contents call each part.
     names: Arc<Vec<String>>,
+    /// Its contents in the left pane.
+    pub(super) folds: super::book_contents::Folds,
     /// This part is only a picture.
     photo: Option<Photo>,
     /// And that's on the screen as a photo.
@@ -115,6 +117,7 @@ impl Reading {
             wanted: Vec::new(),
             fetching: None,
             names: Arc::default(),
+            folds: Default::default(),
             photo: None,
             shown: None,
         }
@@ -494,7 +497,12 @@ impl AppCore {
         if let Some(book) = came.book.take() {
             reading.names = Arc::new(names(&book));
             reading.book = Some(Arc::new(book));
+            // Now it's known what P does here.
+            self.maybe_show_anim_hint(self.held_nav().is_some());
         }
+        let Some(reading) = self.reading_mut() else {
+            return;
+        };
         let parts = reading.book.as_ref().map_or(0, |b| b.parts.len());
         // A part without a word or a picture in it is gone past, in the direction that somebody is going. But not for long: a book can have thousands of them.
         let waited = self.now.saturating_duration_since(asked.since);

@@ -58,6 +58,8 @@ impl AppCore {
             7 // Play and browse titles
         } else if self.pdf_openable(item) || self.comic_openable(item) {
             3
+        } else if self.book_has_contents() {
+            9 // a book's contents
         } else if self.burst_size(item).is_some() {
             8 // Open Burst
         } else if self.slides_move() {

@@ -975,6 +975,8 @@ pub struct AppCore {
     /// The left pane's tab that the tick last emitted a marker for, `None` while the pane is closed
     /// or hidden.
     pub last_left_pane: Option<crate::overlay::LeftTab>,
+    /// A book's contents in the left pane (task #461).
+    pub contents: crate::app_core_impl::book_contents::ContentsPane,
     /// The last folder or PDF path the tick emitted a marker for on behalf of the **Thumbnails
     /// breadcrumb** (task #129) — the folder path bar tracks the *displayed* photo's folder even
     /// when the Folders tab is hidden, so it can't ride `drive_fs_tree` (Folders-only). Snapshot-

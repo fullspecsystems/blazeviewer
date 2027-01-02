@@ -462,6 +462,10 @@ final class CoreModel {
     /// The book's page is a photo, and this is what the arrows below it say.
     private(set) var bookWays: BookWays.What?
     @ObservationIgnored private var bookWaysSaid = ""
+    /// The book's contents, while they're in the left pane. And whether it has any, for the tab beside the others.
+    private(set) var bookContents: BookContents?
+    var bookHasContents = false // set here, and by a test
+    @ObservationIgnored private var bookContentsSeq: UInt64 = 0
     @ObservationIgnored private(set) lazy var markdown = MarkdownView(source: text)
     @ObservationIgnored weak var textFile: TextFileView?
     @ObservationIgnored private(set) lazy var text = TextFileCore(core: core, model: self)
@@ -482,6 +486,21 @@ final class CoreModel {
     /// photo is left as it is, as the owner wants it, and a text begins below (2027-01-02).
     var controlsTop: CGFloat { glassTopInsetPoints + notch }
     private(set) var notch: CGFloat = 0
+
+    func toggleBookContents() {
+        core.toggle_book_contents()
+        kick()
+    }
+
+    func goInContents(to line: Int) {
+        core.book_contents_go(UInt32(line))
+        kick()
+    }
+
+    func foldInContents(_ line: Int) {
+        core.book_contents_fold(UInt32(line))
+        kick()
+    }
 
     /// An arrow below a book's photo was clicked.
     func turnBook(_ on: Bool) {
@@ -2676,6 +2695,8 @@ final class CoreModel {
             menuAction("folder_tree")
         } else if tab == 1 && leftTab != 1 {
             menuAction("thumbnails")
+        } else if tab == 2 && leftTab != 2 {
+            toggleBookContents()
         }
     }
 
@@ -4144,6 +4165,15 @@ final class CoreModel {
         }
         let sides = FileSides(core.text_sides())
         if sides != fileSides { fileSides = sides }
+        let seq = core.book_contents_seq()
+        if seq != bookContentsSeq {
+            let (was, now) = (bookContentsSeq, seq == 0 ? nil : try? JSONDecoder().decode(BookContents.self, from: Data(core.book_contents().toString().utf8)))
+            bookContentsSeq = seq
+            // It comes and goes as the other two do.
+            if was == 0 || seq == 0 { withAnimation(Layout.chromeFade) { bookContents = now } } else { bookContents = now }
+        }
+        let hasContents = core.book_has_contents()
+        if hasContents != bookHasContents { bookHasContents = hasContents }
         let ways = core.book_photo_ways().toString()
         if ways != bookWaysSaid {
             bookWaysSaid = ways

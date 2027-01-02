@@ -1360,6 +1360,7 @@ impl AppCoreHandle {
         match self.core.left_tab {
             blaze_app_core::LeftTab::Folders => 0,
             blaze_app_core::LeftTab::Thumbnails => 1,
+            blaze_app_core::LeftTab::Contents => 2,
         }
     }
 
@@ -8703,6 +8704,13 @@ mod ffi {
         // The pieces of the line at the end of a book's page: what a part is called, and a click on it. Counted from 0.
         fn book_part_says(&self, part: u32) -> String;
         fn book_go_to(&mut self, part: u32);
+        // Its contents in the left pane. 0: they aren't on the screen. Another number: ask for them again, as JSON.
+        fn book_has_contents(&self) -> bool;
+        fn book_contents_seq(&self) -> u64;
+        fn book_contents(&self) -> String;
+        fn book_contents_go(&mut self, line: u32);
+        fn book_contents_fold(&mut self, line: u32);
+        fn toggle_book_contents(&mut self);
         // The book's page is a photo, and these are the arrows and the line below it, as JSON. "": it isn't.
         fn book_photo_ways(&self) -> String;
         fn page_begins(&self) -> i64;

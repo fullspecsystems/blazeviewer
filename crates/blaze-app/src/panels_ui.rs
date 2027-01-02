@@ -180,6 +180,9 @@ pub enum PanelAction {
     TextFindClose,
     /// Whether capitals count, and whether it's an expression.
     TextFindHow(blaze_app_core::text_file::pattern::How),
+    /// A line of a book's contents: go there, or show and hide what's below it.
+    ContentsGo(usize),
+    ContentsFold(usize),
     /// An arrow below a book's page that's a photo: on, or back.
     TurnBook(bool),
     /// A piece of the line between them: this part of the book, counted from 0.
@@ -315,6 +318,8 @@ pub struct TreeFrame {
     /// thumbnail strip presenter exists on this shell (`AppCore::native_thumbs`). When false
     /// the header is the plain "Folders" title.
     pub tabs: bool,
+    /// A book is on the screen, and has contents.
+    pub book: bool,
 }
 
 /// One flat archive-tree row — a folder inside a `.zip`/`.7z`, the archive root, a `…`
@@ -548,6 +553,8 @@ pub struct PanelFrame {
     pub sides_fade: f32,
     /// The book's page is a photo, and these are its arrows.
     pub book: Option<book_bar::BookBar>,
+    /// Its contents, in the left pane. And whether it has any, for the tab beside the others.
+    pub contents: Option<blaze_app_core::app_core_impl::book_contents::BookContents>,
     /// The photo on screen is selected (task #259).
     pub selected: bool,
     /// How many are selected, while the count leads to them (task #283).
@@ -620,6 +627,7 @@ impl PanelFrame {
                     parent_name: core.fs_tree_parent_name(),
                     archive: Vec::new(),
                     tabs: core.native_thumbs,
+                    book: core.book_has_contents(),
                 }
             } else {
                 TreeFrame {
@@ -631,6 +639,7 @@ impl PanelFrame {
                         .map(archive_tree_rows)
                         .unwrap_or_default(),
                     tabs: core.native_thumbs,
+                    book: core.book_has_contents(),
                 }
             }
         });
@@ -703,6 +712,9 @@ impl PanelFrame {
             sides: None,
             sides_fade: 1.0,
             book: book_bar::BookBar::of(core),
+            contents: (core.book_contents_shown())
+                .then(|| core.book_contents())
+                .flatten(),
             selected: core.selected_here(),
             selected_count: Count::snapshot(core),
             door: core.door_card(),
@@ -987,6 +999,11 @@ pub fn build(
             frame.tree_fade,
             actions,
         );
+    }
+    if let Some(it) = &frame.contents {
+        let r = duck(photo.left() + EDGE, photo.left() + EDGE + frame.pane_width);
+        let size = (frame.pane_width, 1.0);
+        contents::panel(ctx, &p, alpha, (photo, r), it, size, actions);
     }
     if let Some(insp) = &frame.inspector {
         let r = duck(
@@ -1473,6 +1490,7 @@ const INFO_BAR_KNOB_R: f32 = 4.5;
 const INFO_BAR_HIT_PAD: f32 = 6.0;
 pub mod book_bar;
 mod caption;
+mod contents;
 mod date_pill;
 mod diz;
 mod module_notes;
@@ -3224,6 +3242,7 @@ fn play_hint_panel(
     let (icon, label) = match frame.kind {
         1 => (Icon::LivePhoto, "Play"),
         3 => (Icon::File, "Open"),
+        9 => (Icon::TableList, "Contents"),
         5 => (Icon::MainFeature, "Play Main Feature"),
         6 => (Icon::Play, "Play Next Title"),
         4 => (Icon::Spin, "Spin"), // a 3D model's turntable (task #153)
@@ -5198,7 +5217,8 @@ fn tree_panel(
             // tab bar (Folders | Thumbnails), Folders selected; otherwise the plain title.
             let close = if tree.tabs {
                 let (rect, cy, controls_left, _copy, close) = header_bar(ui, p, None);
-                left_pane_tabs(ui, p, rect, cy, controls_left, LeftTab::Folders, actions);
+                let here = (LeftTab::Folders, tree.book);
+                left_pane_tabs(ui, p, rect, cy, controls_left, here, actions);
                 close
             } else {
                 panel_header(ui, p, "Folders", None).1
@@ -5605,19 +5625,25 @@ fn left_pane_tabs(
     header_rect: egui::Rect,
     cy: f32,
     controls_left: f32,
-    selected: LeftTab,
+    // A book with contents has a tab for them.
+    (selected, book): (LeftTab, bool),
     actions: &mut Vec<PanelAction>,
 ) {
     // Three modes as the pane narrows (owner request): icon + label (wide), label-only (middle
     // band — icons dropped), icon-only (near the floor — labels dropped). "Thumbnails" is the
     // long word that drives the steps.
-    let w = header_rect.width();
+    // A third word needs its room.
+    let w = header_rect.width() * if book { 2.0 / 3.0 } else { 1.0 };
     let show_label = w >= TAB_LABEL_ONLY_MIN;
     let show_icon = w >= TAB_ICON_LABEL_MIN || !show_label;
+    // Three signs alone say too little: the one that's open keeps its word.
+    let named = |tab| show_label || (book && tab == selected && header_rect.width() >= 190.0);
     let tabs = [
         (LeftTab::Folders, "Folders", Icon::Folder),
         (LeftTab::Thumbnails, "Thumbnails", Icon::Images),
+        (LeftTab::Contents, "Contents", Icon::TableList),
     ];
+    let tabs = &tabs[..if book { 3 } else { 2 }];
     let font = FontId::new(12.5, FontFamily::Proportional);
     let seg_pad = if show_label { 10.0 } else { 8.0 };
     let icon_sz = 12.5;
@@ -5626,9 +5652,9 @@ fn left_pane_tabs(
     // Natural segment widths for the chosen content.
     let natural: Vec<f32> = tabs
         .iter()
-        .map(|(_, l, _)| {
+        .map(|(tab, l, _)| {
             let icon_part = if show_icon { icon_sz } else { 0.0 };
-            let label_part = if show_label {
+            let label_part = if named(*tab) {
                 let gap = if show_icon { icon_gap } else { 0.0 };
                 gap + galley(ui, l, font.clone(), Color32::PLACEHOLDER, f32::INFINITY)
                     .size()
@@ -5672,7 +5698,7 @@ fn left_pane_tabs(
         } else {
             panel_secondary(p)
         };
-        match (show_icon, show_label) {
+        match (show_icon, named(*tab)) {
             // Icon + label: center the [icon · gap · label] group.
             (true, true) => {
                 let g = galley(ui, label, font.clone(), color, f32::INFINITY);
@@ -5690,6 +5716,10 @@ fn left_pane_tabs(
                 blaze_ui::icon::paint_tinted(ui, sq(seg.center().x, cy, icon_sz), *icon, color);
             }
         }
+        let resp = match named(*tab) {
+            true => resp,
+            false => resp.on_hover_text(*label),
+        };
         if resp.clicked() && !is_sel {
             actions.push(PanelAction::SelectLeftTab(*tab));
         }
@@ -5841,7 +5871,7 @@ pub fn thumbs_panel(
                 rect,
                 cy,
                 controls_left,
-                LeftTab::Thumbnails,
+                (LeftTab::Thumbnails, core.book_has_contents()),
                 actions,
             );
             if close {

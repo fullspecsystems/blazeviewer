@@ -1407,6 +1407,7 @@ impl App {
             native_thumbs: true,
             native_tree: true,
             last_left_pane: None,
+            contents: Default::default(),
             last_breadcrumb_snap: None,
             overlay_shown: false,
             overlay_item: None,
@@ -1972,6 +1973,7 @@ impl App {
             // this, switching to it makes the gate false (tree_panel_visible is false on this
             // tab) and the overlay deactivates: the strip never composites and looks closed.
             || self.core.thumbs_visible()
+            || self.core.book_contents_shown()
             // Browse drawn with egui (task #260).
             || (browse_pane::kind() == Some(browse_pane::Kind::Egui) && self.core.browse_on_screen())
             // The scan pill is interactive (its Cancel button), so it joins the pointer-routing
@@ -3445,7 +3447,9 @@ impl App {
             }
         };
         // Gate each zone on its panel being open (a stale rect from a prior open is ignored).
-        let left_open = self.core.tree_panel_visible() || self.core.thumbs_visible();
+        let left_open = self.core.tree_panel_visible()
+            || self.core.thumbs_visible()
+            || self.core.book_contents_shown();
         let over_resize = self.browse_edge.is_held()
             || self.over_browse_edge()
             || in_zone(self.left_pane_edge, left_open)
@@ -3513,6 +3517,7 @@ impl App {
             // does (the strip only pushes this for the non-selected tab, so it never closes).
             A::SelectLeftTab(blaze_app_core::LeftTab::Folders) => self.core.toggle_folder_tree(),
             A::SelectLeftTab(blaze_app_core::LeftTab::Thumbnails) => self.core.toggle_thumbnails(),
+            A::SelectLeftTab(blaze_app_core::LeftTab::Contents) => self.core.toggle_book_contents(),
             A::CloseThumbs => self.core.toggle_thumbnails(),
             // The left pane's resize drag — store the shared width; next render lays out at it.
             A::SetPaneWidth(w) => self.tree_width = w,
@@ -3571,6 +3576,8 @@ impl App {
             A::ShowSide(side) => self.core.show_side(side),
             A::TurnBook(on) => _ = self.core.book_turn(on),
             A::BookPart(part) => self.core.book_go_to(part, ""),
+            A::ContentsGo(line) => self.core.book_contents_go(line),
+            A::ContentsFold(line) => self.core.book_contents_fold(line),
             A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),
             // The Describe tab's "Ask" button opens the ask-a-question dialog

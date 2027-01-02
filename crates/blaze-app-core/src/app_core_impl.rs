@@ -22,6 +22,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 pub mod book;
+pub mod book_contents;
 pub mod book_photo;
 mod browse;
 pub mod browse_address;
@@ -451,6 +452,7 @@ impl AppCore {
             native_thumbs: false,
             native_tree: false,
             last_left_pane: None,
+            contents: Default::default(),
             last_breadcrumb_snap: None,
             overlay_shown: false,
             overlay_item: None,

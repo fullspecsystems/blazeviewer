@@ -459,6 +459,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             parent_name: t.parent_name.clone(),
             archive: Vec::new(),
             tabs: t.tabs,
+            book: t.book,
         }),
         info: None,
         date: None,
@@ -470,6 +471,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         text_find: None,
         sides: None,
         book: None,
+        contents: None,
         sides_fade: 1.0,
         selected: false,
         selected_count: None,
@@ -712,6 +714,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             text_find: None,
             sides: None,
             book: None,
+            contents: None,
             sides_fade: 1.0,
             selected: false,
             selected_count: None,
@@ -993,6 +996,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         ]),
         archive: Vec::new(),
         tabs: true,
+        book: false,
     };
 
     // Dev toggle: isolate the folder tree (drop the other panels) so its overflow / clipping
@@ -1018,6 +1022,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             text_find: None,
             sides: None,
             book: None,
+            contents: None,
             sides_fade: 1.0,
             selected: false,
             selected_count: None,
@@ -1100,6 +1105,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         text_find: None,
         sides: None,
         book: None,
+        contents: None,
         sides_fade: 1.0,
         selected: false,
         selected_count: None,

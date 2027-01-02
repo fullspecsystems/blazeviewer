@@ -28,7 +28,7 @@ struct LeftPaneTabBar: View {
     /// pane shrinks all the way to its 120pt floor staying legible. 225 left the
     /// glyphs kissing the pill edges (owner screenshot); +8pt is the breathing
     /// room, and it doubles as the word-shed point.
-    private var iconOnlyTabs: Bool { width < 233 }
+    private var iconOnlyTabs: Bool { width < (model.bookHasContents ? 330 : 233) }
     private let segMargin: CGFloat = 6
     private let trackPad: CGFloat = 2
     private var segTrackHeight: CGFloat { PanelMetrics.headerHeight - 2 * segMargin }
@@ -44,6 +44,8 @@ struct LeftPaneTabBar: View {
                     tab(0, "Folders", "folder")
                 }
                 tab(1, "Thumbnails", "photo.on.rectangle")
+                // Only for a book that has any.
+                if model.bookHasContents { tab(2, "Contents", "list.bullet") }
             }
             .frame(height: segTrackHeight - 2 * trackPad)
             .padding(trackPad)
@@ -58,13 +60,15 @@ struct LeftPaneTabBar: View {
 
     private func tab(_ index: Int, _ label: String, _ icon: String) -> some View {
         let selected = self.selected == index
+        // Three signs alone say too little: the one that's open keeps its word.
+        let named = !iconOnlyTabs || (selected && model.bookHasContents && width >= 190)
         return Button(action: { model.showLeftTab(index) }) {
             HStack(spacing: 4) {
                 // The icon is always present; below 233pt the word drops so it
                 // never truncates, leaving the SF Symbol alone.
                 Image(systemName: icon)
-                if !iconOnlyTabs {
-                    Text(label)
+                if named {
+                    Text(label).lineLimit(1).fixedSize()
                 }
             }
             .font(.callout)
@@ -82,7 +86,7 @@ struct LeftPaneTabBar: View {
         // hovering the bare glyph shows it as a tooltip.
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(iconOnlyTabs ? label : "")
+        .help(named ? "" : label)
     }
 }
 
