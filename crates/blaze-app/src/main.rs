@@ -267,6 +267,12 @@ impl<T: Clone> PanelFade<T> {
         true
     }
 
+    /// It's there or not without a fade, as its file has just come.
+    fn at_once(&mut self, visible: bool) {
+        *self = Self::new();
+        self.was_visible = visible;
+    }
+
     /// Still mid fade-out — keeps the overlay compositing + rendering.
     fn fading_out(&self) -> bool {
         self.vanished_at
@@ -761,6 +767,11 @@ struct App {
     text_page: Option<text_page::TextPage>,
     /// Looking for words in it.
     text_find: text_page::find::Finder,
+    /// The sides that the file's switch shows, if it's there, and whether the file before this turn of the loop had any.
+    sides_shown: Option<blaze_app_core::app_core_impl::text_forms::Sides>,
+    had_sides: bool,
+    side_near: panels_ui::sides::Near,
+    side_fade: PanelFade<panels_ui::sides::SideSwitch>,
     /// Wakes the event loop from another thread.
     wake: text_page::Wake,
     /// What screen readers read of the panels (task #416): made with the main window before it's first shown, as AccessKit
@@ -1582,6 +1593,10 @@ impl App {
             egui_overlay: None,
             text_page: None,
             text_find: Default::default(),
+            sides_shown: None,
+            had_sides: false,
+            side_near: Default::default(),
+            side_fade: PanelFade::new(),
             wake: std::sync::Arc::new(|| ()),
             overlay_access: None,
             last_toolbar_state: None,
@@ -1971,6 +1986,8 @@ impl App {
             // The info line's playback bar (a live video) is a scrubber — route pointer
             // events so clicks/drags on it reach egui (it only consumes events over the pill).
             || self.video_bar_interactive()
+            // The switch between a file's sides (task #173).
+            || self.sides_shown.is_some()
             // The Linux windowed menu bar is interactive — route its clicks to egui (egui only
             // consumes a click actually over the bar/dropdown, so the photo stays pannable).
             || self.menu_bar_visible()
@@ -2563,6 +2580,8 @@ impl App {
             || self.core.waveform_frame().is_some()
             || self.text_said().is_some()
             || self.text_find.shown && self.text_is_shown()
+            || self.sides_shown.is_some()
+            || self.side_fade.fading_out()
             // A screen reader has its words from there.
             || self.text_read().is_some()
     }
@@ -2945,6 +2964,7 @@ impl App {
         {
             self.overlay_dirty = true;
         }
+        let pointer_rests = self.follow_sides(now);
         // Same edge tracking for the faded panels (tree / Inspector).
         if self.tree_fade.edge(self.core.tree_panel_visible(), now)
             | self
@@ -3040,7 +3060,8 @@ impl App {
             .as_ref()
             .and_then(|o| o.repaint_at())
             .filter(|&at| at > now);
-        [owe.then_some(next_slot).flatten(), future_repaint]
+        let owed = owe.then_some(next_slot).flatten();
+        [owed, future_repaint, pointer_rests]
             .into_iter()
             .flatten()
             .min()
@@ -3177,6 +3198,8 @@ impl App {
         frame.left_inset = self.content_insets_px().left as f32 / scale;
         frame.text_trouble = self.text_said();
         frame.text_find = self.find_field();
+        frame.sides = self.side_switch();
+        frame.sides_fade = self.side_fade.resolve(&mut frame.sides, now);
         if let Some(welcome) = frame.welcome.as_mut() {
             welcome.drops = self.drops_arrive;
         }
@@ -3482,6 +3505,7 @@ impl App {
             A::TextFindFocus(on) => self.focus_finder(on),
             A::TextFindNext { back } => self.find_next(back),
             A::TextFindClose => self.close_finder(),
+            A::ShowSide(side) => self.core.show_side(side),
             A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),
             // The Describe tab's "Ask" button opens the ask-a-question dialog
@@ -6595,6 +6619,7 @@ impl ApplicationHandler for App {
         ) {
             self.core.pointer_activity();
         }
+        self.switch_hears(&event);
         // Feed the egui rich-panel overlay the events it needs. Two classes:
         //   • pointer/scroll — only while a panel is open, and if egui takes it (the
         //     pointer is over a panel) we swallow it so it interacts with the panel

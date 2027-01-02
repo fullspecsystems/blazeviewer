@@ -1103,54 +1103,112 @@ pub fn segmented<T: Copy + PartialEq>(
     current: &mut T,
     choices: &[(T, &str)],
 ) -> bool {
-    const PAD: f32 = 12.0;
-    let font = TextStyle::Body.resolve(ui.style());
-    let widths: Vec<f32> = choices
+    let parts: Vec<_> = choices
         .iter()
-        .map(|(_, label)| {
-            let galley = ui
-                .painter()
-                .layout_no_wrap(label.to_string(), font.clone(), p.text);
-            galley.size().x + 2.0 * PAD
+        .map(|&(value, label)| Segment {
+            value,
+            label,
+            icon: None,
+            tip: "",
         })
         .collect();
-    let total: f32 = widths.iter().sum();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(total, CONTROL_H), egui::Sense::hover());
-    let painter = ui.painter();
-    let radius = 6.0;
-    painter.rect_filled(rect, radius, p.control);
-    let mut changed = false;
+    let under = ui.painter().add(egui::Shape::Noop);
+    let (rect, chosen) = segments(ui, p, *current, &parts, CONTROL_H, p.control_hover);
+    let frame = egui::epaint::RectShape::filled(rect, SEGMENT_ROUND, p.control);
+    ui.painter().set(under, frame);
+    ui.painter()
+        .rect_stroke(rect, SEGMENT_ROUND, Stroke::new(1.0_f32, p.card_stroke));
+    *current = chosen.unwrap_or(*current);
+    chosen.is_some()
+}
+
+/// One choice of [`segments`].
+pub struct Segment<'a, T> {
+    pub value: T,
+    pub label: &'a str,
+    pub icon: Option<crate::icon::Icon>,
+    /// Said when the pointer rests on it. Empty: nothing is.
+    pub tip: &'a str,
+}
+
+const SEGMENT_ROUND: f32 = 6.0;
+const SEGMENT_PAD: f32 = 12.0;
+const SEGMENT_ICON: f32 = 13.0;
+const SEGMENT_GAP: f32 = 6.0;
+
+/// What's under the chosen one of [`segments`] in a panel over a picture, where it has to be clearer than in a dialog. It lets
+/// nothing through: pale colours that do come out fainter on a dark panel than on a light one.
+pub fn chosen_in_panel(p: &Palette) -> Color32 {
+    Color32::from_gray(if p.dark { 0x50 } else { 0xde })
+}
+
+/// How wide each of them gets, for a panel that's placed before there's anything in it.
+pub fn segment_widths<T>(ctx: &egui::Context, choices: &[Segment<T>]) -> Vec<f32> {
+    let font = TextStyle::Body.resolve(&ctx.style());
+    let wide = |s: &Segment<T>| {
+        let (label, font) = (s.label.to_string(), font.clone());
+        let text = ctx.fonts(|f| f.layout_no_wrap(label, font, Color32::WHITE));
+        let icon = s.icon.map_or(0.0, |_| SEGMENT_ICON + SEGMENT_GAP);
+        (text.size().x + icon + 2.0 * SEGMENT_PAD).ceil()
+    };
+    choices.iter().map(wide).collect()
+}
+
+/// The choices of a [`segmented`] control without its frame, for a panel that is one. `fill` is under the chosen one, and half
+/// of it under the one with the pointer. Returns where they are, and the one that was clicked, if it isn't `current`.
+pub fn segments<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    current: T,
+    choices: &[Segment<T>],
+    height: f32,
+    fill: Color32,
+) -> (egui::Rect, Option<T>) {
+    let font = TextStyle::Body.resolve(ui.style());
+    let widths = segment_widths(ui.ctx(), choices);
+    let size = egui::vec2(widths.iter().sum(), height);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let mut chosen = None;
     let mut x = rect.left();
-    for (n, ((value, label), w)) in choices.iter().zip(&widths).enumerate() {
-        let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, CONTROL_H));
+    for (n, (it, wide)) in choices.iter().zip(widths).enumerate() {
+        let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(wide, height));
+        x += wide;
         let id = ui.id().with(("segmented", n));
-        let resp = ui.interact(cell, id, egui::Sense::click());
-        let selected = *current == *value;
-        if selected {
-            painter.rect_filled(cell.shrink(2.0), radius - 2.0, p.control_hover);
-        } else if resp.hovered() {
-            painter.rect_filled(
-                cell.shrink(2.0),
-                radius - 2.0,
-                p.control_hover.gamma_multiply(0.5),
-            );
+        let mut resp = ui.interact(cell, id, egui::Sense::click());
+        let selected = current == it.value;
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, it.label)
+        });
+        let fill = match (selected, resp.hovered()) {
+            (true, _) => fill,
+            (false, true) => fill.gamma_multiply(0.5),
+            (false, false) => Color32::TRANSPARENT,
+        };
+        ui.painter()
+            .rect_filled(cell.shrink(2.0), SEGMENT_ROUND - 2.0, fill);
+        let ink = if selected { p.text } else { p.text_secondary };
+        let mut left = cell.left() + SEGMENT_PAD;
+        if let Some(icon) = it.icon {
+            let middle = egui::pos2(left + SEGMENT_ICON / 2.0, cell.center().y);
+            let at = egui::Rect::from_center_size(middle, egui::Vec2::splat(SEGMENT_ICON));
+            crate::icon::paint_tinted(ui, at, icon, ink);
+            left += SEGMENT_ICON + SEGMENT_GAP;
         }
-        let color = if selected { p.text } else { p.text_secondary };
-        painter.text(
-            cell.center(),
-            egui::Align2::CENTER_CENTER,
-            *label,
+        ui.painter().text(
+            egui::pos2(left, cell.center().y),
+            egui::Align2::LEFT_CENTER,
+            it.label,
             font.clone(),
-            color,
+            ink,
         );
-        if resp.clicked() && !selected {
-            *current = *value;
-            changed = true;
+        if !it.tip.is_empty() {
+            resp = resp.on_hover_text(it.tip);
         }
-        x += w;
+        if resp.clicked() && !selected {
+            chosen = Some(it.value);
+        }
     }
-    painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, p.card_stroke));
-    changed
+    (rect, chosen)
 }
 
 /// A **pivot-style tab strip** for top-level section navigation (the Settings pages).

@@ -191,6 +191,7 @@ mod win {
     /// Not what Windows runs, merges, installs or mounts when it's double-clicked (`.bat`, `.js`, `.reg`, `.inf`, `.vhd`): whoever
     /// chose Blaze there for good would lose that. Windows says itself which these are.
     fn supported_only() -> BTreeSet<String> {
+        let _com = crate::open_with::Com::start();
         let runs = |ext: &String| unsafe { AssocIsDangerous(PCWSTR(wide(ext).as_ptr())) }.as_bool();
         let texts = blaze_app_core::text_file::names::endings().map(|e| format!(".{e}"));
         let claimed = |ext: &String| {
@@ -699,6 +700,34 @@ mod win {
             for ext in &listed {
                 assert!(ext.starts_with('.') && !ext.contains(['\\', ' ']), "{ext}");
             }
+        }
+
+        /// Windows unloads what it answers with when the last thread with COM ends it. Without COM of its own this ends the whole
+        /// test program (0xc0000005), and it once did so by chance, one time in five.
+        #[test]
+        fn another_thread_may_end_com_while_windows_is_asked() {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            use windows::Win32::System::Com::{
+                CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
+            };
+            let asked = AtomicBool::new(false);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    while !asked.load(Ordering::Relaxed) {
+                        // SAFETY: begun and ended on this thread, as sound and speech do.
+                        unsafe {
+                            if CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() {
+                                std::thread::yield_now();
+                                CoUninitialize();
+                            }
+                        }
+                    }
+                });
+                let askers = [0, 1].map(|_| s.spawn(supported_only));
+                let said = askers.map(|t| t.join().unwrap());
+                asked.store(true, Ordering::Relaxed);
+                assert_eq!(said[0], said[1]);
+            });
         }
 
         #[test]

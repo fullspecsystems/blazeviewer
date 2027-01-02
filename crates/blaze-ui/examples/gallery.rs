@@ -30,6 +30,7 @@ struct Gallery {
     scale_mode: usize,
     tab: usize,
     shown_as: usize,
+    side: usize,
     letterbox: [f32; 3],
     text: String,
     password: String,
@@ -49,6 +50,7 @@ impl Default for Gallery {
             scale_mode: 0,
             tab: 0,
             shown_as: 0,
+            side: 0,
             letterbox: [0.05, 0.05, 0.06],
             text: String::new(),
             password: String::new(),
@@ -184,6 +186,25 @@ impl Gallery {
 
         blaze_ui::section_label(ui, p, "Segmented (a choice in a row of controls)");
         blaze_ui::segmented(ui, p, &mut self.shown_as, &[(0, "Fields"), (1, "Pattern")]);
+
+        blaze_ui::section_label(ui, p, "Segments with icons (the frame is the panel's)");
+        let sides = [
+            ("Preview", Icon::Image),
+            ("Formatted", Icon::Indented),
+            ("Source", Icon::Code),
+        ];
+        let fill = blaze_ui::chosen_in_panel(p);
+        let sides: Vec<_> = (sides.iter().enumerate())
+            .map(|(value, &(label, icon))| blaze_ui::Segment {
+                value,
+                label,
+                icon: Some(icon),
+                tip: label,
+            })
+            .collect();
+        if let (_, Some(side)) = blaze_ui::segments(ui, p, self.side, &sides, 28.0, fill) {
+            self.side = side;
+        }
 
         blaze_ui::section_label(ui, p, "Toggle");
         ui.horizontal(|ui| {
