@@ -351,6 +351,7 @@ mod tests {
         let r = ff_decode_frame_at(
             &VideoInput::Path(fixture("frame_index.mp4")),
             Duration::ZERO,
+            true,
             &cancel,
         );
         assert!(r.is_err());
