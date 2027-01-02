@@ -1464,8 +1464,17 @@ final class CoreModel {
         dispatchMenuAction(id)
     }
 
+    /// Whether this can't be had now, as Blaze asks something. The mouse and the keys don't get past a question, but VoiceOver, Voice Control and Switch
+    /// Control press a button by itself (task #446): Trash behind a question would have been about the photo that nobody is asked about.
+    private func waits(for id: String) -> Bool {
+        guard !MenuBar.mayAct(id, asking: isAsking) else { return false }
+        log("behind a question: \(id)")
+        return true
+    }
+
     /// A button on a panel beside the photo does what it says, also while Browse's list has the keys. The same command from the menu may be about the selected rows then.
     func panelAction(_ id: String) {
+        guard !waits(for: id) else { return }
         core.panel_action(id)
         kick()
         drainEffects()
@@ -1475,6 +1484,7 @@ final class CoreModel {
     /// A button of the toolbar. It's beside the photo, so one that's about the photo works while Browse has the keys, too, and
     /// they go back to the photo with it.
     func toolbarAction(_ id: String) {
+        guard !waits(for: id) else { return }
         core.browse_gives_way_to(id)
         menuAction(id)
     }
@@ -1542,6 +1552,7 @@ final class CoreModel {
     /// (the tick's `held_nav()` sees the pointer hold) until `endPointerNav`. Same machinery a
     /// held Space key uses.
     func beginPointerNav(_ actionId: String) {
+        guard !waits(for: actionId) else { return }
         browse.leave()
         core.begin_pointer_nav(actionId)
         kick()

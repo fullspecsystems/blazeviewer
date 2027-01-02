@@ -37,6 +37,22 @@ final class MenuBarTests: XCTestCase {
         XCTAssertEqual(beeps, 1, "only for the one that couldn't be had")
     }
 
+    /// Nor by a button of the toolbar or a panel, which VoiceOver can press behind a question (task #446).
+    func testBehindAQuestionNoButtonDoesAnything() throws {
+        _ = NSApplication.shared
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        let was = model.browse.state.visible
+        model.alertUp = true
+        model.toolbarAction("browse")
+        model.panelAction("browse")
+        XCTAssertEqual(model.browse.state.visible, was, "nothing happens behind the question")
+        model.alertUp = false
+        model.toolbarAction("browse")
+        XCTAssertNotEqual(model.browse.state.visible, was, "and afterwards it works")
+        model.panelAction("browse")
+        XCTAssertEqual(model.browse.state.visible, was)
+    }
+
     /// While the menu is open they're gray, except for those that are about Blaze. Afterwards each is as it was.
     func testBehindAQuestionTheMenuIsGray() throws {
         _ = NSApplication.shared

@@ -104,6 +104,7 @@ pub mod folder_tree;
 pub mod follow;
 pub mod frame_capture;
 pub mod fs_tree;
+pub mod network_place;
 pub mod opening;
 mod pdf;
 pub use pdf::pdf_bytes;
