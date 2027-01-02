@@ -2323,6 +2323,54 @@ pub(crate) mod archive_video_tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// Browse lists what's in the archive that's open, with the files that Blaze can't show, and reads its names once
+    /// more for that. The viewer's items have to be among them under the same names, or Browse takes it for another
+    /// archive and shows an empty list. A StuffIt archive's pages are known by their Mac type alone, and are listed as
+    /// the viewer calls them (found by reading, before anybody saw it: the list had `Cover`, the viewer `Cover.txt`).
+    #[test]
+    fn the_list_inside_a_stuffit_archive_has_the_viewers_names() {
+        const SIT: &[u8] = include_bytes!("../../blaze-source/tests/fixtures/stuffit/folders.sit");
+        const A_DOT: &[u8] = include_bytes!("../../blaze-source/tests/fixtures/stuffit/a-dot.sit");
+        for (name, bytes, inside, says) in [
+            ("pages", SIT, 3, "3 documents"),
+            ("dot", A_DOT, 1, "1 photo"),
+        ] {
+            let path = std::env::temp_dir().join(format!(
+                "blaze_scan_sit_list_{name}_{}.sit",
+                std::process::id()
+            ));
+            std::fs::write(&path, bytes).unwrap();
+            let r = open_archive(&path, None).expect("it opens");
+            assert_eq!(r.source.len(), inside);
+            let archive = crate::packed_folder::Packed {
+                at: path.clone(),
+                whole: r.source.clone(),
+                contents: std::sync::Arc::new([]),
+                aside: Default::default(),
+            };
+            let readers = crate::readers::Readers::default();
+            let mut names =
+                crate::packed_folder::Names::read(&archive, &readers, std::time::Instant::now());
+            while names.coming_since().is_some() {
+                names.poll();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let listed: Vec<&str> = names.files.iter().map(|f| f.name.as_str()).collect();
+            for item in 0..r.source.len() {
+                assert!(
+                    listed.contains(&r.source.name(item)),
+                    "{name}: {:?} isn't in {listed:?}",
+                    r.source.name(item)
+                );
+            }
+            // The archive's card counts what's inside by the same names.
+            let card = crate::archive_card::Inside::of(&names.files);
+            assert!(card.opens, "{name}: {}", card.what);
+            assert_eq!(card.what, says, "{name}");
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
     /// A picture that somebody mailed, as BinHex: one file with the Mac type `GIFf` and no ending. From the `.hqx` to
     /// the picture's own pixels, it's found, called what it is, and decoded.
     #[test]

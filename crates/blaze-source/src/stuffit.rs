@@ -838,6 +838,63 @@ mod tests {
         assert!(matches!(cut, Err(OpenError::Corrupt(_))));
     }
 
+    /// Whoever lists an archive without opening it gets the names that the viewer has once it's open: Browse matches
+    /// its rows to the viewer's items by them. So a file that's known by its type is listed with the type's ending too.
+    #[test]
+    fn what_is_listed_has_the_items_names() {
+        let trip = sit(&[
+            Made::Open(b"Trip"),
+            file(b"one.jpg", b"????", b"by its name"),
+            file(b"Sunset", b"PICT", b"by its type"),
+            file(b"two.JPG", b"TEXT", b"the name first"),
+            file(b"Settings", b"pref", b"nobody knows"),
+            Made::Close,
+        ]);
+        let folder = tempfile::tempdir().unwrap();
+        for (name, bytes) in [
+            ("trip.sit", &trip[..]),
+            ("pages.sit", FOLDERS),
+            ("names.sit", CLIMBING),
+            ("pages.sit.hqx", FOLDERS_IN_BINHEX),
+            ("Dot.hqx", A_DOT_IN_BINHEX.as_bytes()),
+        ] {
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let source = SitSource::open(&path, known, None, 1 << 20).unwrap();
+            let listed = crate::contents::contents(
+                &path,
+                crate::ArchiveKind::StuffIt,
+                &known,
+                &OpenProgress::new(),
+            );
+            let listed: Vec<String> = listed.unwrap().into_iter().map(|f| f.name).collect();
+            for item in names(&source) {
+                assert!(
+                    listed.iter().any(|l| l == item),
+                    "{name}: {item:?} isn't in {listed:?}"
+                );
+            }
+            assert!(listed.len() >= source.len());
+        }
+        let path = folder.path().join("trip.sit");
+        let listed = crate::contents::contents(
+            &path,
+            crate::ArchiveKind::StuffIt,
+            &known,
+            &OpenProgress::new(),
+        );
+        let listed: Vec<String> = listed.unwrap().into_iter().map(|f| f.name).collect();
+        assert_eq!(
+            listed,
+            [
+                "Trip/one.jpg",
+                "Trip/Settings",
+                "Trip/Sunset.pict",
+                "Trip/two.JPG"
+            ]
+        );
+    }
+
     #[test]
     fn the_fixture_with_a_picture_is_what_the_tests_make() {
         assert_eq!(A_DOT, sit(&[file(b"Dot", b"GIFf", &DOT)]));
@@ -877,8 +934,12 @@ mod tests {
         let path = folder.path().join("two.sit");
         // The second file's bytes aren't there at all.
         std::fs::write(&path, &archive[..archive.len() - 2990]).unwrap();
-        let listed =
-            crate::contents::contents(&path, crate::ArchiveKind::StuffIt, &OpenProgress::new());
+        let listed = crate::contents::contents(
+            &path,
+            crate::ArchiveKind::StuffIt,
+            &known,
+            &OpenProgress::new(),
+        );
         // It ends early, and says what it has.
         let listed = listed.unwrap();
         assert_eq!(
@@ -889,9 +950,13 @@ mod tests {
             [("one.jpg", 3000)]
         );
         std::fs::write(&path, &archive).unwrap();
-        let listed =
-            crate::contents::contents(&path, crate::ArchiveKind::StuffIt, &OpenProgress::new())
-                .unwrap();
+        let listed = crate::contents::contents(
+            &path,
+            crate::ArchiveKind::StuffIt,
+            &known,
+            &OpenProgress::new(),
+        )
+        .unwrap();
         assert_eq!(listed.len(), 2);
     }
 }
