@@ -374,6 +374,15 @@ const CODE_NAMES: &[&str] = &[
     "configure",
 ];
 
+/// Ebooks that Blaze reads (task #461). To the rest of Blaze they're documents.
+const BOOKS: &[&str] = &["epub"];
+
+/// Whether a file called `name` is a book. What's in it is no text, so nobody reads it as one.
+pub fn is_book(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
+    BOOKS.iter().any(|b| b.eq_ignore_ascii_case(ending))
+}
+
 /// Every ending that a text is known by.
 pub fn endings() -> impl Iterator<Item = &'static str> {
     let all = [DOCUMENTS, DATA, CODE];
@@ -394,7 +403,7 @@ pub fn kind_of(name: &str) -> Option<TextKind> {
             .contains(&whole)
             .then_some(TextKind::Document);
     };
-    if DOCUMENTS.contains(&ending) {
+    if DOCUMENTS.contains(&ending) || BOOKS.contains(&ending) {
         Some(TextKind::Document)
     } else if CODE.contains(&ending) {
         Some(TextKind::Code)

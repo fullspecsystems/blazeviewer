@@ -51,7 +51,7 @@ const PART: u64 = 1 << 20;
 const PART_MAY_TAKE: Duration = Duration::from_millis(250);
 /// The most of a file that's copied at once, and the largest file in an archive that's read.
 pub const MOST_COPIED: u64 = 64 << 20;
-pub const MOST_INSIDE: u64 = 64 << 20;
+pub(crate) const MOST_INSIDE: u64 = 64 << 20;
 
 /// Where the text comes from.
 #[derive(Clone)]
@@ -81,7 +81,7 @@ impl Input {
         }
     }
 
-    fn place(&self) -> Place {
+    pub(crate) fn place(&self) -> Place {
         match self {
             // What's in the cloud can take minutes, and the texts beside it on this disk have to come meanwhile.
             Input::File(path) | Input::Passing(path, _) => Place::to_list(path),
@@ -91,7 +91,7 @@ impl Input {
     }
 
     /// On a reader's thread, which has nothing else to do for this file. The drive is only asked while somebody goes past.
-    fn wait_for_somebody(&self, off: &AtomicBool) -> io::Result<()> {
+    pub(crate) fn wait_for_somebody(&self, off: &AtomicBool) -> io::Result<()> {
         let Input::Passing(path, stays) = self else {
             return Ok(());
         };

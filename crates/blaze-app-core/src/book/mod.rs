@@ -5,6 +5,7 @@
 
 pub mod epub;
 pub mod html;
+pub mod shelf;
 pub mod style;
 
 use std::collections::HashMap;
@@ -172,4 +173,4 @@ pub fn decode(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -33,7 +33,7 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 /// A book of these chapters, as plain as it can be.
-fn book_of(chapters: &[&[u8]]) -> Vec<u8> {
+pub(crate) fn book_of(chapters: &[&[u8]]) -> Vec<u8> {
     let names: Vec<String> = (0..chapters.len()).map(|n| format!("{n}.xhtml")).collect();
     let items = names.iter().enumerate();
     let items = items.map(|(n, name)| {

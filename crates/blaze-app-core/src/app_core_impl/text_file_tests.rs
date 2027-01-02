@@ -16,7 +16,7 @@ pub(in crate::app_core_impl) fn files(files: &[(&str, &str)]) -> Bench {
     byte_files(&bytes)
 }
 
-fn byte_files(files: &[(&str, &[u8])]) -> Bench {
+pub(in crate::app_core_impl) fn byte_files(files: &[(&str, &[u8])]) -> Bench {
     let on = force(true);
     let dir = tempfile::tempdir().unwrap();
     let paths: Vec<_> = files.iter().map(|(n, _)| dir.path().join(n)).collect();

@@ -90,11 +90,13 @@ pub(super) struct Open {
     /// What somebody was looking for when they chose another encoding.
     looks_again: Option<String>,
     /// Nobody is holding a key down to go past it.
-    stays: Arc<AtomicBool>,
+    pub(super) stays: Arc<AtomicBool>,
     /// Whether it should open formatted has been looked at.
     pub(super) asked_form: bool,
     /// A program has put it into a few endless lines.
     pub(super) squeezed: bool,
+    /// It's a book, and its page is a chapter of it.
+    pub(super) reading: Option<super::book::Reading>,
 }
 
 /// A text with its place, its selection and what was looked for in it.
@@ -327,6 +329,9 @@ impl AppCore {
 
     /// Why there's no text, in the words of a card.
     pub fn text_trouble(&self) -> Option<(&'static str, &'static str)> {
+        if self.reading().is_some() {
+            return self.book_trouble();
+        }
         Some(match self.open_text()?.view.trouble()? {
             Trouble::Gone => (
                 "This file isn't there anymore",
@@ -407,7 +412,7 @@ impl AppCore {
             self.emit_panels_changed();
         }
         self.open_in_its_form();
-        let makes = self.follow_making();
+        let makes = self.follow_making() | self.tick_book();
         self.paint_text();
         // Whoever wanted to paint it found that the file is another one by now.
         if (self.text_view.open.as_mut()).is_some_and(|o| o.session.take_changed()) {
@@ -465,11 +470,16 @@ impl AppCore {
         }
         let top = self.text_view.places.get(&item).copied().unwrap_or(0);
         let stays = Arc::new(AtomicBool::new(self.held_nav().is_none()));
+        let book = super::book::is_book(self.source.name(item));
         self.text_view.open = Some(Open {
             item,
             of: self.content_gen,
             session: Session::new(
-                Input::of(&self.source, item).until(&stays),
+                match book {
+                    // Its words come with its first chapter.
+                    true => Input::Made(Arc::default()),
+                    false => Input::of(&self.source, item).until(&stays),
+                },
                 self.text_view.readers.clone(),
             ),
             view: View::new(top),
@@ -484,6 +494,7 @@ impl AppCore {
             stays,
             asked_form: false,
             squeezed: false,
+            reading: book.then(super::book::Reading::new),
         });
         self.fit_text();
         self.go_on_reading(false);

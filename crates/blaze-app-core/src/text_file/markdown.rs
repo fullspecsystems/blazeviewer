@@ -126,6 +126,8 @@ pub enum Leads {
     Out(String),
     /// A heading of this page.
     Here(String),
+    /// A block of this page, by its number. Only in a book.
+    Block(usize),
     /// A file by its place from this one's folder.
     File(PathBuf),
     Nowhere,

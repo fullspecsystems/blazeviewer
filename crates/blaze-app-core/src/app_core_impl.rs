@@ -21,6 +21,7 @@ pub mod audio_play;
 mod audio_tracks;
 mod background;
 mod batch;
+pub mod book;
 mod browse;
 pub mod browse_address;
 pub(crate) mod browse_ahead;

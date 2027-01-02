@@ -55,7 +55,8 @@ pub fn unsay(path: &Path) {
 /// now brings something of its own or not.
 pub fn follow(renamed: &[(PathBuf, PathBuf)]) {
     let by_name = |path: &Path| {
-        let text = super::kind_of(path.file_name()?.to_str()?);
+        let name = path.file_name()?.to_str()?;
+        let text = super::kind_of(name).filter(|_| !super::names::is_book(name));
         text.map(|text| Said {
             kind: LibraryItemKind::Text(text),
             was: None,

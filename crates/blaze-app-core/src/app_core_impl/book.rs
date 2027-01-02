@@ -1,0 +1,420 @@
+//! The book on the screen (task #461). To the rest of Blaze it's a text file that only has its page: a chapter is the page (`text_forms.rs`), and its words are the text, so
+//! that everything that works on a text works on them, too. A worker opens the book, reads one chapter at a time, and brings its pictures. All of it is in memory.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use super::text_file::Open;
+use super::*;
+use crate::book::html::Place as Spot;
+use crate::book::shelf::{Came, Shelf};
+use crate::book::{Book, Trouble, INSIDE};
+use crate::text_file::markdown::{Leads, Page};
+use crate::text_file::session::{Input, Session};
+use crate::text_file::view::View;
+
+/// All pictures of a page that are kept.
+const MOST_IN_ALL: usize = 256 << 20;
+
+/// Where a page begins when it comes up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Begins {
+    /// Where somebody was in it, or at its top.
+    #[default]
+    Own,
+    Top,
+    /// Somebody has gone back to it from the page after it.
+    End,
+    /// At this block.
+    Block(usize),
+}
+
+/// Where somebody wants to go in the book.
+#[derive(Clone, Debug)]
+enum To {
+    Top,
+    End,
+    Name(String),
+}
+
+/// It's being read.
+struct Asks {
+    answer: Receiver<Result<Came, Trouble>>,
+    part: usize,
+    to: To,
+}
+
+pub(super) struct Reading {
+    shelf: Arc<Shelf>,
+    off: Arc<AtomicBool>,
+    book: Option<Arc<Book>>,
+    trouble: Option<Trouble>,
+    /// The chapter that's on the screen, and which of its pages.
+    part: usize,
+    page: usize,
+    pages: Vec<Arc<Page>>,
+    places: HashMap<String, Spot>,
+    begins: Begins,
+    asks: Option<Asks>,
+    /// `None`: there's none, or it can't be read.
+    pictures: HashMap<String, Option<Arc<Vec<u8>>>>,
+    wanted: Vec<String>,
+    fetching: Option<Receiver<(String, Option<Vec<u8>>)>>,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.off.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Reading {
+    pub(super) fn new() -> Self {
+        Reading {
+            shelf: Arc::default(),
+            off: Arc::default(),
+            book: None,
+            trouble: None,
+            part: 0,
+            page: 0,
+            pages: Vec::new(),
+            places: HashMap::new(),
+            begins: Begins::Own,
+            asks: None,
+            pictures: HashMap::new(),
+            wanted: Vec::new(),
+            fetching: None,
+        }
+    }
+}
+
+/// Whether the file is a book that Blaze reads, by its name.
+pub(super) fn is_book(name: &str) -> bool {
+    crate::text_file::names::is_book(name)
+}
+
+/// The words of a page as a text, a line for each of its blocks.
+fn words(page: &Page) -> String {
+    let mut all = String::new();
+    for block in &page.blocks {
+        if !block.marker.is_empty() {
+            all.push_str(&block.marker);
+            all.push(' ');
+        }
+        let runs = block.words.iter().filter(|r| r.picture.is_empty());
+        runs.for_each(|r| all.push_str(&r.text));
+        for row in &block.rows {
+            for (n, run) in row
+                .iter()
+                .enumerate()
+                .flat_map(|(n, c)| c.iter().map(move |r| (n, r)))
+            {
+                if n > 0 && !all.ends_with('\t') {
+                    all.push('\t');
+                }
+                all.push_str(&run.text);
+            }
+            all.push('\n');
+        }
+        all.push('\n');
+    }
+    all
+}
+
+impl AppCore {
+    pub(super) fn reading(&self) -> Option<&Reading> {
+        self.open_text()?.reading.as_ref()
+    }
+
+    /// The book on the screen, once it's open.
+    pub fn book(&self) -> Option<&Arc<Book>> {
+        self.reading()?.book.as_ref()
+    }
+
+    /// Why there's none, in the words of a card.
+    pub(super) fn book_trouble(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self.reading()?.trouble? {
+            Trouble::Locked => (
+                "This book is locked",
+                "The store it came from has locked it, and Blaze can't open it.",
+            ),
+            Trouble::NoBook => (
+                "This isn't a book",
+                "Its name says it's one, but something else is in it.",
+            ),
+            Trouble::Damaged => ("Blaze can't read this book", "The file is damaged."),
+        })
+    }
+
+    /// "Part 2 of 12". A part is a file of the book and not always a chapter.
+    pub fn book_says(&self) -> Option<String> {
+        let reading = self.reading()?;
+        let all = reading.book.as_ref()?.parts.len();
+        let number = crate::words::number;
+        (all > 1).then(|| format!("Part {} of {}", number(reading.part + 1), number(all)))
+    }
+
+    /// Where the page on the screen begins, for the host that draws it.
+    pub fn page_begins(&self) -> Begins {
+        self.reading().map_or(Begins::Own, |r| r.begins.clone())
+    }
+
+    /// A page's place in the book, for its key ([`AppCore::text_page_key`]).
+    pub(super) fn book_place(&self) -> Option<(usize, usize)> {
+        self.reading().map(|r| (r.part, r.page))
+    }
+
+    /// Nothing of the book is there yet.
+    pub(super) fn book_is_coming(&self) -> bool {
+        self.reading()
+            .is_some_and(|r| r.pages.is_empty() && r.trouble.is_none())
+    }
+
+    /// Somebody goes on past the end of the page, or back past its beginning. Returns whether there's more of the book there.
+    pub fn book_turn(&mut self, on: bool) -> bool {
+        let Some(reading) = self.reading_mut() else {
+            return false;
+        };
+        let Some(book) = reading.book.as_ref().filter(|_| reading.asks.is_none()) else {
+            return reading.asks.is_some();
+        };
+        let (parts, pages) = (book.parts.len(), reading.pages.len());
+        let (part, page) = (reading.part, reading.page);
+        match on {
+            true if page + 1 < pages => self.show_book_page(page + 1, Begins::Top),
+            false if page > 0 => self.show_book_page(page - 1, Begins::End),
+            true if part + 1 < parts => self.ask_for_part(part + 1, To::Top),
+            false if part > 0 => self.ask_for_part(part - 1, To::End),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Goes to a part of the book, and there to the place with this name, or to its beginning.
+    pub fn book_go_to(&mut self, part: usize, name: &str) {
+        let Some(reading) = self.reading_mut() else {
+            return;
+        };
+        if part == reading.part && !reading.pages.is_empty() {
+            let (page, begins) = match reading.places.get(name) {
+                Some((page, block)) => (*page, Begins::Block(*block)),
+                None => (0, Begins::Top),
+            };
+            return self.show_book_page(page, begins);
+        }
+        self.ask_for_part(part, To::Name(name.to_string()));
+    }
+
+    /// A link that leads to another place in the book. Returns where the host goes: a block of the page that it has already, or nowhere, as the
+    /// other page comes by itself.
+    pub(super) fn follow_in_book(&mut self, link: &str) -> Option<Leads> {
+        let (part, name) = link.strip_prefix(INSIDE)?.split_once('#')?;
+        let part: usize = part.parse().ok()?;
+        let reading = self.reading()?;
+        let parts = reading.book.as_ref()?.parts.len();
+        if part == reading.part {
+            let (page, block) = reading.places.get(name).copied().unwrap_or((0, 0));
+            if page == reading.page {
+                return Some(Leads::Block(block));
+            }
+        }
+        if part < parts {
+            let name = name.to_string();
+            self.book_go_to(part, &name);
+        }
+        Some(Leads::Nowhere)
+    }
+
+    /// The bytes of a picture of the book. `None`: they're on their way, and [`AppCore::text_seq`] is another one once they're here.
+    pub fn book_picture(&mut self, link: &str) -> Option<Option<Arc<Vec<u8>>>> {
+        let reading = self.reading_mut()?;
+        if !link.starts_with(INSIDE) {
+            return Some(None);
+        }
+        if let Some(here) = reading.pictures.get(link) {
+            return Some(here.clone());
+        }
+        if !reading.wanted.iter().any(|w| w == link) {
+            reading.wanted.push(link.to_string());
+            self.effects
+                .push(contract::CoreEffect::SetWake(Some(self.now)));
+        }
+        None
+    }
+
+    fn reading_mut(&mut self) -> Option<&mut Reading> {
+        self.text_view.open.as_mut()?.reading.as_mut()
+    }
+
+    fn ask_for_part(&mut self, part: usize, to: To) {
+        let readers = self.text_view.readers.clone();
+        let item = self.open_text().map(|o| o.item);
+        let now = self.now;
+        let Some(Open {
+            reading: Some(reading),
+            stays,
+            ..
+        }) = self.text_view.open.as_mut()
+        else {
+            return;
+        };
+        let Some(item) = item else { return };
+        let input = Input::of(&self.source, item).until(stays);
+        let (tell, answer) = std::sync::mpsc::channel();
+        let (shelf, off) = (Arc::clone(&reading.shelf), Arc::clone(&reading.off));
+        let place = input.place();
+        readers.run(place, Arc::clone(&off), move || {
+            _ = tell.send(shelf.read(&input, part, &off));
+        });
+        reading.asks = Some(Asks { answer, part, to });
+        self.effects.push(contract::CoreEffect::SetWake(Some(now)));
+    }
+
+    /// Takes what has come. Returns whether something is still on its way.
+    pub(super) fn tick_book(&mut self) -> bool {
+        let Some(reading) = self.reading_mut() else {
+            return false;
+        };
+        if reading.asks.is_none() && reading.pages.is_empty() && reading.trouble.is_none() {
+            self.ask_for_part(0, To::Top);
+            return true;
+        }
+        let asks = reading.asks.as_ref().map(|a| a.answer.try_recv());
+        match asks {
+            Some(Err(TryRecvError::Empty)) => return true,
+            Some(Err(TryRecvError::Disconnected)) => {
+                reading.asks = None;
+                reading.trouble = reading.pages.is_empty().then_some(Trouble::Damaged);
+                self.text_changed();
+            }
+            Some(Ok(came)) => self.book_came(came),
+            None => {}
+        }
+        // An empty part has asked for the one after it.
+        let asks = self.reading().is_some_and(|r| r.asks.is_some());
+        self.fetch_pictures() || asks
+    }
+
+    fn book_came(&mut self, came: Result<Came, Trouble>) {
+        let Some(reading) = self.reading_mut() else {
+            return;
+        };
+        let Some(asked) = reading.asks.take() else {
+            return;
+        };
+        let came = match came {
+            Ok(came) => came,
+            Err(why) => {
+                reading.trouble = Some(why);
+                self.text_changed();
+                return self.emit_panels_changed();
+            }
+        };
+        if let Some(book) = came.book {
+            reading.book = Some(Arc::new(book));
+        }
+        let parts = reading.book.as_ref().map_or(0, |b| b.parts.len());
+        // A part without a word or a picture in it is gone past, in the direction that somebody is going.
+        if came.pages.is_empty() {
+            let next = match asked.to {
+                To::End => asked.part.checked_sub(1),
+                _ => Some(asked.part + 1).filter(|n| *n < parts),
+            };
+            match next {
+                Some(next) => return self.ask_for_part(next, asked.to),
+                None if reading.pages.is_empty() => reading.trouble = Some(Trouble::Damaged),
+                None => {}
+            }
+            return self.text_changed();
+        }
+        let (page, begins) = match &asked.to {
+            To::Top => (0, Begins::Top),
+            To::End => (came.pages.len() - 1, Begins::End),
+            To::Name(name) => match came.places.get(name) {
+                Some((page, block)) => (*page, Begins::Block(*block)),
+                None => (0, Begins::Top),
+            },
+        };
+        let first = reading.pages.is_empty();
+        (reading.part, reading.pages, reading.places) = (came.part, came.pages, came.places);
+        // The first one begins where somebody was when they went away from the book.
+        self.show_book_page(page, if first { Begins::Own } else { begins });
+    }
+
+    fn show_book_page(&mut self, page: usize, begins: Begins) {
+        let readers = self.text_view.readers.clone();
+        let Some(open) = self.text_view.open.as_mut() else {
+            return;
+        };
+        let Some(reading) = open.reading.as_mut() else {
+            return;
+        };
+        let Some(now) = reading.pages.get(page).cloned() else {
+            return;
+        };
+        (reading.page, reading.begins) = (page, begins);
+        (reading.pictures, reading.wanted) = (HashMap::new(), Vec::new());
+        reading.fetching = None;
+        let text = Input::Made(Arc::new(words(&now).into_bytes()));
+        open.session = Session::new(text, readers);
+        (open.view, open.told, open.search) = (View::new(0), None, None);
+        (open.page, open.made) = (Some(now), true);
+        self.text_view.pages += 1;
+        self.text_view.page_selected = false;
+        self.text_view.moves.clear();
+        self.fit_text();
+        self.text_changed();
+        self.go_on_reading(false);
+        self.emit_panels_changed();
+    }
+
+    /// One picture after the other, as the host asks for them.
+    fn fetch_pictures(&mut self) -> bool {
+        let readers = self.text_view.readers.clone();
+        let source = Arc::clone(&self.source);
+        let Some(Open {
+            reading: Some(reading),
+            item,
+            ..
+        }) = self.text_view.open.as_mut()
+        else {
+            return false;
+        };
+        let mut changed = false;
+        if let Some(fetching) = &reading.fetching {
+            match fetching.try_recv() {
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => reading.fetching = None,
+                Ok((link, bytes)) => {
+                    let kept: usize = reading.pictures.values().flatten().map(|b| b.len()).sum();
+                    let fits = |b: &Vec<u8>| kept + b.len() <= MOST_IN_ALL;
+                    reading.wanted.retain(|w| *w != link);
+                    reading
+                        .pictures
+                        .insert(link, bytes.filter(fits).map(Arc::new));
+                    (reading.fetching, changed) = (None, true);
+                }
+            }
+        }
+        if let Some(link) = reading.wanted.first().cloned() {
+            let (tell, answer) = std::sync::mpsc::channel();
+            let shelf = Arc::clone(&reading.shelf);
+            let place = crate::readers::Place::of_item(&source, *item);
+            readers.run(place, Arc::clone(&reading.off), move || {
+                let bytes = shelf.picture(&link);
+                _ = tell.send((link, bytes));
+            });
+            reading.fetching = Some(answer);
+        }
+        let waits = reading.fetching.is_some();
+        if changed {
+            self.text_changed();
+        }
+        waits
+    }
+}
+
+#[cfg(test)]
+#[path = "book_tests.rs"]
+mod tests;

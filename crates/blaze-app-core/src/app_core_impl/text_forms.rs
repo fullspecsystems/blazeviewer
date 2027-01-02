@@ -378,8 +378,10 @@ impl AppCore {
     /// The same for a file whenever it's opened again in this folder, so that the host finds its place in it.
     pub fn text_page_key(&self) -> String {
         let open = self.open_text();
+        let place = self.book_place();
+        let place = place.map_or(String::new(), |(part, page)| format!(":{part}:{page}"));
         open.map_or(String::new(), |o| {
-            format!("{}:{}", self.content_gen, o.item)
+            format!("{}:{}{place}", self.content_gen, o.item)
         })
     }
 
@@ -416,6 +418,9 @@ impl AppCore {
 
     /// Somebody has clicked a link in the page. Returns where the host goes: out, or to a heading. A file opens here.
     pub fn follow_link(&mut self, link: &str) -> Leads {
+        if let Some(leads) = self.follow_in_book(link) {
+            return leads;
+        }
         let leads = markdown::leads(link);
         let Leads::File(to) = &leads else {
             return leads;
@@ -462,7 +467,10 @@ impl AppCore {
         }
         let Some(source) = self.text_shows_source() else {
             if self.text_presented() {
-                self.show_toast("This file only has its source");
+                self.show_toast(match self.reading() {
+                    Some(_) => "A book has no source to show",
+                    None => "This file only has its source",
+                });
             }
             return;
         };
@@ -649,6 +657,7 @@ impl AppCore {
     pub(super) fn text_waits_for_its_form(&self) -> bool {
         let making = self.open_text().and_then(|o| o.making.as_ref());
         making.is_some_and(|m| m.hides && self.now < m.since + SOON)
+            || self.book_is_coming()
             || self.text_waits_for_its_picture()
     }
 
