@@ -84,6 +84,7 @@ with any pre-release suffix carried only by the tag.
   until you do.
 - Windows and Linux: a sign typed with AltGr, as on German and French keyboards, no longer counts as the bare key beside a photo.
   AltGr+E, the euro, opened Export.
+- Windows and Linux: the loading circle at the top right is below the toolbar. Half of it was hidden there.
 - While a drive was busy, the folders beside the file browser could stay away until you pressed a key or moved the mouse.
 - Mac: after full screen with F, the window's title went away for a moment with every photo, and the toolbar jumped. It stays now.
 

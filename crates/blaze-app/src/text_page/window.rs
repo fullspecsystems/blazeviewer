@@ -134,7 +134,7 @@ impl App {
         );
         let at = point(x as f32, y as f32);
         let overlay = self.egui_overlay.as_ref().filter(|_| mouse);
-        let on = overlay.is_some_and(|o| o.is_over(sides::area(), x, y));
+        let on = overlay.map(|o| o.is_over(sides::area(), x, y));
         self.side_near.moved(at, photo, on, Instant::now());
     }
 
@@ -143,6 +143,13 @@ impl App {
         let all = self.core.text_sides();
         let text = self.core.text_presented();
         let over_a_picture = all.is_some_and(|sides| !sides::stays(&sides, text));
+        if let Some(overlay) = self.egui_overlay.as_ref().filter(|_| over_a_picture) {
+            let scale = f64::from(self.core.viewport.scale_factor.max(0.1));
+            (self.side_near).look(|at| {
+                let (x, y) = (f64::from(at.x) * scale, f64::from(at.y) * scale);
+                overlay.is_over(sides::area(), x, y)
+            });
+        }
         let near = self.side_near.is(now);
         let shown = all.filter(|_| !over_a_picture || near);
         let was = std::mem::replace(&mut self.sides_shown, shown);
