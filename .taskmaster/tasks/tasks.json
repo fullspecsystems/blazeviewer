@@ -3400,7 +3400,7 @@
             "status": "pending"
           }
         ],
-        "details": " **In 0.13** (the owner, 2027-01-01, in the evening)."
+        "details": " **In 0.13** (the owner, 2027-01-01, in the evening). **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page. Recommended: one row, \"Connect to Server…\" (\"Map Network Drive…\" on Windows), and the servers nearby in its sheet, not as a place of their own. A pinned share keeps its server and share until it's unpinned, never a user name. To be tried before it's promised: Linux, and a mapped Windows drive that's away."
       },
       {
         "id": 433,
@@ -3507,7 +3507,8 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " The privacy side, for the owner's decision: a drag can't know where it ends. Into a mail or a chat it would take along the `.xmp` and the Live Photo's video as well, without a word."
       },
       {
         "id": 445,
@@ -3590,7 +3591,8 @@
         "dependencies": [
           173
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": " **Mock-up by Rachula, 2027-01-01:** private link on the 0.13 page, with a table of 158 endings and their names (local). Recommended: an Open button named after the program, and none for what could start something. Word and Excel files with macros and Director's files (`docm`, `xlsm`, `dir`, `dcr`, `dxr`) belong in `STARTS`. Flash's `ZWS` gets no facts."
       },
       {
         "id": 453,
@@ -3714,6 +3716,16 @@
         "id": 464,
         "title": "ANSI art: draw the still picture for the room without the bars",
         "description": "The still picture of a piece is drawn for the whole window and shrunk into the room that the toolbar and panels leave. So its half tones are uneven, and differ from the played screen's, which is drawn for the room: 35% of the pixels, by 4 of 255 on average (Fabio, 2027-01-01). Drawing it for the room needs a new picture whenever a bar comes or goes.",
+        "details": "",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 465,
+        "title": "Ask about a text or code",
+        "description": "The owner, 2027-01-01: \"retaining the 'ask' button could be pretty neat for code\". Ask About Image is left out for texts today. The same limits as for a summary: only when somebody asks, the file's words kept apart from the question, and nothing on the disk. A long file needs an honest line that only its beginning was read. For code, what's on the screen or selected would often be the better part. A wish, and nothing that 0.13 waits for.",
         "details": "",
         "status": "pending",
         "priority": "low",
