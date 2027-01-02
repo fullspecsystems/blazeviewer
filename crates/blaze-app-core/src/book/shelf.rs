@@ -159,8 +159,11 @@ impl Shelf {
         let mut book = None;
         if shelf.is_none() {
             let file = open(input, off).ok_or(Trouble::Damaged)?;
-            let volume = open_book(file)?;
-            book = Some(volume.book().clone());
+            let mut volume = open_book(file)?;
+            book = Some(Book {
+                comic: super::comic::is_one(volume.as_mut()),
+                ..volume.book().clone()
+            });
             *shelf = Some(volume);
         }
         let volume = shelf.as_mut().ok_or(Trouble::Damaged)?;

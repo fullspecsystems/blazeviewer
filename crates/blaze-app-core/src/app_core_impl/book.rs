@@ -281,6 +281,13 @@ impl AppCore {
             .is_some_and(|r| r.pages.is_empty() && r.trouble.is_none())
     }
 
+    /// The book on the screen is a comic, and P goes into it as into an archive of pictures. One that's in an archive itself stays a book.
+    pub fn comic_openable(&self, item: usize) -> bool {
+        let here = self.open_text().filter(|o| o.item == item);
+        let book = here.and_then(|o| o.reading.as_ref()?.book.as_ref());
+        book.is_some_and(|b| b.comic) && self.source.path(item).is_some()
+    }
+
     /// Somebody goes on past the end of the page, or back past its beginning. Returns whether there's more of the book there.
     pub fn book_turn(&mut self, on: bool) -> bool {
         let Some(reading) = self.reading_mut() else {

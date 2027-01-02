@@ -4,7 +4,8 @@
 //! book that its store has locked is named as locked and never unlocked.
 
 #[cfg(test)]
-mod attack_tests;
+pub(crate) mod attack_tests;
+pub mod comic;
 pub mod cover;
 pub mod epub;
 pub mod fb2;
@@ -88,6 +89,8 @@ pub struct Book {
     pub contents: Vec<Line>,
     /// Its pages are laid out for one size of paper, as in a comic or a children's book.
     pub fixed: bool,
+    /// Nearly every page is one picture ([`comic::is_one`]).
+    pub comic: bool,
 }
 
 /// A line of the contents.

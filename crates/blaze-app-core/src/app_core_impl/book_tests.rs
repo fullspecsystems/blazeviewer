@@ -386,3 +386,78 @@ fn the_end_of_a_page_says_where_somebody_is() {
     // It isn't a part of the text, for whoever copies or looks for something.
     assert!(!b.texts().iter().any(|t| t.contains("2 of")));
 }
+
+/// A book with these pages: a colour for one that's a picture, and words for the others.
+fn made_of(pages: &[Result<[u8; 3], &str>]) -> Vec<u8> {
+    use crate::book::attack_tests::{epub, package};
+    let (mut files, mut items, mut spine) = (Vec::new(), String::new(), String::new());
+    for (n, page) in pages.iter().enumerate() {
+        // The names go the other way than the book.
+        let name = format!("p{:03}", 900 - n);
+        let html = match page {
+            Ok(colour) => {
+                let png = image::RgbImage::from_pixel(8, 12, image::Rgb(*colour));
+                let mut bytes = std::io::Cursor::new(Vec::new());
+                png.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+                files.push((format!("{name}.png"), bytes.into_inner()));
+                format!("<html><body><div><img src=\"{name}.png\" alt=\"Page {n}\"/></div></body></html>")
+            }
+            Err(words) => format!("<html><body><p>{words}</p></body></html>"),
+        };
+        files.push((format!("{name}.xhtml"), html.into_bytes()));
+        items += &format!("<item id=\"i{n}\" href=\"{name}.xhtml\"/>");
+        spine += &format!("<itemref idref=\"i{n}\"/>");
+    }
+    let all = package(&items, &format!("<spine>{spine}</spine>"));
+    let files: Vec<_> = files.iter().map(|(n, b)| (&**n, &**b)).collect();
+    epub("b.opf", &all, &files)
+}
+
+#[test]
+fn p_goes_into_a_comic_as_into_an_archive() {
+    use contract::CoreEffect::BeginArchiveOpen;
+    let words = "Somebody has written all of these words, and they're more than a dozen, so this is no picture";
+    let colours: Vec<[u8; 3]> = (0..6).map(|n| [40 * n, 0, 200]).collect();
+    let mut pages: Vec<_> = colours.iter().map(|c| Ok(*c)).collect();
+    pages.insert(1, Err(words));
+    let mut b = byte_files(&[("a.epub", &made_of(&pages)), ("b.txt", b"words")]);
+    b.settle();
+    assert!(b.core.comic_openable(0));
+    b.core.toggle_play_pause();
+    let path = b.folder().join("a.epub");
+    let opens =
+        |e: &contract::CoreEffect| matches!(e, BeginArchiveOpen { path: p, .. } if *p == path);
+    assert!(b.core.effects.iter().any(opens));
+    b.core.begin_archive_open(path.clone(), None);
+    let end = Instant::now() + Duration::from_secs(20);
+    while b.core.source.container().is_none() && Instant::now() < end {
+        b.core.poll_archive_load();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The pictures alone, in the book's order and not in that of their names.
+    let source = Arc::clone(&b.core.source);
+    assert_eq!((source.len(), source.name(0)), (6, "Page 1.png"));
+    for (n, colour) in colours.iter().enumerate() {
+        let page = crate::engine::decode_item(source.as_ref(), n, None, false).unwrap();
+        assert_eq!(page.pixels[..3], colour[..], "page {n}");
+    }
+    assert_eq!(b.core.archive_title().as_deref(), Some("a.epub"));
+}
+
+#[test]
+fn a_novel_with_a_cover_is_no_comic() {
+    let text = "It was a dark and stormy night, and somebody had to write a whole chapter about the weather";
+    let red = Ok([200, 0, 0]);
+    let novel = made_of(&[red, Err(text), Err(text), red, red, red]);
+    let short = made_of(&[red, red]);
+    for file in [novel, short] {
+        let mut b = byte_files(&[("a.epub", &file)]);
+        b.settle();
+        assert!(!b.core.comic_openable(0));
+        b.core.effects.clear();
+        b.core.toggle_play_pause();
+        let opens =
+            |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginArchiveOpen { .. });
+        assert!(!b.core.effects.iter().any(opens));
+    }
+}

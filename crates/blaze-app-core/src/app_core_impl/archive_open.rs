@@ -31,6 +31,8 @@ impl AppCore {
         use crate::archive_open::ArchiveOutcome;
 
         let pdf = crate::pdf::is_path(&path);
+        let name = path.file_name().and_then(|n| n.to_str());
+        let comic = name.is_some_and(crate::text_file::names::is_book);
         // A PDF inside an archive is read from the archive deck, never from `path`. This open
         // replaces any other still pending, and supersession below must not drop its own.
         let own = self.archive_pdf.take_if(|a| !a.entered && a.path == path);
@@ -63,7 +65,8 @@ impl AppCore {
         let will_autotry = password.is_none() && !cached.is_empty();
         crate::readers::look_for_new_shares();
         let here = crate::readers::Place::of(&path) == crate::readers::Place::Here;
-        if here && !pdf && !kind.background_open() && !will_autotry && password.is_none() {
+        if here && !pdf && !comic && !kind.background_open() && !will_autotry && password.is_none()
+        {
             let pw = password.as_ref().map(|p| p.expose().to_owned());
             let result =
                 crate::scan::load_archive(&path, kind, pw, &blaze_source::OpenProgress::new());
@@ -89,6 +92,8 @@ impl AppCore {
                 )
             } else if pdf {
                 crate::pdf::open(&worker_path, password.as_ref(), &cached, &worker_progress)
+            } else if comic {
+                crate::book::comic::open(&worker_path, &worker_progress)
             } else {
                 match password {
                     Some(pw) => (

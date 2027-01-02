@@ -44,7 +44,7 @@ with any pre-release suffix carried only by the tag.
 - **Ebooks (EPUB, MOBI, AZW and FictionBook).** A book opens as a page that you scroll through, with its headings, pictures, tables and links.
   Page Down goes on to the next part, and Page Up goes back. So do the arrows at the end of a part, where a line shows how far into the book
   you are. Its cover is its small picture, and Details shows the title, the author and the
-  language. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
+  language. Press P in a comic, and its pages open as pictures that you go through like those in a CBZ. Books that a store has locked don't open, and Blaze says so. Nothing in a book can run or reach the internet, and Blaze
   doesn't keep what you read.
 - **Pictures from old Macs (PICT).** .pict and .pct files open on Windows, Linux and the Mac: photos, scans, screenshots,
   pictures that hold a JPEG, PNG or TIFF, and drawings with their lines, shapes, patterns and text, as QuickDraw drew them.

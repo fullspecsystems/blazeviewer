@@ -52,7 +52,15 @@ impl AppCore {
         let song = self.item_is_audio(item);
         // A piece of scene art that P plays at a modem's speed (task #173).
         let piece = self.scene_art_plays();
-        if motion || video || song || model || burst || piece || self.pdf_openable(item) {
+        if motion
+            || video
+            || song
+            || model
+            || burst
+            || piece
+            || self.pdf_openable(item)
+            || self.comic_openable(item)
+        {
             self.anim_hint_shown_for = Some(item);
             // Both shells present the play hint natively (the winit egui overlay / the macOS
             // SwiftUI pill): flash-signal it (bump the seq); the shell renders + fades the pill
@@ -133,7 +141,10 @@ impl AppCore {
         // Open-Parent climb, and the RAM pre-flight, progress dialog and password
         // prompt all come along unchanged. `Alt+Up` climbs back out to the folder
         // of doors (`open_parent_cmd` anchors on the source's container).
-        if self.item_archive_kind(item).is_some() || self.pdf_openable(item) {
+        if self.item_archive_kind(item).is_some()
+            || self.pdf_openable(item)
+            || self.comic_openable(item)
+        {
             // The card may describe an archive that's gone: going in waits until it's about the one that's there.
             if self.archive_card_is_unconfirmed() {
                 return;
