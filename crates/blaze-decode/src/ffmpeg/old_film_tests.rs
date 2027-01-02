@@ -141,12 +141,15 @@ fn packed(name: &str, data: Vec<u8>) -> VideoInput {
 
 /// What comes until the film ends or fails.
 fn played(input: VideoInput) -> Vec<VideoProducerEvent> {
+    played_with(input, Default::default())
+}
+
+fn played_with(input: VideoInput, options: crate::VideoProducerOptions) -> Vec<VideoProducerEvent> {
     let ((events, all), (msgs, from_us)) = (channel(), channel());
     for _ in 0..40 {
         msgs.send(VideoProducerMsg::Credit).unwrap();
     }
     std::thread::spawn(move || {
-        let options = crate::VideoProducerOptions::default();
         let (id, first) = (VideoSessionId(1), SeekGeneration::FIRST);
         run_ff_video_producer(
             &input,
@@ -257,7 +260,7 @@ fn a_flash_film_with_h264_plays_and_every_picture_is_the_right_one() {
     // Copy Frame, in any order.
     for n in [15, 29, 2] {
         let at = std::time::Duration::from_millis(n * 1000 / 30 + 5);
-        let one = super::frame_at::ff_decode_frame_at(&input, at, &AtomicBool::new(false));
+        let one = super::frame_at::ff_decode_frame_at(&input, at, true, &AtomicBool::new(false));
         let grey = number(one.unwrap().pixels[0]);
         assert!((grey - n as f64).abs() < 0.5, "{n} is {grey}");
     }
@@ -462,7 +465,7 @@ fn single_pictures_of_an_interlaced_film_are_those_of_playback() {
         assert!(all.iter().any(|f| f.pixels == poster.pixels), "{name}");
         for (n, frame) in all.iter().enumerate() {
             let at = frame.pts + std::time::Duration::from_millis(2);
-            let copied = super::frame_at::ff_decode_frame_at(&input(), at, &no).unwrap();
+            let copied = super::frame_at::ff_decode_frame_at(&input(), at, true, &no).unwrap();
             let off = |f: &crate::VideoFrame| -> u64 {
                 let pairs = f.pixels.iter().zip(&copied.pixels);
                 pairs.map(|(a, b)| u64::from(a.abs_diff(*b))).sum()
@@ -473,6 +476,31 @@ fn single_pictures_of_an_interlaced_film_are_those_of_playback() {
             if name != "fields-bff.avi" || n / 2 != 6 {
                 assert_eq!(off(frame), 0, "{name}, {n}");
             }
+        }
+    }
+}
+
+/// A copy is what somebody looks at. With deinterlacing off, both moments are on screen in each picture, and so they are in the copy.
+#[test]
+fn a_copied_frame_has_its_combs_when_playback_has_them() {
+    let no = AtomicBool::new(false);
+    for name in ["fields.mpg", "fields-bff.avi"] {
+        let input = || packed(name, fixture(name));
+        let options = crate::VideoProducerOptions {
+            deinterlace: false,
+            ..Default::default()
+        };
+        let all = played_with(input(), options);
+        let all = all.iter().filter_map(|event| match event {
+            VideoProducerEvent::Frame(frame) => Some(frame),
+            _ => None,
+        });
+        let all: Vec<_> = all.collect();
+        assert_eq!(all.len(), 12);
+        for (n, frame) in all.iter().enumerate() {
+            let at = frame.pts + std::time::Duration::from_millis(2);
+            let copied = super::frame_at::ff_decode_frame_at(&input(), at, false, &no).unwrap();
+            assert!(copied.pixels == frame.pixels, "{name}, {n}");
         }
     }
 }
@@ -489,7 +517,7 @@ fn an_mpeg_film_goes_where_the_time_line_says() {
         assert!(off.abs() <= 17, "{ms} ms: {off} ms off");
         let at = std::time::Duration::from_millis(ms);
         let no = AtomicBool::new(false);
-        let copied = super::frame_at::ff_decode_frame_at(&input(), at, &no);
+        let copied = super::frame_at::ff_decode_frame_at(&input(), at, true, &no);
         let copied = copied.unwrap_or_else(|e| panic!("{ms} ms: {e}"));
         assert_eq!((copied.width, copied.height), (frame.width, frame.height));
     }

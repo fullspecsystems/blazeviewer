@@ -28,18 +28,21 @@ use crate::{DecodeError, DecodedImage, PixelFormat};
 const PACKETS_TO_THE_FIRST: usize = 512;
 
 /// Decode the frame shown at `at` on `input`'s playback timeline, at full resolution.
+/// `deinterlace`: as it's played, because a copy is what somebody looks at.
 /// Read-only, RAM-only; honours `cancel` inside blocking libav work.
 pub fn ff_decode_frame_at(
     input: &VideoInput,
     at: Duration,
+    deinterlace: bool,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
-    frame_at_inner(input, at, cancel).map_err(DecodeError::Corrupt)
+    frame_at_inner(input, at, deinterlace, cancel).map_err(DecodeError::Corrupt)
 }
 
 fn frame_at_inner(
     input: &VideoInput,
     at: Duration,
+    deinterlace: bool,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, String> {
     let mut opened = FfInput::open(input, Some(cancel))?;
@@ -144,7 +147,7 @@ fn frame_at_inner(
                 }
                 late = time > bar;
                 before = std::mem::replace(&mut winner, this);
-                if late && !decoded.is_interlaced() {
+                if late && !(deinterlace && decoded.is_interlaced()) {
                     break 'decode;
                 }
             }
@@ -177,7 +180,7 @@ fn frame_at_inner(
         Ok::<_, String>((time.saturating_mul(2), moved.unwrap_or(raw)))
     };
     let (time, frame) = in_memory((time, raw))?;
-    let single = if frame.is_interlaced() {
+    let single = if deinterlace && frame.is_interlaced() {
         let before = before.and_then(|p| in_memory(p).ok());
         let after = after.and_then(|p| in_memory(p).ok());
         let known = before.iter().map(|(time, p)| (*time, p));
@@ -271,7 +274,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         for k in [0u32, 1, 7, 15, 29] {
             let at = Duration::from_secs_f64(k as f64 / 30.0);
-            let img = ff_decode_frame_at(&input, at, &cancel).unwrap();
+            let img = ff_decode_frame_at(&input, at, true, &cancel).unwrap();
             let want = 16.0 + 8.0 * k as f32;
             let got = luma(&img);
             assert!(
@@ -281,10 +284,15 @@ mod tests {
             assert_eq!((img.width, img.height), (64, 48), "full resolution");
         }
         // Between frames, the earlier one is on screen; past the end, the last frame.
-        let mid =
-            ff_decode_frame_at(&input, Duration::from_millis(7 * 1000 / 30 + 20), &cancel).unwrap();
+        let mid = ff_decode_frame_at(
+            &input,
+            Duration::from_millis(7 * 1000 / 30 + 20),
+            true,
+            &cancel,
+        )
+        .unwrap();
         assert!((luma(&mid) - (16.0 + 56.0)).abs() < 4.0, "{}", luma(&mid));
-        let end = ff_decode_frame_at(&input, Duration::from_secs(60), &cancel).unwrap();
+        let end = ff_decode_frame_at(&input, Duration::from_secs(60), true, &cancel).unwrap();
         assert!(
             (luma(&end) - (16.0 + 8.0 * 29.0)).abs() < 4.0,
             "{}",
@@ -300,6 +308,7 @@ mod tests {
         let img = ff_decode_frame_at(
             &VideoInput::Path(card),
             Duration::from_millis(40),
+            true,
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -324,7 +333,8 @@ mod tests {
         for frac in [0.0, 0.25, 0.5, 0.75, 0.99] {
             let dur = 3.0 * frac; // seconds; clamped to the clip by the decoder
             let t = std::time::Instant::now();
-            let img = ff_decode_frame_at(&input, Duration::from_secs_f64(dur), &cancel).unwrap();
+            let img =
+                ff_decode_frame_at(&input, Duration::from_secs_f64(dur), true, &cancel).unwrap();
             println!(
                 "at {dur:.2}s: {}x{} {:?} in {:.0} ms",
                 img.width,

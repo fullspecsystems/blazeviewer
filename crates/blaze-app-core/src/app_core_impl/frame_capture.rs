@@ -103,14 +103,14 @@ impl AppCore {
                 .source
                 .page(item)
                 .map_or(FrameSource::Still, FrameSource::Page),
-            FramePos::Video(at) => FrameSource::Video {
-                input: self
-                    .video
-                    .as_ref()
-                    .and_then(|v| v.as_session())
-                    .and_then(|s| s.media.get().cloned()),
-                at,
-            },
+            FramePos::Video(at) => {
+                let session = self.video.as_ref().and_then(|v| v.as_session());
+                FrameSource::Video {
+                    input: session.and_then(|s| s.media.get().cloned()),
+                    at,
+                    deinterlace: session.map_or(self.settings.deinterlace, |s| s.deinterlace),
+                }
+            }
             FramePos::Live(at) => {
                 let shown = Box::new(self.shown_animation_frame());
                 match self.live_motion_path(item) {
@@ -646,6 +646,21 @@ mod tests {
         px.map(|p| p[0] as f32).sum::<f32>() / n
     }
 
+    /// A change in Settings is for the next film. Until then a copy is as the picture on screen, with its combs or without.
+    #[test]
+    fn a_copied_frame_is_deinterlaced_if_its_film_is() {
+        let mut core = test_core();
+        let _io = crate::app_core_impl::video::tests::play_a_session(&mut core);
+        for plays in [true, false] {
+            core.session_mut().unwrap().deinterlace = plays;
+            core.settings.deinterlace = !plays;
+            let copied = core.frame_target(0);
+            assert!(
+                matches!(copied, FrameSource::Video { deinterlace, .. } if deinterlace == plays)
+            );
+        }
+    }
+
     #[test]
     fn the_frozen_frame_follows_the_player() {
         let at = Duration::from_millis(1234);
@@ -653,6 +668,7 @@ mod tests {
         assert_eq!(core.frame_key(0), FrameKey::Video { millis: 1234 });
         assert!(!core.frame_is_moving(0));
         assert!(matches!(core.frame_target(0), FrameSource::Video { at: a, .. } if a == at));
+
         // Playing: still a frame (the one at the keypress), but a moving one.
         let core = video_core(S::Playing, at);
         assert!(core.frame_is_moving(0));

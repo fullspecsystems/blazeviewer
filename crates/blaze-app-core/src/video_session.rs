@@ -210,6 +210,8 @@ pub struct ActiveVideo {
     /// `Opened`, so the audio start below always finds it). The audio player opens
     /// the same `Arc`-shared bytes: one resident copy per playing clip.
     pub media: std::sync::Arc<std::sync::OnceLock<crate::video::VideoInput>>,
+    /// As its producer was told to, for a copied frame. A change in Settings is for the next film.
+    pub deinterlace: bool,
     /// The shell audio player was paused for an in-flight seek run (plan 1D):
     /// set once per run at the first seek intent; cleared by the audio commit.
     /// While set, session `Playing` promotions do NOT resume audio — the commit
@@ -336,6 +338,7 @@ impl ActiveVideo {
             item,
             audio_started: false,
             media: std::sync::Arc::new(std::sync::OnceLock::new()),
+            deinterlace: true,
             scrub_audio_paused: false,
             pending_audio_commit: None,
             last_seek_intent: None,

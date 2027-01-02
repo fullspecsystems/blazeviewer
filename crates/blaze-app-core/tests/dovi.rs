@@ -67,7 +67,7 @@ fn mapped_playback_and_seek() {
         compare_reference(&out)
     }
     if !dual {
-        let poster = ff_decode_frame_at(&input, Duration::ZERO, &stop).unwrap();
+        let poster = ff_decode_frame_at(&input, Duration::ZERO, true, &stop).unwrap();
         assert_eq!(poster.format, PixelFormat::Rgba16F);
         let mut errors = Vec::new();
         for (gpu, rgb) in out
