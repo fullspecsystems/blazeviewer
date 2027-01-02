@@ -803,6 +803,43 @@ import XCTest
         XCTAssertEqual(board.string(forType: .string)?.contains("\u{FFFC}"), false)
     }
 
+    /// An arrow that's held glides at one speed, and a short press goes as far as it did with the jump.
+    func testThePageGlidesWithTheArrows() throws {
+        let page = try book("everything", size: NSSize(width: 900, height: 300))
+        let window = NSWindow(contentRect: page.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = page
+        let top = { page.text.enclosingScrollView!.contentView.bounds.minY }
+        let line = (CGFloat(core.text_take().font_size) * 1.15).rounded() * 1.5
+        let wait = { (most: TimeInterval, done: () -> Bool) in
+            let end = Date(timeIntervalSinceNow: most)
+            // No screen shows this window, so nothing asks for its pictures.
+            while !done(), Date() < end {
+                Thread.sleep(forTimeInterval: 0.005)
+                page.glides()
+            }
+        }
+        XCTAssertEqual(top(), 0)
+        core.key_down("Down", false, false, false, false, false)
+        page.follow()
+        XCTAssertGreaterThan(top(), 0, "it moves with the press and not after it")
+        core.key_up("Down")
+        wait(5) { page.glide == nil }
+        XCTAssertNil(page.glide)
+        XCTAssertEqual(top(), 3 * line, accuracy: 1)
+        // Repeats of the system add nothing, and the page stops with the key.
+        core.key_down("Up", false, false, false, false, false)
+        page.follow()
+        for _ in 0..<5 { core.key_down("Up", false, false, false, false, true) }
+        wait(5) { top() == 0 }
+        XCTAssertEqual(top(), 0, "the top of the page is the end")
+        XCTAssertNotNil(page.glide, "the key is still down")
+        core.key_up("Up")
+        wait(5) { page.glide == nil }
+        XCTAssertNil(page.glide)
+        window.contentView = nil
+    }
+
     func testTheLineBetweenTheArrows() {
         let line = CGRect(x: 62, y: 36, width: 396, height: 4)
         let of = { (part: Int, parts: Int) in BookWays.places(.init(title: "", part: part, parts: parts, back: true, next: true), line) }

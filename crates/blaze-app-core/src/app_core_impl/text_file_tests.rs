@@ -638,7 +638,7 @@ fn a_huge_line_can_be_read_in_a_tall_window() {
 fn control_goes_to_the_ends_and_back_to_the_usual_size() {
     let mut b = files(&[("a.log", &numbered(900))]);
     let press = |b: &mut Bench, key| {
-        let seen = b.core.text_key(key, Modifiers::CTRL);
+        let seen = b.core.text_key(key, Modifiers::CTRL, false);
         b.settle();
         seen
     };

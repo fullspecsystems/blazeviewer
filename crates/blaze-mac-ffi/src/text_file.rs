@@ -308,6 +308,14 @@ impl AppCoreHandle {
             .collect()
     }
 
+    pub(crate) fn page_glides(&self) -> bool {
+        self.core.page_glides()
+    }
+
+    pub(crate) fn page_glide(&mut self) -> f32 {
+        self.core.page_glide(std::time::Instant::now())
+    }
+
     pub(crate) fn text_page_selected(&mut self, something: bool) {
         self.core.page_selected(something);
     }

@@ -1,6 +1,7 @@
 use super::super::text_file::tests::files;
 use super::*;
 use crate::action::Action;
+use crate::contract::CoreEvent;
 
 const SMALL: &str = r#"{"b":1,"a":[2.50]}"#;
 
@@ -73,14 +74,30 @@ fn markdown_opens_as_a_page() {
     assert_eq!(b.core.text_shows_source(), Some(false));
     // The keys are for the host, and no folder changes.
     b.key(BlazeKey::PageDown);
+    assert_eq!(b.core.take_page_moves(), [PageMove::Pages(1)]);
+    // An arrow moves it for as long as it's down, and the host asks how far.
     b.key(BlazeKey::ArrowUp);
-    assert_eq!(
-        b.core.take_page_moves(),
-        [PageMove::Pages(1), PageMove::Lines(-1)]
-    );
+    assert!(b.core.page_glides() && b.core.take_page_moves().is_empty());
+    assert!(b.core.page_glide(Instant::now()) < 0.0);
+    b.core.handle(CoreEvent::KeyUp {
+        key: BlazeKey::ArrowUp,
+    });
+    let later = |n: u64| Instant::now() + std::time::Duration::from_millis(20 * n);
+    let rest: f32 = (1..30).map(|n| b.core.page_glide(later(n))).sum();
+    assert!(rest < -2.0 && !b.core.page_glides(), "{rest}");
+    // Somebody who wants less motion has the jump.
+    b.core.set_reduce_motion(true);
+    b.key(BlazeKey::ArrowUp);
+    assert_eq!(b.core.take_page_moves(), [PageMove::Lines(-1)]);
+    b.core.set_reduce_motion(false);
+    b.key(BlazeKey::ArrowDown);
+    b.core.handle(CoreEvent::FocusLost);
+    assert!(!b.core.page_glides());
+    b.key(BlazeKey::ArrowDown);
     b.core.dispatch_action(Action::ShowSource);
     b.settle();
     assert!(b.core.text_page().is_none());
+    assert!(!b.core.page_glides(), "its source stands still");
     assert_eq!(b.texts(), ["# One", "", "two"]);
     // The next one shows its source as well, until somebody wants a page again.
     b.core.mark_resolved(1);

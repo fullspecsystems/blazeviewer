@@ -68,6 +68,8 @@ struct MarkdownPage: NSViewRepresentable {
     private var round = 0
     /// The arrows at the end of a book's page, and the letter whose room they have.
     private(set) var ways: BookWays?
+    private(set) var glide: CADisplayLink?
+    private var glideRest: CGFloat = 0
     private var waysAt: Int?
     /// The page isn't on the screen.
     private var away = false
@@ -219,6 +221,11 @@ struct MarkdownPage: NSViewRepresentable {
             loadNext()
         }
         setTheRest()
+        if glide == nil, core.page_glides() {
+            glide = displayLink(target: self, selector: #selector(glides))
+            glide?.add(to: .main, forMode: .common)
+            glides()
+        }
         let moves = core.text_page_moves()
         for i in stride(from: 0, to: moves.count - 1, by: 2) { move(moves[i], CGFloat(moves[i + 1])) }
     }
@@ -260,6 +267,20 @@ struct MarkdownPage: NSViewRepresentable {
     }
 
     // MARK: Moving
+
+    /// The next picture while an arrow key is down. On whole pixels, or the letters would be soft, and what's left goes to the one after it.
+    @objc func glides() {
+        let core = source.core
+        let pixel = 1 / (window?.backingScaleFactor ?? 2)
+        glideRest += CGFloat(core.page_glide()) * (look?.size ?? 15) * 1.5
+        let now = (glideRest / pixel).rounded(.towardZero) * pixel
+        if now != 0 { scroll(by: now) }
+        glideRest -= now
+        if away || !core.page_glides() {
+            glide?.invalidate()
+            (glide, glideRest) = (nil, 0)
+        }
+    }
 
     private func move(_ kind: Int32, _ n: CGFloat) {
         let line = (look?.size ?? 15) * 1.5

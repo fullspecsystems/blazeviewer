@@ -67,6 +67,7 @@ pub struct TextViewing {
     /// A drawing that nobody had seen when it changed its side.
     pub(super) turning: Option<usize>,
     pub(super) moves: Vec<super::text_forms::PageMove>,
+    pub(super) glide: super::page_glide::PageGlide,
     /// How many pages were made.
     pub(super) pages: u64,
     pub(super) page_selected: bool,
@@ -614,7 +615,12 @@ impl AppCore {
 
     /// The keys that move through a text. Up, Down and Page Up and Down would pan a photo or change the folder, and Home and End go to
     /// the first and last photo.
-    pub(super) fn text_key(&mut self, key: BlazeKey, mods: contract::Modifiers) -> bool {
+    pub(super) fn text_key(
+        &mut self,
+        key: BlazeKey,
+        mods: contract::Modifiers,
+        repeat: bool,
+    ) -> bool {
         // Ctrl with Home and End is what most programs have for the ends of a text. Home and End alone do the same here.
         let ends = matches!(key, BlazeKey::Home | BlazeKey::End);
         let plain = mods == contract::Modifiers::NONE || ends && mods == contract::Modifiers::CTRL;
@@ -623,14 +629,17 @@ impl AppCore {
         }
         if self.text_page().is_some() {
             let to = match key {
-                BlazeKey::ArrowUp => PageMove::Lines(-1),
-                BlazeKey::ArrowDown => PageMove::Lines(1),
+                BlazeKey::ArrowUp | BlazeKey::ArrowDown => {
+                    self.glide_press(key, key == BlazeKey::ArrowDown, repeat);
+                    return true;
+                }
                 BlazeKey::PageUp => PageMove::Pages(-1),
                 BlazeKey::PageDown => PageMove::Pages(1),
                 BlazeKey::Home => PageMove::Top,
                 BlazeKey::End => PageMove::End,
                 _ => return false,
             };
+            self.glide_stop();
             self.move_page(to);
             return true;
         }

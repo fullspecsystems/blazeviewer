@@ -79,6 +79,7 @@ mod module_notes;
 mod nav;
 mod open;
 mod opening;
+mod page_glide;
 mod panels;
 mod parked;
 mod pdf;
@@ -1076,7 +1077,7 @@ impl AppCore {
                         && (self.esc_stops_renaming() || self.esc_stops_files()) => {}
                     // While Browse has the keys, nothing meant for a row there reaches the photo.
                     _ if self.browse_key(key, mods, repeat) => {}
-                    _ if self.text_key(key, mods) => {}
+                    _ if self.text_key(key, mods, repeat) => {}
                     _ if self.pdf_page_key(key, mods, repeat) => {}
                     // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick, Enter =
                     // Export…) comes first.
@@ -1107,6 +1108,7 @@ impl AppCore {
             }
             CoreEvent::KeyUp { key } => {
                 self.held.remove(&key);
+                self.glide_release(key);
                 // A held `Y` in Export mode peeks; its release flicks back.
                 self.export_flick_up(key);
             }
@@ -1119,6 +1121,7 @@ impl AppCore {
             CoreEvent::FocusLost => {
                 self.captions.look_again(); // somebody may edit it in another program
                 self.held.clear();
+                self.glide_stop();
                 self.export_flick_release_all();
                 self.pointer_nav = None; // mouse-up normally ends it; this is the safety net
                 self.end_hold();

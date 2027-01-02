@@ -8689,6 +8689,9 @@ mod ffi {
         fn text_page_json(&self) -> String;
         // What the keys want, two numbers for each: 0 lines, 1 pages, 2 the top, 3 the end, 4 select all, 5 copy.
         fn text_page_moves(&mut self) -> Vec<i32>;
+        // An arrow key is down, or its way isn't done: how many lines down the page goes for its next picture.
+        fn page_glides(&self) -> bool;
+        fn page_glide(&mut self) -> f32;
         fn text_page_selected(&mut self, something: bool);
         // Where the host goes: "#heading", an address, or "" for nowhere.
         fn text_follow_link(&mut self, link: &str) -> String;

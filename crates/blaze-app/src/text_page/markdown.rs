@@ -262,6 +262,14 @@ impl Markdown {
         }
     }
 
+    /// An arrow key is down, or its way isn't done.
+    pub fn glide(&mut self, core: &mut AppCore, font: &mut Opened, now: Instant) {
+        let lines = core.page_glide(now);
+        if let Some(look) = self.look.filter(|_| lines != 0.0) {
+            self.by(font, lines * look.size * 1.5);
+        }
+    }
+
     fn go_to_the_end(&mut self, font: &mut Opened) {
         self.with(font, |roll, set, view| roll.end(view, set));
         self.moved_on(font);
