@@ -22,6 +22,8 @@ blaze-mesh = { path = "../crates/blaze-mesh" }
 blaze-ansi = { path = "../crates/blaze-ansi" }
 # Apple PICT (task #457).
 blaze-pict = { path = "../crates/blaze-pict" }
+# StuffIt archives (task #423).
+blaze-sit = { path = "../crates/blaze-sit" }
 blaze-tags = { path = "../crates/blaze-tags" }
 # Blaze's fork of pdftext (task #182), fuzzed directly: it is platform-independent.
 pdftext = { path = "../crates/blaze-decode/vendor/pdftext" }
@@ -158,6 +160,13 @@ bench = false
 [[bin]]
 name = "pict"
 path = "fuzz_targets/pict.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sit"
+path = "fuzz_targets/sit.rs"
 test = false
 doc = false
 bench = false

@@ -252,6 +252,7 @@ dependencies = [
  "blaze-mesh",
  "blaze-pattern",
  "blaze-pict",
+ "blaze-sit",
  "blaze-source",
  "blaze-tags",
  "libfuzzer-sys",
@@ -295,6 +296,10 @@ name = "blaze-modules"
 version = "0.1.0"
 
 [[package]]
+name = "blaze-oldmac"
+version = "0.1.0"
+
+[[package]]
 name = "blaze-pattern"
 version = "0.1.0"
 dependencies = [
@@ -305,6 +310,13 @@ dependencies = [
 [[package]]
 name = "blaze-pict"
 version = "0.1.0"
+
+[[package]]
+name = "blaze-sit"
+version = "0.1.0"
+dependencies = [
+ "blaze-oldmac",
+]
 
 [[package]]
 name = "blaze-source"

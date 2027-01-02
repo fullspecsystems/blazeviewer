@@ -1,0 +1,9 @@
+[package]
+name = "blaze-oldmac"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "What the classic Mac OS knew about a file that today's systems don't: names in Mac Roman, the four letters of its type, and dates counted from 1904. For Blaze Viewer's readers of old Mac formats (StuffIt, task #423, and whatever comes after it). Pure: no I/O, no unsafe code, no dependencies."
+
+[dependencies]
