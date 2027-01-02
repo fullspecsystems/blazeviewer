@@ -162,19 +162,19 @@ mod tests {
         }
     }
 
-    /// A drawing of lines and text, which isn't drawn yet, says so. It's never a white page.
+    /// A picture of nothing but text, which isn't drawn yet, says so. It's never a white page.
     #[test]
     fn a_pict_that_cant_be_drawn_says_what_it_is() {
         let mut file = vec![0u8; 512];
         file.extend([0, 0, 0, 0, 0, 0, 0, 10, 0, 10, 0x11, 0x01]);
-        file.extend([0x20, 0, 0, 0, 0, 0, 5, 0, 5, 0xFF]);
-        let err = decode_named_bytes("map.pict", &file, None, false).unwrap_err();
+        file.extend([0x28, 0, 0, 0, 0, 2, b'h', b'i', 0xFF]);
+        let err = decode_named_bytes("note.pict", &file, None, false).unwrap_err();
         let DecodeError::NothingToShow(why) = err else {
             panic!("{err:?}")
         };
         assert_eq!(
             why,
-            "A PICT picture with only drawing commands, which Blaze doesn't draw yet."
+            "A PICT picture with only text, which Blaze doesn't draw yet."
         );
         // And something that only has the name is no picture of ours.
         let not = decode_named_bytes("notes.pict", b"just some text", None, false);

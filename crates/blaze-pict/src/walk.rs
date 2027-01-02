@@ -4,7 +4,9 @@
 //! read as something else. Apple's table gives a length for every number a command can have, also for those it never used.
 
 use crate::bits::{unpack_bytes, unpack_words, Pixels};
-use crate::canvas::{Area, Canvas, Ink, Rect};
+use crate::canvas::{knows_mode, Area, At, Canvas, Ink, Masks, Paint, Pattern, Rect};
+use crate::draw::{self, Shape};
+use crate::region::{self, Region};
 use crate::{Decoded, Embedded, Error, Limits, Notes, Picture};
 
 /// The most a picture is drawn larger than its frame says, for bitmaps that have more pixels than the frame has points. A scan of
@@ -48,13 +50,16 @@ impl<'a> Cursor<'a> {
             right: side()?,
         })
     }
-    /// A region: its size, the rectangle around it, and the rows of its shape, which are stepped over. `true` when it's only
-    /// the rectangle.
-    fn region(&mut self) -> Option<(Rect, bool)> {
+    /// A point, which is stored with its row first: across, then down.
+    fn point(&mut self) -> Option<(i32, i32)> {
+        let (v, h) = (self.i16()?, self.i16()?);
+        Some((h.into(), v.into()))
+    }
+    /// A region: its size, the rectangle around it, and the rows of its shape. There are none when it's only the rectangle.
+    fn region(&mut self) -> Option<(Rect, &'a [u8])> {
         let size = self.u16()? as usize;
         let around = self.rect()?;
-        self.skip(size.checked_sub(10)?)?;
-        Some((around, size == 10))
+        Some((around, self.take(size.checked_sub(10)?)?))
     }
 }
 
@@ -140,11 +145,11 @@ pub fn read(
     // in it, whatever size its frame says.
     let mut look = Walk::new(limits, &start, 1.0, None, decode);
     look.run(bytes, &start);
-    if look.notes.bitmaps == 0 && !look.hopeful {
+    if look.notes.bitmaps == 0 && look.notes.drawn_shapes == 0 && !look.hopeful {
         return Err(Error::NothingDrawn(named(look.notes)));
     }
     // A picture of nothing but bitmaps is as large as they are. With lines or text in it, it's never smaller than its frame.
-    let only_pictures = look.notes.shapes == 0 && look.notes.texts == 0;
+    let only_pictures = look.notes.drawn_shapes == 0 && look.notes.texts == 0;
     let least = if only_pictures { 0.0 } else { 1.0 };
     let mut scale = match look.detail > 0.0 {
         true => look.detail.clamp(least, MOST_DETAIL),
@@ -169,7 +174,7 @@ pub fn read(
     draw.run(bytes, &start);
     let notes = named(draw.notes);
     let canvas = draw.canvas.take().ok_or(Error::NotPict)?;
-    if notes.bitmaps == 0 && notes.embedded == 0 {
+    if notes.bitmaps == 0 && notes.embedded == 0 && notes.drawn_shapes == 0 {
         return Err(Error::NothingDrawn(notes));
     }
     Ok(Picture {
@@ -203,8 +208,173 @@ struct Walk<'l, 'd> {
     /// An embedded picture was just drawn, and what follows is what a Mac without QuickTime drew in its place: a note that
     /// QuickTime is needed, or a coarse bitmap. It's left out until the picture sets its clip again or brings the next one.
     stand_in: bool,
+    /// The pen, the patterns and the colours, as the commands so far have left them.
+    port: Port,
+    /// The clip, when it's another shape than its rectangle. In the frame's coordinates.
+    clip_rgn: Option<Region>,
     row: Vec<u8>,
     colours: Vec<[u8; 3]>,
+}
+
+/// What QuickDraw keeps between one command and the next.
+struct Port {
+    /// Where the pen is: across and down.
+    pen: (i32, i32),
+    /// Its width and height. A pen of no size draws nothing.
+    pen_size: (i32, i32),
+    pen_mode: u16,
+    pen_pattern: Pattern,
+    fill_pattern: Pattern,
+    back_pattern: Pattern,
+    front: [u8; 3],
+    back: [u8; 3],
+    weight: [u8; 3],
+    highlight: [u8; 3],
+    /// The oval that rounds a rounded rectangle's corners: width and height.
+    corner: (i32, i32),
+    /// The last of each kind of shape, for the commands that say "the same again".
+    rect: Rect,
+    round: Rect,
+    oval: Rect,
+    arc: Rect,
+    polygon: Vec<(i32, i32)>,
+    region: Option<Region>,
+}
+
+impl Default for Port {
+    fn default() -> Self {
+        Port {
+            pen: (0, 0),
+            pen_size: (1, 1),
+            pen_mode: 8,
+            pen_pattern: Pattern::BLACK,
+            fill_pattern: Pattern::BLACK,
+            back_pattern: Pattern::WHITE,
+            front: [0; 3],
+            back: [255; 3],
+            weight: [128; 3],
+            highlight: [181, 213, 255],
+            corner: (0, 0),
+            rect: Rect::default(),
+            round: Rect::default(),
+            oval: Rect::default(),
+            arc: Rect::default(),
+            polygon: Vec::new(),
+            region: None,
+        }
+    }
+}
+
+impl Port {
+    /// What a command paints with. Those that draw an outline or paint use the pen's pattern and its way of drawing, erasing
+    /// uses the pattern behind, filling its own, and inverting turns over what's there.
+    fn paint(&self, verb: u16) -> Paint<'_> {
+        let (pattern, mode) = match verb {
+            2 => (&self.back_pattern, 8),
+            4 => (&self.fill_pattern, 8),
+            _ => (&self.pen_pattern, self.pen_mode),
+        };
+        Paint {
+            pattern,
+            mode,
+            front: self.front,
+            back: self.back,
+            weight: self.weight,
+            highlight: self.highlight,
+            invert: verb == 3,
+        }
+    }
+}
+
+/// The eight colours of the first QuickDraw, by their old numbers.
+fn old_colour(number: u32) -> [u8; 3] {
+    match number {
+        30 => [255, 255, 255],
+        205 => [221, 8, 6],
+        341 => [0, 128, 17],
+        409 => [0, 0, 212],
+        273 => [2, 171, 234],
+        137 => [242, 8, 132],
+        69 => [252, 243, 5],
+        _ => [0, 0, 0],
+    }
+}
+
+/// Where spans go: the canvas, and what cuts them off.
+struct Brush<'a> {
+    canvas: &'a mut Canvas,
+    at: At,
+    origin: (i32, i32),
+    /// What can show, in the frame's coordinates, and the same as the file's commands count.
+    shown: Rect,
+    seen: Rect,
+    clip: Option<&'a Region>,
+    steps: &'a mut u64,
+    /// Something was painted.
+    painted: bool,
+}
+
+impl Brush<'_> {
+    /// A span in the coordinates the file's commands use.
+    fn span(&mut self, paint: &Paint, y: i32, x0: i32, x1: i32) -> Option<()> {
+        // Every span costs something, also one that turns out not to show.
+        self.charge(1)?;
+        let y = y.saturating_sub(self.origin.1);
+        let x0 = x0.saturating_sub(self.origin.0).max(self.shown.left);
+        let x1 = x1.saturating_sub(self.origin.0).min(self.shown.right);
+        if y < self.shown.top || y >= self.shown.bottom || x1 <= x0 {
+            return Some(());
+        }
+        match self.clip {
+            None => self.canvas.paint(y, x0, x1, &self.at, paint).ok()?,
+            Some(clip) => {
+                for pair in clip.spans(y).chunks_exact(2) {
+                    let (a, b) = (pair[0].max(x0), pair[1].min(x1));
+                    if b > a {
+                        *self.steps = self.steps.checked_sub(1)?;
+                        self.canvas.paint(y, a, b, &self.at, paint).ok()?;
+                    }
+                }
+            }
+        }
+        self.painted = true;
+        Some(())
+    }
+
+    /// Counts work that paints nothing: rows gone through, bands looked at. `None` when the file has asked for too much.
+    fn charge(&mut self, work: u64) -> Option<()> {
+        *self.steps = self.steps.checked_sub(work)?;
+        Some(())
+    }
+
+    /// The rows of a box that can show: what going through them costs.
+    fn rows_of(&self, r: &Rect) -> u64 {
+        (i64::from(r.bottom.min(self.seen.bottom)) - i64::from(r.top.max(self.seen.top))).max(0)
+            as u64
+    }
+
+    /// A line with the pen. It's gone through by its rows and columns that can show, also where nothing of it does.
+    fn line(
+        &mut self,
+        paint: &Paint,
+        from: (i32, i32),
+        to: (i32, i32),
+        pen: (i32, i32),
+    ) -> Option<()> {
+        let reach = Rect {
+            top: from.1.min(to.1).saturating_sub(pen.1.max(0)),
+            left: from.0.min(to.0).saturating_sub(pen.0.max(0)),
+            bottom: from.1.max(to.1).saturating_add(1),
+            right: from.0.max(to.0).saturating_add(1),
+        };
+        let across =
+            i64::from(reach.right.min(self.seen.right)) - i64::from(reach.left.max(self.seen.left));
+        self.charge(self.rows_of(&reach) + across.max(0) as u64)?;
+        let seen = self.seen;
+        draw::line(from, to, pen, &seen, &mut |y, a, b| {
+            self.span(paint, y, a, b)
+        })
+    }
 }
 
 /// What a command leaves to do.
@@ -234,6 +404,8 @@ impl<'l, 'd> Walk<'l, 'd> {
             steps: limits.max_work,
             decode,
             stand_in: false,
+            port: Port::default(),
+            clip_rgn: None,
             row: Vec::new(),
             colours: Vec::new(),
         }
@@ -285,23 +457,13 @@ impl<'l, 'd> Walk<'l, 'd> {
 
     /// One command. `None`: the file ended in it, or it's one whose length nobody can know.
     fn command(&mut self, cur: &mut Cursor, op: u16, wide: bool) -> Option<Next> {
-        // What isn't drawn yet, unless it's cut away anyway: a picture with a QuickTime picture in it carries a note for readers
-        // that can't show that, with everything cut away for those that can.
+        // What there is, unless it's cut away anyway: a picture with a QuickTime picture in it carries a note for readers that
+        // can't show that, with everything cut away for those that can. When drawing, a shape counts once it has painted.
         if !self.clip.is_empty() && !self.stand_in {
             match op {
-                0x20..=0x23
-                | 0x30..=0x34
-                | 0x38..=0x3C
-                | 0x40..=0x44
-                | 0x48..=0x4C
-                | 0x50..=0x54
-                | 0x58..=0x5C
-                | 0x60..=0x64
-                | 0x68..=0x6C
-                | 0x70..=0x74
-                | 0x78..=0x7C
-                | 0x80..=0x84
-                | 0x88..=0x8C => self.notes.shapes += 1,
+                0x20..=0x23 | 0x30..=0x8F if self.canvas.is_none() && op & 7 <= 4 => {
+                    self.notes.drawn_shapes += 1
+                }
                 0x28..=0x2B => self.notes.texts += 1,
                 _ => {}
             }
@@ -309,11 +471,56 @@ impl<'l, 'd> Walk<'l, 'd> {
         match op {
             0xFF => return Some(Next::End),
             0x01 => {
-                let (around, plain) = cur.region()?;
+                let (around, rows) = cur.region()?;
                 self.clip = self.here(around);
                 self.stand_in = false;
-                self.notes.simplified |= !plain && !around.is_empty();
+                self.clip_rgn = None;
+                if !rows.is_empty() && !around.is_empty() && self.canvas.is_some() {
+                    self.step(rows.len() as u64)?;
+                    match Region::read(around, rows) {
+                        Some(shape) if shape.is_rect() => {}
+                        Some(shape) => {
+                            self.clip_rgn = Some(shape.moved(self.origin.0, self.origin.1))
+                        }
+                        // Too much of a shape to keep: its rectangle has to do.
+                        None => self.notes.simplified = true,
+                    }
+                }
             }
+            0x02 | 0x09 | 0x0A => {
+                let pattern = Pattern::Bits(cur.take(8)?.try_into().ok()?);
+                match op {
+                    0x02 => self.port.back_pattern = pattern,
+                    0x09 => self.port.pen_pattern = pattern,
+                    _ => self.port.fill_pattern = pattern,
+                }
+            }
+            0x07 => {
+                let (across, down) = cur.point()?;
+                self.port.pen_size = (across, down);
+            }
+            0x08 => {
+                self.port.pen_mode = cur.u16()?;
+                self.notes.simplified |= !knows_mode(self.port.pen_mode);
+            }
+            0x0B => self.port.corner = cur.point()?,
+            0x0E | 0x0F => {
+                let colour = old_colour(cur.u32()?);
+                match op {
+                    0x0E => self.port.front = colour,
+                    _ => self.port.back = colour,
+                }
+            }
+            0x1A | 0x1B | 0x1D | 0x1F => {
+                let colour = [cur.u16()?, cur.u16()?, cur.u16()?].map(|v| (v >> 8) as u8);
+                match op {
+                    0x1A => self.port.front = colour,
+                    0x1B => self.port.back = colour,
+                    0x1D => self.port.highlight = colour,
+                    _ => self.port.weight = colour,
+                }
+            }
+            0x20..=0x23 | 0x30..=0x8F => self.shape(cur, op)?,
             0x0C => {
                 let (dh, dv) = (cur.i16()?, cur.i16()?);
                 self.origin = (
@@ -322,7 +529,14 @@ impl<'l, 'd> Walk<'l, 'd> {
                 );
             }
             0x11 => cur.skip(if wide { 2 } else { 1 })?,
-            0x12..=0x14 => self.pattern(cur)?,
+            0x12..=0x14 => {
+                let pattern = self.pattern(cur)?;
+                match op {
+                    0x12 => self.port.back_pattern = pattern,
+                    0x13 => self.port.pen_pattern = pattern,
+                    _ => self.port.fill_pattern = pattern,
+                }
+            }
             0x28 => {
                 cur.skip(4)?;
                 let count = cur.u8()?;
@@ -337,10 +551,6 @@ impl<'l, 'd> Walk<'l, 'd> {
                 cur.skip(2)?;
                 let count = cur.u8()?;
                 cur.skip(count.into())?;
-            }
-            0x70..=0x77 | 0x80..=0x87 => {
-                let size = cur.u16()? as usize;
-                cur.skip(size.checked_sub(2)?)?;
             }
             0x90 | 0x91 | 0x98 | 0x99 | 0x9A | 0x9B => self.bitmap(cur, op)?,
             0xA1 => {
@@ -397,25 +607,272 @@ impl<'l, 'd> Walk<'l, 'd> {
         Some((pack_type, pixel_size, parts))
     }
 
-    /// A pattern made of pixels, which fills shapes. Nothing of it is drawn, but it has to be stepped over.
-    fn pattern(&mut self, cur: &mut Cursor) -> Option<()> {
+    /// A pattern made of pixels, which fills shapes: one colour, or a small picture of up to 64 pixels a side. A larger one,
+    /// or one of more than 8 bits a pixel, falls back on the eight rows of bits that every pattern carries for old Macs.
+    fn pattern(&mut self, cur: &mut Cursor) -> Option<Pattern> {
         let kind = cur.u16()?;
-        cur.skip(8)?;
+        let bits: [u8; 8] = cur.take(8)?.try_into().ok()?;
         match kind {
-            2 => cur.skip(6),
+            2 => Some(Pattern::Colour(
+                [cur.u16()?, cur.u16()?, cur.u16()?].map(|v| (v >> 8) as u8),
+            )),
             1 => {
                 let row_bytes = (cur.u16()? & 0x7FFF) as usize;
                 let bounds = cur.rect()?;
-                Self::pixel_map(cur)?;
-                Self::colour_table(cur)?;
-                for _ in 0..bounds.height().max(0) {
+                let (_, pixel_size, _) = Self::pixel_map(cur)?;
+                let colours = Self::colour_table(cur)?;
+                let (width, height) = (bounds.width(), bounds.height());
+                let small = (1..=64).contains(&width) && (1..=64).contains(&height);
+                let keep = self.canvas.is_some() && small && matches!(pixel_size, 1 | 2 | 4 | 8);
+                let pixels = Pixels::Indexed {
+                    bits: pixel_size.into(),
+                    colours,
+                };
+                let mut tile = Vec::new();
+                for _ in 0..height.max(0) {
                     self.step(1)?;
-                    stored_row(cur, row_bytes, row_bytes, row_bytes >= 8)?;
+                    let bytes = stored_row(cur, row_bytes, row_bytes, row_bytes >= 8)?;
+                    if !keep {
+                        continue;
+                    }
+                    match row_bytes >= 8 {
+                        true => unpack_bytes(bytes, &mut self.row, row_bytes),
+                        false => {
+                            self.row.clear();
+                            self.row.extend_from_slice(bytes);
+                        }
+                    }
+                    pixels.colours(&self.row, width as usize, &mut self.colours);
+                    tile.extend_from_slice(&self.colours);
                 }
-                Some(())
+                Some(match keep {
+                    true => Pattern::Tile {
+                        width: width as usize,
+                        height: height as usize,
+                        pixels: tile,
+                    },
+                    false => Pattern::Bits(bits),
+                })
             }
             _ => None,
         }
+    }
+
+    /// Whether anything is painted now: there's a canvas, something can show, and this isn't what stands in for a picture that
+    /// was drawn.
+    fn drawing(&self) -> bool {
+        self.canvas.is_some() && !self.stand_in && !self.clip.within(&self.frame).is_empty()
+    }
+
+    /// The canvas and the pen, each to be used while the other is.
+    fn brush(&mut self) -> Option<(Brush<'_>, &Port)> {
+        let shown = self.clip.within(&self.frame);
+        let brush = Brush {
+            canvas: self.canvas.as_mut()?,
+            at: At {
+                left: self.frame.left,
+                top: self.frame.top,
+                scale: self.scale,
+            },
+            origin: self.origin,
+            shown,
+            seen: shown.shifted(-self.origin.0, -self.origin.1),
+            clip: self.clip_rgn.as_ref(),
+            steps: &mut self.steps,
+            painted: false,
+        };
+        Some((brush, &self.port))
+    }
+
+    /// A line or a shape: reads it, keeps it for "the same again", and paints it.
+    fn shape(&mut self, cur: &mut Cursor, op: u16) -> Option<()> {
+        let verb = op & 7;
+        let again = op & 8 != 0;
+        match op {
+            0x20..=0x23 => {
+                let from = match op {
+                    0x20 | 0x22 => cur.point()?,
+                    _ => self.port.pen,
+                };
+                let to = match op {
+                    0x20 | 0x21 => cur.point()?,
+                    _ => {
+                        let (across, down) = (cur.u8()? as i8, cur.u8()? as i8);
+                        (from.0 + i32::from(across), from.1 + i32::from(down))
+                    }
+                };
+                self.port.pen = to;
+                self.painted(|brush, port, _| brush.line(&port.paint(0), from, to, port.pen_size))
+            }
+            0x30..=0x5F => {
+                let r = match again {
+                    true => None,
+                    false => Some(cur.rect()?),
+                };
+                let (last, shape) = match op {
+                    0x30..=0x3F => (&mut self.port.rect, Shape::Rect),
+                    0x40..=0x4F => (
+                        &mut self.port.round,
+                        Shape::Round(self.port.corner.0, self.port.corner.1),
+                    ),
+                    _ => (&mut self.port.oval, Shape::Oval),
+                };
+                let r = *r.as_ref().inspect(|r| *last = **r).unwrap_or(last);
+                if verb > 4 {
+                    return Some(());
+                }
+                self.painted(|brush, port, seen| {
+                    let (paint, pen) = (port.paint(verb), port.pen_size);
+                    brush.charge(brush.rows_of(&r))?;
+                    let mut sink = |y, a, b| brush.span(&paint, y, a, b);
+                    match verb {
+                        0 if pen.0 <= 0 || pen.1 <= 0 => Some(()),
+                        0 => draw::frame(shape, &r, pen, seen, &mut sink),
+                        _ => draw::fill(shape, &r, seen, &mut sink),
+                    }
+                })
+            }
+            0x60..=0x6F => {
+                if !again {
+                    self.port.arc = cur.rect()?;
+                }
+                let (r, angles) = (
+                    self.port.arc,
+                    (i32::from(cur.i16()?), i32::from(cur.i16()?)),
+                );
+                if verb > 4 {
+                    return Some(());
+                }
+                self.painted(|brush, port, seen| {
+                    let (paint, pen) = (port.paint(verb), port.pen_size);
+                    // Every pixel of the oval that can show is asked whether it's in the piece.
+                    let asked = r.within(seen);
+                    brush.charge((asked.width().max(0) * asked.height().max(0)) as u64)?;
+                    let mut sink = |y, a, b| brush.span(&paint, y, a, b);
+                    match verb {
+                        0 if pen.0 <= 0 || pen.1 <= 0 => Some(()),
+                        0 => draw::wedge(&r, angles, Some(pen), seen, &mut sink),
+                        _ => draw::wedge(&r, angles, None, seen, &mut sink),
+                    }
+                })
+            }
+            0x70..=0x7F => {
+                if !again {
+                    let size = cur.u16()? as usize;
+                    let points = cur.take(size.checked_sub(2)?)?.get(8..)?;
+                    self.port.polygon.clear();
+                    if self.canvas.is_some() {
+                        let point = |p: &[u8]| {
+                            let (v, h) = (
+                                i16::from_be_bytes([p[0], p[1]]),
+                                i16::from_be_bytes([p[2], p[3]]),
+                            );
+                            (i32::from(h), i32::from(v))
+                        };
+                        self.port.polygon.extend(points.chunks_exact(4).map(point));
+                    }
+                }
+                if verb > 4 {
+                    return Some(());
+                }
+                self.step(self.port.polygon.len() as u64)?;
+                self.painted(|brush, port, seen| {
+                    let (paint, pen) = (port.paint(verb), port.pen_size);
+                    match verb {
+                        // An outline is the lines from each point to the next. It isn't closed unless its points close it.
+                        0 => port
+                            .polygon
+                            .windows(2)
+                            .try_for_each(|pair| brush.line(&paint, pair[0], pair[1], pen)),
+                        _ => {
+                            // The rows from its highest point to its lowest are gone through, also those with nothing in them.
+                            let downs = port.polygon.iter().map(|point| point.1);
+                            let (top, bottom) = (downs.clone().min()?, downs.max()?);
+                            brush.charge(brush.rows_of(&Rect {
+                                top,
+                                bottom,
+                                ..Rect::default()
+                            }))?;
+                            draw::polygon(&port.polygon, seen, &mut |y, a, b| {
+                                brush.span(&paint, y, a, b)
+                            })
+                        }
+                    }
+                })
+            }
+            _ => {
+                if !again {
+                    let (around, rows) = cur.region()?;
+                    self.port.region = None;
+                    if self.canvas.is_some() {
+                        self.step(rows.len() as u64)?;
+                        self.port.region = Region::read(around, rows);
+                        // Too much of a shape to keep: it isn't drawn.
+                        self.notes.simplified |= self.port.region.is_none();
+                    }
+                }
+                if verb > 4 {
+                    return Some(());
+                }
+                self.painted(|brush, port, seen| {
+                    let Some(shape) = &port.region else {
+                        return Some(());
+                    };
+                    let (paint, pen) = (port.paint(verb), port.pen_size);
+                    let (mut inner, mut narrow, mut edge) = (Vec::new(), Vec::new(), Vec::new());
+                    for (from, to, spans) in shape.bands() {
+                        // A band is looked at, and each of its rows that can show is gone through.
+                        brush.charge(
+                            1 + brush.rows_of(&Rect {
+                                top: from,
+                                bottom: to,
+                                ..Rect::default()
+                            }),
+                        )?;
+                        for y in from.max(seen.top)..to.min(seen.bottom) {
+                            let spans = match verb {
+                                0 if pen.0 <= 0 || pen.1 <= 0 => &[][..],
+                                // The outline is what's in the shape and isn't as far inside it as the pen is wide and high:
+                                // in this row, in the one above and in the one below.
+                                0 => {
+                                    region::narrower(spans, pen.0, &mut inner);
+                                    for beside in [y.saturating_sub(pen.1), y.saturating_add(pen.1)]
+                                    {
+                                        region::narrower(shape.spans(beside), pen.0, &mut narrow);
+                                        region::both(&inner, &narrow, &mut edge);
+                                        std::mem::swap(&mut inner, &mut edge);
+                                    }
+                                    region::without(spans, &inner, &mut edge);
+                                    &edge[..]
+                                }
+                                _ => spans,
+                            };
+                            for pair in spans.chunks_exact(2) {
+                                brush.span(&paint, y, pair[0], pair[1])?;
+                            }
+                        }
+                    }
+                    Some(())
+                })
+            }
+        }
+    }
+
+    /// Paints, if anything is painted now, and counts the shape once something of it showed.
+    fn painted(
+        &mut self,
+        paint: impl FnOnce(&mut Brush, &Port, &Rect) -> Option<()>,
+    ) -> Option<()> {
+        if !self.drawing() {
+            return Some(());
+        }
+        self.step(1)?;
+        let (mut brush, port) = self.brush()?;
+        let seen = brush.seen;
+        let done = paint(&mut brush, port, &seen);
+        let painted = brush.painted;
+        self.notes.drawn_shapes += u32::from(painted);
+        done
     }
 
     /// A picture that QuickTime put in without packing it: a bitmap like any other, behind where it goes. What follows it is a
@@ -465,12 +922,29 @@ impl<'l, 'd> Walk<'l, 'd> {
             }
         }
         let (src, dst, mode) = (cur.rect()?, cur.rect()?, cur.u16()?);
-        let mut clip = self.clip;
+        // The bitmap's own shape, if it has one that isn't its rectangle.
+        let (mut clip, mut own) = (self.clip, None);
         if matches!(op, 0x91 | 0x99 | 0x9B) {
-            let (around, plain) = cur.region()?;
+            let (around, rows) = cur.region()?;
             clip = clip.within(&self.here(around));
-            self.notes.simplified |= !plain;
+            if !rows.is_empty() && self.canvas.is_some() {
+                self.step(rows.len() as u64)?;
+                match Region::read(around, rows) {
+                    Some(shape) if shape.is_rect() => {}
+                    Some(shape) => own = Some(shape.moved(self.origin.0, self.origin.1)),
+                    None => self.notes.simplified = true,
+                }
+            }
         }
+        let masks = Masks {
+            clip: self.area(clip),
+            at: At {
+                left: self.frame.left,
+                top: self.frame.top,
+                scale: self.scale,
+            },
+            shapes: [self.clip_rgn.as_ref(), own.as_ref()],
+        };
         let (width, height) = (bounds.width().max(0) as usize, bounds.height().max(0));
         let pixels = match pixel_size {
             1 | 2 | 4 | 8 if !direct => Some(Pixels::Indexed {
@@ -522,13 +996,13 @@ impl<'l, 'd> Walk<'l, 'd> {
         let by_words = matches!(pixels, Some(Pixels::Words));
         let mut drew = false;
         for line in 0..height {
-            self.step(1)?;
+            self.steps = self.steps.checked_sub(1)?;
             let bytes = stored_row(cur, row_bytes, stored, packed)?;
             let rel = bounds.top as i64 + line - src.top as i64;
             if !drawable || rel < 0 || rel >= src.height() || clip.is_empty() {
                 continue;
             }
-            self.step(width as u64)?;
+            self.steps = self.steps.checked_sub(width as u64)?;
             let (Some(canvas), Some(pixels)) = (self.canvas.as_mut(), &pixels) else {
                 // Only looking: it would be drawn.
                 drew = true;
@@ -543,7 +1017,7 @@ impl<'l, 'd> Walk<'l, 'd> {
                 }
             }
             pixels.colours(&self.row, width, &mut self.colours);
-            canvas.row(&self.colours, rel, part, to, clip, ink).ok()?;
+            canvas.row(&self.colours, rel, part, to, ink, &masks).ok()?;
             drew = true;
         }
         if !self.stand_in {
@@ -659,6 +1133,15 @@ impl<'l, 'd> Walk<'l, 'd> {
             return Some(());
         };
         let (w, h) = (picture.width as usize, picture.height as i64);
+        let masks = Masks {
+            clip,
+            at: At {
+                left: self.frame.left,
+                top: self.frame.top,
+                scale: self.scale,
+            },
+            shapes: [self.clip_rgn.as_ref(), None],
+        };
         for (line, row) in picture.rgba.chunks_exact(w * 4).enumerate() {
             canvas.spend(w as u64).ok()?;
             self.colours.clear();
@@ -670,8 +1153,8 @@ impl<'l, 'd> Walk<'l, 'd> {
                     line as i64,
                     (0, w as i64, h),
                     to,
-                    clip,
                     Ink::Copy,
+                    &masks,
                 )
                 .ok()?;
         }

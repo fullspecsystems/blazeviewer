@@ -39,6 +39,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(picture.width <= limits.max_side && picture.height <= limits.max_side);
         assert!(u64::from(picture.width) * u64::from(picture.height) <= limits.max_pixels);
         assert_eq!(picture.rgba.len(), picture.width as usize * picture.height as usize * 4);
-        assert!(picture.notes.bitmaps + picture.notes.embedded > 0, "a picture has something drawn in it");
+        let notes = &picture.notes;
+        assert!(notes.bitmaps + notes.embedded + notes.drawn_shapes > 0, "a picture has something drawn in it");
     }
 });

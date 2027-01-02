@@ -10,9 +10,11 @@
 //! ```
 //!
 //! What's drawn: every kind of bitmap (1 to 8 bits with a colour table, 16 and 32 bits direct,
-//! packed or not), and embedded pictures through a decoder that the caller brings, as this
-//! crate knows no JPEG. What isn't drawn yet, lines, shapes and text, is counted in [`Notes`],
-//! so that whoever shows the picture can say so. A picture of which nothing could be drawn is
+//! packed or not), embedded pictures through a decoder that the caller brings, as this crate
+//! knows no JPEG, and QuickDraw's lines and shapes: rectangles, rounded ones, ovals, arcs,
+//! polygons and regions, with the pen, the patterns, the colours and the clip as the commands
+//! set them. Nothing is smoothed, as nothing was. What isn't drawn yet, text, is counted in
+//! [`Notes`], so that whoever shows the picture can say so. A picture of which nothing could be drawn is
 //! an [`Error`], never a white page: the system's own reader gives white pages for a third of
 //! the old files it's handed, without a word.
 //!
@@ -28,6 +30,8 @@
 
 mod bits;
 mod canvas;
+mod draw;
+mod region;
 mod walk;
 
 #[cfg(test)]
@@ -82,7 +86,9 @@ pub struct Notes {
     pub embedded: u32,
     /// The formats of embedded pictures that nobody could read, such as `rpza`.
     pub unread: Vec<[u8; 4]>,
-    /// Lines, shapes and regions, which aren't drawn yet.
+    /// Lines and shapes that were drawn.
+    pub drawn_shapes: u32,
+    /// Lines and shapes that weren't. None now, as all of them are.
     pub shapes: u32,
     /// Text, which isn't drawn yet.
     pub texts: u32,
@@ -121,10 +127,10 @@ impl std::fmt::Display for Error {
             Error::NotPict => write!(f, "not a PICT picture"),
             Error::NothingDrawn(notes) => {
                 let mut what = Vec::new();
-                // Beside a picture nobody could read, the drawing commands are the note a Mac without QuickTime showed in its
-                // place. The picture is what the file is about.
-                if (notes.shapes > 0 || notes.texts > 0) && notes.unread.is_empty() {
-                    what.push("drawing commands, which Blaze doesn't draw yet".to_string());
+                // Beside a picture nobody could read, the text is the note a Mac without QuickTime showed in its place. The
+                // picture is what the file is about.
+                if notes.texts > 0 && notes.unread.is_empty() {
+                    what.push("text, which Blaze doesn't draw yet".to_string());
                 }
                 for codec in &notes.unread {
                     what.push(format!(

@@ -78,7 +78,7 @@ Check `Cargo.toml`, `build.rs` and the active build script for the codecs in a p
   `ModelInfo::label` carries the size on tape and what isn't drawn right, for Details.
 - **Apple PICT** (`pict.rs`, `.pict` and `.pct`, and files that begin like one): read by our `blaze-pict` on every system, also on
   the Mac, where Image I/O draws many old ones as a blank white page without an error. A picture in another format inside one
-  goes through `decode_bytes_inner`. A PICT of which nothing could be drawn is `NothingToShow` with what's in it, and what's
+  goes through `decode_bytes_inner`. Lines and shapes are drawn, text not yet. A PICT of which nothing could be drawn is `NothingToShow` with what's in it, and what's
   missing from a drawn one is `ModelInfo::pict`, for the "Not drawn" row in Details. The real files stay out of the repository: the
   ignored tests `pict::tests::real_files` here and `real_files_survive_damage` in the crate run over a folder named by
   `BLAZE_PICT_CORPUS`.

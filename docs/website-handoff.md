@@ -318,8 +318,8 @@ Not for the site yet, as it isn't in a release, and drawings are still to come.
 
 - `.pict` and `.pct` files open like any picture on all three systems, with Copy and Export. Old Macs left most PICT files without an ending. The decoder knows those by how they begin, but the app doesn't list or open a file without an ending yet, so don't promise that.
 - Blaze reads them with its own reader everywhere. On the Mac that's a difference to see: Preview and Quick Look show many old PICT files as a blank white page.
-- What's drawn: bitmaps of every depth, and pictures in another format inside a PICT (JPEG, PNG, TIFF, and QuickTime's unpacked ones). A scan is shown at its own resolution.
-- What isn't yet: drawings made of lines, shapes and text. Such a file shows a note that says so instead of a picture. A picture that has both shows its bitmaps, and Details has a row "Not drawn" with what's missing. Pictures packed with old QuickTime video formats (Cinepak, Road Pizza, Animation) say which format they're in.
+- What's drawn: bitmaps of every depth, pictures in another format inside a PICT (JPEG, PNG, TIFF, and QuickTime's unpacked ones), and drawings: lines, rectangles, ovals, arcs, polygons and regions, with their patterns and colours, cut to the clip's shape. A scan is shown at its own resolution. Drawings look as they did on a Mac's screen, at 72 points to the inch and without smoothing.
+- What isn't yet: text in a drawing. Details has a row "Not drawn" with what's missing, and a picture of nothing but text shows a note instead. Pictures packed with old QuickTime video formats (Cinepak, Road Pizza, Animation) say which format they're in.
 - No screenshots yet.
 
 **Unreleased · Rowan · Brother P-touch labels (all platforms)**
